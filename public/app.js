@@ -117,6 +117,8 @@ function clearPrivateData(){
  resources.revision++;resources.files=[];resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
+ $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
  window.TMCContent?.onLock();
@@ -577,21 +579,88 @@ function resourceSize(bytes){
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
 function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
+const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
+const RESOURCE_INLINE_TYPES=new Set(['application/pdf','text/plain','text/csv']);
+function resourceVisual(file){
+ const mime=file.mimeType||'';
+ if(RESOURCE_IMAGE_TYPES.has(mime))return {icon:'🖼️',label:'Image',preview:'image'};
+ if(mime==='application/pdf')return {icon:'📕',label:'PDF',preview:'document'};
+ if(mime.startsWith('application/vnd.google-apps.'))return {icon:'📄',label:'Google file',preview:'document'};
+ if(mime.includes('presentation'))return {icon:'📽️',label:'Presentation',preview:'thumbnail'};
+ if(mime.includes('spreadsheet')||mime.includes('excel')||mime==='text/csv')
+  return {icon:'📊',label:'Spreadsheet',preview:mime==='text/csv'?'document':'thumbnail'};
+ if(mime.includes('wordprocessing')||mime==='text/plain')
+  return {icon:'📝',label:'Document',preview:mime==='text/plain'?'document':'thumbnail'};
+ return {icon:'📎',label:'File',preview:'thumbnail'};
+}
 function renderResourceFiles(){
  const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
  const matches=resources.files.filter(file=>file.name.toLocaleLowerCase().includes(query));
  $('resourcesList').innerHTML=matches.map(file=>{
-  const id=encodeURIComponent(file.id),name=escapeHtml(file.name);
-  const manage=state.admin?`<div class="resource-actions">
-   <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
-   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
-  </div>`:'';
-  return `<div class="resource-row"><div class="resource-info">
-   <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
-   <span class="muted">${resourceSize(file.size)||'Google document'}</span>
-   </div>${manage}</div>`;
+  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
+  const thumbnail=file.hasThumbnail?`<img class="resource-thumbnail" src="${resourcePath('/'+id+'/thumbnail')}"
+   alt="" loading="lazy" decoding="async">`:'';
+  const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+  return `<article class="resource-row">
+   <button class="resource-thumbnail-button" type="button" data-resource-preview="${id}" aria-label="Preview ${name}">
+    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
+    ${thumbnail}
+   </button>
+   <div class="resource-info">
+    <button class="resource-title" type="button" data-resource-preview="${id}">${name}</button>
+    <span class="muted">${visual.label} · ${resourceSize(file.size)||'Google document'}</span>
+   </div>
+   <div class="resource-actions">
+    <a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>
+    ${manage}
+   </div>
+  </article>`;
  }).join('');
  if(!matches.length&&resources.files.length)$('resourcesList').textContent='No matching resources.';
+}
+function openResourcePreview(file){
+ if(!authenticated()||!file||!$('resourcesDialog').open)return;
+ const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
+ const stage=$('resourcePreviewStage');
+ stage.replaceChildren();
+ $('resourcePreviewHeading').textContent=file.name;
+ $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+ $('resourcePreviewMessage').textContent='';
+ if(visual.preview==='image'){
+  const img=document.createElement('img');
+  img.src=resourcePath('/'+id+'/preview');
+  img.alt=file.name;
+  img.className='resource-preview-image';
+  img.addEventListener('error',()=>{
+   if(dialog.open){stage.textContent='Image preview unavailable. Download the file to view it.';}
+  },{once:true});
+  stage.append(img);
+ }else if(visual.preview==='document'){
+  const frame=document.createElement('iframe');
+  frame.title='Preview of '+file.name;
+  frame.className='resource-preview-frame';
+  frame.referrerPolicy='no-referrer';
+  frame.src=resourcePath('/'+id+'/preview');
+  stage.append(frame);
+  $('resourcePreviewMessage').textContent='If the preview does not display, use Download file.';
+ }else if(file.hasThumbnail){
+  const img=document.createElement('img');
+  img.className='resource-preview-image';
+  img.alt='Google Drive preview of '+file.name;
+  img.src=resourcePath('/'+id+'/thumbnail');
+  img.addEventListener('error',()=>{
+   if(dialog.open)stage.textContent='No preview is available for this file. Download it to open it.';
+  },{once:true});
+  stage.append(img);
+  $('resourcePreviewMessage').textContent='Thumbnail preview only. Download the file to view its full contents.';
+ }else{
+  const icon=document.createElement('span');
+  icon.className='resource-file-glyph resource-preview-glyph';icon.textContent=visual.icon;
+  stage.append(icon);
+  $('resourcePreviewMessage').textContent='A preview is not available for this file type. Download it to open it.';
+ }
+ dialog.showModal();
 }
 async function loadResources(){
  if(!authenticated())return;
@@ -668,6 +737,22 @@ $('resourcesUpload').addEventListener('click',async()=>{
   if(resources.historyLoaded)loadResourceActivity();
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
+});
+$('resourcesList').addEventListener('click',event=>{
+ const button=event.target.closest('button[data-resource-preview]');
+ if(!button||!authenticated())return;
+ const file=resources.files.find(item=>item.id===decodeURIComponent(button.dataset.resourcePreview));
+ openResourcePreview(file);
+});
+$('resourcesList').addEventListener('error',event=>{
+ if(event.target.matches?.('img.resource-thumbnail'))event.target.remove();
+},true);
+$('resourcesDialog').addEventListener('close',()=>{
+ $('resourcePreviewDialog').close();
+});
+$('resourcePreviewDialog').addEventListener('close',()=>{
+ $('resourcePreviewStage').replaceChildren();
+ $('resourcePreviewDownload').removeAttribute('href');
 });
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
