@@ -7,17 +7,19 @@
  const stamp=v=>dateTimeString(v);
  function renderDashboard(){
   if(!authenticated())return;
-  const own=state.tasks.filter(t=>String(t.person_id)===String(state.personId)&&t.status==='current');
-  const deadline=t=>{
-   if(t.due_at){const d=new Date(t.due_at);return Number.isFinite(d.getTime())?d.getTime():null;}
-   if(t.due_date){const d=new Date(t.due_date+'T23:59:59');return Number.isFinite(d.getTime())?d.getTime():null;}
-   return null;
-  };
   const now=Date.now(),week=now+7*86400000;
-  const due=own.map(deadline).filter(d=>d!==null);
-  const overdue=due.filter(d=>d<now).length;
-  const upcoming=due.filter(d=>d>=now&&d<=week).length;
-  $('dashboardCurrent').textContent=String(own.length);
+  let current=0,overdue=0,upcoming=0;
+  for(const task of state.tasks){
+   if(String(task.person_id)!==String(state.personId)||task.status!=='current')continue;
+   current++;
+   const date=task.due_at?task.due_at:task.due_date?task.due_date+'T23:59:59':null;
+   if(!date)continue;
+   const due=Date.parse(date);
+   if(!Number.isFinite(due))continue;
+   if(due<now)overdue++;
+   else if(due<=week)upcoming++;
+  }
+  $('dashboardCurrent').textContent=String(current);
   $('dashboardUpcoming').textContent=String(upcoming);
   $('dashboardUnread').textContent=f.unread==null?'—':String(f.unread);
   $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles);
