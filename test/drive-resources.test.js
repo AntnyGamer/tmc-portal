@@ -183,7 +183,11 @@ test('renames and deletions remain soft changes only',async()=>{
  }});
  const renamed=await drive.rename(FILE,'Guide updated.pdf');
  assert.equal(renamed.name,'Guide updated.pdf');
- await drive.trash(FILE);
+ assert.equal(renamed.previousName,'Guide.pdf');
+ const trashed=await drive.trash(FILE);
+ assert.deepEqual(trashed,{ok:true,previousName:'Guide.pdf'});
+ assert.equal(calls.filter(c=>c.method==='GET').length,2,
+  'Rename and trash each verify folder membership once, not twice');
  assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
  assert.deepEqual(calls.at(-1).data,{trashed:true});
  assert.equal(calls.some(c=>c.method==='DELETE'),false);
