@@ -26,3 +26,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 @media(max-width:380px){.deadline-fields{grid-template-columns:1fr}}
 
 .role-index a{display:block}.role-index a span{font-size:inherit;white-space:nowrap}.role-position{font-size:.65em;font-weight:400;color:#76697d;white-space:nowrap}
+
+/* Minimal extras: only admins see the filter and activity archive. */
+.overdue-filter{margin:-1px 0 7px;border:1px solid #e8dce1;background:transparent;border-radius:6px;color:#8d3945;font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}.overdue-filter.selected{background:#faf0f1;border-color:#d9a8b1;font-weight:600}.overdue-label{display:inline-block;margin-left:8px;color:#9d3741;background:#faf0f1;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600;vertical-align:middle}.activity-list{margin:0 0 14px}.activity-entry{padding:11px 0;border-bottom:1px solid #eeeaf0;font-size:12px;color:#59515e}.activity-entry strong{color:#32293a;font-weight:600}.activity-entry span{font-weight:600}.activity-entry p{margin:3px 0;color:#736a79;overflow-wrap:anywhere}.activity-entry time{display:block;margin-top:4px;font-size:11px;color:#867b8b}.activity-entry:last-child{border-bottom:0}
