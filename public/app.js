@@ -601,15 +601,19 @@ function renderResourceFiles(){
  if(resources.renderedFiles!==resources.files){
  list.innerHTML=resources.files.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
-  const thumbnail=(file.hasThumbnail||visual.preview==='image')?`<img class="resource-thumbnail" src="${resourcePath('/'+id+'/thumbnail')}"
-   alt="" loading="lazy" decoding="async">`:'';
+  const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
+  const pdfFrame=`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
+   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`;
+  const thumbnail=(file.hasThumbnail||kind==='image')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
+   alt="" loading="lazy" decoding="async">`:(kind==='pdf'?pdfFrame:'');
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
   return `<article class="resource-row">
-   <button class="resource-thumbnail-button" type="button" data-resource-preview="${id}" aria-label="Preview ${name}">
+   <div class="resource-thumbnail-area">
     <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
     ${thumbnail}
-   </button>
+    <button class="resource-thumbnail-button" type="button" data-resource-preview="${id}" aria-label="Preview ${name}"></button>
+   </div>
    <div class="resource-info">
     <button class="resource-title" type="button" data-resource-preview="${id}">${name}</button>
     <span class="muted">${visual.label} · ${resourceSize(file.size)||'Google document'}</span>
@@ -779,7 +783,35 @@ $('resourcesList').addEventListener('click',event=>{
  openResourcePreview(file);
 });
 $('resourcesList').addEventListener('error',event=>{
- if(event.target.matches?.('img.resource-thumbnail'))event.target.remove();
+ const img=event.target;
+ if(!img.matches?.('img.resource-thumbnail'))return;
+ const original=img.getAttribute('src')||'';
+ const kind=img.dataset.previewKind;
+ if(kind==='image'&&!img.dataset.triedOriginal){
+  // A Google thumbnail failure must not hide an image that has a working
+  // authorized full-image preview. Retry once, then show an explicit error.
+  img.dataset.triedOriginal='true';
+  img.src=original.replace('/thumbnail?','/preview?');
+  return;
+ }
+ if(kind==='pdf'){
+  // Drive often omits or rejects PDF thumbnails. Use the browser's PDF
+  // first-page renderer instead of reverting to the generic PDF icon.
+  const frame=document.createElement('iframe');
+  frame.className='resource-thumbnail-frame';
+  frame.title='PDF page preview';
+  frame.loading='lazy';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');
+  frame.referrerPolicy='no-referrer';
+  frame.src=original.replace('/thumbnail?','/preview?')+
+   '#toolbar=0&navpanes=0&scrollbar=0&page=1&zoom=page-width';
+  img.replaceWith(frame);
+  return;
+ }
+ const fallback=img.closest?.('.resource-thumbnail-area')?.querySelector('.resource-thumbnail-fallback');
+ img.remove();
+ if(fallback){
+  fallback.querySelector('span:last-child').textContent='Preview unavailable';
+ }
 },true);
 $('resourcesDialog').addEventListener('close',()=>{
  // A response started in an earlier dialog session must not populate a newly
