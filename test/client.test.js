@@ -413,12 +413,15 @@ test('activity history stays collapsed and administrator-only until opened',asyn
 test('My Tasks toggles the list without changing task ownership or the active tab',async t=>{
  const p=await portal(t);p.activate();
  assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
  p.$('mineFilter').click();assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
  assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
  assert.match(p.$('leaders').textContent,/Synthetic Admin/);assert.doesNotMatch(p.$('leaders').textContent,/Synthetic Member/);
  p.w.document.querySelector('[data-view="future"]').click();
  assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
  p.$('mineFilter').click();assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
 });
 
 test('blocked assignments show the reason safely and withhold completion and progress actions',async t=>{
