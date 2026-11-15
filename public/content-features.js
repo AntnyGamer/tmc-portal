@@ -1,7 +1,7 @@
 'use strict';
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
-  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null};
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0};
  const alertDialog=$('announcementsDialog');
  const text=v=>String(v??'');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
@@ -152,23 +152,24 @@
   if(!alertDialog.open)alertDialog.showModal();
   $('acknowledgmentsReport').classList.remove('hidden');
   $('acknowledgmentsReportContent').textContent='Loading responses…';
+  $('acknowledgmentsReportHeading').textContent='Acknowledgments';
   const url=kind==='rules'?'/api/rules/acknowledgments':
    '/api/announcements/'+encodeURIComponent(id)+'/acknowledgments';
-  const version=sessionVersion,serial=f.serial;
+  const version=sessionVersion,serial=f.serial,revision=++f.reportRevision;
   try{
    const data=await api(url);
-   if(version!==sessionVersion||serial!==f.serial)return;
+   if(version!==sessionVersion||serial!==f.serial||revision!==f.reportRevision||!alertDialog.open||$('acknowledgmentsReport').classList.contains('hidden'))return;
    $('acknowledgmentsReportHeading').textContent=data.title||'Terms acknowledgment';
    const persons=Array.isArray(data.people)?data.people:[];
    const done=persons.filter(p=>p.acknowledged_at).length;
    $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
     persons.map(p=>`<div class="acknowledgment-row"><span>${escapeHtml(p.name)} <small>${escapeHtml(p.portal_type)}</small></span>
      <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(stamp(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
-  }catch(error){if(version===sessionVersion&&serial===f.serial)$('acknowledgmentsReportContent').textContent=error.message;}
+  }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
  function onLock(){
   f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
-  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;
+  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
   $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
@@ -189,7 +190,8 @@
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
- $('acknowledgmentsClose').addEventListener('click',()=>$('acknowledgmentsReport').classList.add('hidden'));
+ $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
+ alertDialog.addEventListener('close',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
  $('rulesAcknowledge').addEventListener('click',async()=>{
   if(!authenticated())return;
