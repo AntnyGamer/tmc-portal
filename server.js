@@ -502,6 +502,57 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+// Assigned members may flag or resolve a blocked task, but cannot alter others' tasks.
+app.post('/api/tasks/:id/blocked',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
+ if(!id||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)return res.status(400).json({error:'Choose whether the task is blocked and add an optional note (500 characters maximum).'});
+ const note=blocked?reason.trim():'';
+ const {rows}=await pool.query(`WITH changed AS (
+  UPDATE tasks t SET blocked_at=CASE WHEN $3::boolean THEN NOW() ELSE NULL END,
+    blocked_reason=CASE WHEN $3::boolean THEN NULLIF($4::text,'') ELSE NULL END,
+    updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status IN ('current','future')
+    AND t.deleted_at IS NULL AND (t.blocked_at IS NULL)=$3::boolean
+  RETURNING t.id,t.title,t.blocked_at,t.blocked_reason
+ ), event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT c.id,p.id,p.name,c.title,CASE WHEN $3::boolean THEN 'blocked' ELSE 'unblocked' END
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ), delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
+  RETURNING notification_id
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,CASE WHEN $3::boolean THEN 'task_blocked' ELSE 'task_unblocked' END,
+    c.title,CASE WHEN $3::boolean THEN COALESCE(c.blocked_reason,'No reason provided') ELSE 'Block resolved' END
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,title,blocked_at,blocked_reason FROM changed`,[id,req.user.personId,blocked,note]);
+ if(!rows.length)return res.status(409).json({error:'This task cannot be changed. Refresh and check its current status.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
+
+// Undo only your own recent one-time completion. Goal progress stays below its target.
+app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const {rows}=await pool.query(`WITH undone AS (
+  UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
+    completed_at=NULL,completion_notified=FALSE,progress_version=t.progress_version+1,
+    progress_count=CASE WHEN t.goal_count IS NULL THEN t.progress_count
+      ELSE LEAST(t.progress_count,GREATEST(t.goal_count-1,0)) END,updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status='completed'
+    AND t.deleted_at IS NULL AND t.completed_at>=NOW()-INTERVAL '5 minutes'
+  RETURNING t.id,t.title,t.status
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,'task_undone',u.title,'Undid recent completion'
+  FROM undone u JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,title,status FROM undone`,[id,req.user.personId]);
+ if(!rows.length)return res.status(409).json({error:'Only the assignee can undo a completion, within five minutes.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
+
 app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
