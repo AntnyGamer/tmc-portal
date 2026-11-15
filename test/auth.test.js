@@ -10,8 +10,8 @@ const assert=require('node:assert/strict');
 const pass=p=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(p,salt,64).toString('hex');};
 process.env.VIEW_PASSWORD_HASH=pass('SHARED_TEST');
 const people=[
- {id:'1',name:'Person One',rank:'President',roles:['President','Treasurer'],is_admin:true,password_hash:pass('USER_ONE_PASSWORD'),credential_version:1},
- {id:'2',name:'Person Two',rank:'Secretary',roles:['Secretary'],is_admin:false,password_hash:pass('USER_TWO_PASSWORD'),credential_version:1}
+ {id:'1',name:'Person One',rank:'President',roles:['President','Treasurer'],portal_type:'leadership',is_admin:true,password_hash:pass('USER_ONE_PASSWORD'),credential_version:1},
+ {id:'2',name:'Person Two',rank:'Secretary',roles:['Secretary'],portal_type:'leadership',is_admin:false,password_hash:pass('USER_TWO_PASSWORD'),credential_version:1}
 ];
 const tasks=[{id:'101',person_id:'1',title:'Own task',status:'current'}, {id:'102',person_id:'2',title:'Other task',status:'current'}];
 const sessions=new Map();
@@ -36,16 +36,16 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('SELECT s.id,p.id::text AS person_id')){
   const s=sessions.get(params[0]);if(!s||s.expires_at<=new Date())return {rowCount:0,rows:[]};
-  const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin}]};
+  const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin,portal_type:p?.portal_type}]};
  }
  if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
- if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin FROM people WHERE id=$1')){
+ if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
  if(q.includes('SELECT id::text,name,credential_version,is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.includes('SELECT id::text,name FROM people ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
+ if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
  if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
  if(q.includes("WHERE status='completed' AND")){
   const rows=tasks.filter(x=>x.status==='completed').map(x=>({...x,notes:'',due_date:null,completed_at:x.completed_at||'2026-01-01T00:00:00.000000Z',cursor_at:x.completed_at||'2026-01-01T00:00:00.000000Z'}));
@@ -69,9 +69,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,portal_type FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
@@ -83,18 +83,18 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
  }
  if(q.includes('UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE')){
-  const [name,rank,roles,password_hash,id,is_admin]=params;
+  const [name,rank,roles,password_hash,id,is_admin,portal_type]=params;
   const p=people.find(x=>x.id===String(id));
   if(!p)return {rows:[],rowCount:0};
   const changed=p.is_admin!==is_admin||!!password_hash;
-  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;
+  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;p.portal_type=portal_type;
   if(password_hash)p.password_hash=password_hash;
   if(changed)p.credential_version++;
   return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin)')){
-  const [name,rank,roles,password_hash,is_admin]=params;
-  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type)')){
+  const [name,rank,roles,password_hash,is_admin,portal_type]=params;
+  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
  throw Error('Unexpected mock DB query: '+q.slice(0,140));
 };
@@ -120,7 +120,7 @@ test('rank hierarchy, multiple roles and hashing',async()=>{
  const encoded=await encodePassword('one-time-test-pass');assert.equal(await verifyPassword('one-time-test-pass',encoded),true);assert.equal(await verifyPassword('incorrect',encoded),false);
 });
 test('signed sessions expire and cannot be modified',()=>{
- const token=sign({level:'gate',exp:Date.now()+360000,sid:crypto.randomBytes(32).toString('hex')});
+ const token=sign({level:'gate',gateType:'leadership',exp:Date.now()+360000,sid:crypto.randomBytes(32).toString('hex')});
  assert.equal(unsign(token).level,'gate');assert.equal(unsign(token+'t'),null);
  assert.equal(unsign(sign({level:'admin',exp:Date.now()-1000,personId:'1',version:1})),null);
  assert.equal(unsign(sign({level:'gate',exp:Date.now()+360000})),null);
@@ -213,7 +213,7 @@ test('session cookies are restricted and password changes revoke existing member
 test('a passwordless administrator placeholder cannot replace the last usable administrator',()=>withServer(async base=>{
  const admin=await login(base);const flags=people.map(p=>p.is_admin);
  people.forEach(p=>{p.is_admin=p.id==='1';});
- people.push({id:'99',name:'Pending Administrator',rank:'Volunteer Coordinator',roles:['Volunteer Coordinator'],is_admin:true,password_hash:null,credential_version:1});
+ people.push({id:'99',name:'Pending Administrator',rank:'Volunteer Coordinator',roles:['Volunteer Coordinator'],portal_type:'leadership',is_admin:true,password_hash:null,credential_version:1});
  try{
   const result=await request(base,'/api/people/1','PATCH',{name:'Person One',roles:['President'],is_admin:false},admin.cookie);
   assert.equal(result.status,400);assert.match(result.json.error,/administrator with a password/);

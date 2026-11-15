@@ -5,10 +5,12 @@ const delivery=`
 , event AS (
  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,goal_count,progress_count)
  SELECT c.id,c.person_id,p.name,c.title,c.goal_count,c.progress_count FROM changed c JOIN people p ON p.id=c.person_id
- WHERE c.notify_completion RETURNING id
+ WHERE c.notify_completion RETURNING id,actor_id
 ), delivered AS (
  INSERT INTO notification_recipients(notification_id,person_id)
- SELECT event.id,p.id FROM event CROSS JOIN people p RETURNING notification_id
+ SELECT event.id,p.id FROM event CROSS JOIN people p
+ WHERE p.is_admin OR p.portal_type=(SELECT portal_type FROM people WHERE id=event.actor_id)
+ RETURNING notification_id
 ), recorded AS (
  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
  SELECT c.person_id,p.name,'task_completed',c.title,

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "express": "^4.21.2",
+    "google-auth-library": "^11.3.4",
     "pg": "^8.13.3"
   },
   "devDependencies": {

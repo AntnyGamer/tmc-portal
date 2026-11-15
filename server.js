@@ -8,6 +8,7 @@ const scrypt=promisify(crypto.scrypt);
 const {advanceTaskCycles}=require('./task-cycles');
 const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
+const {createDonationSheet}=require('./donation-sheet');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -41,11 +42,13 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false
 }}));
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
+const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
 const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
-const VOLUNTEER_PASSWORD_HASH=process.env.VOLUNTEER_PASSWORD_HASH||(process.env.NODE_ENV==='test'?PASSWORD_HASH:'');
+// The historical VIEW secret belongs exclusively to Leadership.
+const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
-if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!VOLUNTEER_PASSWORD_HASH||!DATABASE_URL)){
+if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!OTHER_PASSWORD_HASH||!DATABASE_URL)){
  console.error('Missing a required secret or DATABASE_URL');process.exit(1);
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
@@ -74,7 +77,7 @@ function unsign(token){try{
  const p=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
  if(!['gate','member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
  if(!/^[a-f0-9]{64}$/.test(p.sid||''))return null;
- if(p.level==='gate'&&!['member','volunteer'].includes(p.gateType))return null;
+ if(!validPortalType(p.gateType))return null;
  if(p.level!=='gate'&&(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version)))return null;
  return p;
 }catch{return null;}}
@@ -82,7 +85,7 @@ async function setSession(res,level,personId=null,version=null,previousId=null,r
  const duration=level==='admin'?8*60*60_000:level==='member'?24*60*60_000:60*60_000;
  const payload={level,exp:Date.now()+duration,sid:crypto.randomBytes(32).toString('hex')};
  if(level!=='gate'){payload.personId=String(personId);payload.version=version;}
- else payload.gateType=gateType||'member';
+ payload.gateType=gateType||'leadership';
  await initDb();
  const result=await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1 RETURNING id)
  INSERT INTO portal_sessions(id,person_id,expires_at)
@@ -136,8 +139,18 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS password_hash TEXT;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'member' CHECK(portal_type IN ('member','volunteer'));
- UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member');
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership';
+ ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
+ -- Repair role holders classified by the unfinished two-area migration, once.
+ CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ UPDATE people SET portal_type='leadership',credential_version=credential_version+1
+ WHERE portal_type IN ('member','volunteer') AND (cardinality(roles)>0 OR rank NOT IN ('Member','Volunteer'))
+ AND NOT EXISTS(SELECT 1 FROM portal_migrations WHERE name='leadership-other-v1');
+ UPDATE people SET portal_type='other',credential_version=credential_version+1 WHERE portal_type IN ('member','volunteer');
+ ALTER TABLE people ALTER COLUMN portal_type SET DEFAULT 'leadership';
+ ALTER TABLE people ADD CONSTRAINT people_portal_type_check CHECK(portal_type IN ('leadership','other'));
+ INSERT INTO portal_migrations(name) VALUES('leadership-other-v1') ON CONFLICT DO NOTHING;
+ UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member','Other','Leadership');
 
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -263,12 +276,12 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
   if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
-  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name};return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name};return next();}
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
@@ -277,8 +290,9 @@ function requireMember(req,res,next){if(!req.user||req.user.level==='gate')retur
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&RANKS.includes(r))&&new Set(roles).size===roles.length;}
-function validPortalType(type){return type==='member'||type==='volunteer';}
-function labelRank(roles,type){return roles[0]||(type==='volunteer'?'Volunteer':'Member');}
+function validPortalType(type){return ['leadership','other'].includes(type);}
+function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
+function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS.indexOf(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
@@ -329,11 +343,11 @@ async function adminWrite(user,work){
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
-app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.level==='gate'?req.user.gateType:null}));
+app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null}));
 app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
- const gateType=req.body?.entry_type||'member';
- if(!['member','volunteer'].includes(gateType))return res.status(400).json({error:'Select Member or Volunteer.'});
- const gateHash=gateType==='volunteer'?VOLUNTEER_PASSWORD_HASH:PASSWORD_HASH;
+ const gateType=req.body?.entry_type||'leadership';
+ if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});
+ const gateHash={leadership:PASSWORD_HASH,other:OTHER_PASSWORD_HASH}[gateType];
  if(!await verifyPassword(req.body?.password,gateHash))return res.status(401).json({error:'Incorrect entry password.'});
  await setSession(res,'gate',null,null,currentUser(req)?.sid||null,false,gateType);
  correctLogin(req);res.json({ok:true});
@@ -343,16 +357,17 @@ app.get('/api/people-options',session,requireGate,db,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 ORDER BY name',[req.user.gateType]);res.json({people:rows});
 }catch(err){next(err);}});
 app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+ if(req.user.level!=='gate')return res.status(403).json({error:'Enter the shared password again to switch accounts.'});
  const personId=safeId(req.body?.person_id),password=req.body?.password;
  if(!personId||typeof password!=='string')return res.status(400).json({error:'Select your name and enter your personal password.'});
  const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type FROM people WHERE id=$1',[personId]);
  const p=rows[0];
- if(!p||p.portal_type!==req.user.gateType)return res.status(403).json({error:'Use the correct Member or Volunteer login for this person.'});
+ if(!p||p.portal_type!==req.user.gateType)return res.status(403).json({error:'Use the correct login area for this person.'});
  if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
   return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
  }
- await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true);
- correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name});
+ await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
+ correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
 app.post('/api/lock',async(req,res,next)=>{try{
  const user=currentUser(req);
@@ -361,13 +376,13 @@ app.post('/api/lock',async(req,res,next)=>{try{
  }catch(error){next(error);}
 });
 app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
- await advanceTaskCycles(pool);
+ await advanceTaskCycles(pool,null,visibleGroup(req.user));
  const activeOnly=req.query.active==='1';
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password FROM people ORDER BY name'),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h WHERE h.task_id=tasks.id) AS has_history FROM tasks WHERE deleted_at IS NULL"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC")
+  pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[visibleGroup(req.user)]),
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[visibleGroup(req.user)])
  ]);
- res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles}),tasks:t.rows});
+ res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type}),tasks:t.rows});
 }catch(err){next(err);}});
 app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  let cursor;
@@ -375,16 +390,17 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
  COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
- WHERE status='completed' AND deleted_at IS NULL AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
- ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId]);
+ WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
+ ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user)]);
  const page=result.rows.slice(0,50),last=page.at(-1);
  const tasks=page.map(({cursor_at,...task})=>task);
  const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
  res.json({tasks,nextCursor});
 }catch(error){next(error);}});
 app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'member';
- if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name and one or more roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
+ const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership';
+ if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
+ if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -399,8 +415,9 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
 app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin,portalType=req.body?.portal_type||'member';
- if(!id||!name||!validPortalType(portalType)||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, one or more roles, and admin access setting.'});
+ const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
+ let portalType=req.body?.portal_type;
+ if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
@@ -420,6 +437,8 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   const previousResult=await client.query('SELECT name,roles,is_admin,portal_type FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
+  portalType=portalType??previous.portal_type;
+  if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
@@ -575,7 +594,9 @@ app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{tr
 app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
- await advanceTaskCycles(pool,id);
+ const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
+ if(!owned.rowCount)return res.status(403).json({error:'Only the assigned person can update progress.'});
+ await advanceTaskCycles(pool,id,visibleGroup(req.user));
  const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
  if(result.rowCount)return res.json({ok:true,...result.rows[0]});
  const current=await pool.query('SELECT person_id::text,blocked_at FROM tasks WHERE id=$1 AND deleted_at IS NULL',[id]);
@@ -586,9 +607,11 @@ app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)
 }catch(error){next(error);}});
 app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- await advanceTaskCycles(pool,id);
+ const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2))',[id,visibleGroup(req.user)]);
+ if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
+ await advanceTaskCycles(pool,id,visibleGroup(req.user));
  const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
-  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 ORDER BY h.ended_at DESC LIMIT 12`,[id]);
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user)]);
  res.json({cycles:result.rows});
 }catch(error){next(error);}});
 app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
@@ -657,14 +680,35 @@ async function queueDeadlineReminders(personId){
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  await queueDeadlineReminders(req.user.personId);
  const result=await pool.query(`WITH latest AS MATERIALIZED (
-   SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
+   SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
+    CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
+    n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
-   WHERE r.person_id=$1 ORDER BY n.id DESC LIMIT 15
+   JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
+   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2) ORDER BY n.id DESC LIMIT 15
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId]);
+   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
  res.json(result.rows[0]);
 }catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
+app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
+ const start=req.query.start===undefined?1:Number(req.query.start);
+ if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
+ res.json(await donationSheet.read({sheetId:req.query.sheetId,start}));
+}catch(error){next(error);}});
+app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
+ let client;
+ try{
+  client=await pool.connect();
+  await client.query('BEGIN');
+  // Serializes portal edits across processes without storing any sheet content.
+  await client.query('SELECT pg_advisory_xact_lock(214,2)');
+  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
+  if(!actor.rowCount){await client.query('ROLLBACK');return res.status(401).json({error:'Your session ended. Sign in again.'});}
+  const result=await donationSheet.update(req.body);
+  await client.query('COMMIT');res.json(result);
+ }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
+});
 app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid activity cursor.'});
@@ -696,4 +740,4 @@ if(require.main===module)initDb().then(()=>{
  const stop=()=>{clearInterval(cleanup);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
-module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles};
+module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
