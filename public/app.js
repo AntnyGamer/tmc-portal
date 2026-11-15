@@ -5,6 +5,12 @@ const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+// Reuse the formatters when a page contains dozens of task deadlines.
+const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
+const timeFormatters=Object.freeze({
+ '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
+ '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
+});
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
 const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
 const pendingRequests=new Map();
@@ -40,19 +46,22 @@ function formattedDate(s,withTime=false){
  const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
  const pad=n=>String(n).padStart(2,'0'),m=pad(date.getMonth()+1),d=pad(date.getDate()),y=date.getFullYear();
- let shown=displaySettings.dateFormat==='short'?date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):
+ let shown=displaySettings.dateFormat==='short'?shortDateFormatter.format(date):
   displaySettings.dateFormat==='dmy'?d+'/'+m+'/'+y:
   displaySettings.dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
- if(withTime)shown+=' · '+date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',hour12:displaySettings.timeFormat!=='24h'});
+ if(withTime)shown+=' · '+timeFormatters[displaySettings.timeFormat].format(date);
  return shown;
 }
 const dateString=s=>formattedDate(s);
 const dateTimeString=s=>formattedDate(s,true);
 function applyDisplaySettings(next,rerender=true){
- displaySettings={...DEFAULT_DISPLAY,...next};
- document.documentElement.dataset.theme=displaySettings.appearance;
- document.documentElement.style.colorScheme=displaySettings.appearance;
- if(rerender&&authenticated()){
+ const updated={...DEFAULT_DISPLAY,...next};
+ const changed=Object.keys(DEFAULT_DISPLAY).some(key=>updated[key]!==displaySettings[key]);
+ displaySettings=updated;
+ document.documentElement.dataset.theme=updated.appearance;
+ document.documentElement.style.colorScheme=updated.appearance;
+ // Initial sign-in often loads defaults: avoid rebuilding all task elements.
+ if(changed&&rerender&&authenticated()){
   render();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
