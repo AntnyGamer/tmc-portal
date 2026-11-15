@@ -67,6 +67,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('SELECT a.role,p.name FROM person_role_assignments a JOIN people p')){
   const [roles,excludeId]=params;
+  assert.ok(roles.length>0,'Empty leadership role lists should not trigger a conflict query');
   const occupied=people.find(person=>person.id!==String(excludeId)&&(person.roles||[]).some(role=>roles.includes(role)));
   const role=(occupied?.roles||[]).find(role=>roles.includes(role));
   return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
@@ -250,6 +251,23 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   const badDate=await request(base,'/api/tasks','POST',{person_id:'1',title:'Bad date',status:'current',due_date:'2026-02-31'},owner.cookie);assert.equal(badDate.status,400);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('role-free member and volunteer accounts skip unnecessary role-conflict reads',()=>withServer(async base=>{
+ const admin=await login(base);
+ const originalLength=people.length;
+ try{
+  const created=await request(base,'/api/people','POST',{
+   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'volunteer'
+  },admin.cookie);
+  assert.equal(created.status,201);
+  assert.deepEqual(created.json.roles,[]);
+  const edited=await request(base,'/api/people/'+created.json.id,'PATCH',{
+   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'member'
+  },admin.cookie);
+  assert.equal(edited.status,200);
+  assert.deepEqual(edited.json.roles,[]);
+ }finally{people.length=originalLength;}
+}));
 
 test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
  const malformed=await fetch(base+'/api/login',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
