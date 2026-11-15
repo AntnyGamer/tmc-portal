@@ -140,6 +140,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership';
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS other_label VARCHAR(9);
  ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
  -- Repair role holders classified by the unfinished two-area migration, once.
  CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -149,6 +150,18 @@ async function initializeDatabase(){await pool.query(`
  UPDATE people SET portal_type='other',credential_version=credential_version+1 WHERE portal_type IN ('member','volunteer');
  ALTER TABLE people ALTER COLUMN portal_type SET DEFAULT 'leadership';
  ALTER TABLE people ADD CONSTRAINT people_portal_type_check CHECK(portal_type IN ('leadership','other'));
+ -- Existing Other accounts default to Member; Leadership accounts have no Other label.
+ UPDATE people SET other_label='member' WHERE portal_type='other' AND other_label IS NULL;
+ UPDATE people SET other_label=NULL WHERE portal_type='leadership' AND other_label IS NOT NULL;
+ DO $other_label_constraint$
+ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='people_other_label_check' AND conrelid='people'::regclass) THEN
+   ALTER TABLE people ADD CONSTRAINT people_other_label_check CHECK(
+    (portal_type='leadership' AND other_label IS NULL) OR
+    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
+   );
+  END IF;
+ END $other_label_constraint$;
  INSERT INTO portal_migrations(name) VALUES('leadership-other-v1') ON CONFLICT DO NOTHING;
  UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member','Other','Leadership');
 
@@ -290,7 +303,8 @@ function requireMember(req,res,next){if(!req.user||req.user.level==='gate')retur
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&RANKS.includes(r))&&new Set(roles).size===roles.length;}
-function validPortalType(type){return ['leadership','other'].includes(type);}
+function validPortalType(type){return type==='leadership'||type==='other';}
+function validOtherLabel(label){return label==null||label==='member'||label==='volunteer';}
 function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
 function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS.indexOf(b));}
@@ -377,12 +391,12 @@ app.post('/api/lock',async(req,res,next)=>{try{
 });
 app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  await advanceTaskCycles(pool,null,visibleGroup(req.user));
- const activeOnly=req.query.active==='1';
+ const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[visibleGroup(req.user)]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[visibleGroup(req.user)])
+  pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
  ]);
- res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type}),tasks:t.rows});
+ res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label}),tasks:t.rows});
 }catch(err){next(err);}});
 app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  let cursor;
@@ -398,9 +412,11 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  res.json({tasks,nextCursor});
 }catch(error){next(error);}});
 app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership';
+ const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
+ if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ const savedLabel=portalType==='other'?otherLabel??'member':null;
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -408,8 +424,8 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType]);
-  await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel]);
+  await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
@@ -417,8 +433,10 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
 app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  let portalType=req.body?.portal_type;
+ const otherLabel=req.body?.other_label;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
+ if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -434,17 +452,20 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
     if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
    }
   }
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type FROM people WHERE id=$1 FOR UPDATE',[id]);
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
-  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType]);
+  if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
+  const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
   if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
   if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
+  if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if(passwordHash)changes.push('Personal password changed');
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
