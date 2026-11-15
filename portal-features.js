@@ -122,10 +122,20 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const item=await findVisibleAnnouncement(req.user,id);
   if(!item.requires_ack)throw bad('This announcement does not require acknowledgment.');
-  await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'announcement',$2,$3) ON CONFLICT(person_id,kind,item_id)
-   DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,
-   [req.user.personId,id,String(item.revision)]);
+  // One database statement atomically acknowledges and marks the notice read.
+  // The client no longer needs a second HTTP request or repeated visibility check.
+  await pool.query(`WITH acknowledgment AS (
+   INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
+   VALUES($1,'announcement',$2,$3::text)
+   ON CONFLICT(person_id,kind,item_id)
+   DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()
+   RETURNING person_id
+  )
+  INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
+  SELECT person_id,$2::bigint,$3::integer FROM acknowledgment
+  ON CONFLICT(person_id,announcement_id)
+  DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,
+   [req.user.personId,id,item.revision]);
   res.json({ok:true});
  }catch(e){next(e);}});
  app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res,next)=>{try{
