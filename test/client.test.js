@@ -595,7 +595,7 @@ test('Save settings is left aligned while other dialogs keep their button alignm
  style.textContent=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  p.w.document.head.append(style);
  assert.equal(p.w.getComputedStyle(p.$('settingsSave')).marginLeft,'0px');
- assert.equal(p.w.getComputedStyle(p.$('settingsSave').parentElement).marginTop,'6px');
+ assert.equal(p.w.getComputedStyle(p.$('settingsSave').parentElement).marginTop,'12px');
  assert.equal(p.w.getComputedStyle(p.$('settingsMessage')).display,'none','Empty Settings status must not leave a blank row above Save');
  p.$('settingsMessage').textContent='Settings saved.';
  assert.notEqual(p.w.getComputedStyle(p.$('settingsMessage')).display,'none','Status messages must remain visible when populated');

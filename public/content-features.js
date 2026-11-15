@@ -8,10 +8,10 @@
  const stamp=v=>dateTimeString(v);
  function renderDashboard(){
   if(!authenticated())return;
-  const now=Date.now(),week=now+7*86400000;
+  const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
   let current=0,overdue=0,upcoming=0;
   for(const task of state.tasks){
-   if(String(task.person_id)!==String(state.personId)||task.status!=='current')continue;
+   if(String(task.person_id)!==personId||task.status!=='current')continue;
    current++;
    const date=task.due_at?task.due_at:task.due_date?task.due_date+'T23:59:59':null;
    if(!date)continue;

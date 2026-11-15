@@ -146,7 +146,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 /* Personal settings — accessible, minimal account controls. */
 .settings-modal{width:min(92vw,460px)}
 .settings-modal .form-actions .primary{margin-left:0}
-.settings-modal .form-actions{margin-top:6px}
 .settings-modal #settingsMessage{margin:0}
 .settings-modal #settingsMessage:empty{display:none}
 .settings-account-section{border-top:1px solid #e8e2e9;margin-top:20px;padding-top:16px}
