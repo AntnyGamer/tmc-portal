@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+**/node_modules
+.env
+.env.*
+*.log
+coverage
+.nyc_output
+tmp
+*.zip
+*.tar
+*.gz
+docs
+README.md
+SECURITY_REVIEW.md
+render.yaml
