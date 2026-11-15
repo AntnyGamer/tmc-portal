@@ -28,9 +28,10 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/session')return json({stage:'locked',admin:false,personId:null,personName:null});
   if(url==='/api/lock')return json({ok:true});
   if(url==='/api/notifications')return json({notifications:[],unread_count:0});
+  if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -532,6 +533,69 @@ test('notifications show at most 15 and unchanged polls keep the existing feed n
 test('Restore cannot be submitted twice while the first restore is pending',async t=>{
  let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
  button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
+});
+
+test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
+ const p=await portal(t);
+ p.activate();p.client.render();
+ assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
+ assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
+ p.$('accountMenuButton').click();p.$('openSettings').click();
+ await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,true);
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('emailDialog').open,true);
+});
+
+test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsDateFormat').value='dmy';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.match(p.client.dateTimeString('2026-11-15T13:30:00'),/15\/11\/2026.*13:30/);
+ assert.equal(p.client.dateString('2026-11-15'),'15/11/2026');
+ p.client.screen('locked');
+ assert.equal(p.w.document.documentElement.dataset.theme,'light');
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.client.getDisplaySettings().dateFormat,'short');
+});
+
+test('deactivation requires user confirmation and locks the portal on success',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
+  if(url==='/api/account/deactivate'){requests.push(JSON.parse(options.body));return json({ok:true});}
+ });
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('deactivateAccount').click();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('deactivateDialog').open,true);
+ p.$('deactivatePassword').value='test-password';
+ p.$('deactivateConfirmation').value='DEACTIVATE';
+ p.$('deactivateForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(requests,[{password:'test-password',confirm:'DEACTIVATE'}]);
+ assert.equal(p.client.state.stage,'locked');
+ assert.equal(p.$('deactivateDialog').open,false);
+ assert.equal(p.$('deactivatePassword').value,'');
 });
 
 test('account header order, skippable email prompt, and default-enabled form',async t=>{
