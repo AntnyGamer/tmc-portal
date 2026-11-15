@@ -157,7 +157,7 @@
   try{
    const data=await api(url);
    if(version!==sessionVersion||serial!==f.serial||revision!==f.reportRevision||!alertDialog.open||$('acknowledgmentsReport').classList.contains('hidden'))return;
-   $('acknowledgmentsReportHeading').textContent=data.title||'Terms acknowledgment';
+   $('acknowledgmentsReportHeading').textContent=data.title||'Acknowledgments';
    const persons=Array.isArray(data.people)?data.people:[];
    const done=persons.filter(p=>p.acknowledged_at).length;
    $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
