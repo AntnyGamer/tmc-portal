@@ -64,6 +64,34 @@ test('upload enforces a small file allowlist and pins the parent folder server-s
  assert.match(operation.headers['Content-Type'],/^multipart\/related; boundary=/);
 });
 
+test('25 MB uploads use a Google Drive resumable session and stay inside the resources folder',async()=>{
+ assert.equal(MAX_BYTES,25*1024*1024);
+ const calls=[];
+ const session='https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=opaque-test-id';
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='POST')return {headers:{location:session},data:null};
+  if(opts.method==='PUT')return {data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(MAX_BYTES)}};
+  throw Error('Unexpected upload operation');
+ }});
+ const result=await drive.upload({name:'Large.pdf',buffer:Buffer.alloc(MAX_BYTES)});
+ assert.equal(result.name,'Large.pdf');
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].method,'POST');
+ assert.equal(calls[0].params.uploadType,'resumable');
+ assert.deepEqual(calls[0].data.parents,[FOLDER]);
+ assert.equal(calls[0].headers['X-Upload-Content-Length'],String(MAX_BYTES));
+ assert.equal(calls[1].method,'PUT');
+ assert.equal(calls[1].url,session);
+ assert.equal(calls[1].data.length,MAX_BYTES);
+ assert.equal(calls[1].timeout,90_000);
+});
+
+test('Drive upload refuses a resumable session outside the Google API host',async()=>{
+ const drive=createResourceDrive({request:async()=>({headers:{location:'https://elsewhere.example/collect'},data:null})});
+ await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+});
+
 test('native Docs can be downloaded as PDF but cannot access files outside the folder',async()=>{
  const drive=createResourceDrive({request:async opts=>{
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Welcome',parents:[FOLDER],mimeType:'application/vnd.google-apps.document'}};
