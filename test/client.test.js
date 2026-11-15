@@ -448,7 +448,7 @@ test('account menu contains Roles, donation log, and Lock without extra header c
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
  assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Roles');
- assert.equal(p.$('donationLog').textContent,'Donation log');
+ assert.equal(p.$('donationLog').textContent,'Donation Log');
  assert.equal(p.$('exitButton').textContent.trim(),'Lock');
  p.w.document.body.click();
  assert.equal(menu.classList.contains('hidden'),true);
