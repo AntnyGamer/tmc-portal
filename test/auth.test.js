@@ -73,9 +73,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
