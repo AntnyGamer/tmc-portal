@@ -61,6 +61,28 @@ test('administrators can filter people by area and reset the filter on Lock',asy
  p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
 });
 
+test('admin filter preserves leadership ordering and shares one deadline clock across tasks',async t=>{
+ const p=await portal(t);p.activate();
+ const state=p.client.state;
+ state.ranks=['President','Vice President','Secretary'];
+ state.people=[
+  {id:'9',name:'Volunteer',portal_type:'other',other_label:'volunteer',roles:[]},
+  {id:'2',name:'Secretary',portal_type:'leadership',roles:['Secretary']},
+  {id:'1',name:'President',portal_type:'leadership',roles:['President']},
+  {id:'8',name:'Member',portal_type:'other',other_label:'member',roles:[]}
+ ];
+ const yesterday=new Date(Date.now()-48*60*60*1000).toISOString();
+ state.tasks=Array.from({length:45},(_,i)=>({id:String(200+i),person_id:i%2?'2':'1',title:'Overdue '+i,status:'current',due_at:yesterday}));
+ state.overdueOnly=true;state.peopleFilter='leadership';
+ const dateNow=p.w.Date.now;let checks=0;
+ p.w.Date.now=()=>{checks++;return dateNow();};
+ try{p.client.render();}finally{p.w.Date.now=dateNow;}
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(h=>h.textContent.trim()),['President You','Secretary']);
+ assert.equal(p.$('leaders').querySelectorAll('li.task').length,45);
+ assert.equal(p.$('leaders').querySelectorAll('.overdue-label').length,45);
+ assert.ok(checks<=2,'Deadline evaluation should snapshot the clock once rather than once per task');
+});
+
 test('Other account labels appear only in Other edit form and survive saving',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
