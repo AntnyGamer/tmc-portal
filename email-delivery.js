@@ -45,8 +45,8 @@ async function sendPendingEmails(pool){
    ), claimed AS (
     UPDATE notification_recipients r SET email_claimed_at=NOW(),email_attempts=r.email_attempts+1
     FROM next WHERE r.notification_id=next.notification_id AND r.person_id=next.person_id
-    RETURNING r.notification_id::text,r.person_id::text
-   ) SELECT c.notification_id,c.person_id,p.email_address,n.task_title,n.kind,
+    RETURNING r.notification_id,r.person_id
+   ) SELECT c.notification_id::text AS notification_id,c.person_id::text AS person_id,p.email_address,n.task_title,n.kind,
       CASE WHEN actor.portal_type=p.portal_type OR p.is_admin THEN n.actor_name ELSE 'Administrator' END AS actor_name
    FROM claimed c JOIN people p ON p.id=c.person_id
     JOIN task_notifications n ON n.id=c.notification_id JOIN people actor ON actor.id=n.actor_id`);
