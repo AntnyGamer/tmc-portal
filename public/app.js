@@ -969,11 +969,12 @@ $('emailPendingResend').addEventListener('click',async()=>{
   if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
-$('emailSettingsButton').addEventListener('click',async()=>{
+async function openEmailPreferences(setupPrompt=false){
  $('settingsDialog').close();
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
+ $('emailSkip').classList.toggle('hidden',!setupPrompt);
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
@@ -983,12 +984,13 @@ $('emailSettingsButton').addEventListener('click',async()=>{
   $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
-});
+}
+$('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
 // A skippable one-time setup prompt only when delivery is configured.
 async function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
  emailPromptShownFor=state.personId;
- $('emailSettingsButton').click();
+ void openEmailPreferences(true);
 }
 $('emailSkip').addEventListener('click',async()=>{
  if(!authenticated())return;
