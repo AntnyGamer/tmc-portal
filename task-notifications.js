@@ -34,6 +34,7 @@ async function saveTaskProgress(database,id,personId,count,version){
   status=CASE WHEN t.repeat_days IS NULL AND $1>=t.goal_count THEN 'completed' ELSE t.status END,
   completed_at=CASE WHEN t.repeat_days IS NULL AND $1>=t.goal_count THEN NOW() ELSE NULL END,
   completed_from=CASE WHEN t.repeat_days IS NULL AND $1>=t.goal_count THEN t.status ELSE NULL END,
+  progress_before_completion=CASE WHEN t.repeat_days IS NULL AND $1>=t.goal_count THEN t.progress_count ELSE NULL END,
   completion_notified=t.completion_notified OR $1>=t.goal_count
  FROM before_update b WHERE t.id=b.id
  RETURNING t.id,t.person_id,t.title,t.status,t.progress_count,t.goal_count,t.progress_version,
