@@ -60,7 +60,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
  };
  async function request(url,method='GET',body,cookie){const response=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});const txt=await response.text();let data;try{data=JSON.parse(txt);}catch{data=txt;}return {status:response.status,body:data,cookie:response.headers.get('set-cookie')?.split(';')[0],headers:response.headers};}
  try{
-  process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';
+  process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';process.env.PUBLIC_BASE_URL='https://portal.example.org';
   const gate=await request('/api/login','POST',{password:'TEST_GATE'});assert.equal(gate.status,200);
   const pass1=await encodePassword('ADMIN_PASSWORD'),pass2=await encodePassword('MEMBER_PASSWORD');
   await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Example Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Example Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[pass1,pass2]);
@@ -80,6 +80,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.equal((await request('/api/email-preferences','POST',{enabled:true,email:'invalid'},member)).status,400);
   const changed=await request('/api/email-preferences','POST',{enabled:true,email:'person@example.org'},member);
   assert.equal(changed.status,200);assert.equal(changed.body.pending,'person@example.org');assert.equal(deliveries.length,1);
+  assert.ok(deliveries[0].text.includes('https://portal.example.org/email/verify?token='));
   assert.equal((await database.query('SELECT email_enabled FROM people WHERE id=2')).rows[0].email_enabled,false);
   const match=/\/email\/verify\?token=([a-f0-9]{64})/.exec(deliveries[0].text);assert.ok(match);
   const token=match[1];
@@ -91,7 +92,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.equal((await request('/api/email-preferences','POST',{enabled:false},member)).status,200);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,false);
  }finally{
-  global.fetch=nativeFetch;delete process.env.RESEND_API_KEY;delete process.env.EMAIL_FROM;
+  global.fetch=nativeFetch;delete process.env.RESEND_API_KEY;delete process.env.EMAIL_FROM;delete process.env.PUBLIC_BASE_URL;
   await new Promise(resolve=>server.close(resolve));await database.close();
  }
 });
