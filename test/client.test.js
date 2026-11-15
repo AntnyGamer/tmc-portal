@@ -714,6 +714,30 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.$('deactivatePassword').value,'');
 });
 
+test('mobile task layout keeps task details readable with all Accepted actions',async t=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/@media\(max-width:760px\)\{\.task\{display:block\}/);
+ assert.match(css,/\.task-actions\{flex-wrap:wrap;gap:8px 14px;margin-top:10px\}/);
+ const p=await portal(t);p.activate();
+ p.client.state.tasks[0].goal_count=5;
+ p.client.render();
+ const task=p.$('leaders').querySelector('.task');
+ assert.equal(task.firstElementChild.className,'task-copy');
+ assert.equal(task.lastElementChild.className,'task-actions');
+ assert.equal(task.querySelector('.task-actions select').value,'accepted');
+ assert.equal(task.querySelectorAll('.task-actions button').length,3);
+});
+
+test('email preferences opened from Settings hide the first-time Skip button',async t=>{
+ const p=await portal(t,(url)=>url==='/api/email-preferences'?json({configured:true,email:'member@example.org',enabled:true,pending:''}):undefined);
+ p.activate();
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ assert.equal(p.$('emailSave').disabled,false);
+});
+
 test('account header order, skippable email prompt, and default-enabled form',async t=>{
  let skipped=0;
  const p=await portal(t,(url,options)=>{
@@ -728,6 +752,7 @@ test('account header order, skippable email prompt, and default-enabled form',as
  await p.client.reload();await turn();await turn();
  assert.equal(p.$('emailDialog').open,true);
  assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),false);
  assert.equal(p.$('emailSave').disabled,false);
  p.$('emailSkip').click();await turn();await turn();
  assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
@@ -853,6 +878,24 @@ test('task responses default to Accepted and update without expanding controls',
  select.value='need_help';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  await turn();await turn();
  assert.deepEqual(posts,[{status:'need_help',note:''}]);
+});
+
+test('resource filtering reuses cached DOM cards and resets them on Lock',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1',name:'Welcome.pdf',mimeType:'application/pdf',size:100},
+  {id:'2',name:'Poster.png',mimeType:'image/png',size:200}
+ ],canManage:false}):undefined);
+ p.activate();p.client.state.stage='member';p.client.render();
+ p.$('shortcutResources').click();await turn();await turn();
+ const rows=[...p.$('resourcesList').querySelectorAll('.resource-row')];
+ assert.equal(rows.length,2);
+ p.$('resourcesSearch').value='poster';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(rows[0].hidden,true);
+ assert.equal(rows[1].hidden,false);
+ assert.equal(p.$('resourcesList').querySelector('.resource-row'),rows[0],'search should not rebuild cards');
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesList').children.length,0);
 });
 
 test('Member resources only show readable files to regular members and clear on Lock',async t=>{

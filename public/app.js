@@ -12,7 +12,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],searchNames:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
@@ -115,7 +115,7 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];resources.searchNames=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
@@ -634,16 +634,17 @@ function renderResourceFiles(){
  noMatches.textContent='No matching resources.';
  list.append(noMatches);
  resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
+ resources.cards=list.querySelectorAll('article.resource-row');
+ resources.emptyMessage=noMatches;
  resources.renderedFiles=resources.files;
  }
  let matched=0;
- const cards=list.querySelectorAll('article.resource-row');
- for(let i=0;i<cards.length;i++){
+ for(let i=0;i<resources.cards.length;i++){
   const visible=!query||resources.searchNames[i].includes(query);
-  cards[i].hidden=!visible;
+  resources.cards[i].hidden=!visible;
   if(visible)matched++;
  }
- list.querySelector('.resource-search-empty').hidden=matched>0||resources.files.length===0;
+ resources.emptyMessage.hidden=matched>0||resources.files.length===0;
 }
 function openResourcePreview(file){
  if(!authenticated()||!file||!$('resourcesDialog').open)return;
@@ -969,11 +970,12 @@ $('emailPendingResend').addEventListener('click',async()=>{
   if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
-$('emailSettingsButton').addEventListener('click',async()=>{
+async function openEmailPreferences(setupPrompt=false){
  $('settingsDialog').close();
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
+ $('emailSkip').classList.toggle('hidden',!setupPrompt);
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
@@ -983,12 +985,13 @@ $('emailSettingsButton').addEventListener('click',async()=>{
   $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
-});
+}
+$('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
 // A skippable one-time setup prompt only when delivery is configured.
-async function maybePromptEmail(){
+function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
  emailPromptShownFor=state.personId;
- $('emailSettingsButton').click();
+ void openEmailPreferences(true);
 }
 $('emailSkip').addEventListener('click',async()=>{
  if(!authenticated())return;
