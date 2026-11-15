@@ -136,7 +136,7 @@ test('the role descriptions page is public without unlocking private API data',(
 test('portal links to the verified Wix Terms page without inventing a separate rules URL',()=>withServer(async base=>{
  const response=await fetch(base+'/');assert.equal(response.status,200);
  const html=await response.text();
- assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/terms-conditions"/g)||[]).length,2);
+ assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/terms-conditions"/g)||[]).length,3);
  assert.match(html,/Terms &amp; Conditions/);
  assert.equal((await fetch(base+'/member-rules')).status,404);
 }));
@@ -214,7 +214,7 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
  assert.equal(member.status,200);
  const listing=await request(base,'/api/resources','GET',null,member.cookie);
  assert.equal(listing.status,200);
- assert.deepEqual(listing.json,{configured:false,files:[]});
+ assert.deepEqual(listing.json,{configured:false,files:[],canManage:false,scope:'member'});
  for(const [method,url] of [['PATCH','/api/resources/1saPzq4v1GdKX6T23bYT'],['DELETE','/api/resources/1saPzq4v1GdKX6T23bYT']]){
   assert.equal((await request(base,url,method,{name:'Changed.pdf'},member.cookie)).status,403);
  }
