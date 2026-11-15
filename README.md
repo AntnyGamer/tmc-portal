@@ -112,6 +112,24 @@ The **Member resources** item in the signed-in account menu opens an on-demand f
 - `GOOGLE_DRIVE_FOLDER_ID` can override the default folder ID if you intentionally create a new resources folder. Do **not** set it to the parent TMC Files folder or to a folder containing donor or internal records. The default is the dedicated folder created on November 15, 2026.
 - On a missing or failing credential, the portal does not expose documents; it shows an unavailable message. The rest of the portal, including its donation log, works independently. The existing Google Drive folder remains under Google's separate permissions.
 
+## Simpler member workflow and account activation
+
+The responsive header now provides only **My Tasks**, **Updates** (organization-wide announcements) and **Resources** as primary actions. Personal task alerts stay in the separate **Task notifications** bell; admin settings, donations and backups remain in the compact account menu. Ordinary members start with **My Tasks** selected, and can switch to **Team tasks** using the nearby filter. Administrators continue to start with the full team view, but can jump to My Tasks instantly.
+
+Newly approved, active members **without a personal password** can activate their own accounts through a short, one-time invitation code:
+
+1. An administrator creates the person's Leadership or Other account with no personal password.
+2. From **Edit person → Generate activation code**, the admin receives a code that is displayed only once. Send it privately to the intended member; do not post it in a group chat.
+3. The member signs in with the correct **shared entry password**, selects their own name, then chooses **First time? Activate your account**.
+4. They enter the invitation code and choose a personal password (8–128 characters). Once redeemed, the code is invalidated, their account is active, and they enter their normal task dashboard.
+5. The invitation code expires after **seven days**. Generating another code replaces any earlier code for that account. The database stores only its SHA-256 hash, never the usable plaintext code.
+
+Administrators can mark an account **Inactive** from the profile editor without deleting the person, assignments, task history or contributions. Deactivation revokes existing sessions, prevents new logins, cancels pending invitations and disables email alerts. Reactivation restores sign-in with the existing personal password; members may reenable email notifications themselves. An administrator cannot deactivate their own account. Existing database identities and task history are retained.
+
+Task assignees still have **Accepted**, **Need Help** and **Can't Do** responses. Status changes remain one tap; after choosing Need Help or Can't Do, users can select **Add explanation** and leave an optional 500-character note. They may edit it later, and reverting to Accepted clears the note. Administrators see explanations inside the existing tasks screen and activity log.
+
+The portal supports **Add to Home Screen** using an app manifest and the official embedded TMC emblem. Its service worker is network-only: private tasks, sessions, donations, and resource data are **never cached for offline use**. An internet connection is still required; no weekly email summaries were added.
+
 ## Announcements, acknowledgments, dashboard and admin resources
 
 The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
