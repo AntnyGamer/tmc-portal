@@ -108,9 +108,27 @@ The **Member resources** item in the signed-in account menu opens an on-demand f
 - **Every personally signed-in portal user** (Leadership or Other) can list and download files in this exact folder. A shared gate password alone is insufficient. The server streams non-native files and exports Google Docs, Sheets, Slides or Drawings as downloadable PDFs, so users do not need access to the owner's Google account.
 - **Only portal administrators** can upload supported files (PDF, PNG, JPEG, WebP, text, CSV, DOCX, XLSX and PPTX up to 8 MB each), rename files or move them to Google Drive's trash. The server validates the user's session on each action, and validates that any requested file has this folder as its direct parent. It never allows arbitrary Google Drive IDs, shortcuts, nested folders or another account's Drive contents.
 - Files are fetched only when the member opens the dialog, not during every portal refresh. The site cannot change the underlying Google Drive owner/sharing settings. A portal role grants access through the portal, not direct editing permission in Google Drive.
-- The server requires an authorized Google credential with **Drive read/write access** to the dedicated folder: set the `GOOGLE_DRIVE_CREDENTIALS_JSON` environment secret to an OAuth `authorized_user` credential for `themoralcoalition@gmail.com` with Google Drive access, or to a Google service account credential **after sharing only the dedicated folder** with that service account as Editor. Enable the Google Drive API for that credential's project. These secrets are not committed to GitHub. An existing `GOOGLE_SHEETS_CREDENTIALS_JSON` credential is tried as a fallback, but it may lack Google Drive scopes; if so, configure the separate Drive credential.
+- The server requires owner OAuth with Google Drive read/write scopes for **themoralcoalition@gmail.com**: set `GOOGLE_DRIVE_CREDENTIALS_JSON` to an `authorized_user` credential with access to Google Drive and verified email identity. **Standalone service-account keys do not work for uploads in ordinary My Drive folders** because service accounts have no personal Drive storage quota. Enable Drive API for that Google Cloud OAuth client. An existing `GOOGLE_SHEETS_CREDENTIALS_JSON` credential is tried as a fallback, but its token may lack Drive scopes; if so, configure separate Google Drive OAuth authorization. Never commit secrets to GitHub.
 - `GOOGLE_DRIVE_FOLDER_ID` can override the default folder ID if you intentionally create a new resources folder. Do **not** set it to the parent TMC Files folder or to a folder containing donor or internal records. The default is the dedicated folder created on November 15, 2026.
 - On a missing or failing credential, the portal does not expose documents; it shows an unavailable message. The rest of the portal, including its donation log, works independently. The existing Google Drive folder remains under Google's separate permissions.
+
+## Announcements, acknowledgments, dashboard and admin resources
+
+The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
+
+The same dialog links to Wix's verified **Terms & Conditions** page; members may confirm they have read it. `MEMBER_RULES_VERSION` (default `1`) is a version token administrators can change to reset old acknowledgments **after** the Wix document has changed. The site does not automatically detect Wix edits or prove that a person read every word.
+
+The compact dashboard displays the signed-in person's current tasks, deadlines in the coming seven days, unread announcements and newly added shared resources. The resources counter shows a dash if Google Drive isn't connected. Resource search is client-side and adds **zero additional Drive scans**; the library still loads only when opened, except for one summary query after login.
+
+Administrators can use the separate **Admin-only resources** selection, which is secured by a second dedicated private Google Drive folder; users of any other role receive an HTTP 403 even if they guess its URL. Administrators may mark selected shared files as requiring acknowledgment and review individual confirmations. The **Resource activity history** shows upload/rename/trash/requirement changes with the actor and timestamp from PostgreSQL. No file descriptions were added.
+
+The two Drive folders were created under the organization account without moving other files:
+- Shared: [TMC Member Resources](https://drive.google.com/drive/folders/1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39).
+- Admin-only: [TMC Leadership Resources](https://drive.google.com/drive/folders/1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV).
+
+`GOOGLE_DRIVE_ADMIN_FOLDER_ID` may override the admin folder only if the replacement is known to be private. No changes to Google sharing permissions were made.
+
+Oracle Cloud deployment instructions (not yet executed) are in [docs/oracle-always-free.md](docs/oracle-always-free.md). Keep Render active until a fully tested replacement is ready.
 
 ## Private donation sheet editor
 
