@@ -37,6 +37,12 @@ test('database migration, session rotation, admin transactions and archive curso
   const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
   assert.equal((await request('/api/session',{cookie:gate.cookie})).body.stage,'locked');
   const placeholder=await request('/api/people',{method:'POST',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true},cookie:owner.cookie});assert.equal(placeholder.status,201);
+  const occupied=await request('/api/people',{method:'POST',body:{name:'Not Allowed',roles:['Secretary','Treasurer'],is_admin:false},cookie:owner.cookie});
+  assert.equal(occupied.status,409);assert.match(occupied.body.error,/Secretary.*Pending Admin/);
+  const occupiedEdit=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['President','Secretary'],is_admin:true},cookie:owner.cookie});
+  assert.equal(occupiedEdit.status,409);
+  // Database enforces uniqueness even for direct writes that bypass HTTP validation.
+  await assert.rejects(database.query("INSERT INTO people(name,rank,roles) VALUES('Direct Dup','President',ARRAY['President'])"),error=>error.code==='23505');
   const duplicate=await request('/api/people',{method:'POST',body:{name:'pending admin',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(duplicate.status,409);
   const blocked=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['President'],is_admin:false},cookie:owner.cookie});assert.equal(blocked.status,400);
   const created=await request('/api/tasks',{method:'POST',body:{person_id:'1',title:'Integration task',notes:'Synthetic notes',status:'current',due_date:'2026-11-30'},cookie:owner.cookie});assert.equal(created.status,201);
@@ -48,7 +54,15 @@ test('database migration, session rotation, admin transactions and archive curso
   const second=await request('/api/archive?before='+first.body.nextCursor,{cookie:owner.cookie});assert.equal(second.status,200);assert.equal(second.body.tasks.length,4);assert.equal(second.body.nextCursor,null);
   assert.equal(new Set([...first.body.tasks,...second.body.tasks].map(t=>t.id)).size,54);
   const activated=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true,password:'INTEGRATION_OTHER'},cookie:owner.cookie});assert.equal(activated.status,200);
-  const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['President'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
+  // Roles can be transferred, but only after their previous owner releases them.
+  const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
+  assert.equal(released.status,200);
+  const transferred=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:true},cookie:owner.cookie});
+  assert.equal(transferred.status,200);assert.deepEqual(transferred.body.roles,['President','Secretary']);
+  const roleOwner=await database.query("SELECT person_id FROM person_role_assignments WHERE role='President'");
+  assert.equal(String(roleOwner.rows[0].person_id),placeholder.body.id);
+  await assert.rejects(database.query("UPDATE people SET roles=ARRAY['President'] WHERE id=1"),error=>error.code==='23505');
+  const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
   assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
   const nextGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
   const member=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextGate.cookie});assert.equal(member.status,200);assert.equal(member.body.admin,false);
