@@ -175,4 +175,4 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  return {enabled,list,lookup,thumbnail,download,upload,rename,trash,folderId};
 }
-module.exports={createResourceDrive,MAX_BYTES,safeName,mimeFor,validId};
+module.exports={createResourceDrive,MAX_BYTES,safeName};
