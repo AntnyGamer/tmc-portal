@@ -29,8 +29,12 @@
   $('dashboardNotice').textContent=bits.join(' · ')||'Your assigned tasks and important updates at a glance.';
  }
  function recalc(){
-  f.unread=f.items.filter(a=>!a.is_read).length;
-  f.pending=f.items.filter(a=>a.requires_ack&&!a.is_acknowledged).length+(f.rules&&!f.rules.acknowledged?1:0);
+  let unread=0,pending=f.rules&&!f.rules.acknowledged?1:0;
+  for(const item of f.items){
+   if(!item.is_read)unread++;
+   if(item.requires_ack&&!item.is_acknowledged)pending++;
+  }
+  f.unread=unread;f.pending=pending;
   renderDashboard();
  }
  async function refreshAnnouncementList(){
@@ -72,7 +76,9 @@
  function onResources(files,configured){
   if(!configured)return;
   const cutoff=Date.now()-7*86400000;
-  f.newFiles=files.filter(file=>file.createdTime&&new Date(file.createdTime).getTime()>=cutoff).length;
+  let recent=0;
+  for(const file of files)if(file.createdTime&&new Date(file.createdTime).getTime()>=cutoff)recent++;
+  f.newFiles=recent;
   renderDashboard();
  }
  function renderAnnouncements(){
