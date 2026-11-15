@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'member',view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
 const pendingRequests=new Map();
@@ -24,8 +24,9 @@ function resetPagedCollection(cache,key='items'){
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
+const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;};
 const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
-const byRank=(a,b)=>state.ranks.indexOf(firstRank(a))-state.ranks.indexOf(firstRank(b))||a.name.localeCompare(b.name);
+const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
 const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
@@ -41,7 +42,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  sessionVersion++;
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]});
+ Object.assign(state,{admin:false,personId:null,personName:null,gateType:'member',view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
@@ -51,6 +52,7 @@ function clearPrivateData(){
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
+ $('entryType').value='member';
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
@@ -216,6 +218,7 @@ function render(){
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
  $('trashToggle').classList.toggle('hidden',!state.admin);
+ $('donationLog').classList.toggle('hidden',!state.admin);
  $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
@@ -225,7 +228,7 @@ function render(){
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const people=state.people.slice().sort(byRank).filter(p=>(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue)));
  $('leaders').innerHTML=people.length?people.map(p=>{
-  const roles=(p.roles||[p.rank]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
+  const roles=(p.roles?.length?p.roles:[p.portal_type==='volunteer'?'Volunteer':'Member']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
   const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
@@ -303,7 +306,7 @@ async function loadTrash(){
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
 function openPerson(p=null){
  $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
- $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.toggle('hidden',!p);$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);
+ $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.toggle('hidden',!p);$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);$('personPortalType').value=p?.portal_type||'member';
  const ownedRoles=new Map();
  for(const other of state.people){
   if(p&&same(other.id,p.id))continue;
@@ -329,13 +332,14 @@ function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d)return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value})});$('viewerPassword').value='';screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
 $('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';state.personId=d.personId;state.personName=d.personName;screen(d.admin?'admin':'member');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+$('donationLog').addEventListener('click',async()=>{if(!state.admin)return;const btn=$('donationLog');btn.disabled=true;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}finally{btn.disabled=false;}});
 $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles,is_admin:$('personAdmin').checked};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
