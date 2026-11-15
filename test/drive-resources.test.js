@@ -121,9 +121,9 @@ test('private previews verify folder membership and MIME type before sending fil
  const calls=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('IMAGE_DATA')])};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',
    size:'1234',parents:[FOLDER]}};
-  if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('IMAGE_DATA')])};
   throw Error('Unexpected request');
  }});
  const file=await drive.download(FILE,{preview:true});
