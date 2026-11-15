@@ -550,7 +550,13 @@ test('Settings is in the account menu and contains email and administrator backu
  p.$('accountMenuButton').click();p.$('openSettings').click();
  await turn();await turn();
  assert.equal(p.$('settingsDialog').open,true);
+ assert.equal(p.$('settingsDialog').querySelector('#settingsCancel'),null,'Settings should not have a redundant footer Close button');
+ assert.equal(p.$('settingsDialog').querySelectorAll('button[data-close]').length,1,'Keep the top-right close control');
  assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ p.$('settingsDialog').querySelector('button[data-close]').click();
+ assert.equal(p.$('settingsDialog').open,false,'The top-right close control still dismisses Settings');
+ p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,true);
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('settingsDialog').open,false);
  assert.equal(p.$('emailDialog').open,true);
