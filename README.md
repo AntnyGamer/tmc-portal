@@ -14,6 +14,7 @@ The login screen, compact header, and favicon use the **original TMC flag-and-cr
 
 - Everyone first enters the configured shared entry password, then chooses their name and enters their individual password.
 - A single person can hold multiple ranked leadership roles; all of that person's tasks stay under one profile.
+- To transfer an occupied role, first remove it from the previous person's profile, then assign it to the new person. Concurrent attempts are prevented by a PostgreSQL unique constraint.
 - Each person can complete **only their own assigned tasks**. The server verifies ownership, including for administrators.
 - Administrators can create people, add or remove roles, reset individual passwords, grant or revoke administrator permissions, and manage task assignments and the completed-task archive. One administrator must remain.
 - Administrators can add someone with only a name and one or more roles. Their personal password is **not required at creation**; it can be set later from Edit. Until a password is set, the person appears in task lists but cannot sign in or complete tasks.
@@ -67,7 +68,7 @@ Assignments refresh every minute while the page is visible, when returning to th
 ## Data structure
 
 - Ranks are seeded from the official TMC Leadership Position Descriptions document (November 12–13, 2026 revision), with the exact 19-rank order.
-- People are editable under their ranks; there can be multiple people in a rank.
+- Each leadership role can be assigned to **only one person** at a time; a person can hold several different roles. Occupied roles are disabled in the editor, and both the server and PostgreSQL reject conflicting assignments.
 - Tasks belong to people with a title, notes, optional deadline, goal, repeat interval, and status (`current`, `future`, `completed`). Completion time and recorded repeat cycles are retained.
 - The schema is automatically created at service startup; no real assignments are invented.
 
