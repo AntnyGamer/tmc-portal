@@ -535,7 +535,30 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
+async function queueDeadlineReminders(personId){
+ // Lazy server-side delivery: one notice for each assignee and exact deadline,
+ // created during their ordinary notification polling (no external scheduler).
+ await pool.query(`WITH due AS (
+  SELECT t.id,t.person_id,t.title,d.deadline FROM tasks t
+  CROSS JOIN LATERAL (
+   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York') AS deadline
+  ) d
+  WHERE t.person_id=$1::bigint AND t.status='current' AND t.deleted_at IS NULL
+   AND t.blocked_at IS NULL AND t.repeat_days IS NULL
+   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
+ ), added AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
+  SELECT due.id,p.id,p.name,due.title,'reminder',
+   due.deadline::text||':'||due.person_id::text
+  FROM due JOIN people p ON p.id=due.person_id
+  ON CONFLICT DO NOTHING RETURNING id
+ ), delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT id,$1::bigint FROM added RETURNING notification_id
+ ) SELECT COUNT(*) FROM delivered`,[personId]);
+}
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
+ await queueDeadlineReminders(req.user.personId);
  const result=await pool.query(`WITH latest AS MATERIALIZED (
    SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
