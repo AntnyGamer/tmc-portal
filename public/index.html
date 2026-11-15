@@ -83,6 +83,14 @@
     <button id="shortcutUpdates" type="button" class="portal-shortcut">Updates</button>
     <button id="shortcutResources" type="button" class="portal-shortcut">Resources</button>
    </nav>
+   <section id="emailPendingNotice" class="email-pending-notice hidden" role="status" aria-live="polite">
+    <div class="email-pending-copy">
+     <strong>Check your email to verify alerts</strong>
+     <p>We sent a confirmation link to <strong id="emailPendingAddress"></strong>. The link expires 24 hours after it was sent. <span id="emailPendingExpiry"></span></p>
+     <p id="emailPendingMessage" class="muted"></p>
+    </div>
+    <button id="emailPendingResend" class="small-btn" type="button">Resend verification email</button>
+   </section>
    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2><button id="dashboardAnnouncements" class="text-btn" type="button">Announcements</button></div>
     <div class="dashboard-grid">
@@ -140,7 +148,7 @@
   <div id="resourcesHistory" class="resources-history hidden">
    <details id="resourcesHistoryPanel"><summary>Resource activity history</summary><div id="resourcesHistoryList"></div><button id="resourcesHistoryMore" class="text-btn hidden" type="button">Show older activity</button></details>
   </div>
-  <div id="resourcesAdmin" class="resources-admin hidden"><label for="resourcesFile">Upload a resource (8 MB max)</label>
+  <div id="resourcesAdmin" class="resources-admin hidden"><label for="resourcesFile">Upload a resource (25 MB max)</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p class="muted">PDF, images, text, CSV and Office files. Deleting moves a file to Google Drive's trash.</p>
   </div>
