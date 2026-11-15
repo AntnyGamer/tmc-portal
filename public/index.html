@@ -138,7 +138,7 @@
  </dialog>
  <dialog id="resourcesDialog" class="modal resources-modal" aria-labelledby="resourcesHeading">
   <div class="dialog-heading"><h2 id="resourcesHeading">Member resources</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
-  <p class="muted resources-help">View or download files shared by The Moral Coalition. Only administrators can change this collection.</p>
+  <p class="muted resources-help">Browse visual previews of shared files. Select a resource to see it larger, or download it. Only administrators can change files.</p>
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
@@ -151,6 +151,12 @@
    <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p class="muted">PDF, images, text, CSV and Office files. Deleting moves a file to Google Drive's trash.</p>
   </div>
+ </dialog>
+ <dialog id="resourcePreviewDialog" class="modal resource-preview-dialog" aria-labelledby="resourcePreviewHeading">
+  <div class="dialog-heading"><h2 id="resourcePreviewHeading">Resource preview</h2><button class="close" type="button" data-close aria-label="Close preview">×</button></div>
+  <div id="resourcePreviewStage" class="resource-preview-stage" aria-live="polite"></div>
+  <p id="resourcePreviewMessage" class="muted resource-preview-message"></p>
+  <a id="resourcePreviewDownload" class="small-btn resource-preview-download" href="#" download>Download file</a>
  </dialog>
  <dialog id="settingsDialog" class="modal settings-modal" aria-labelledby="settingsHeading">
   <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2><button type="button" class="close" aria-label="Close settings" data-close>×</button></div>
