@@ -1250,3 +1250,48 @@ test('image resources load a private preview even when Drive lists no thumbnail'
  assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
   '/api/resources/'+id+'/preview?scope=member');
 });
+
+
+test('PDF resources without Google thumbnail metadata render actual first-page previews',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id,name:'Member brochure.pdf',mimeType:'application/pdf',hasThumbnail:false,size:200000}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ const frame=card.querySelector('iframe.resource-thumbnail-frame');
+ assert.ok(frame,'PDF should embed a real page preview rather than only an icon');
+ assert.match(frame.getAttribute('src'),/^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/preview\?scope=member#toolbar=0/);
+ assert.equal(frame.getAttribute('loading'),'lazy');
+ assert.equal(frame.getAttribute('tabindex'),'-1');
+ assert.equal(frame.closest('button'),null,'PDF frame must not be nested inside an interactive button');
+ assert.ok(card.querySelector('button.resource-thumbnail-button[aria-label]'));
+ card.querySelector('button.resource-thumbnail-button').click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.equal(p.$('resourcePreviewStage').querySelector('iframe.resource-preview-frame').getAttribute('src'),
+  '/api/resources/'+id+'/preview?scope=member');
+});
+
+test('failed thumbnails retry images directly and render PDF first pages instead of silently showing icons',async t=>{
+ const images=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Poster.png',mimeType:'image/png',hasThumbnail:true},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Handbook.pdf',mimeType:'application/pdf',hasThumbnail:true}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:images}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const cards=[...p.$('resourcesList').querySelectorAll('.resource-row')];
+ const image=cards[0].querySelector('img.resource-thumbnail');
+ image.dispatchEvent(new p.w.Event('error'));
+ assert.equal(image.getAttribute('src'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/preview?scope=member');
+ assert.equal(image.dataset.triedOriginal,'true');
+ image.dispatchEvent(new p.w.Event('error'));
+ assert.equal(cards[0].querySelector('img.resource-thumbnail'),null);
+ assert.match(cards[0].textContent,/Preview unavailable/);
+ const pdf=cards[1].querySelector('img.resource-thumbnail');
+ pdf.dispatchEvent(new p.w.Event('error'));
+ assert.equal(cards[1].querySelector('img.resource-thumbnail'),null);
+ assert.ok(cards[1].querySelector('iframe.resource-thumbnail-frame'));
+ assert.ok(cards[1].querySelector('button.resource-thumbnail-button'));
+});
