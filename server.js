@@ -986,7 +986,11 @@ app.get('/email/verify',(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.status(token?200:400).type('html').send(emailVerifyPage({kind:token?'confirm':'invalid',token}));
 });
-app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
+// Email verification requires possession of a random, single-use token and does not
+// consume or modify the requester's portal session. Browser Origin headers are
+// inconsistent behind forwarded mail-link/proxy domains, so this token-only
+// confirmation form is deliberately exempt from the session API's origin guard.
+app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
  const token=req.body?.token;
  res.setHeader('Cache-Control','no-store');
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
