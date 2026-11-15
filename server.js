@@ -278,6 +278,18 @@ function validNewPassword(password){return typeof password==='string'&&password.
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
 
+function parseTimestampCursor(encoded){
+ if(encoded===undefined)return {beforeDate:null,beforeId:null};
+ if(typeof encoded!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(encoded))throw Error('Invalid cursor');
+ const cursor=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+ if(!safeId(cursor.id)||typeof cursor.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.at)||new Date(cursor.at).toISOString()!==cursor.at.replace(/(\.\d{3})\d{3}Z$/,'$1Z'))throw Error('Invalid cursor');
+ return {beforeDate:cursor.at,beforeId:cursor.id};
+}
+function makeTimestampCursor(last){
+ return Buffer.from(JSON.stringify({id:last.id,at:last.cursor_at})).toString('base64url');
+}
+
+
 async function findRoleConflict(client,roles,ignoreId=null){
  const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
   JOIN people p ON p.id=a.person_id
@@ -348,23 +360,16 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles}),tasks:t.rows});
 }catch(err){next(err);}});
 app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
- let beforeDate=null,beforeId=null;
- if(req.query.before!==undefined){
-  try{
-   if(typeof req.query.before!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(req.query.before))throw Error();
-   const cursor=JSON.parse(Buffer.from(req.query.before,'base64url').toString('utf8'));
-   if(!safeId(cursor.id)||typeof cursor.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.at)||new Date(cursor.at).toISOString()!==cursor.at.replace(/(\.\d{3})\d{3}Z$/,'$1Z'))throw Error();
-   beforeDate=cursor.at;beforeId=cursor.id;
-  }catch{return res.status(400).json({error:'Invalid archive cursor.'});}
- }
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid archive cursor.'});}
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
  COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
  WHERE status='completed' AND deleted_at IS NULL AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
- ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[beforeDate,beforeId]);
+ ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId]);
  const page=result.rows.slice(0,50),last=page.at(-1);
  const tasks=page.map(({cursor_at,...task})=>task);
- const nextCursor=result.rows.length>50?Buffer.from(JSON.stringify({id:last.id,at:last.cursor_at})).toString('base64url'):null;
+ const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
  res.json({tasks,nextCursor});
 }catch(error){next(error);}});
 app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
@@ -591,25 +596,17 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
 }catch(err){next(err);}});
 // Deletions are recoverable by admins for 30 days; after that they are purged.
 app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- let beforeDate=null,beforeId=null;
- if(req.query.before!==undefined){
-  try{
-   if(typeof req.query.before!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(req.query.before))throw Error();
-   const cursor=JSON.parse(Buffer.from(req.query.before,'base64url').toString('utf8'));
-   if(!safeId(cursor.id)||typeof cursor.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.at)
-     ||new Date(cursor.at).toISOString()!==cursor.at.replace(/(\.\d{3})\d{3}Z$/,'$1Z'))throw Error();
-   beforeDate=cursor.at;beforeId=cursor.id;
-  }catch{return res.status(400).json({error:'Invalid trash cursor.'});}
- }
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
  await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
  const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name,
    to_char(t.deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
   FROM tasks t JOIN people p ON p.id=t.person_id
   WHERE t.deleted_at IS NOT NULL AND t.deleted_at>=NOW()-INTERVAL '30 days'
     AND ($1::timestamptz IS NULL OR (t.deleted_at,t.id)<($1::timestamptz,$2::bigint))
-  ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[beforeDate,beforeId]);
+  ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
  const page=rows.slice(0,30),last=page.at(-1);
- res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?Buffer.from(JSON.stringify({id:last.id,at:last.cursor_at})).toString('base64url'):null});
+ res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
 }catch(err){next(err);}});
 app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
