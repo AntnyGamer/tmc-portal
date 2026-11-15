@@ -158,6 +158,21 @@ test('every signed-in user can open and save the private sheet without exposing 
  await p.client.lockPortal();finish(json({ok:true}));await turn();await turn();assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationValue').value,'');assert.equal(p.$('donationDialog').open,false);assert.equal(p.$('donationSave').disabled,false);
 });
 
+test('donation cell lookup selects a late cell without flattening the entire sheet',async t=>{
+ const cells=Array.from({length:28},(_,i)=>{
+  const column=i<26?String.fromCharCode(65+i):'A'+String.fromCharCode(65+i-26);
+  return {address:column+'2',value:column+' donor',display:column+' donor',revision:'b'.repeat(64)};
+ });
+ const page={title:'Wide log',sheets:[{id:7,title:'Wide'}],sheetId:7,start:2,end:2,totalRows:2,
+  columns:cells.map(c=>c.address.slice(0,-1)),rows:[{number:2,cells}]};
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):undefined);
+ p.activate();p.$('donationLog').click();await turn();await turn();
+ p.$('donationGrid').querySelector('[data-cell="AB2"]').click();
+ assert.equal(p.$('donationCellLabel').textContent,'Cell AB2');
+ assert.equal(p.$('donationValue').value,'AB donor');
+ assert.equal(p.$('donationEdit').classList.contains('hidden'),false);
+});
+
 test('a late sheet read cannot repopulate locked content',async t=>{
  let finish;const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?new Promise(resolve=>{finish=resolve;}):undefined);
  p.activate();p.$('donationLog').click();await turn();await p.client.lockPortal();finish(json({rows:[{number:1,cells:[{display:'Private'}]}],columns:['A'],sheets:[]}));await turn();await turn();
@@ -572,6 +587,15 @@ test('Settings is in the account menu and contains email and administrator backu
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('settingsDialog').open,false);
  assert.equal(p.$('emailDialog').open,true);
+});
+
+test('Save settings is left aligned while other dialogs keep their button alignment',async t=>{
+ const p=await portal(t);
+ const style=p.w.document.createElement('style');
+ style.textContent=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ p.w.document.head.append(style);
+ assert.equal(p.w.getComputedStyle(p.$('settingsSave')).marginLeft,'0px');
+ assert.equal(p.w.getComputedStyle(p.$('emailSave')).marginLeft,'auto');
 });
 
 test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{
@@ -1272,6 +1296,17 @@ test('image resources load a private preview even when Drive lists no thumbnail'
   '/api/resources/'+id+'/preview?scope=member');
 });
 
+
+test('non-PDF resources do not create unnecessary PDF preview frames',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Image.png',mimeType:'image/png',hasThumbnail:false,size:512},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Notes.txt',mimeType:'text/plain',hasThumbnail:false}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('iframe.resource-thumbnail-frame').length,0);
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,1);
+ assert.equal(p.$('resourcesList').querySelectorAll('button.resource-thumbnail-button').length,2);
+});
 
 test('PDF resources without Google thumbnail metadata render actual first-page previews',async t=>{
  const id='1saPzq4v1GdKX6T23bYT';
