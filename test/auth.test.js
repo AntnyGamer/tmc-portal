@@ -61,6 +61,12 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.includes('SELECT id FROM people WHERE lower(name)=lower($1)')){
   const p=people.find(x=>x.name.toLowerCase()===params[0].toLowerCase()&&(!q.includes('AND id<>$2')||x.id!==String(params[1])));return {rows:p?[{id:p.id}]:[],rowCount:p?1:0};
  }
+ if(q.startsWith('SELECT a.role,p.name FROM person_role_assignments a JOIN people p')){
+  const [roles,excludeId]=params;
+  const occupied=people.find(person=>person.id!==String(excludeId)&&(person.roles||[]).some(role=>roles.includes(role)));
+  const role=(occupied?.roles||[]).find(role=>roles.includes(role));
+  return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
+ }
  if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
@@ -133,8 +139,10 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},owner.cookie)).status,200);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},owner.cookie)).status,403);
   assert.equal((await request(base,'/api/admin','POST',{password:'legacy'},owner.cookie)).status,404);
-  const created=await request(base,'/api/people','POST',{name:'Person Three',roles:['Secretary','President'],password:'another-pass-123',is_admin:true},owner.cookie);
-  assert.equal(created.status,201);assert.deepEqual(created.json.roles,['President','Secretary']);assert.equal(created.json.is_admin,true);
+  const roleTaken=await request(base,'/api/people','POST',{name:'Role Clash',roles:['Treasurer','Events Director'],is_admin:false},owner.cookie);
+  assert.equal(roleTaken.status,409);assert.match(roleTaken.json.error,/Treasurer.*Person One/);
+  const created=await request(base,'/api/people','POST',{name:'Person Three',roles:['Chief Outreach Officer','Vice President'],password:'another-pass-123',is_admin:true},owner.cookie);
+  assert.equal(created.status,201);assert.deepEqual(created.json.roles,['Vice President','Chief Outreach Officer']);assert.equal(created.json.is_admin,true);
   // Creating a person must never require an immediate password.
   const pending=await request(base,'/api/people','POST',{name:'Person Four',roles:['Events Director'],is_admin:false},owner.cookie);
   assert.equal(pending.status,201);assert.equal(pending.json.has_password,false);
@@ -143,6 +151,8 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   const tooShort=await request(base,'/api/people','POST',{name:'Person Five',roles:['Secretary'],password:'short'},owner.cookie);
   assert.equal(tooShort.status,400);
   // Password can be set later by editing the same profile.
+  const editClash=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Secretary'],is_admin:false},owner.cookie);
+  assert.equal(editClash.status,409);assert.match(editClash.json.error,/Secretary.*Person Two/);
   const activated=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Events Director'],password:'PERSON_FOUR_PASSWORD',is_admin:false},owner.cookie);
   assert.equal(activated.status,200);assert.equal(activated.json.has_password,true);
   const newLogin=await request(base,'/api/member','POST',{person_id:pending.json.id,password:'PERSON_FOUR_PASSWORD'},pendingGate.cookie);
@@ -190,7 +200,7 @@ test('session cookies are restricted and password changes revoke existing member
 test('a passwordless administrator placeholder cannot replace the last usable administrator',()=>withServer(async base=>{
  const admin=await login(base);const flags=people.map(p=>p.is_admin);
  people.forEach(p=>{p.is_admin=p.id==='1';});
- people.push({id:'99',name:'Pending Administrator',is_admin:true,password_hash:null,credential_version:1});
+ people.push({id:'99',name:'Pending Administrator',rank:'Volunteer Coordinator',roles:['Volunteer Coordinator'],is_admin:true,password_hash:null,credential_version:1});
  try{
   const result=await request(base,'/api/people/1','PATCH',{name:'Person One',roles:['President'],is_admin:false},admin.cookie);
   assert.equal(result.status,400);assert.match(result.json.error,/administrator with a password/);

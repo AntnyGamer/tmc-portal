@@ -203,7 +203,16 @@ function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.
 function openPerson(p=null){
  $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
  $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.toggle('hidden',!p);$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);
- $('personRoles').innerHTML=state.ranks.map(role=>`<label class="role-check"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${(p?.roles||[p?.rank]).includes(role)?'checked':''}><span>${escapeHtml(roleLabel(role))}</span></label>`).join('');
+ const ownedRoles=new Map();
+ for(const other of state.people){
+  if(p&&same(other.id,p.id))continue;
+  for(const role of (other.roles||[other.rank]))ownedRoles.set(role,other.name);
+ }
+ $('personRoles').innerHTML=state.ranks.map(role=>{
+  const owner=ownedRoles.get(role);
+  const checked=(p?.roles||[p?.rank]).includes(role);
+  return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
+ }).join('');
  $('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
 }
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
