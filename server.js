@@ -134,6 +134,41 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
  UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0;
+
+ -- Keep each leadership title exclusive to one person, including for direct SQL writes.
+ -- A primary key on the individual role prevents concurrent assignments to two people.
+ CREATE TABLE IF NOT EXISTS person_role_assignments (
+  role VARCHAR(100) PRIMARY KEY,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE
+ );
+ DO $check_existing_roles$
+ BEGIN
+  IF EXISTS (
+   SELECT assigned.role
+   FROM people p CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
+   GROUP BY assigned.role HAVING COUNT(DISTINCT p.id)>1
+  ) THEN
+   RAISE EXCEPTION 'Existing duplicate leadership roles require administrator review';
+  END IF;
+ END $check_existing_roles$;
+ INSERT INTO person_role_assignments(role,person_id)
+ SELECT assigned.role,p.id FROM people p
+ CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
+ ON CONFLICT (role) DO NOTHING;
+ CREATE OR REPLACE FUNCTION sync_person_role_assignments()
+ RETURNS trigger LANGUAGE plpgsql AS $sync_roles$
+ BEGIN
+  IF TG_OP='UPDATE' THEN
+   DELETE FROM person_role_assignments WHERE person_id=NEW.id;
+  END IF;
+  INSERT INTO person_role_assignments(role,person_id)
+  SELECT assigned.role,NEW.id FROM unnest(NEW.roles) AS assigned(role);
+  RETURN NEW;
+ END;
+ $sync_roles$;
+ CREATE OR REPLACE TRIGGER enforce_unique_person_roles
+ AFTER INSERT OR UPDATE OF roles ON people
+ FOR EACH ROW EXECUTE FUNCTION sync_person_role_assignments();
  CREATE TABLE IF NOT EXISTS tasks (
   id BIGSERIAL PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -221,6 +256,15 @@ function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
+
+async function findRoleConflict(client,roles,ignoreId=null){
+ const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
+  JOIN people p ON p.id=a.person_id
+  WHERE a.role=ANY($1::text[]) AND ($2::bigint IS NULL OR a.person_id<>$2::bigint)
+  ORDER BY array_position($1::text[],a.role) LIMIT 1`,[roles,ignoreId]);
+ if(!rows.length)return null;
+ return {status:409,body:{error:`${rows[0].role} is already assigned to ${rows[0].name}. Remove it from that person before assigning it to someone else.`}};
+}
 async function adminWrite(user,work){
  const client=await pool.connect();
  try{
@@ -298,11 +342,13 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
  const result=await adminWrite(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
+  const roleConflict=await findRoleConflict(client,ranks);
+  if(roleConflict)return roleConflict;
   const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES($1,$2,$3,$4,$5) RETURNING id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password',[name,ranks[0],ranks,passwordHash,isAdmin]);
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
-}catch(err){if(err.code==='23505')return res.status(409).json({error:'That person already exists.'});next(err);}});
+}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
 app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  if(!id||!name||!validRoles(roles)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, one or more roles, and admin access setting.'});
@@ -312,6 +358,8 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
  const result=await adminWrite(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
   if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
+  const roleConflict=await findRoleConflict(client,ranks,id);
+  if(roleConflict)return roleConflict;
   if(!isAdmin){
    const current=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
    if(!current.rowCount)return {status:404,body:{error:'Person not found.'}};
@@ -324,7 +372,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
-}catch(err){if(err.code==='23505')return res.status(409).json({error:'Person already exists.'});next(err);}});
+}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
 app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
