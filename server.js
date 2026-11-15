@@ -137,7 +137,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'member' CHECK(portal_type IN ('member','volunteer'));
- UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank<>'Volunteer';
+ UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member');
 
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
