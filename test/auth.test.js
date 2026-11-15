@@ -133,6 +133,14 @@ test('the role descriptions page is public without unlocking private API data',(
  assert.ok(html.includes('Leadership Hierarchy and Authority'));
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
+test('portal links to the verified Wix Terms page without inventing a separate rules URL',()=>withServer(async base=>{
+ const response=await fetch(base+'/');assert.equal(response.status,200);
+ const html=await response.text();
+ assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/terms-conditions"/g)||[]).length,2);
+ assert.match(html,/Terms &amp; Conditions/);
+ assert.equal((await fetch(base+'/member-rules')).status,404);
+}));
+
 test('shared gate, personal sign-in and owner-only completion',async()=>{
  const server=app.listen(0);
  try{
