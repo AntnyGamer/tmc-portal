@@ -11,6 +11,16 @@ const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null};
 const taskActions=new Set();
+
+function resetPagedCollection(cache,key='items'){
+ cache[key]=[];
+ cache.nextCursor=null;
+ cache.loaded=false;
+ cache.loading=false;
+ cache.revision++;
+ if(key==='tasks')cache.rendered=null;
+}
+
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
@@ -34,9 +44,9 @@ function clearPrivateData(){
  Object.assign(state,{admin:false,personId:null,personName:null,view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  taskActions.clear();
- Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
- Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
- Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
+ resetPagedCollection(archive,'tasks');
+ resetPagedCollection(trash);
+ resetPagedCollection(activity);
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null});
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
@@ -135,9 +145,9 @@ async function reload({background=false}={}){
  if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
  const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
- if(archiveChanged)Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
- if(archiveChanged)Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
- if(archiveChanged)Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
+ if(archiveChanged)resetPagedCollection(archive,'tasks');
+ if(archiveChanged)resetPagedCollection(trash);
+ if(archiveChanged)resetPagedCollection(activity);
  render();if(!background)refreshNotifications();
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
