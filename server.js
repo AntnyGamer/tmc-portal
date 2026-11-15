@@ -1028,17 +1028,15 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
 }catch(error){next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
- const original=await drive.lookup(req.params.id);
- const file=await drive.rename(req.params.id,req.body?.name);
+ const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
- res.json({file,previousName:original.name});
+ res.json({file,previousName});
 }catch(error){next(error);}});
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
- const file=await drive.lookup(req.params.id);
  const result=await drive.trash(req.params.id);
- await logResourceEvent(req.user,'resource_trashed',file.name,scope);
- res.json(result);
+ await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
+ res.json({ok:true});
 }catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
