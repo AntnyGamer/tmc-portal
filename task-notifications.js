@@ -28,7 +28,7 @@ async function completeTask(database,id,personId){
 async function saveTaskProgress(database,id,personId,count,version){
  return database.query(`WITH before_update AS MATERIALIZED (
  SELECT id,completion_notified FROM tasks WHERE id=$2 AND person_id=$3::bigint AND progress_version=$4 AND goal_count IS NOT NULL
-  AND status IN ('current','future') AND t.blocked_at IS NULL AND t.deleted_at IS NULL AND (repeat_days IS NULL OR (status='current' AND repeat_at>NOW())) FOR UPDATE
+  AND status IN ('current','future') AND blocked_at IS NULL AND deleted_at IS NULL AND (repeat_days IS NULL OR (status='current' AND repeat_at>NOW())) FOR UPDATE
 ), changed AS (
  UPDATE tasks t SET progress_count=$1,progress_version=t.progress_version+1,updated_at=NOW(),
   status=CASE WHEN t.repeat_days IS NULL AND $1>=t.goal_count THEN 'completed' ELSE t.status END,
