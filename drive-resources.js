@@ -133,10 +133,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
       for(const bytes of head)yield bytes;
       while(true){const part=await iter.next();if(part.done)break;yield part.value;}
      }finally{
-      // When the browser disconnects, release the underlying Google stream.
+      // Closing an active consumer also releases the upstream Drive response.
       await iter.return?.();
      }
     })());
+    // A disconnect before the generator's first read skips its finally block.
+    // Always release the upstream response when this wrapper closes.
+    verified.once('close',()=>stream.destroy?.());
     return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
    }catch(error){stream.destroy?.();throw error;}
   };
