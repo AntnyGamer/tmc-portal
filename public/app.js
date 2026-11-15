@@ -13,6 +13,18 @@ const timeFormatters=Object.freeze({
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
 const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
+let memberResourcesRequest=null;
+// A dashboard summary and a just-opened Resources dialog may request the
+// same folder simultaneously. Share only the in-flight read; never retain
+// private folder contents after it completes or after the portal is locked.
+function getMemberResources(){
+ if(memberResourcesRequest)return memberResourcesRequest;
+ const pending=api('/api/resources?scope=member');
+ memberResourcesRequest=pending;
+ const clear=()=>{if(memberResourcesRequest===pending)memberResourcesRequest=null;};
+ void pending.then(clear,clear);
+ return pending;
+}
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
@@ -103,6 +115,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  sessionVersion++;
  resources.revision++;resources.files=[];resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
+ memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
@@ -589,7 +602,7 @@ async function loadResources(){
  $('resourcesAdmin').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
-  const result=await api(resourcePath());
+  const result=await (scope==='member'?getMemberResources():api(resourcePath()));
   if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||!$('resourcesDialog').open)return;
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
