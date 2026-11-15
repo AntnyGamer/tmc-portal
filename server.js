@@ -12,6 +12,7 @@ const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
+const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
 
 const RANKS = Object.freeze([
@@ -48,8 +49,11 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
-const resourceDrive=createResourceDrive({credentialJson:process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,
- folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined});
+const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
+const resourceDrives=Object.freeze({
+ member:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+});
 const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
 // The historical VIEW secret belongs exclusively to Leadership.
 const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
@@ -291,6 +295,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
  CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
+ ${FEATURES_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -833,12 +838,27 @@ app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit
  res.status(updated.rowCount?200:400).type('text/plain').send(updated.rowCount?'Email alerts enabled. You can close this page and return to the portal.':'This link is expired or has already been used.');
 }catch(error){next(error);}});
 // The Drive folder is private. All reads require a named portal member; writes require admin.
-app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
- if(!resourceDrive.enabled())return res.json({configured:false,files:[]});
- res.json({configured:true,files:await resourceDrive.list(),canManage:req.user.level==='admin'});
+const resourceFeatures=registerPortalFeatures(app,{
+ pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives
+});
+async function resourceContext(req){
+ const scope=resourceFeatures.scopeFrom(req);
+ return {scope,drive:resourceDrives[scope]};
+}
+async function logResourceEvent(user,action,name,scope){
+ try{await recordActivity(pool,user,action,name,'Folder: '+(scope==='admin'?'Admin-only':'Shared'));}
+ catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
+}
+app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
+ const files=await drive.list();
+ res.json({configured:true,files:await resourceFeatures.requirements(scope,files,req.user.personId),
+  canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{try{
- const file=await resourceDrive.download(req.params.id);
+ const {drive}=await resourceContext(req);
+ const file=await drive.download(req.params.id);
  res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
  res.type(file.mimeType==='text/html'?'application/octet-stream':file.mimeType);
  let bytes=0;
@@ -849,19 +869,30 @@ app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{tr
  }});
  await pipeline(file.stream,limit,res);
 }catch(error){if(res.headersSent)res.destroy();else next(error);}});
-app.post('/api/resources',session,requireMember,requireAdmin,
+app.post('/api/resources',session,requireMember,requireAdmin,db,
  express.raw({type:'application/octet-stream',limit:'8mb'}),async(req,res,next)=>{try{
  let name;
  try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
  catch{return res.status(400).json({error:'Invalid file name.'});}
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
- res.status(201).json({file:await resourceDrive.upload({name,buffer:req.body})});
+ const {scope,drive}=await resourceContext(req);
+ const file=await drive.upload({name,buffer:req.body});
+ await logResourceEvent(req.user,'resource_added',file.name,scope);
+ res.status(201).json({file});
 }catch(error){next(error);}});
-app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
- res.json({file:await resourceDrive.rename(req.params.id,req.body?.name)});
+app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ const original=await drive.lookup(req.params.id);
+ const file=await drive.rename(req.params.id,req.body?.name);
+ await logResourceEvent(req.user,'resource_renamed',file.name,scope);
+ res.json({file,previousName:original.name});
 }catch(error){next(error);}});
-app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
- res.json(await resourceDrive.trash(req.params.id));
+app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ const file=await drive.lookup(req.params.id);
+ const result=await drive.trash(req.params.id);
+ await logResourceEvent(req.user,'resource_trashed',file.name,scope);
+ res.json(result);
 }catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
