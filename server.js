@@ -588,15 +588,25 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
 }catch(err){next(err);}});
 // Deletions are recoverable by admins for 30 days; after that they are purged.
 app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const before=req.query.before;
- if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid trash cursor.'});
+ let beforeDate=null,beforeId=null;
+ if(req.query.before!==undefined){
+  try{
+   if(typeof req.query.before!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(req.query.before))throw Error();
+   const cursor=JSON.parse(Buffer.from(req.query.before,'base64url').toString('utf8'));
+   if(!safeId(cursor.id)||typeof cursor.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.at)
+     ||new Date(cursor.at).toISOString()!==cursor.at.replace(/(\.\d{3})\d{3}Z$/,'$1Z'))throw Error();
+   beforeDate=cursor.at;beforeId=cursor.id;
+  }catch{return res.status(400).json({error:'Invalid trash cursor.'});}
+ }
  await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
- const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name
+ const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name,
+   to_char(t.deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
   FROM tasks t JOIN people p ON p.id=t.person_id
   WHERE t.deleted_at IS NOT NULL AND t.deleted_at>=NOW()-INTERVAL '30 days'
-    AND ($1::bigint IS NULL OR t.id<$1::bigint)
-  ORDER BY t.id DESC LIMIT 31`,[before||null]);
- res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+    AND ($1::timestamptz IS NULL OR (t.deleted_at,t.id)<($1::timestamptz,$2::bigint))
+  ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[beforeDate,beforeId]);
+ const page=rows.slice(0,30),last=page.at(-1);
+ res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?Buffer.from(JSON.stringify({id:last.id,at:last.cursor_at})).toString('base64url'):null});
 }catch(err){next(err);}});
 app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
