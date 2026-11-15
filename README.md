@@ -134,7 +134,7 @@ The portal supports **Add to Home Screen** using an app manifest and the officia
 
 The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
 
-The same dialog links to Wix's verified **Terms & Conditions** page; members may confirm they have read it. `MEMBER_RULES_VERSION` (default `1`) is a version token administrators can change to reset old acknowledgments **after** the Wix document has changed. The site does not automatically detect Wix edits or prove that a person read every word.
+The same dialog links to the organization's **Member Rules** page (https://www.themoralcoalition.org/member-rules); members may confirm they have read it. `MEMBER_RULES_VERSION` (default `1`) is a version token administrators can change to reset old acknowledgments **after** the member rules have changed. The site does not automatically detect Wix edits or prove that a person read every word.
 
 The compact dashboard displays the signed-in person's current tasks, deadlines in the coming seven days, unread announcements and newly added shared resources. The resources counter shows a dash if Google Drive isn't connected. Resource search is client-side and adds **zero additional Drive scans**; the library still loads only when opened, except for one summary query after login.
 

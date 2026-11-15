@@ -42,7 +42,7 @@ const schema=`
   PRIMARY KEY(scope,resource_id)
  );
 `;
-const RULES_URL='https://www.themoralcoalition.org/terms-conditions';
+const RULES_URL='https://www.themoralcoalition.org/member-rules';
 function bad(message,status=400){return Object.assign(Error(message),{status});}
 function validateAnnouncement(body){
  const title=typeof body?.title==='string'?body.title.trim():'';
@@ -150,19 +150,19 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  app.get('/api/rules/acknowledgments',...admin,async(req,res,next)=>{try{
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules'
-   AND k.item_id='wix-terms' AND k.revision=$1
+   AND k.item_id='wix-member-rules' AND k.revision=$1
    WHERE p.password_hash IS NOT NULL ORDER BY p.name`,[rulesVersion()]);
   res.json({people:rows,version:rulesVersion()});
  }catch(e){next(e);}});
  app.get('/api/rules',...member,async(req,res,next)=>{try{
   const v=rulesVersion();
-  const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id='wix-terms' AND revision=$2",[req.user.personId,v]);
+  const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id='wix-member-rules' AND revision=$2",[req.user.personId,v]);
   res.json({url:RULES_URL,version:v,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null});
  }catch(e){next(e);}});
  app.post('/api/rules/acknowledge',...member,async(req,res,next)=>{try{
   const v=rulesVersion();
   await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'rules','wix-terms',$2) ON CONFLICT(person_id,kind,item_id)
+   VALUES($1,'rules','wix-member-rules',$2) ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,[req.user.personId,v]);
   res.json({ok:true,version:v});
  }catch(e){next(e);}});

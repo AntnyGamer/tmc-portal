@@ -87,7 +87,9 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
 test('rules acknowledgement is per person and review is admin-only',async t=>{
  const {req}=await setup(t);
  assert.equal((await req('/api/rules/acknowledgments','leader')).status,403);
- assert.equal((await req('/api/rules','volunteer')).body.acknowledged,false);
+ const initialRules=await req('/api/rules','volunteer');
+ assert.equal(initialRules.body.url,'https://www.themoralcoalition.org/member-rules');
+ assert.equal(initialRules.body.acknowledged,false);
  assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,200);
  assert.equal((await req('/api/rules','volunteer')).body.acknowledged,true);
  assert.equal((await req('/api/rules','leader')).body.acknowledged,false);
