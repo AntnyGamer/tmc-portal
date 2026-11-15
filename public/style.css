@@ -52,3 +52,22 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 /* Compact task responses and screen-reader labels. */
 .task-response select{width:auto;max-width:110px;min-height:30px;padding:4px 6px;font-size:11px;color:#65416f;border:1px solid #e1d8e7;border-radius:6px;background:#fff}.response-label{display:inline-block;margin-left:7px;color:#794775;font-size:11px;font-weight:650}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* Small, on-demand Google Drive resource directory. */
+.resources-modal{width:min(94vw,590px)}
+.resources-help{font-size:13px;line-height:1.65;margin:0 0 14px}
+.resources-toolbar{display:flex;gap:8px;margin-bottom:12px}
+.resources-list{max-height:47vh;overflow:auto;border-top:1px solid #eee8f0}
+.resource-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eee8f0}
+.resource-info{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.resource-info a{font-size:13px;color:#603469;font-weight:600;text-decoration:none;overflow-wrap:anywhere}
+.resource-info a:hover{text-decoration:underline}
+.resource-info span{font-size:11px}
+.resource-actions{display:flex;gap:12px;flex:none}
+.resources-admin{border-top:1px solid #eee8f0;padding-top:16px;margin-top:17px}
+.resources-admin label{display:block;font-size:12px;font-weight:600;margin-bottom:8px}
+.resources-admin p{font-size:11px;line-height:1.55}
+.resources-upload{display:flex;align-items:center;gap:8px}
+.resources-upload input{flex:1;min-width:0;font-size:12px;padding:7px;max-width:100%}
+.resources-upload button{white-space:nowrap}
+@media(max-width:480px){.resource-row{align-items:flex-start;flex-direction:column;gap:6px}.resources-upload{align-items:stretch;flex-direction:column}}
