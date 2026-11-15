@@ -39,7 +39,21 @@
  <div id="app" class="hidden">
   <header class="header">
    <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Team Tasks</span></div></div>
-   <nav class="header-actions" aria-label="Account"><a class="header-roles-link" href="/roles">Roles</a><button id="donationLog" class="text-btn hidden" type="button">Donation log</button><div class="notifications-area"><button id="notificationsButton" class="notification-button" type="button" aria-label="Notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button><section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications">×</button></div><div id="notificationsList" class="notifications-list"></div></section></div><span id="signedInName" class="signed-in"></span><button id="exitButton" type="button" class="lock-button" aria-label="Lock portal" title="Lock portal"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg></button></nav>
+   <nav class="header-actions" aria-label="Account">
+    <div class="notifications-area">
+     <button id="notificationsButton" class="notification-button" type="button" aria-label="Notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button>
+     <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications">×</button></div><div id="notificationsList" class="notifications-list"></div></section>
+    </div>
+    <span id="signedInName" class="signed-in"></span>
+    <div class="account-menu-area">
+     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></button>
+     <div id="accountMenu" class="account-menu hidden" aria-label="Account options">
+      <a class="account-menu-item" href="/roles">Roles</a>
+      <button id="donationLog" class="account-menu-item hidden" type="button">Donation log</button>
+      <button id="exitButton" type="button" class="account-menu-item account-menu-lock">Lock <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg></button>
+     </div>
+    </div>
+   </nav>
   </header>
   <main class="content">
    <div class="page-heading"><h1>People &amp; tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>
