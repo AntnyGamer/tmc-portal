@@ -92,7 +92,7 @@ test('database migration, session rotation, admin transactions and archive curso
   assert.deepEqual(disabled.rows[0].ui_preferences,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
   const nextLogin=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
   const denied=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextLogin.cookie});
-  assert.equal(denied.status,401,'deactivated users cannot sign back in');
+  assert.equal(denied.status,403,'deactivated users cannot sign back in');
   const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=1');
   assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
