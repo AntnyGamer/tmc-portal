@@ -558,7 +558,12 @@ $('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').
 $('donationGrid').addEventListener('click',event=>{
  if(donations.loading||donations.saving)return;
  const address=event.target.closest('[data-cell]')?.dataset.cell;
- const cell=donations.page?.rows.flatMap(r=>r.cells).find(c=>c.address===address);if(!cell)return;
+ let cell;
+ for(const row of donations.page?.rows||[]){
+  cell=row.cells.find(c=>c.address===address);
+  if(cell)break;
+ }
+ if(!cell)return;
  donations.cell=cell;$('donationCellLabel').textContent='Cell '+cell.address;$('donationValue').value=cell.value;$('donationEdit').classList.remove('hidden');$('donationValue').focus();
 });
 $('donationEdit').addEventListener('submit',async event=>{
@@ -574,8 +579,9 @@ $('donationEdit').addEventListener('submit',async event=>{
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
- if(bytes==null||!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
+ if(bytes==null)return '';
  const size=Number(bytes);
+ if(!Number.isFinite(size)||size<0)return '';
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
 function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
@@ -601,10 +607,10 @@ function renderResourceFiles(){
  list.innerHTML=resources.files.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
-  const pdfFrame=`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
-   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`;
+  // Only construct an embedded PDF preview for files that actually need it.
   const thumbnail=(file.hasThumbnail||kind==='image')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
-   alt="" loading="lazy" decoding="async">`:(kind==='pdf'?pdfFrame:'');
+   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
+   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
   return `<article class="resource-row">
