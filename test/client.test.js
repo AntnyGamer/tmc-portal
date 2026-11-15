@@ -846,6 +846,7 @@ test('dashboard counts current, overdue, and upcoming tasks in one pass',async t
   {id:'5',person_id:'2',title:'Someone else',status:'current',due_at:new Date(now-3600_000).toISOString()}
  ];
  p.client.render();
+ p.w.TMCContent.onRender();
  assert.equal(p.$('dashboardCurrent').textContent,'3');
  assert.equal(p.$('dashboardUpcoming').textContent,'1');
  assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
