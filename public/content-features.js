@@ -61,7 +61,7 @@
   if(!authenticated())return;
   const version=sessionVersion,serial=f.serial;
   try{
-   const resources=await api('/api/resources?scope=member');
+   const resources=await getMemberResources();
    if(version!==sessionVersion||serial!==f.serial)return;
    if(!resources.configured){f.newFiles=null;renderDashboard();return;}
    onResources(resources.files||[],true);
