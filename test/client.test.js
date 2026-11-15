@@ -648,3 +648,77 @@ test('resource filename search does not make more Drive requests',async t=>{
  assert.equal(p.$('resourcesList').textContent.includes('Meeting'),false);
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
 });
+
+
+test('ordinary members start on only their own tasks with easy navigation to team tasks',async t=>{
+ const p=await portal(t);
+ p.activate();
+ p.client.screen('locked');
+ Object.assign(p.client.state,{personId:'2',personName:'Synthetic Member',gateType:'other',
+  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',roles:[]}],
+  tasks:[{id:'101',person_id:'1',title:'Other person task',status:'current'},
+   {id:'102',person_id:'2',title:'My own task',status:'current'}]});
+ p.client.screen('member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('taskPageTitle').textContent,'My tasks');
+ assert.ok(p.$('leaders').textContent.includes('My own task'));
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+ p.$('mineFilter').click();
+ assert.equal(p.client.state.mineOnly,false);
+ assert.equal(p.$('taskPageTitle').textContent,'Team tasks');
+ assert.ok(p.$('leaders').textContent.includes('Other person task'));
+ p.$('shortcutTasks').click();
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+});
+
+test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/activate')return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
+  return undefined;
+ });
+ p.client.state.gateType='other';
+ p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.client.screen('gate');p.$('showActivation').click();
+ assert.equal(p.client.state.stage,'activation');
+ assert.ok(p.$('activationName').textContent.includes('New Member'));
+ p.$('activationCode').value='A'.repeat(32);
+ p.$('activationPassword').value='PASSWORD_ONE';
+ p.$('activationConfirm').value='PASSWORD_DIFFERENT';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ assert.ok(p.$('activationError').textContent.includes('do not match'));
+ assert.equal(p.requests.some(x=>x.url==='/api/activate'),false);
+ p.$('activationConfirm').value='PASSWORD_ONE';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,1);
+ assert.equal(p.$('activationPassword').value,'');
+});
+
+test('admin can issue activation code and deactivate member without deleting profile',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/people/2/activation')return json({code:'A'.repeat(32),expiresAt:new Date().toISOString()});
+  if(url==='/api/people/2/active')return json({ok:true,active:false});
+  if(url==='/api/overview?active=1')return json({ranks:['President'],people:[
+   {id:'1',name:'Synthetic Admin',roles:['President'],has_password:true,is_active:true},
+   {id:'2',name:'New Member',roles:[],has_password:false,is_active:false}],
+   tasks:[]});
+  return undefined;
+ });
+ p.activate();p.client.state.people[1].has_password=false;p.client.state.people[1].is_active=true;
+ p.client.render();
+ const edit=p.$('leaders').querySelector('button[data-action="editperson"][data-id="2"]');
+ assert.ok(edit);edit.click();
+ assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+ p.$('issueActivation').click();await turn();await turn();
+ assert.equal(p.$('activationIssuedCode').textContent,'A'.repeat(32));
+ p.w.confirm=()=>true;
+ p.$('personActiveToggle').click();await turn();await turn();await turn();
+ assert.equal(p.client.state.people[1].is_active,false);
+ assert.ok(p.$('leaders').textContent.includes('Inactive'));
+});
