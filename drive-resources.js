@@ -104,7 +104,12 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
-   return {stream:response.data,mimeType:meta.mimeType,maxBytes:MAX_BYTES};
+   const type=String(response.headers?.['content-type']||'').split(';')[0].toLowerCase();
+   if(type!==meta.mimeType){
+    response.data?.destroy?.();
+    throw failure('Thumbnail is unavailable.',404);
+   }
+   return {stream:response.data,mimeType:type,maxBytes:MAX_BYTES};
   };
   if(!meta.thumbnailLink)return original();
   let url;
