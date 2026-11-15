@@ -1,0 +1,131 @@
+'use strict';
+const crypto=require('node:crypto');
+const {UserRefreshClient,JWT}=require('google-auth-library');
+
+// This folder contains only resources intentionally published to portal members.
+// Never use the unrestricted parent "TMC Files" folder, which contains donor records.
+const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
+const API='https://www.googleapis.com/drive/v3/files';
+const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
+const MAX_BYTES=8*1024*1024;
+const MIME_BY_EXT=Object.freeze({
+ '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
+ '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
+ '.csv':'text/csv',
+ '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ '.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ '.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+});
+const NATIVE_TYPES=new Set([
+ 'application/vnd.google-apps.document',
+ 'application/vnd.google-apps.spreadsheet',
+ 'application/vnd.google-apps.presentation',
+ 'application/vnd.google-apps.drawing'
+]);
+function failure(message,status=503){return Object.assign(Error(message),{status});}
+function safeName(name){
+ if(typeof name!=='string')return null;
+ const clean=name.trim();
+ return clean&&clean.length<=160&&!/[\\/\u0000-\u001f\u007f]/.test(clean)&&clean!=='.'&&clean!=='..'?clean:null;
+}
+function mimeFor(name){
+ const match=/\.[^.]+$/.exec(name||'');
+ return match?MIME_BY_EXT[match[0].toLowerCase()]||null:null;
+}
+function validId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{10,120}$/.test(id);}
+function safeFile(file){
+ if(!file||typeof file!=='object'||!validId(file.id))return null;
+ if(file.mimeType==='application/vnd.google-apps.folder'||file.mimeType==='application/vnd.google-apps.shortcut')return null;
+ if(file.mimeType?.startsWith('application/vnd.google-apps.')&&!NATIVE_TYPES.has(file.mimeType))return null;
+ return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
+  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null};
+}
+function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest}={}){
+ const validFolder=validId(folderId);
+ let connected=null;
+ const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
+ async function request(options){
+  if(!enabled())throw failure('Member resources are not connected yet.');
+  if(providedRequest)return providedRequest(options);
+  try{
+   if(!connected){
+    const credentials=JSON.parse(credentialJson);
+    const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
+    const service=credentials?.type==='service_account'&&credentials.client_email&&credentials.private_key;
+    if(!owner&&!service)throw Error('Missing Google Drive authorization');
+    connected=(async()=>{
+     const client=owner?new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token}):
+      new JWT({email:credentials.client_email,key:credentials.private_key,scopes:['https://www.googleapis.com/auth/drive']});
+     if(owner){
+      const identity=await client.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+      if(identity.data?.email!=='themoralcoalition@gmail.com'||identity.data?.email_verified!==true)throw Error('Wrong Google account');
+     }
+     return client;
+    })();
+   }
+   return await (await connected).request({...options,timeout:15000,retry:false});
+  }catch(error){
+   connected=null;
+   // Google errors can contain bearer tokens, addresses and document content.
+   throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');
+  }
+ }
+ async function list(){
+  const {data}=await request({method:'GET',url:API,params:{
+   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime)',
+   pageSize:100,orderBy:'name',supportsAllDrives:true
+  }});
+  if(data.nextPageToken)throw failure('Too many files in the resources folder. Organize it into a smaller collection.');
+  return (data.files||[]).map(safeFile).filter(Boolean);
+ }
+ async function lookup(id){
+  if(!validId(id))throw failure('Invalid resource ID.',400);
+  const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
+   fields:'id,name,mimeType,size,modifiedTime,trashed,parents',supportsAllDrives:true
+  }});
+  if(data.trashed||!Array.isArray(data.parents)||!data.parents.includes(folderId)||!safeFile(data))throw failure('Resource not found.',404);
+  return safeFile(data);
+ }
+ async function download(id){
+  const file=await lookup(id);
+  if(!NATIVE_TYPES.has(file.mimeType)&&file.size>MAX_BYTES*2)throw failure('Resource is too large to download through the portal.',413);
+  const native=NATIVE_TYPES.has(file.mimeType);
+  const response=await request({method:'GET',
+   url:API+'/'+encodeURIComponent(id)+(native?'/export':''),
+   params:native?{mimeType:'application/pdf'}:{alt:'media'},
+   responseType:'stream'
+  });
+  const name=native?file.name+'.pdf':file.name;
+  return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes:MAX_BYTES*2};
+ }
+ async function upload({name,buffer}){
+  const clean=safeName(name),type=mimeFor(clean);
+  if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 8 MB.',400);
+  const boundary='tmc'+crypto.randomBytes(16).toString('hex');
+  const metadata={name:clean,mimeType:type,parents:[folderId]};
+  const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
+  const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
+  const {data}=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
+   headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
+   data:Buffer.concat([header,buffer,footer])
+  });
+  const result=safeFile(data);
+  if(!result)throw failure('Google Drive did not confirm the upload.');
+  return result;
+ }
+ async function rename(id,name){
+  await lookup(id);
+  const clean=safeName(name);
+  if(!clean)throw failure('Enter a valid file name.',400);
+  const {data}=await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),
+   params:{fields:'id,name,mimeType,size,modifiedTime',supportsAllDrives:true},data:{name:clean}});
+  return safeFile(data)||{id,name:clean};
+ }
+ async function trash(id){
+  await lookup(id);
+  await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
+  return {ok:true};
+ }
+ return {enabled,list,lookup,download,upload,rename,trash,folderId};
+}
+module.exports={createResourceDrive,MAX_BYTES,safeName,mimeFor,validId};
