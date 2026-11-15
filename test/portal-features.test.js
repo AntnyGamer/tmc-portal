@@ -61,7 +61,7 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  const listed=await req('/api/announcements','leader');
  assert.equal(listed.body.items.length,1);
  assert.equal(listed.body.items[0].is_read,false);
- assert.equal((await req('/api/announcements/'+id+'/read','leader','POST')).status,200);
+ // A single acknowledgment also marks the announcement read.
  assert.equal((await req('/api/announcements/'+id+'/acknowledge','leader','POST')).status,200);
  const after=await req('/api/announcements','leader');
  assert.equal(after.body.items[0].is_read,true);
@@ -74,6 +74,11 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  const revised=await req('/api/announcements','leader');
  assert.equal(revised.body.items[0].is_acknowledged,false);
  assert.equal(revised.body.items[0].is_read,false);
+ // Explicit "Mark read" still works without acknowledging revised content.
+ assert.equal((await req('/api/announcements/'+id+'/read','leader','POST')).status,200);
+ const readOnly=await req('/api/announcements','leader');
+ assert.equal(readOnly.body.items[0].is_read,true);
+ assert.equal(readOnly.body.items[0].is_acknowledged,false);
  assert.equal((await req('/api/announcements/'+id,'leader','DELETE')).status,403);
  assert.equal((await req('/api/announcements/'+id,'admin','DELETE')).status,200);
  assert.equal((await req('/api/announcements','leader')).body.items.length,0);
