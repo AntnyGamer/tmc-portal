@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+const resources={files:[],revision:0};
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
@@ -47,6 +48,9 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
+ resources.revision++;resources.files=[];
+ $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
+ $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
@@ -412,6 +416,73 @@ $('donationEdit').addEventListener('submit',async event=>{
   donations.saving=false;await loadDonations(page.start,page.sheetId);
  }catch(error){if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';}
  finally{if(version===sessionVersion){donations.saving=false;$('donationSave').disabled=false;}}
+});
+// Member resources are loaded only when opened; Drive never receives member login cookies.
+function resourceSize(bytes){
+ if(!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
+ const size=Number(bytes);
+ return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
+}
+async function loadResources(){
+ if(!authenticated())return;
+ const version=sessionVersion,revision=++resources.revision;
+ $('resourcesMessage').textContent='Loading resources…';
+ $('resourcesList').replaceChildren();
+ $('resourcesAdmin').classList.toggle('hidden',!state.admin);
+ try{
+  const result=await api('/api/resources');
+  if(version!==sessionVersion||revision!==resources.revision||!$('resourcesDialog').open)return;
+  if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
+  resources.files=Array.isArray(result.files)?result.files:[];
+  $('resourcesMessage').textContent=resources.files.length?'':'No resources have been added yet.';
+  $('resourcesList').innerHTML=resources.files.map(file=>{
+   const id=encodeURIComponent(file.id),name=escapeHtml(file.name);
+   const manage=state.admin?`<div class="resource-actions"><button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button><button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button></div>`:'';
+   return `<div class="resource-row"><div class="resource-info"><a href="/api/resources/${id}/file" download>${name}</a><span class="muted">${resourceSize(file.size)||'Google document'}</span></div>${manage}</div>`;
+  }).join('');
+ }catch(error){
+  if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
+ }
+}
+$('resourcesButton').addEventListener('click',()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ $('resourcesDialog').showModal();
+ loadResources();
+});
+$('resourcesRefresh').addEventListener('click',loadResources);
+$('resourcesUpload').addEventListener('click',async()=>{
+ if(!authenticated()||!state.admin)return;
+ const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
+ if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
+ if(file.size>8*1024*1024){$('resourcesMessage').textContent='Choose a file smaller than 8 MB.';return;}
+ const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
+ try{
+  await api('/api/resources',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
+  if(version!==sessionVersion)return;
+  $('resourcesFile').value='';await loadResources();
+ }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('resourcesList').addEventListener('click',async event=>{
+ const button=event.target.closest('button[data-resource-action]');
+ if(!button||!authenticated()||!state.admin)return;
+ const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
+ if(!record)return;
+ let name;
+ if(button.dataset.resourceAction==='rename'){
+  name=window.prompt('New file name',record.name);
+  if(!name||name===record.name)return;
+ }else if(button.dataset.resourceAction==='remove'){
+  if(!window.confirm('Move "'+record.name+'" to Google Drive trash?'))return;
+ }else return;
+ const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Saving…';
+ try{
+  if(button.dataset.resourceAction==='rename')await api('/api/resources/'+id,{method:'PATCH',body:JSON.stringify({name})});
+  else await api('/api/resources/'+id,{method:'DELETE'});
+  if(version===sessionVersion)await loadResources();
+ }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+ finally{button.disabled=false;}
 });
 $('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
 $('emailSettingsButton').addEventListener('click',async()=>{
