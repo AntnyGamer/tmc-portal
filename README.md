@@ -2,6 +2,10 @@
 
 A single-purpose private portal for the organization's ranked leadership directory and tasks. It does **not** replace the public Wix site. The main screen has just two tabs (Current and Future), a ranked list of people and their tasks, and a collapsed Completed tasks section at the very bottom. Administrator editing controls stay out of sight for ordinary members. Only the assigned person can mark a task done.
 
+The public `/roles` page contains the 19 leadership position descriptions, 57 example duties, and hierarchy guidance from the organization's Leadership Position Descriptions Google Doc. It is linked from both the login screen and the signed-in header and works without JavaScript. Its source is `content/roles.json`; `npm run build` renders the page and versions its stylesheet.
+
+All application and deployment configuration is maintained in this repository. The repository is public at the owner's request; credentials and member/task data stay in the deployment environment and database. `render.yaml` manages the existing service at `https://tmc-leadership-portal.onrender.com` through the `tmc-leadership-portal` Render Blueprint. The previous `site/tmc-leadership-portal` branch in Road-Conquest has been removed.
+
 ## Branding
 
 The login screen, compact header, and favicon use the **original TMC flag-and-cross emblem** from the official TMC Wix Media Manager. Optimized 74/148/222-pixel WebP variants and a separate 32-pixel favicon are served locally from `public/assets`, with no third-party image request. These are resized copies of the original emblem.
