@@ -9,7 +9,7 @@ const {advanceTaskCycles}=require('./task-cycles');
 const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
-const {emailAvailable,emailAddress,tokenHash,sendEmail,sendPendingEmails}=require('./email-delivery');
+const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -803,7 +803,7 @@ app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
   text:`Confirm that you want optional task notifications by opening this link:
-https://tmc-leadership-portal.onrender.com/email/verify?token=${token}
+${publicPortalOrigin()}/email/verify?token=${token}
 
 This request expires in 24 hours. If you did not request this, ignore this message.`,
   idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
