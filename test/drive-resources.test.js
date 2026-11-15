@@ -264,6 +264,20 @@ test('canceling a verified thumbnail stream also closes the provider stream',asy
  assert.equal(source.destroyed,true,'Cancel must close the upstream Google Drive response');
 });
 
+test('canceled image preview closes Google stream even before its first read',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const source=Readable.from([validPng,Buffer.alloc(32*1024)]);
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:source};
+  return {data:{id:FILE,name:'Early cancel.png',mimeType:'image/png',size:'32780',parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ // Do not start reading the returned stream: its generator has not begun.
+ preview.stream.destroy();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.destroyed,true,'Early cancellation must release the upstream stream');
+});
+
 test('original-image thumbnail fallback refuses HTML or spoofed media bytes',async()=>{
  const fake=createResourceDrive({folderId:FOLDER,request:async options=>{
   if(options.params?.alt==='media')return {data:Readable.from(['<script>not an image</script>']),
