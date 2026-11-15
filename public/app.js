@@ -516,7 +516,6 @@ function renderResourceFiles(){
   const manage=state.admin?`<div class="resource-actions">
    <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
-
   </div>`:'';
   return `<div class="resource-row"><div class="resource-info">
    <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
