@@ -32,6 +32,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
   admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
   await t.test('administrators assign a seven-day task with a goal of 35',async()=>{
+   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],unread_count:0});
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:35,repeat_days:7},admin);assert.equal(created.status,201);id=created.body.id;
    const task=await row(id);assert.equal(task.goal_count,35);assert.equal(task.progress_count,0);assert.equal(task.repeat_days,7);assert.ok(task.repeat_at>new Date());assert.equal(new Date(task.repeat_at)-new Date(task.cycle_started_at),7*86400000);
    const forbidden=await request('/api/tasks','POST',{person_id:'2',title:'Forbidden',status:'current',goal_count:35,repeat_days:7},member);assert.equal(forbidden.status,403);
@@ -104,7 +105,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    const overview=(await request('/api/overview?active=1','GET',undefined,member)).body;assert.equal(overview.tasks.find(task=>task.id===deadlineId).due_at,'2026-12-04T22:30:00.000Z');
    const old=await request('/api/tasks','POST',{...values,due_date:'2026-12-05'},admin);assert.equal(old.status,201);assert.equal((await row(old.body.id)).due_at,null);
    assert.equal((await request('/api/overview?active=1','GET',undefined,member)).body.tasks.find(task=>task.id===old.body.id).due_date,'2026-12-05');
-   for(const due_at of ['2026-02-30T12:00:00Z','2026-12-04T24:00:00Z','2026-12-04T17:30','invalid',123])assert.equal((await request('/api/tasks','POST',{...values,due_at},admin)).status,400,String(due_at));
+   for(const due_at of ['2026-02-30T12:00:00Z','2026-12-04T24:00:00Z','2026-12-04T17:30','0001-01-01T00:00:00+14:00','9999-12-31T23:59:00-14:00','invalid',123])assert.equal((await request('/api/tasks','POST',{...values,due_at},admin)).status,400,String(due_at));
    assert.equal((await request(`/api/tasks/${deadlineId}`,'PATCH',{...values,due_at:null,due_date:'2026-12-06'},admin)).status,200);assert.equal((await row(deadlineId)).due_at,null);
   });
   await t.test('completion reaches every member once and read status is personal',async()=>{
@@ -142,6 +143,17 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
     finally{revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=TRUE,credential_version=$1 WHERE id=1',[original.credential_version]);}
    }
    assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
+  });
+  await t.test('only the latest 15 notices appear and older unread notices do not inflate the badge',async()=>{
+   await database.query(`WITH added AS (
+    INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title)
+    SELECT $1,2,'Task Member','Latest notification '||number FROM generate_series(1,20) number RETURNING id
+   ) INSERT INTO notification_recipients(notification_id,person_id) SELECT a.id,p.id FROM added a CROSS JOIN people p`,[id]);
+   await database.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=1 AND notification_id IN(SELECT id FROM task_notifications ORDER BY id DESC LIMIT 15)');
+   const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
+   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,0);assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,15);
+   assert.equal(read.notifications[0].task_title,'Latest notification 20');assert.equal(read.notifications[14].task_title,'Latest notification 6');
+   assert.ok(Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total)>0);
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

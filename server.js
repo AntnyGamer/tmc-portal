@@ -353,6 +353,7 @@ function parseTask(b,existing={}){
  if(dueAt!==null){
   if(typeof dueAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt)||!Number.isFinite(new Date(dueAt).getTime()))return {error:'Choose a valid deadline date and time.'};
   const day=new Date(dueAt.slice(0,10)+'T12:00:00Z');if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==dueAt.slice(0,10)||dueAt.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
+  const normalized=new Date(dueAt).toISOString();if(normalized.length!==24||normalized.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
  }
  return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null&&dueAt!==null?new Date(dueAt).toISOString():null,repeatDays,goalCount};
 }
@@ -419,12 +420,13 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
- const [items,count]=await Promise.all([
-  pool.query(`SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.created_at,r.read_at
+ const result=await pool.query(`WITH latest AS MATERIALIZED (
+   SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
-   WHERE r.person_id=$1 ORDER BY n.id DESC LIMIT 30`,[req.user.personId]),
-  pool.query('SELECT COUNT(*)::int AS total FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL',[req.user.personId])
- ]);res.json({notifications:items.rows,unread_count:count.rows[0].total});
+   WHERE r.person_id=$1 ORDER BY n.id DESC LIMIT 15
+  ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
+   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId]);
+ res.json(result.rows[0]);
 }catch(error){next(error);}});
 app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});

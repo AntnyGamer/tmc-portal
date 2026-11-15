@@ -60,9 +60,9 @@ Changes to the repeat interval or assignee start a new cycle at zero. Changes to
 
 One-time tasks can have a due date and an optional time under More options. Dates without a time remain date-only. Timed deadlines are entered in the administrator's local time, stored as an absolute timestamp, and shown in each viewer's local time.
 
-The header bell contains completion notifications for all members. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
+The header bell shows only the latest 15 completion notifications for each member. The unread badge counts those visible notices. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
 
-Assignments refresh every minute while the page is visible, when returning to the tab, and after new completion notices. Unchanged background reads preserve expanded cycle history. Older responses cannot replace a newer progress count or unread state.
+Assignments refresh every minute while the page is visible, when returning to the tab, and after new completion notices. Background updates preserve expanded cycle history and keyboard focus; a new cycle refreshes its history. Progress-only updates preserve loaded archive pages. Older responses cannot replace a newer progress count or unread state.
 
 ## Data structure
 

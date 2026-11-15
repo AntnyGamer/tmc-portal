@@ -264,3 +264,47 @@ test('rank numbers follow their role names in parentheses in the directory and e
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
  const check=p.$('personRoles').querySelector('input[value="President"]');assert.equal(check.closest('label').textContent,'President (#1)');assert.equal(check.value,'President');
 });
+
+test('clicking dialog padding keeps the form open while a backdrop click closes it',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Unsaved assignment';const dialog=p.$('taskDialog');dialog.getBoundingClientRect=()=>({left:100,right:500,top:100,bottom:500});
+ dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:110,clientY:110}));assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'Unsaved assignment');
+ dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:90,clientY:200}));assert.equal(dialog.open,false);
+});
+
+test('a form submission without a submitter still saves the task',async t=>{
+ const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskTitle').value='Submit without a button';
+ p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true}));await turn();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,1);assert.equal(p.$('taskDialog').open,false);assert.equal(p.$('taskForm').querySelector('button[type="submit"]').disabled,false);
+});
+
+test('changed background reads preserve open cycle history, keyboard focus, and older archive pages',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:4,repeat_days:7,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
+ const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML='<p>Prior cycle: 35 of 35</p>';details.open=true;details.querySelector('summary').focus();
+ Object.assign(p.client.archive,{loaded:true,nextCursor:'older-page',tasks:[{id:'201',person_id:'1',title:'Older archived assignment'}]});p.$('archiveToggle').open=true;await turn();
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].progress_count=18;const revision=p.client.archive.revision,archived=p.$('archivedTasks').firstElementChild;await p.client.reload({background:true});await turn();
+ const restored=p.$('leaders').querySelector('.cycle-history');assert.equal(restored.open,true);assert.match(restored.textContent,/Prior cycle: 35 of 35/);assert.equal(p.w.document.activeElement,restored.querySelector('summary'));assert.equal(p.client.archive.nextCursor,'older-page');assert.equal(p.client.archive.revision,revision);assert.equal(p.client.archive.tasks.length,1);assert.equal(p.$('archivedTasks').firstElementChild,archived);assert.equal(p.$('leaders').querySelector('progress').value,18);
+});
+
+test('a new cycle reloads expanded history rather than reusing the old cycle cache',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[{cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:18,goal_count:35,person_name:'Synthetic Admin'}]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:18,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
+ const before=p.$('leaders').querySelector('.cycle-history');before.dataset.loaded='true';before.querySelector('.cycle-history-list').textContent='Old cached history';before.open=true;
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].cycle_started_at='2026-11-14T12:00:00Z';data.tasks[0].progress_count=0;await p.client.reload({background:true});const after=p.$('leaders').querySelector('.cycle-history');after.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ assert.equal(after.open,true);assert.match(after.textContent,/18 of 35/);assert.doesNotMatch(after.textContent,/Old cached history/);
+});
+
+test('repeat Done clicks remain blocked through a render and can retry after a failed request',async t=>{
+ let finish;const p=await portal(t,url=>url==='/api/tasks/101/complete'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();const first=p.$('leaders').querySelector('[data-action="complete"]');first.click();first.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
+ p.client.render();const replaced=p.$('leaders').querySelector('[data-action="complete"]');assert.equal(replaced.disabled,true);replaced.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true}));await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
+ finish(json({error:'Try again.'},503));await turn();await turn();assert.equal(replaced.disabled,false);replaced.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);finish(json({error:'Try again.'},503));await turn();
+});
+
+test('notifications show at most 15 and unchanged polls keep the existing feed nodes',async t=>{
+ let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
+ const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
+ const first=p.$('notificationsList').firstElementChild;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').firstElementChild,first);
+ failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/Couldn’t load/);failed=false;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
+});
+
+test('Restore cannot be submitted twice while the first restore is pending',async t=>{
+ let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
+ button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
+});
