@@ -12,7 +12,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false};
+const resources={files:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false};
 let memberResourcesRequest=null;
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
@@ -115,7 +115,7 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
+ resources.revision++;resources.files=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
@@ -700,11 +700,18 @@ async function loadResources(){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
 }
-async function loadResourceActivity(more=false){
+async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
+ // A repeated click/toggle should not download the same page twice. A file
+ // mutation during a pending read instead schedules one subsequent refresh.
+ if(resources.historyLoading){
+  if(refresh)resources.historyRefreshPending=true;
+  return;
+ }
  if(!more){resources.historyCursor=null;resources.historyLoaded=false;$('resourcesHistoryList').replaceChildren();}
  if(more&&!resources.historyCursor)return;
- const version=sessionVersion;
+ const version=sessionVersion,moreButton=$('resourcesHistoryMore');
+ resources.historyLoading=true;moreButton.disabled=true;
  try{
   const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
   const result=await api('/api/resources/activity'+q);
@@ -717,9 +724,18 @@ async function loadResourceActivity(more=false){
    entry.append(text,date);$('resourcesHistoryList').append(entry);
   }
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
-  $('resourcesHistoryMore').classList.toggle('hidden',!resources.historyCursor);
+  moreButton.classList.toggle('hidden',!resources.historyCursor);
   if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
- }catch(error){$('resourcesMessage').textContent=error.message;}
+ }catch(error){if(version===sessionVersion&&$('resourcesDialog').open)$('resourcesMessage').textContent=error.message;}
+ finally{
+  if(version===sessionVersion){
+   resources.historyLoading=false;moreButton.disabled=false;
+   if(resources.historyRefreshPending){
+    resources.historyRefreshPending=false;
+    if(state.admin&&authenticated()&&$('resourcesDialog').open)void loadResourceActivity();
+   }
+  }
+ }
 }
 $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
@@ -751,7 +767,7 @@ $('resourcesUpload').addEventListener('click',async()=>{
   await api(resourcePath(),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
   if(version!==sessionVersion)return;
   $('resourcesFile').value='';await loadResources();
-  if(resources.historyLoaded)loadResourceActivity();
+  if(resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
@@ -791,7 +807,7 @@ $('resourcesList').addEventListener('click',async event=>{
   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
   else return;
   if(version===sessionVersion)await loadResources();
-  if(state.admin&&resources.historyLoaded)loadResourceActivity();
+  if(state.admin&&resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
