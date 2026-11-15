@@ -26,7 +26,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
      return connected;
     })();
    }
-   return (await client).request({...options,timeout:10000,retry:false});
+   return await (await client).request({...options,timeout:10000,retry:false});
   }catch{
    client=null;
    // Provider errors can contain credentials, request bodies and donor values.

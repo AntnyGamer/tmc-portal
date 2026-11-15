@@ -45,3 +45,10 @@ test('owner OAuth checks themoralcoalition@gmail.com before reading any sheet da
  await assert.rejects(sheet.read(),e=>e.status===503);
  assert.deepEqual(calls,['https://www.googleapis.com/oauth2/v3/userinfo']);
 });
+
+test('asynchronous Google failures are sanitized for service account requests',async t=>{
+ const {JWT}=require('google-auth-library');
+ t.mock.method(JWT.prototype,'request',async()=>{throw Error('provider error with synthetic-secret and donor data');});
+ const sheet=createDonationSheet({signingKey:'secret',credentialJson:JSON.stringify({type:'service_account',client_email:'synthetic@example.com',private_key:'synthetic-secret'})});
+ await assert.rejects(sheet.read(),e=>e.status===503&&e.message==='Donation log is unavailable. Ask an administrator to check its Google connection.');
+});
