@@ -858,7 +858,6 @@ app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=
 }catch(error){next(error);}});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
-app.get(['/member-rules','/member-rules/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','member-rules.html'));});
 app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
 app.use((req,res)=>res.status(404).type('text').send('Not found.'));
 app.use((err,req,res,next)=>{
