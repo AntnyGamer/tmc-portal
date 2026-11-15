@@ -512,19 +512,16 @@ function renderResourceFiles(){
  const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
  const matches=resources.files.filter(file=>file.name.toLocaleLowerCase().includes(query));
  $('resourcesList').innerHTML=matches.map(file=>{
-  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),ack=file.requires_ack?
-   (file.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
-    `<button class="small-btn" data-resource-action="ack" data-id="${id}" type="button">Acknowledge</button>`):'';
+  const id=encodeURIComponent(file.id),name=escapeHtml(file.name);
   const manage=state.admin?`<div class="resource-actions">
    <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
-   <button class="inline-button" type="button" data-resource-action="require" data-id="${id}">${file.requires_ack?'Stop requiring acknowledgment':'Require acknowledgment'}</button>
-   ${file.requires_ack?`<button class="inline-button" type="button" data-resource-action="report" data-id="${id}">Responses</button>`:''}
+
   </div>`:'';
   return `<div class="resource-row"><div class="resource-info">
    <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
    <span class="muted">${resourceSize(file.size)||'Google document'}</span>
-   ${ack}</div>${manage}</div>`;
+   </div>${manage}</div>`;
  }).join('');
  if(!matches.length&&resources.files.length)$('resourcesList').textContent='No matching resources.';
 }
@@ -610,11 +607,7 @@ $('resourcesList').addEventListener('click',async event=>{
  const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
  if(!record)return;
  const action=button.dataset.resourceAction;
- if(action==='report'){
-  if(state.admin)window.TMCContent?.openReport('resource',record.id,resources.scope);
-  return;
- }
- if(action!=='ack'&&!state.admin)return;
+ if(!state.admin)return;
  let name;
  if(action==='rename'){
   name=window.prompt('New file name',record.name);
@@ -626,8 +619,6 @@ $('resourcesList').addEventListener('click',async event=>{
  try{
   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
-  else if(action==='require')await api(resourcePath('/'+id+'/requirement'),{method:'PATCH',body:JSON.stringify({required:!record.requires_ack})});
-  else if(action==='ack')await api(resourcePath('/'+id+'/acknowledge'),{method:'POST'});
   else return;
   if(version===sessionVersion)await loadResources();
   if(state.admin&&resources.historyLoaded)loadResourceActivity();
