@@ -714,6 +714,30 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.$('deactivatePassword').value,'');
 });
 
+test('mobile task layout keeps task details readable with all Accepted actions',async t=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/@media\(max-width:760px\)\{\.task\{display:block\}/);
+ assert.match(css,/\.task-actions\{flex-wrap:wrap;gap:8px 14px;margin-top:10px\}/);
+ const p=await portal(t);p.activate();
+ p.client.state.tasks[0].goal_count=5;
+ p.client.render();
+ const task=p.$('leaders').querySelector('.task');
+ assert.equal(task.firstElementChild.className,'task-copy');
+ assert.equal(task.lastElementChild.className,'task-actions');
+ assert.equal(task.querySelector('.task-actions select').value,'accepted');
+ assert.equal(task.querySelectorAll('.task-actions button').length,3);
+});
+
+test('email preferences opened from Settings hide the first-time Skip button',async t=>{
+ const p=await portal(t,(url)=>url==='/api/email-preferences'?json({configured:true,email:'member@example.org',enabled:true,pending:''}):undefined);
+ p.activate();
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ assert.equal(p.$('emailSave').disabled,false);
+});
+
 test('account header order, skippable email prompt, and default-enabled form',async t=>{
  let skipped=0;
  const p=await portal(t,(url,options)=>{
@@ -728,6 +752,7 @@ test('account header order, skippable email prompt, and default-enabled form',as
  await p.client.reload();await turn();await turn();
  assert.equal(p.$('emailDialog').open,true);
  assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailSkip').classList.contains('hidden'),false);
  assert.equal(p.$('emailSave').disabled,false);
  p.$('emailSkip').click();await turn();await turn();
  assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
