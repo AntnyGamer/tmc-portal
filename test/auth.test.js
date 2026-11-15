@@ -352,6 +352,21 @@ test('alternate spellings of an account ID share one sign-in attempt limit',()=>
  const blocked=await request(base,'/api/member','POST',{person_id:'000000000000000001',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.120'});assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
 }));
 
+test('expired login counters are reusable without waiting for a full map sweep',()=>withServer(async base=>{
+ const ip={'X-Forwarded-For':'198.51.100.253'};
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
+ assert.equal(gate.status,200);
+ const body={person_id:'9876543210',password:'incorrect'};
+ for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403);
+ assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,429);
+ const clock=Date.now;
+ Date.now=()=>clock()+16*60_000;
+ try{
+  assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403,
+   'Expired IP and account counters should not block a fresh attempt');
+ }finally{Date.now=clock;}
+}));
+
 test('legacy database TLS modes explicitly retain certificate and hostname verification',()=>{
  const {databaseUrl}=require('../database-url'),{parse}=require('pg-connection-string');
  for(const mode of ['require','prefer','verify-ca']){
