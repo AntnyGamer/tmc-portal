@@ -327,6 +327,7 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
  const r=await pool.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);if(!r.rowCount)return res.status(404).json({error:'Task not found.'});res.json({ok:true});
 }catch(err){next(err);}});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
+app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
 app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
 app.use((req,res)=>res.status(404).type('text').send('Not found.'));
 app.use((err,req,res,next)=>{

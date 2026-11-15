@@ -131,3 +131,16 @@ test('a stale archive response is discarded after task data is refreshed',async 
  resolveArchive(json({tasks:[{id:'999',person_id:'1',title:'Old archived task'}],nextCursor:null}));await oldPage;
  assert.equal(p.client.archive.tasks.length,0);assert.doesNotMatch(p.$('archivedTasks').textContent,/Old archived task/);
 });
+
+test('the public page preserves all source role descriptions and duties',()=>{
+ const data=require('../content/roles.json');const page=fs.readFileSync(path.join(root,'public/roles.html'),'utf8');const dom=new JSDOM(page);const document=dom.window.document;
+ try{
+  assert.equal(document.querySelectorAll('.role-profile').length,19);
+  assert.equal(document.querySelector('.authority-note p').textContent,data.authority);
+  for(const role of data.roles){
+   const card=document.getElementById(role.slug);assert.ok(card,role.name);assert.equal(card.querySelector('h2').textContent,role.name);assert.equal(card.querySelectorAll('p')[1].textContent,role.description);
+   assert.deepEqual([...card.querySelectorAll('li')].map(li=>li.textContent),role.duties);
+  }
+  assert.equal(document.querySelector('script'),null);
+ }finally{dom.window.close();}
+});

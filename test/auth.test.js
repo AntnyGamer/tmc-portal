@@ -107,6 +107,14 @@ test('signed sessions expire and cannot be modified',()=>{
  assert.equal(unsign(sign({level:'admin',exp:Date.now()-1000,personId:'1',version:1})),null);
  assert.equal(unsign(sign({level:'gate',exp:Date.now()+360000})),null);
 });
+
+test('the role descriptions page is public without unlocking private API data',()=>withServer(async base=>{
+ const response=await fetch(base+'/roles');assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.equal(response.headers.get('set-cookie'),null);
+ const html=await response.text();assert.equal((html.match(/class="role-profile"/g)||[]).length,19);
+ for(const rank of RANKS)assert.ok(html.includes(rank),rank+' is published');
+ assert.ok(html.includes('Leadership Hierarchy and Authority'));
+ assert.equal((await request(base,'/api/overview')).status,401);
+}));
 test('shared gate, personal sign-in and owner-only completion',async()=>{
  const server=app.listen(0);
  try{

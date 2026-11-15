@@ -7,7 +7,7 @@
  <meta name="description" content="The Moral Coalition private leadership and tasks portal">
  <title>TMC · Team Tasks</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.5f7be96841b3.css">
+ <link rel="stylesheet" href="/assets/style.41216f81ccd9.css">
  <script defer src="/assets/app.946e795a7e8b.js"></script>
 </head>
 <body>
@@ -20,6 +20,7 @@
    <input id="viewerPassword" type="password" autocomplete="off" required>
    <button class="primary full" type="submit">Continue</button><p id="loginError" class="error" role="alert"></p>
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
+   <a class="public-roles-link" href="/roles">Leadership roles &amp; responsibilities <span aria-hidden="true">↗</span></a>
   </form>
  </main>
  <main id="identity" class="center-screen hidden">
@@ -37,7 +38,7 @@
  <div id="app" class="hidden">
   <header class="header">
    <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Team Tasks</span></div></div>
-   <nav class="header-actions" aria-label="Account"><span id="signedInName" class="signed-in"></span><button id="exitButton" type="button" class="text-btn">Lock</button></nav>
+   <nav class="header-actions" aria-label="Account"><a class="header-roles-link" href="/roles">Roles</a><span id="signedInName" class="signed-in"></span><button id="exitButton" type="button" class="text-btn">Lock</button></nav>
   </header>
   <main class="content">
    <div class="page-heading"><h1>People &amp; tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>

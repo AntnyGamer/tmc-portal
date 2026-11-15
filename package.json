@@ -10,7 +10,7 @@
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "test:server": "node --test test/auth.test.js",
-    "build": "node scripts/version-assets.js",
+    "build": "node scripts/render-roles.js && node scripts/version-assets.js",
     "postinstall": "npm run test:server && npm run build"
   },
   "dependencies": {
