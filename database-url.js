@@ -1,7 +1,6 @@
 'use strict';
 
-// Preserve node-postgres's existing certificate and hostname verification when
-// its legacy sslmode aliases change meaning in a future driver release.
+// Require full certificate and hostname verification for TLS connections.
 function databaseUrl(raw){
  if(!raw)return raw;
  let url;try{url=new URL(raw);}catch{throw Error('Invalid database connection URL');}
