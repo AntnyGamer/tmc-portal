@@ -873,6 +873,55 @@ test('dashboard resource summary and an immediate folder opening share one in-fl
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
 });
 
+test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
+ const items=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Fundraising Flyer.png',mimeType:'image/png',hasThumbnail:true,size:1048},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Newsletter.pdf',mimeType:'application/pdf',hasThumbnail:true,size:2056},
+  {id:'18cf67M28ph2QdkJ99L',name:'Recruitment Plan.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:true}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:items,canManage:true}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('article.resource-row').length,3);
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail[loading="lazy"]').length,3);
+ assert.match(p.$('resourcesList').querySelector('img').getAttribute('src'),
+  /^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/thumbnail\?scope=member$/);
+ assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,3);
+ const thumb=p.$('resourcesList').querySelector('[data-resource-preview="1saPzq4v1GdKX6T23bYT"]');
+ thumb.click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.match(p.$('resourcePreviewHeading').textContent,/Fundraising Flyer/);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/preview?scope=member');
+ assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/file?scope=member');
+ p.$('resourcePreviewDialog').close();
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+ p.$('resourcesList').querySelector('[data-resource-preview="1TnC38wNAd8PPkn9eXYz"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('iframe').getAttribute('src'),
+  '/api/resources/1TnC38wNAd8PPkn9eXYz/preview?scope=member');
+ p.$('resourcePreviewDialog').close();
+ p.$('resourcesList').querySelector('[data-resource-preview="18cf67M28ph2QdkJ99L"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/18cf67M28ph2QdkJ99L/thumbnail?scope=member');
+ assert.match(p.$('resourcePreviewMessage').textContent,/Thumbnail preview only/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcePreviewDialog').open,false);
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+});
+
+test('Resources use a file tile when Drive has no generated thumbnail',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Poster.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:false}]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,0);
+ assert.match(p.$('resourcesList').textContent,/Document/);
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ assert.match(p.$('resourcePreviewMessage').textContent,/not available/);
+});
+
 test('resource filename search does not make more Drive requests',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
   {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
