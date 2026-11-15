@@ -122,3 +122,11 @@ Old cookies without an area are deliberately invalidated. Do not roll production
 `GET /health`, `GET /api/session`, `POST /api/login`, `GET /api/people-options`, `POST /api/member`, `POST /api/lock`, `GET /api/overview`, `GET /api/archive`, `POST/PATCH/DELETE /api/people`, `POST/PATCH/DELETE /api/tasks`, `POST /api/tasks/:id/complete`, `PATCH /api/tasks/:id/progress`, `GET /api/tasks/:id/history`, `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/tasks/:id/blocked`, `POST /api/tasks/:id/undo`, `GET /api/trash`, and `POST /api/tasks/:id/recover`. Unknown API routes return JSON 404 responses.
 
 The session-store upgrade requires existing users to sign in again once. It adds a session table and archive index; it does not delete people or tasks.
+
+## People group filter and Other account labels
+
+Administrators can filter the main people/tasks list to All, Leadership, or Other without changing which accounts they can manage. The filter is visual only; server-side access boundaries continue to apply for ordinary users. Filters combine with My tasks and Overdue only, reset on Lock, and do not alter completed-task archives or notification visibility.
+
+In **+ Person** or **Edit**, setting Login type to Other reveals a **Member / Volunteer** label selector. Labels are visible in that person's card but do not grant permissions. Existing Other accounts default to Member; moving a person to Leadership removes their Other label. The API validates the label, preserves it on legacy edits that omit it, and records label changes in administrator activity history.
+
+The client now caches its task grouping between display-only filter changes, rebuilding it when the task collection changes.
