@@ -7,9 +7,10 @@ const {JSDOM}=require('jsdom');
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
 const source=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
+const contentSource=fs.readFileSync(path.join(root,'public/content-features.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false}={}){
  const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -29,7 +30,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
   if(url==='/api/notifications')return json({notifications:[],unread_count:0});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -597,4 +598,53 @@ test('Drive administrator controls are visible only when a connection is availab
  await turn();await turn();
  assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
  assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+});
+
+
+test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
+ const id='11';
+ const state={read:false,ack:false};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return json({items:[{id,title:'Important update',body:'Attend the next meeting.',audience:'all',
+   pinned:true,requires_ack:true,revision:1,is_read:state.read,is_acknowledged:state.ack,created_at:new Date().toISOString()}]});
+  if(url==='/api/rules')return json({acknowledged:false,version:'1'});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
+  if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
+  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;return json({ok:true});}
+  return undefined;
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.$('dashboardCurrent').textContent,'1');
+ assert.equal(p.$('dashboardUnread').textContent,'1');
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ p.$('announcementsButton').click();
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Important update'));
+ const ack=p.$('announcementsList').querySelector('button[data-ann-action="ack"]');
+ assert.ok(ack);
+ ack.click();
+ await turn();await turn();await turn();
+ assert.equal(state.ack,true);
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+ p.client.screen('locked');
+ assert.equal(p.$('announcementsDialog').open,false);
+ assert.equal(p.$('announcementsList').textContent,'');
+});
+
+test('resource filename search does not make more Drive requests',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf'}
+ ]}):undefined);
+ p.activate();p.$('resourcesButton').click();
+ await turn();await turn();
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
+ assert.ok(p.$('resourcesList').textContent.includes('Meeting'));
+ const count=p.requests.filter(x=>x.url==='/api/resources?scope=member').length;
+ p.$('resourcesSearch').value='hand';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
+ assert.equal(p.$('resourcesList').textContent.includes('Meeting'),false);
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
 });
