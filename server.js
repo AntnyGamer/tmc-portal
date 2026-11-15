@@ -924,8 +924,7 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
  const files=await drive.list();
- res.json({configured:true,files:await resourceFeatures.requirements(scope,files,req.user.personId),
-  canManage:req.user.level==='admin',scope});
+ res.json({configured:true,files,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{try{
  const {drive}=await resourceContext(req);
