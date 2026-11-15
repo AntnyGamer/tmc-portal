@@ -161,7 +161,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   const malformed=await post('https://another.example','not-a-real-token');
   assert.equal(malformed.status,400);
   assert.match(malformed.body,/Confirmation link unavailable/);
-  assert.match(malformed.body,/verify-email\\.css/);
+  assert.match(malformed.body,/verify-email[.]css/);
   // Unlike this bearer-token-only form, session-backed API mutations still
   // reject unrelated origins, even if the caller is already authenticated.
   const apiResponse=await request(base,'/api/lock','POST',null,'',{Origin:'https://another.example'});
