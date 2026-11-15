@@ -83,6 +83,21 @@ test('admin filter preserves leadership ordering and shares one deadline clock a
  assert.ok(checks<=2,'Deadline evaluation should snapshot the clock once rather than once per task');
 });
 
+test('escaping special characters preserves exact text without creating HTML nodes',async t=>{
+ const p=await portal(t);p.activate();
+ const title=`Review <img src=x onerror=alert(1)> & "special" 'text'`;
+ const notes=`A & B < C > D "quoted" 'single'`;
+ const displayName=`A <b>Person</b> & "Co" 'Ops'`;
+ p.client.state.people[0].name=displayName;
+ Object.assign(p.client.state.tasks[0],{title,notes});
+ p.client.render();
+ const person=p.$('leaders').querySelector('section.person');
+ assert.equal(person.querySelector('h2').textContent.trim(),displayName+' You');
+ assert.equal(person.querySelector('li.task strong').textContent,title);
+ assert.equal(person.querySelector('li.task p').textContent,notes);
+ assert.equal(person.querySelector('img,b,script'),null);
+});
+
 test('Other account labels appear only in Other edit form and survive saving',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
