@@ -47,6 +47,8 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal(issued.status,201);
   assert.match(issued.body.code,/^[0-9]{6}$/);
   assert.ok(issued.body.expiresAt);
+  assert.ok(Date.parse(issued.body.expiresAt)-Date.now()<=24*60*60_000);
+  assert.ok(Date.parse(issued.body.expiresAt)-Date.now()>23*60*60_000);
   const persisted=await database.query('SELECT activation_hash,activation_expires_at,password_hash FROM people WHERE id=2');
   assert.notEqual(persisted.rows[0].activation_hash,issued.body.code);
   assert.equal(persisted.rows[0].activation_hash,crypto.createHmac('sha256',process.env.SESSION_KEY).update(issued.body.code).digest('hex'));
