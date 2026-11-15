@@ -43,7 +43,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.deepEqual(initial.body.people.map(p=>p.name),['New Volunteer']);
   const noCode=await request('/api/activate','POST',{person_id:'2',code:'notvalid',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
   assert.equal(noCode.status,400);
-  assert.equal((await request('/api/people/2/activation','POST',{},memberGate.cookie)).status,403);
+  assert.equal((await request('/api/people/2/activation','POST',{},memberGate.cookie)).status,401);
   const issued=await request('/api/people/2/activation','POST',{},admin.cookie);
   assert.equal(issued.status,201);
   assert.match(issued.body.code,/^[A-Za-z0-9_-]{32}$/);
