@@ -111,21 +111,31 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const stream=response.data;
    const iter=stream?.[Symbol.asyncIterator]?.();
    if(!iter)throw failure('Thumbnail is unavailable.',404);
-   const head=[];let length=0;
+   const head=[],signature=Buffer.alloc(12);
+   let length=0;
    try{
-    while(length<12){
+    while(length<signature.length){
      const part=await iter.next();
      if(part.done)break;
-     const bytes=Buffer.from(part.value);head.push(bytes);length+=bytes.length;
+     // A provider chunk can be much larger than 12 bytes. Inspect only
+     // the signature without copying the entire chunk into a new buffer.
+     const bytes=Buffer.isBuffer(part.value)?part.value:Buffer.from(part.value);
+     head.push(bytes);
+     const count=Math.min(bytes.length,signature.length-length);
+     bytes.copy(signature,length,0,count);length+=count;
     }
-    const prefix=Buffer.concat(head);
-    const format=prefix.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
-     prefix[0]===0xff&&prefix[1]===0xd8&&prefix[2]===0xff?'image/jpeg':
-     prefix.toString('ascii',0,4)==='RIFF'&&prefix.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+    const format=signature.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
+     signature[0]===0xff&&signature[1]===0xd8&&signature[2]===0xff?'image/jpeg':
+     signature.toString('ascii',0,4)==='RIFF'&&signature.toString('ascii',8,12)==='WEBP'?'image/webp':null;
     if(format!==meta.mimeType)throw failure('Thumbnail is unavailable.',404);
     const verified=Readable.from((async function*(){
-     for(const bytes of head)yield bytes;
-     while(true){const part=await iter.next();if(part.done)break;yield part.value;}
+     try{
+      for(const bytes of head)yield bytes;
+      while(true){const part=await iter.next();if(part.done)break;yield part.value;}
+     }finally{
+      // When the browser disconnects, release the underlying Google stream.
+      await iter.return?.();
+     }
     })());
     return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
    }catch(error){stream.destroy?.();throw error;}
