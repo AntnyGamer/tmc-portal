@@ -447,6 +447,9 @@ app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=
   const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
   VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
   CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+  await recordActivity(client,req.user,'task_added',p.title,'Assigned to '+(assignee.rows[0]?.name||'member'));
+  await sendAssignmentNotice(client,req.user,r.rows[0].id,p.personId,p.title,'assigned');
   return {status:201,body:r.rows[0]};
  });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
@@ -454,7 +457,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   await advanceTaskCycles(client,id);
-  const before=await client.query('SELECT person_id::text,status,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE',[id]);
+  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE",[id]);
   if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
   const old=before.rows[0],p=parseTask(req.body,old);
   if(p.error)return {status:400,body:{error:p.error}};
@@ -468,6 +471,25 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
+  const reassigned=!sameId(old.person_id,p.personId);
+  const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
+  const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
+  const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
+  if(changed){
+   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+   const changes=[];
+   if(reassigned)changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   if(deadlineChanged)changes.push('Deadline changed');
+   if(old.status!==p.status)changes.push('Status: '+old.status+' → '+p.status);
+   if(old.title!==p.title)changes.push('Renamed from '+old.title);
+   if(old.notes!==p.notes)changes.push('Notes updated');
+   if(old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays)changes.push('Goal or repeat schedule updated');
+   await recordActivity(client,req.user,reassigned?'task_reassigned':'task_edited',p.title,changes.join('; '));
+  }
+  if(reassigned){
+   await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'reassigned');
+   await sendAssignmentNotice(client,req.user,id,old.person_id,p.title,'unassigned');
+  }else if(deadlineChanged)await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'deadline');
   return {status:200,body:{ok:true}};
  });
  res.status(result.status).json(result.body);
@@ -499,7 +521,9 @@ app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
-  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
+  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id,title',[id]);
+  if(r.rowCount)await recordActivity(client,req.user,'task_deleted',r.rows[0].title,'Task permanently deleted');
+  return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
