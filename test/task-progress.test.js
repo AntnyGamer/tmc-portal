@@ -2,7 +2,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='task-progress-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');

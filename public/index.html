@@ -7,24 +7,25 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
  <link rel="manifest" href="/manifest.webmanifest">
- <meta name="description" content="The Moral Coalition private leadership and tasks portal">
- <title>TMC · Team Tasks</title>
+ <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
+ <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.0343e9141c98.css">
- <script defer src="/assets/app.6c3a12f5445f.js"></script>
- <script defer src="/content-features.js?v=7"></script>
+ <link rel="stylesheet" href="/assets/style.ba1f42a13ac5.css">
+ <script defer src="/assets/app.9388f476fadc.js"></script>
+ <script defer src="/content-features.js?v=8"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><span class="muted">Loading…</span></div>
  <main id="login" class="center-screen hidden">
   <form id="loginForm" class="login-card">
    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
-   <h1>TMC Portal</h1><p class="muted">Leadership and other access</p>
+   <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
    <label for="entryType">Sign in as</label><select id="entryType" required><option value="leadership">Leadership</option><option value="other">Other</option></select>
    <label for="viewerPassword">Entry password</label>
    <input id="viewerPassword" type="password" autocomplete="off" required>
    <button class="primary full" type="submit">Continue</button><p id="loginError" class="error" role="alert"></p>
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
+   <p id="entryMissingNameHelp" class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
    <a class="public-roles-link" href="/roles">Leadership roles &amp; responsibilities <span aria-hidden="true">↗</span></a>
    <a class="public-roles-link" href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member Rules <span aria-hidden="true">↗</span></a>
   </form>
@@ -34,6 +35,7 @@
    <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
    <h1 id="identityHeading">Personal sign-in</h1><p class="muted">Select your name and enter your password.</p>
    <label for="memberSelect">Your name</label><select id="memberSelect" required></select>
+   <p id="identityMissingNameHelp" class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
@@ -47,7 +49,7 @@
    <h1>Activate your account</h1>
    <p class="muted">Ask an administrator for your one-time activation code. Set your own personal password here.</p>
    <p id="activationName" class="activation-person"></p>
-   <label for="activationCode">One-time code</label><input id="activationCode" type="text" autocomplete="off" spellcheck="false" maxlength="64" required>
+   <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <button class="primary full" type="submit">Activate and sign in</button>
@@ -57,7 +59,7 @@
  </main>
  <div id="app" class="hidden">
   <header class="header">
-   <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Team Tasks</span></div></div>
+   <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Portal</span></div></div>
    <nav class="header-actions" aria-label="Account">
     <span id="signedInName" class="signed-in"></span>
     <div class="notifications-area">
@@ -109,7 +111,7 @@
  </div>
  <dialog id="announcementsDialog" class="modal content-modal" aria-labelledby="announcementsHeading">
   <div class="dialog-heading"><h2 id="announcementsHeading">Announcements</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
-  <p class="muted content-intro">Important updates from The Moral Coalition. Acknowledgment means you confirm you've read the item, not that someone else can verify your understanding.</p>
+  <p class="muted content-intro">Updates from The Moral Coalition. Some announcements ask you to confirm you've read them.</p>
   <div class="resources-toolbar"><button id="announcementsRefresh" class="small-btn" type="button">Refresh</button><button id="announcementsNew" class="small-btn hidden" type="button">+ Announcement</button></div>
   <p id="announcementsMessage" class="muted" role="status"></p>
   <div id="announcementsList" class="announcements-list" aria-live="polite"></div>
@@ -197,11 +199,11 @@
  <dialog id="personDialog" class="modal" aria-labelledby="personHeading"><div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="personForm" class="form-fields"><input id="personId" type="hidden"><label for="personName">Name</label><input id="personName" maxlength="100" required><label for="personPortalType">Login type</label><select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Other</option></select><div id="otherLabelFields" class="hidden"><label for="personOtherLabel">Other account label</label><select id="personOtherLabel"><option value="member">Member</option><option value="volunteer">Volunteer</option></select></div><div id="leadershipRoleFields"><label>Leadership roles (optional)</label><div id="personRoles" class="roles-checkboxes"></div></div><label class="admin-checkbox"><input id="personAdmin" type="checkbox"> Administrator access</label><div id="passwordGroup"><label for="personPassword">Personal password <span id="passwordOptional" class="muted"></span></label><input id="personPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password"><small class="muted">Set or change their password here (at least 8 characters). Password changes sign that person out.</small></div><p id="newPersonHint" class="muted">You can set a password later from Edit.</p><div id="personAccountControls" class="account-controls hidden"><p id="personStatus" class="muted"></p>
  <button id="issueActivation" type="button" class="small-btn hidden">Generate activation code</button>
  <button id="personActiveToggle" type="button" class="small-btn hidden">Deactivate account</button>
- <div id="activationIssued" class="activation-issued hidden"><p class="muted">Give this one-time code only to the intended member. Expires in seven days and is shown once.</p><code id="activationIssuedCode"></code><button id="copyActivation" type="button" class="text-btn">Copy code</button></div>
+ <div id="activationIssued" class="activation-issued hidden"><p class="muted">Give this one-time code only to the intended member. Expires in 24 hours and is shown once.</p><code id="activationIssuedCode"></code><button id="copyActivation" type="button" class="text-btn">Copy code</button></div>
  </div><p id="personError" class="error" role="alert"></p><div class="form-actions"><button id="deletePerson" type="button" class="danger hidden">Remove</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add task</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Task</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time task. Repeating tasks reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
- <dialog id="donationDialog" class="modal donation-modal" aria-labelledby="donationHeading"><div class="dialog-heading"><h2 id="donationHeading">Donator List Log</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><div class="donation-toolbar"><label for="donationTab">Tab</label><select id="donationTab"></select><button id="donationRefresh" type="button" class="small-btn">Refresh</button><button id="donationOriginal" type="button" class="text-btn hidden">Open original</button></div><p id="donationMessage" class="muted" role="status"></p><div id="donationGrid" class="donation-grid"></div><div class="donation-toolbar"><button id="donationPrevious" type="button" class="text-btn" disabled>Previous rows</button><button id="donationNext" type="button" class="text-btn" disabled>Next rows</button></div><form id="donationEdit" class="form-fields hidden"><label id="donationCellLabel" for="donationValue">Cell value</label><textarea id="donationValue" maxlength="5000" rows="2"></textarea><button id="donationSave" type="submit" class="primary">Save cell</button></form></dialog>
+ <dialog id="donationDialog" class="modal donation-modal" aria-labelledby="donationHeading"><div class="dialog-heading"><h2 id="donationHeading">Donation Log</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><div class="donation-toolbar"><label for="donationTab">Tab</label><select id="donationTab"></select><button id="donationRefresh" type="button" class="small-btn">Refresh</button><button id="donationOriginal" type="button" class="text-btn hidden">Open original</button></div><p id="donationMessage" class="muted" role="status"></p><div id="donationGrid" class="donation-grid"></div><div class="donation-toolbar"><button id="donationPrevious" type="button" class="text-btn" disabled>Previous rows</button><button id="donationNext" type="button" class="text-btn" disabled>Next rows</button></div><form id="donationEdit" class="form-fields hidden"><label id="donationCellLabel" for="donationValue">Cell value</label><textarea id="donationValue" maxlength="5000" rows="2"></textarea><button id="donationSave" type="submit" class="primary">Save cell</button></form></dialog>
  <div id="notice" class="notice hidden" role="status"></div>
 </body>
 </html>

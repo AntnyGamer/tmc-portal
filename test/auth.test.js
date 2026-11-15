@@ -2,7 +2,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='local-only-session-key-for-automated-tests';
 process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 // This test intentionally exercises the unconfigured Drive state. Never inherit
 // real production Google credentials from Render's build environment.
 delete process.env.GOOGLE_DRIVE_CREDENTIALS_JSON;
@@ -222,7 +221,6 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},owner.cookie)).status,200);
   assert.equal((await request(base,'/api/activity','GET',null,owner.cookie)).status,200);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},owner.cookie)).status,403);
-  assert.equal((await request(base,'/api/admin','POST',{password:'legacy'},owner.cookie)).status,404);
   const roleTaken=await request(base,'/api/people','POST',{name:'Role Clash',roles:['Treasurer','Events Director'],is_admin:false},owner.cookie);
   assert.equal(roleTaken.status,409);assert.match(roleTaken.json.error,/Treasurer.*Person One/);
   const created=await request(base,'/api/people','POST',{name:'Person Three',roles:['Chief Outreach Officer','Vice President'],password:'another-pass-123',is_admin:true},owner.cookie);
@@ -391,7 +389,7 @@ test('expired login counters are reusable without waiting for a full map sweep',
  }finally{Date.now=clock;}
 }));
 
-test('legacy database TLS modes explicitly retain certificate and hostname verification',()=>{
+test('database TLS settings preserve certificate and hostname verification',()=>{
  const {databaseUrl}=require('../database-url'),{parse}=require('pg-connection-string');
  for(const mode of ['require','prefer','verify-ca']){
   const result=databaseUrl('postgres://test:p%40ss@example.invalid/db?sslmode='+mode+'&channel_binding=require');const url=new URL(result);assert.equal(url.searchParams.get('sslmode'),'verify-full');assert.equal(url.searchParams.get('channel_binding'),'require');assert.equal(url.password,'p%40ss');

@@ -12,7 +12,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],searchNames:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
@@ -115,7 +115,7 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;resources.files=[];resources.searchNames=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
@@ -633,12 +633,13 @@ function renderResourceFiles(){
  noMatches.className='resource-search-empty';
  noMatches.textContent='No matching resources.';
  list.append(noMatches);
+ resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
  resources.renderedFiles=resources.files;
  }
  let matched=0;
  const cards=list.querySelectorAll('article.resource-row');
  for(let i=0;i<cards.length;i++){
-  const visible=resources.files[i].name.toLocaleLowerCase().includes(query);
+  const visible=!query||resources.searchNames[i].includes(query);
   cards[i].hidden=!visible;
   if(visible)matched++;
  }

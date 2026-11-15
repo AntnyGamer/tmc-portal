@@ -12,7 +12,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],searchNames:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
@@ -115,7 +115,7 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;resources.files=[];resources.searchNames=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
@@ -349,7 +349,6 @@ function render(){
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
- $('mineFilter').textContent='My tasks only';
  $('taskPageTitle').textContent=state.mineOnly?'My tasks':'Team tasks';
  $('overdueFilter').classList.toggle('hidden',!state.admin);
  $('downloadBackup').classList.toggle('hidden',!state.admin);
@@ -559,7 +558,12 @@ $('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').
 $('donationGrid').addEventListener('click',event=>{
  if(donations.loading||donations.saving)return;
  const address=event.target.closest('[data-cell]')?.dataset.cell;
- const cell=donations.page?.rows.flatMap(r=>r.cells).find(c=>c.address===address);if(!cell)return;
+ let cell;
+ for(const row of donations.page?.rows||[]){
+  cell=row.cells.find(c=>c.address===address);
+  if(cell)break;
+ }
+ if(!cell)return;
  donations.cell=cell;$('donationCellLabel').textContent='Cell '+cell.address;$('donationValue').value=cell.value;$('donationEdit').classList.remove('hidden');$('donationValue').focus();
 });
 $('donationEdit').addEventListener('submit',async event=>{
@@ -575,8 +579,9 @@ $('donationEdit').addEventListener('submit',async event=>{
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
- if(bytes==null||!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
+ if(bytes==null)return '';
  const size=Number(bytes);
+ if(!Number.isFinite(size)||size<0)return '';
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
 function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
@@ -602,10 +607,10 @@ function renderResourceFiles(){
  list.innerHTML=resources.files.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
-  const pdfFrame=`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
-   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`;
+  // Only construct an embedded PDF preview for files that actually need it.
   const thumbnail=(file.hasThumbnail||kind==='image')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
-   alt="" loading="lazy" decoding="async">`:(kind==='pdf'?pdfFrame:'');
+   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
+   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
   return `<article class="resource-row">
@@ -628,12 +633,13 @@ function renderResourceFiles(){
  noMatches.className='resource-search-empty';
  noMatches.textContent='No matching resources.';
  list.append(noMatches);
+ resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
  resources.renderedFiles=resources.files;
  }
  let matched=0;
  const cards=list.querySelectorAll('article.resource-row');
  for(let i=0;i<cards.length;i++){
-  const visible=resources.files[i].name.toLocaleLowerCase().includes(query);
+  const visible=!query||resources.searchNames[i].includes(query);
   cards[i].hidden=!visible;
   if(visible)matched++;
  }
@@ -720,13 +726,15 @@ async function loadResourceActivity(more=false,refresh=false){
   const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
   const result=await api('/api/resources/activity'+q);
   if(version!==sessionVersion||historyRevision!==resources.historyRevision||!$('resourcesDialog').open)return;
+  const fragment=document.createDocumentFragment();
   for(const item of result.items||[]){
    const entry=document.createElement('div');entry.className='resources-history-item';
    const text=document.createElement('span');
    text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
    const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
-   entry.append(text,date);$('resourcesHistoryList').append(entry);
+   entry.append(text,date);fragment.append(entry);
   }
+  $('resourcesHistoryList').append(fragment);
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
   moreButton.classList.toggle('hidden',!resources.historyCursor);
   if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
@@ -866,7 +874,6 @@ $('openSettings').addEventListener('click',async()=>{
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
  $('settingsSave').disabled=!result;
 });
-$('settingsCancel').addEventListener('click',()=>$('settingsDialog').close());
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;

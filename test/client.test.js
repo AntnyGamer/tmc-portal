@@ -41,6 +41,24 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+test('entry and personal sign-in show the exact missing-name guidance',async t=>{
+ const p=await portal(t);
+ const expected="If you cannot find your name on here, contact TMC leadership and request that your name be added.";
+ assert.equal(p.$('entryMissingNameHelp').textContent,expected);
+ assert.equal(p.$('identityMissingNameHelp').textContent,expected);
+ assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
+ assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
+});
+
+test('portal headings and metadata match current access and features',async t=>{
+ const p=await portal(t);
+ assert.match(p.w.document.querySelector('meta[name="description"]').content,/leaders, members, and volunteers/);
+ assert.equal(p.w.document.title,'TMC Portal · The Moral Coalition');
+ assert.equal(p.$('donationHeading').textContent,'Donation Log');
+ assert.ok(!p.w.document.querySelector('#announcementsDialog .content-intro').textContent.includes('verify your understanding'));
+ assert.match(p.w.document.querySelector('#announcementsDialog .content-intro').textContent,/confirm you've read them/);
+});
+
 test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
  const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
  assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
@@ -1022,6 +1040,9 @@ test('resource search preserves thumbnail elements and makes no new Drive reques
  search('hand');
  assert.equal(cards[0].hidden,false);
  assert.equal(cards[1].hidden,true);
+ search('MEET');
+ assert.equal(cards[0].hidden,true);
+ assert.equal(cards[1].hidden,false,'case-insensitive resource search remains correct');
  search('unmatched');
  assert.equal(cards[0].hidden,true);
  assert.equal(cards[1].hidden,true);

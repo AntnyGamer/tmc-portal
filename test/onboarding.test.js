@@ -2,7 +2,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='onboarding-isolated-cookie-signing-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
@@ -46,14 +45,18 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/people/2/activation','POST',{},memberGate.cookie)).status,401);
   const issued=await request('/api/people/2/activation','POST',{},admin.cookie);
   assert.equal(issued.status,201);
-  assert.match(issued.body.code,/^[A-Za-z0-9_-]{32}$/);
+  assert.match(issued.body.code,/^[0-9]{6}$/);
   assert.ok(issued.body.expiresAt);
+  assert.ok(Date.parse(issued.body.expiresAt)-Date.now()<=24*60*60_000);
+  assert.ok(Date.parse(issued.body.expiresAt)-Date.now()>23*60*60_000);
   const persisted=await database.query('SELECT activation_hash,activation_expires_at,password_hash FROM people WHERE id=2');
   assert.notEqual(persisted.rows[0].activation_hash,issued.body.code);
-  assert.equal(persisted.rows[0].activation_hash,crypto.createHash('sha256').update(issued.body.code).digest('hex'));
+  assert.equal(persisted.rows[0].activation_hash,crypto.createHmac('sha256',process.env.SESSION_KEY).update(issued.body.code).digest('hex'));
   assert.equal(persisted.rows[0].password_hash,null);
-  const wrong=await request('/api/activate','POST',{person_id:'2',code:'A'.repeat(32),password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  const wrong=await request('/api/activate','POST',{person_id:'2',code:'000000'===issued.body.code?'999999':'000000',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
   assert.equal(wrong.status,401);
+  const malformed=await request('/api/activate','POST',{person_id:'2',code:'12345',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  assert.equal(malformed.status,400);
   const wrongArea=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},first.cookie);
   assert.notEqual(wrongArea.status,200);
   const activated=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
@@ -85,5 +88,12 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal(restored.status,200);
   assert.equal((await request('/api/overview','GET',undefined,restored.cookie)).status,200);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
+  const rateGate=await gate('other');
+  for(let n=0;n<4;n++){
+   const denied=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+   assert.equal(denied.status,401);
+  }
+  const limited=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+  assert.equal(limited.status,429,'The sixth activation guess is blocked after five attempts');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

@@ -3,7 +3,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='synthetic-feature-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');

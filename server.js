@@ -55,7 +55,7 @@ const resourceDrives=Object.freeze({
  admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
-// The historical VIEW secret belongs exclusively to Leadership.
+// Leadership and Other use distinct shared-entry passwords.
 const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -112,9 +112,10 @@ const attempts=new Map();
 let nextAttemptCleanup=0;
 function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
- const keys=[`${scope}:ip:${ip}`];
+ const keys=[`${scope}:ip:${ip}`],activation=scope==='activation';
+ const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
  const personId=safeId(req.body?.person_id);
- if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
+ if((scope==='member'||activation)&&personId)keys.push(`${scope}:person:${personId}`);
  // Expire the requested counters immediately, without scanning every other
  // visitor's counters for each sign-in. Sweep the map periodically or at cap.
  for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
@@ -122,8 +123,8 @@ function throttle(scope){return(req,res,next)=>{
   for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
   nextAttemptCleanup=now+60_000;
  }
- const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
- const blocked=entries.find(([,value])=>value.count>=10);
+ const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+period}]);
+ const blocked=entries.find(([,value])=>value.count>=maxAttempts);
  if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
   res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((blocked[1].until-now)/1000)):60));
   return res.status(429).json({error:'Too many attempts. Try again later.'});
@@ -162,69 +163,37 @@ async function initializeDatabase(){await pool.query(`
   id BIGSERIAL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   rank VARCHAR(100) NOT NULL,
+  roles TEXT[] NOT NULL DEFAULT '{}',
+  password_hash TEXT,
+  credential_version INTEGER NOT NULL DEFAULT 1,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership' CHECK(portal_type IN ('leadership','other')),
+  other_label VARCHAR(9),
+  email_address VARCHAR(254),
+  email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  email_enabled_at TIMESTAMPTZ,
+  email_pending VARCHAR(254),
+  email_verify_hash VARCHAR(64),
+  email_verify_expires TIMESTAMPTZ,
+  email_verification_sent_at TIMESTAMPTZ,
+  email_prompt_dismissed_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  activation_hash VARCHAR(64),
+  activation_expires_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(name,rank)
+  UNIQUE(name,rank),
+  CONSTRAINT people_other_label_check CHECK(
+   (portal_type='leadership' AND other_label IS NULL) OR
+   (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
+  )
  );
- ALTER TABLE people ADD COLUMN IF NOT EXISTS roles TEXT[] NOT NULL DEFAULT '{}';
- ALTER TABLE people ADD COLUMN IF NOT EXISTS password_hash TEXT;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership';
- ALTER TABLE people ADD COLUMN IF NOT EXISTS other_label VARCHAR(9);
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_address VARCHAR(254);
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending VARCHAR(254);
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_hash VARCHAR(64);
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_expires TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_hash VARCHAR(64);
- ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_expires_at TIMESTAMPTZ;
- ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
- -- Repair role holders classified by the unfinished two-area migration, once.
- CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
- UPDATE people SET portal_type='leadership',credential_version=credential_version+1
- WHERE portal_type IN ('member','volunteer') AND (cardinality(roles)>0 OR rank NOT IN ('Member','Volunteer'))
- AND NOT EXISTS(SELECT 1 FROM portal_migrations WHERE name='leadership-other-v1');
- UPDATE people SET portal_type='other',credential_version=credential_version+1 WHERE portal_type IN ('member','volunteer');
- ALTER TABLE people ALTER COLUMN portal_type SET DEFAULT 'leadership';
- ALTER TABLE people ADD CONSTRAINT people_portal_type_check CHECK(portal_type IN ('leadership','other'));
- -- New Other labels are set on account creation or edit; no backfill of existing accounts.
- DO $other_label_constraint$
- BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='people_other_label_check' AND conrelid='people'::regclass) THEN
-   ALTER TABLE people ADD CONSTRAINT people_other_label_check CHECK(
-    (portal_type='leadership' AND other_label IS NULL) OR
-    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
-   );
-  END IF;
- END $other_label_constraint$;
- INSERT INTO portal_migrations(name) VALUES('leadership-other-v1') ON CONFLICT DO NOTHING;
- UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member','Other','Leadership');
-
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
   role VARCHAR(100) PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE
  );
- DO $check_existing_roles$
- BEGIN
-  IF EXISTS (
-   SELECT assigned.role
-   FROM people p CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
-   GROUP BY assigned.role HAVING COUNT(DISTINCT p.id)>1
-  ) THEN
-   RAISE EXCEPTION 'Existing duplicate leadership roles require administrator review';
-  END IF;
- END $check_existing_roles$;
- INSERT INTO person_role_assignments(role,person_id)
- SELECT assigned.role,p.id FROM people p
- CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
- ON CONFLICT (role) DO NOTHING;
  CREATE OR REPLACE FUNCTION sync_person_role_assignments()
  RETURNS trigger LANGUAGE plpgsql AS $sync_roles$
  BEGIN
@@ -248,26 +217,26 @@ async function initializeDatabase(){await pool.query(`
   due_date DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  goal_count INTEGER CHECK(goal_count BETWEEN 1 AND 1000000),
+  due_at TIMESTAMPTZ,
+  progress_count INTEGER NOT NULL DEFAULT 0 CHECK(progress_count BETWEEN 0 AND 1000000),
+  repeat_days INTEGER CHECK(repeat_days BETWEEN 1 AND 3650),
+  cycle_started_at TIMESTAMPTZ,
+  repeat_at TIMESTAMPTZ,
+  progress_version INTEGER NOT NULL DEFAULT 1,
+  completion_notified BOOLEAN NOT NULL DEFAULT FALSE,
+  blocked_at TIMESTAMPTZ,
+  blocked_reason VARCHAR(500),
+  completed_from VARCHAR(12) CHECK(completed_from IN ('current','future')),
+  progress_before_completion INTEGER CHECK(progress_before_completion>=0),
+  deleted_at TIMESTAMPTZ,
+  deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
+  response_status VARCHAR(16) NOT NULL DEFAULT 'accepted' CHECK(response_status IN ('accepted','need_help','cant_do')),
+  response_updated_at TIMESTAMPTZ,
+  response_note VARCHAR(500)
  );
  CREATE INDEX IF NOT EXISTS tasks_person_status ON tasks(person_id,status);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS goal_count INTEGER CHECK(goal_count BETWEEN 1 AND 1000000);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_count INTEGER NOT NULL DEFAULT 0 CHECK(progress_count BETWEEN 0 AND 1000000);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_days INTEGER CHECK(repeat_days BETWEEN 1 AND 3650);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cycle_started_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_version INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_notified BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(500);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_from VARCHAR(12) CHECK(completed_from IN ('current','future'));
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_before_completion INTEGER CHECK(progress_before_completion>=0);
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_status VARCHAR(16) NOT NULL DEFAULT 'accepted' CHECK(response_status IN ('accepted','need_help','cant_do'));
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_updated_at TIMESTAMPTZ;
- ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_note VARCHAR(500);
  CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
  CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
  CREATE TABLE IF NOT EXISTS task_cycle_history (
@@ -290,11 +259,10 @@ async function initializeDatabase(){await pool.query(`
   task_title VARCHAR(180) NOT NULL,
   goal_count INTEGER,
   progress_count INTEGER,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  kind VARCHAR(24) NOT NULL DEFAULT 'completed',
+  reminder_key VARCHAR(120)
  );
-
- ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'completed';
- ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS reminder_key VARCHAR(120);
  CREATE UNIQUE INDEX IF NOT EXISTS one_reminder_per_deadline ON task_notifications(task_id,kind,reminder_key) WHERE reminder_key IS NOT NULL;
  CREATE TABLE IF NOT EXISTS activity_log (
   id BIGSERIAL PRIMARY KEY,
@@ -310,12 +278,12 @@ async function initializeDatabase(){await pool.query(`
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   read_at TIMESTAMPTZ,
+  email_sent_at TIMESTAMPTZ,
+  email_claimed_at TIMESTAMPTZ,
+  email_next_retry_at TIMESTAMPTZ,
+  email_attempts INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(notification_id,person_id)
  );
- ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_sent_at TIMESTAMPTZ;
- ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_claimed_at TIMESTAMPTZ;
- ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_next_retry_at TIMESTAMPTZ;
- ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_attempts INTEGER NOT NULL DEFAULT 0;
  CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
  CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
@@ -327,9 +295,6 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
  `);
- if(process.env.BOOTSTRAP_OWNER_PASSWORD_HASH){
-  await pool.query("UPDATE people SET password_hash=$1,is_admin=TRUE,credential_version=credential_version+1 WHERE id=1 AND name='Anthony Bongiovanni' AND password_hash IS NULL",[process.env.BOOTSTRAP_OWNER_PASSWORD_HASH]);
- }
 }
 async function db(req,res,next){try{if(pool)await initDb();else if(!TEST_MODE)throw Error('Missing pool');next();}catch(err){console.error('Database unavailable:',err.code||err.name);res.status(503).json({error:'Database temporarily unavailable.'});}}
 async function session(req,res,next){
@@ -599,28 +564,29 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-// One-time activation codes are shown only to admins and stored only as SHA-256 hashes.
+// Six-digit activation codes are shown only to administrators and stored as keyed hashes.
+const activationDigest=code=>crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex');
 app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
- const code=crypto.randomBytes(24).toString('base64url');
- const digest=crypto.createHash('sha256').update(code).digest('hex');
- const expires=new Date(Date.now()+7*24*60*60_000);
+ const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
+ const digest=activationDigest(code);
+ const expires=new Date(Date.now()+24*60*60_000);
  const result=await adminWrite(req.user,async client=>{
   const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
   if(!rows.length)return {status:409,body:{error:'Only active accounts without a personal password can be activated this way.'}};
-  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for seven days');
+  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for 24 hours');
   return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
  });
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-app.post('/api/activate',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req,res,next)=>{try{
  if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
  const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
- if(!id||typeof code!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
- const digest=crypto.createHash('sha256').update(code).digest('hex');
+ if(!id||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
+ const digest=activationDigest(code);
  const hash=await encodePassword(password);
  const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2

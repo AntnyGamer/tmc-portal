@@ -1,6 +1,5 @@
 'use strict';
-process.env.NODE_ENV='test';process.env.SESSION_KEY='donation-access-session-key';process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
-const {test}=require('node:test');
+process.env.NODE_ENV='test';process.env.SESSION_KEY='donation-access-session-key';process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const pg=require('pg');
