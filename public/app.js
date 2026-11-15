@@ -1,12 +1,13 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',overdueOnly:false,ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
+const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null};
 const taskActions=new Set();
@@ -20,24 +21,30 @@ const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'
 const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
 const isOverdue=t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<Date.now():!!(t.due_date&&String(t.due_date)<localDateParts(new Date()).date));
 function localDateParts(value){const date=new Date(value),pad=n=>String(n).padStart(2,'0');return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};}
-function notice(msg){const el=$('notice');el.textContent=msg;el.classList.remove('hidden');clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.classList.add('hidden'),3500);}
+function notice(msg,undoId=null){
+ const el=$('notice');el.textContent=msg;
+ if(undoId){const button=document.createElement('button');button.type='button';button.className='toast-undo';button.dataset.undoId=String(undoId);button.textContent='Undo';el.appendChild(button);}
+ el.classList.remove('hidden');clearTimeout(notice.timer);
+ notice.timer=setTimeout(()=>el.classList.add('hidden'),undoId?8500:3500);
+}
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,view:'current',overdueOnly:false,ranks:[],people:[],tasks:[]});
+ Object.assign(state,{admin:false,personId:null,personName:null,view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  taskActions.clear();
  Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
+ Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
  Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null});
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
- for(const id of ['leaders','archivedTasks','activityEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
+ for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;
- $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');
+ $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('notice').classList.add('hidden');
  clearTimeout(notice.timer);
 }
@@ -128,7 +135,10 @@ async function reload({background=false}={}){
  if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
  const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
- if(archiveChanged)Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});render();if(!background)refreshNotifications();
+ if(archiveChanged)Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
+ if(archiveChanged)Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
+ if(archiveChanged)Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
+ render();if(!background)refreshNotifications();
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -139,6 +149,9 @@ function notificationMessage(item){
   case 'reassigned':return who+' reassigned '+title+' to you.';
   case 'unassigned':return who+' reassigned '+title+' to someone else.';
   case 'deadline':return who+' changed the deadline for '+title+'.';
+  case 'reminder':return 'Reminder: '+title+' is due within 24 hours.';
+  case 'blocked':return who+' reported '+title+' as blocked.';
+  case 'unblocked':return who+' unblocked '+title+'.';
   default:return who+' completed '+title+'.';
  }
 }
@@ -172,14 +185,16 @@ function taskProgress(t){
 function taskRow(t,p){
  const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
  const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
- const progressAction=owns&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${escapeHtml(t.id)}">Update progress</button>`:'';
- const doneAction=owns&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
+ const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${escapeHtml(t.id)}">Update progress</button>`:'';
+ const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
+ const blockAction=owns?`<button class="inline-button" type="button" data-action="${t.blocked_at?'unblock':'block'}" data-id="${escapeHtml(t.id)}">${t.blocked_at?'Unblock':'Report blocked'}</button>`:'';
+ const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
  const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${escapeHtml(t.id)}">Edit</button>`:'';
  const history=t.has_history?`<details class="cycle-history" data-task-id="${escapeHtml(t.id)}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
  if(!['member','admin'].includes(state.stage))return;
@@ -190,12 +205,15 @@ function render(){
  for(const task of state.tasks){const key=String(task.person_id);if(!tasksByPerson.has(key))tasksByPerson.set(key,new Map());const statuses=tasksByPerson.get(key);if(!statuses.has(task.status))statuses.set(task.status,[]);statuses.get(task.status).push(task);}
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
+ $('trashToggle').classList.toggle('hidden',!state.admin);
+ $('mineFilter').classList.toggle('selected',state.mineOnly);
+ $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
- const people=state.people.slice().sort(byRank).filter(p=>!state.overdueOnly||tasksFor(p,'current').some(isOverdue));
+ const people=state.people.slice().sort(byRank).filter(p=>(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue)));
  $('leaders').innerHTML=people.length?people.map(p=>{
   const roles=(p.roles||[p.rank]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
   const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
@@ -205,6 +223,8 @@ function render(){
  for(const details of $('leaders').querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
  if(focusedButton||focusedHistory){const target=focusedButton?[...$('leaders').querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...$('leaders').querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
+ if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
+ if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
 }
 async function loadArchive(){
  if(!authenticated()||archive.loading||(archive.loaded&&!archive.nextCursor))return;
@@ -227,12 +247,48 @@ function renderArchive(){
  if(!authenticated())return;
  const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  const completed=archive.tasks;
- const content=JSON.stringify([state.admin,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
+ const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
  if(content!==archive.rendered){
- $('archivedTasks').innerHTML=completed.length?completed.map(t=>{const p=peopleById.get(String(t.person_id));return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span>${state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Restore</button>`:''}</div></div>`;}).join(''):'<p class="archive-empty">No completed tasks.</p>';
+ $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
+  const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
+  const age=Date.now()-new Date(t.completed_at).getTime();
+  const canUndo=same(t.person_id,state.personId)&&Number.isFinite(age)&&age>=0&&age<=5*60_000;
+  const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
+  const undo=canUndo?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+  return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+ }).join(''):'<p class="archive-empty">No completed tasks.</p>';
  archive.rendered=content;
  }
  $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
+}
+async function undoCompletion(id){
+ if(taskActions.has(String(id)))return;
+ const version=sessionVersion;taskActions.add(String(id));
+ try{
+  await api(`/api/tasks/${id}/undo`,{method:'POST'});
+  await reload();
+  notice('Completion undone.');
+ }catch(error){notice(error.message);}
+ finally{finishTaskAction(id,version);}
+}
+function renderTrash(){
+ if(!state.admin||!authenticated())return;
+ $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
+ $('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
+}
+async function loadTrash(){
+ if(!state.admin||!authenticated()||trash.loading||(trash.loaded&&!trash.nextCursor))return;
+ const version=sessionVersion,revision=trash.revision;trash.loading=true;$('loadTrashMore').disabled=true;
+ if(!trash.loaded)$('trashEntries').textContent='Loading deleted tasks…';
+ try{
+  const data=await api('/api/trash'+(trash.nextCursor?'?before='+encodeURIComponent(trash.nextCursor):''));
+  if(version!==sessionVersion||revision!==trash.revision||!state.admin)return;
+  if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid trash response.');
+  const seen=new Set(trash.items.map(item=>String(item.id)));
+  trash.items.push(...data.items.filter(item=>!seen.has(String(item.id))));
+  trash.nextCursor=data.nextCursor;trash.loaded=true;renderTrash();
+ }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){$('trashEntries').textContent=error.message;$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
+ finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
 function openPerson(p=null){
@@ -270,7 +326,7 @@ $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
 $('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles,is_admin:$('personAdmin').checked};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
-$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Remove this person and all their tasks, including completed tasks?'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
+$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
  let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
@@ -278,14 +334,27 @@ $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.s
  await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
 $('progressForm').addEventListener('submit',async e=>{
  e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';
- try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.');}
+ try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);}
  catch(error){
   if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
   showError('progressError',error);
  }finally{button.disabled=false;}
 });
-$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Permanently delete this task?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}});
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);if(action==='progress')return openProgress(t);if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.');}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
+$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+ if(action==='progress')return openProgress(t);
+ if(action==='block'||action==='unblock'){
+  if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
+  const blocked=action==='block';
+  const reason=blocked?window.prompt('What is blocking this task? (optional)',''):'';
+  if(blocked&&reason===null)return;
+  if(blocked&&reason.length>500){notice('Use a reason under 500 characters.');return;}
+  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+  try{await api(`/api/tasks/${t.id}/blocked`,{method:'POST',body:JSON.stringify({blocked,reason})});await reload();notice(blocked?'Task marked blocked.':'Task unblocked.');}
+  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+  return;
+ }
+ if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.',t.id);}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
@@ -313,8 +382,29 @@ async function loadActivity(){
 $('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});
 $('loadActivityMore').addEventListener('click',loadActivity);
 
+$('trashToggle').addEventListener('toggle',()=>{if($('trashToggle').open&&!trash.loaded)loadTrash();});
+$('loadTrashMore').addEventListener('click',loadTrash);
+$('trashEntries').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-recover-id]');if(!b||!state.admin||b.disabled)return;
+ const id=b.dataset.recoverId;b.disabled=true;
+ try{await api(`/api/tasks/${id}/recover`,{method:'POST'});await reload();notice('Task recovered.');}
+ catch(err){notice(err.message);}finally{b.disabled=false;}
+});
+$('notice').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-undo-id]');if(!b||b.disabled)return;
+ b.disabled=true;await undoCompletion(b.dataset.undoId);
+});
 $('loadArchiveMore').addEventListener('click',loadArchive);
-$('archivedTasks').addEventListener('click',async e=>{const b=e.target.closest('button[data-action="restore"]');if(!b||!state.admin||taskActions.has(String(b.dataset.id)))return;const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}});
+$('archivedTasks').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-action]');if(!b)return;
+ const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;
+ if(b.dataset.action==='undo'){if(same(t.person_id,state.personId))await undoCompletion(t.id);return;}
+ if(b.dataset.action!=='restore'||!state.admin||taskActions.has(String(t.id)))return;
+ const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+ try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
+ catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+});
+$('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});

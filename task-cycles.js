@@ -4,7 +4,7 @@
 // Row locks keep concurrent page loads from resetting the same task twice.
 async function advanceTaskCycles(database,taskId=null){
  return database.query(`WITH due AS MATERIALIZED (
-  SELECT * FROM tasks WHERE repeat_days IS NOT NULL AND status='current'
+  SELECT * FROM tasks WHERE repeat_days IS NOT NULL AND status='current' AND deleted_at IS NULL
    AND repeat_at<=NOW() AND ($1::bigint IS NULL OR id=$1) FOR UPDATE
  ), saved AS (
   INSERT INTO task_cycle_history(task_id,person_id,title,notes,goal_count,progress_count,cycle_started_at,ended_at)

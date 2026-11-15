@@ -61,7 +61,7 @@ Changes to the repeat interval or assignee start a new cycle at zero. Changes to
 
 One-time tasks can have a due date and an optional time under More options. Dates without a time remain date-only. Timed deadlines are entered in the administrator's local time, stored as an absolute timestamp, and shown in each viewer's local time.
 
-The header bell shows only the latest 15 completion notifications for each member. The unread badge counts those visible notices. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
+The header bell shows only the latest 15 notifications for each member, including completion, assignment, deadline, blocked-task and reminder events. The unread badge counts those visible notices. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
 
 Assignments refresh every minute while the page is visible, when returning to the tab, and after new completion notices. Background updates preserve expanded cycle history and keyboard focus; a new cycle refreshes its history. Progress-only updates preserve loaded archive pages. Older responses cannot replace a newer progress count or unread state.
 
@@ -80,12 +80,23 @@ The existing notification bell also tells the affected members when an administr
 
 The **Activity history** section is collapsed beneath completed tasks and is visible only to administrators. It loads entries only when opened, in pages of 30. It records who added, changed or removed people and tasks, role/administrator changes, task reassignments, and members finishing goals. Changes and audit entries are committed together. Passwords and password hashes are never stored in the audit log; history begins when the feature is deployed, not retroactively.
 
+## Focused member conveniences
+
+- **My tasks** is a one-click filter. It changes only the displayed people/tasks; the server continues to enforce the same per-person completion and progress permissions.
+- **Due reminders** appear once in each assignee's existing notification bell when a current task has less than 24 hours remaining. For date-only tasks, the end of the date is interpreted in `America/New_York`; timed deadlines use their exact instant. Unfinished repeating goals use their next reset time. Reminders are created as members check the bell while signed in (they are **not** offline push alerts or email). A PostgreSQL unique index prevents repeats for the same task/person/deadline, even across concurrent requests.
+- **Report blocked** lets the assigned person provide an optional explanation. The task gets a small Blocked label and other administrators receive a notification. Only its assignee can unblock it. Blocked tasks cannot be marked complete or have progress advanced until unblocked.
+- **Undo** is available to the assignee for five minutes after completing a one-time task, via the brief completion message or the collapsed Completed tasks archive. It restores the original Current/Future status. Undoing a completed numeric goal restores the previous recorded count rather than guessing or losing existing progress. Repeating goals can already be corrected via Update progress during their current cycle; their historical completion notification is not retracted.
+- **Recently deleted** is a collapsed administrator-only trash section. Deleting a task hides it from active, completed, and cycle-history views; administrators can recover it for 30 days with its assignments and progress preserved. Old trashed tasks are purged when trash is opened or by periodic server cleanup. **Deleting an entire person is still permanent and deletes their tasks**; the UI explicitly warns about that distinction.
+- The header's Lock action is a keyboard-accessible lock icon with a screen-reader label.
+
+Only administrator-only sections can display audit and trash records. The underlying API checks permissions on every request. The main page retains the original two task tabs and compact person list.
+
 ## Security and hosting caveats
 
 Render free web services can idle and need time to wake, even though this site itself has a lightweight frontend. For consistently fast response times choose an always-on service or edge hosting with a compatible API backend. Neon stores the persistent data even if the Render instance restarts. Keep the repository private if future internal material is added to source, even though no passwords or task data should ever be committed.
 
 ## Endpoints
 
-`GET /health`, `GET /api/session`, `POST /api/login`, `GET /api/people-options`, `POST /api/member`, `POST /api/lock`, `GET /api/overview`, `GET /api/archive`, `POST/PATCH/DELETE /api/people`, `POST/PATCH/DELETE /api/tasks`, `POST /api/tasks/:id/complete`, `PATCH /api/tasks/:id/progress`, `GET /api/tasks/:id/history`, `GET /api/notifications`, and `POST /api/notifications/read`. Unknown API routes return JSON 404 responses.
+`GET /health`, `GET /api/session`, `POST /api/login`, `GET /api/people-options`, `POST /api/member`, `POST /api/lock`, `GET /api/overview`, `GET /api/archive`, `POST/PATCH/DELETE /api/people`, `POST/PATCH/DELETE /api/tasks`, `POST /api/tasks/:id/complete`, `PATCH /api/tasks/:id/progress`, `GET /api/tasks/:id/history`, `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/tasks/:id/blocked`, `POST /api/tasks/:id/undo`, `GET /api/trash`, and `POST /api/tasks/:id/recover`. Unknown API routes return JSON 404 responses.
 
 The session-store upgrade requires existing users to sign in again once. It adds a session table and archive index; it does not delete people or tasks.

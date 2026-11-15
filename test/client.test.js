@@ -297,6 +297,49 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  assert.equal(p.$('activityToggle').open,false);
 });
 
+test('My Tasks toggles the list without changing task ownership or the active tab',async t=>{
+ const p=await portal(t);p.activate();
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ p.$('mineFilter').click();assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
+ assert.match(p.$('leaders').textContent,/Synthetic Admin/);assert.doesNotMatch(p.$('leaders').textContent,/Synthetic Member/);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ p.$('mineFilter').click();assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+});
+
+test('blocked assignments show the reason safely and withhold completion and progress actions',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks[0].blocked_at='2026-11-14T10:00:00Z';
+ p.client.state.tasks[0].blocked_reason='<img src=x onerror=alert(1)>';
+ p.client.render();
+ const row=p.$('leaders').querySelector('.task');
+ assert.match(row.textContent,/Blocked/);
+ assert.equal(row.querySelector('.blocked-reason').textContent,'<img src=x onerror=alert(1)>');
+ assert.equal(row.querySelector('img'),null);
+ assert.equal(row.querySelector('[data-action="complete"]'),null);
+ assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
+});
+
+test('Lock control is icon-only with an accessible name and still logs out',async t=>{
+ const p=await portal(t);p.activate();const button=p.$('exitButton');
+ assert.equal(button.textContent.trim(),'');assert.equal(button.getAttribute('aria-label'),'Lock portal');
+ assert.ok(button.querySelector('svg[aria-hidden="true"]'));
+ button.click();await turn();await turn();
+ assert.equal(p.client.state.stage,'locked');
+});
+
+test('the administrator trash remains collapsed, lazy and unavailable to ordinary members',async t=>{
+ const deleted={id:'77',title:'Recover this task',status:'current',person_name:'Synthetic Member',deleted_at:'2026-11-14T20:00:00Z'};
+ const p=await portal(t,url=>url==='/api/trash'?json({items:[deleted],nextCursor:null}):undefined);
+ p.activate();assert.equal(p.$('trashToggle').open,false);
+ assert.equal(p.requests.filter(r=>r.url==='/api/trash').length,0);
+ p.$('trashToggle').open=true;p.$('trashToggle').dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/trash').length,1);
+ assert.match(p.$('trashEntries').textContent,/Recover this task/);
+ p.$('trashToggle').open=false;p.client.state.stage='member';p.client.render();
+ assert.equal(p.$('trashToggle').classList.contains('hidden'),true);
+});
 test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
  const check=p.$('personRoles').querySelector('input[value="President"]');
