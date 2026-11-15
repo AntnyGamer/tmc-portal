@@ -1145,3 +1145,32 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  rulesReplies[2](json({acknowledged:true}));
  await turn();await turn();
 });
+
+
+test('unchanged announcements preserve DOM nodes until a display-format change',async t=>{
+ const announcement={id:'21',title:'Same announcement',body:'Message',audience:'all',
+  requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
+  created_at:'2026-11-15T12:00:00Z'};
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[announcement]});
+  if(url==='/api/rules')return json({acknowledged:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();
+ p.$('shortcutUpdates').click();
+ await turn();await turn();
+ const original=p.$('announcementsList').querySelector('article.announcement-row');
+ assert.ok(original);
+ const action=original.querySelector('button[data-ann-action="read"]');
+ assert.ok(action);
+ action.focus();
+ p.$('announcementsRefresh').click();
+ await turn();await turn();
+ assert.equal(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Identical data should preserve announcement nodes');
+ assert.equal(p.$('announcementsList').querySelector('button[data-ann-action="read"]'),action);
+ p.w.TMCContent.onDisplaySettingsChange();
+ assert.notEqual(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Display-format changes must reformat the announcement dates');
+});
