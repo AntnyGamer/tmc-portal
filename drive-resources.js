@@ -99,16 +99,35 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function upload({name,buffer}){
   const clean=safeName(name),type=mimeFor(clean);
   if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
-  const boundary='tmc'+crypto.randomBytes(16).toString('hex');
   const metadata={name:clean,mimeType:type,parents:[folderId]};
-  const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
-  const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
-  const {data}=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
-   headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
-   timeout:90_000,
-   data:Buffer.concat([header,buffer,footer])
-  });
-  const result=safeFile(data);
+  let response;
+  // Google's multipart upload is for files <= 5 MB. Use a resumable session
+  // for larger resources, sending the bytes in one PUT to avoid chunk overhead.
+  if(buffer.length>5*1024*1024){
+   const init=await request({method:'POST',url:UPLOAD,params:{uploadType:'resumable',fields:'id,name,mimeType,size,modifiedTime'},
+    headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(buffer.length)},
+    data:metadata
+   });
+   const sessionUrl=init.headers?.location;
+   let parsed;
+   try{parsed=new URL(sessionUrl);}
+   catch{throw failure('Google Drive did not start the upload.');}
+   if(parsed.protocol!=='https:'||parsed.hostname!=='www.googleapis.com'||parsed.pathname!=='/upload/drive/v3/files')
+    throw failure('Google Drive returned an invalid upload session.');
+   response=await request({method:'PUT',url:parsed.href,
+    headers:{'Content-Type':type,'Content-Length':String(buffer.length)},
+    data:buffer,timeout:90_000
+   });
+  }else{
+   const boundary='tmc'+crypto.randomBytes(16).toString('hex');
+   const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
+   const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
+   response=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
+    headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
+    data:Buffer.concat([header,buffer,footer])
+   });
+  }
+  const result=safeFile(response.data);
   if(!result)throw failure('Google Drive did not confirm the upload.');
   return result;
  }
