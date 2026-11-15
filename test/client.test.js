@@ -47,6 +47,18 @@ test('Leadership and Other entry choices and category-restored personal sign-in'
  assert.equal(p.$('identityHeading').textContent,'Other sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
 });
 
+test('switching from a signed-in session to Other gate retains the Other login area',async t=>{
+ const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):
+  url==='/api/people-options'?json({people:[{id:'4',name:'Other volunteer'}]}):undefined);
+ p.activate();
+ assert.equal(p.client.state.stage,'admin');
+ await p.client.refreshSession();
+ assert.equal(p.client.state.stage,'gate');
+ assert.equal(p.client.state.gateType,'other','Screen cleanup must not reset the selected login area');
+ assert.equal(p.$('identityHeading').textContent,'Other sign-in');
+ assert.match(p.$('memberSelect').textContent,/Other volunteer/);
+});
+
 test('administrators can filter people by area and reset the filter on Lock',async t=>{
  const p=await portal(t);p.activate();
  const admin=p.client.state;
