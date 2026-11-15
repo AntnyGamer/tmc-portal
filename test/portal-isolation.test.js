@@ -132,16 +132,32 @@ test('Leadership and Other gates, migration preservation and server isolation',a
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
 
+test('adding Other labels does not rewrite existing account records',async()=>{
+ database=await PGlite.create();
+ try{
+  await database.exec(`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership',password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,is_admin BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(name,rank));
+   INSERT INTO people(name,rank,portal_type) VALUES('Current Other','Other','other'),('Current Leader','Leadership','leadership');`);
+  const before=(await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows;
+  await initializeDatabase();
+  const after=(await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows;
+  assert.deepEqual(after,before);
+  assert.deepEqual((await database.query('SELECT other_label FROM people ORDER BY id')).rows,[{other_label:null},{other_label:null}]);
+  await initializeDatabase();
+  assert.deepEqual((await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows,before);
+ }finally{await database.close();}
+});
+
 test('unfinished member/volunteer schema upgrades once without losing people or assignments',async()=>{
  database=await PGlite.create();
  try{
   await database.exec(`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',portal_type VARCHAR(12) NOT NULL DEFAULT 'member' CHECK(portal_type IN ('member','volunteer')),credential_version INTEGER NOT NULL DEFAULT 1);
    INSERT INTO people(name,rank,roles,portal_type) VALUES('Old Leader','President',ARRAY['President'],'member'),('New Member','Member','{}','member'),('New Volunteer','Volunteer','{}','volunteer'),('Volunteer Role Holder','Secretary',ARRAY['Secretary'],'volunteer');`);
   await initializeDatabase();
-  const people=(await database.query('SELECT id,name,roles,portal_type,credential_version FROM people ORDER BY id')).rows;
+  const people=(await database.query('SELECT id,name,roles,portal_type,other_label,credential_version FROM people ORDER BY id')).rows;
   assert.deepEqual(people.map(p=>p.portal_type),['leadership','other','other','leadership']);
+  assert.deepEqual(people.map(p=>p.other_label),[null,null,null,null]);
   assert.deepEqual(people.map(p=>p.credential_version),[2,2,2,2]);
   assert.deepEqual(people.map(p=>p.roles),[['President'],[],[],['Secretary']]);
-  await initializeDatabase();assert.deepEqual((await database.query('SELECT id,name,roles,portal_type,credential_version FROM people ORDER BY id')).rows,people);
+  await initializeDatabase();assert.deepEqual((await database.query('SELECT id,name,roles,portal_type,other_label,credential_version FROM people ORDER BY id')).rows,people);
  }finally{await database.close();}
 });
