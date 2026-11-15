@@ -70,8 +70,7 @@
       <a class="account-menu-item" href="/roles">Roles</a>
       <a class="account-menu-item" href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member Rules</a>
       <button id="donationLog" class="account-menu-item hidden" type="button">Donation log</button>
-      <button id="emailSettingsButton" class="account-menu-item" type="button">Email alerts</button>
-      <a id="downloadBackup" href="/api/admin/export" class="account-menu-item hidden">Download data backup</a>
+      <button id="openSettings" class="account-menu-item" type="button">Settings</button>
       <button id="exitButton" type="button" class="account-menu-item account-menu-lock">Lock <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg></button>
      </div>
     </div>
@@ -152,6 +151,41 @@
    <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p class="muted">PDF, images, text, CSV and Office files. Deleting moves a file to Google Drive's trash.</p>
   </div>
+ </dialog>
+ <dialog id="settingsDialog" class="modal settings-modal" aria-labelledby="settingsHeading">
+  <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2><button type="button" class="close" aria-label="Close settings" data-close>×</button></div>
+  <form id="settingsForm" class="form-fields">
+   <label for="settingsAppearance">Appearance</label>
+   <select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option></select>
+   <label for="settingsTimeFormat">Time display</label>
+   <select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour / military time (13:30)</option></select>
+   <label for="settingsDateFormat">Date display</label>
+   <select id="settingsDateFormat">
+    <option value="short">Nov 15, 2026 (default)</option>
+    <option value="mdy">11/15/2026 (month/day/year)</option>
+    <option value="dmy">15/11/2026 (day/month/year)</option>
+    <option value="iso">2026-11-15 (year-month-day)</option>
+   </select>
+   <p id="settingsMessage" class="muted" role="status"></p>
+   <div class="form-actions"><button id="settingsCancel" type="button" class="text-btn">Close</button><button id="settingsSave" type="submit" class="primary">Save settings</button></div>
+  </form>
+  <div class="settings-account-section">
+   <h3>Account</h3>
+   <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
+   <a id="downloadBackup" href="/api/admin/export" class="settings-link hidden">Download data backup <span class="muted">(administrators)</span></a>
+   <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
+   <p class="muted settings-disclaimer">Deactivation disables sign-in and email alerts, but keeps your assignments and history. An administrator must reactivate your account.</p>
+  </div>
+ </dialog>
+ <dialog id="deactivateDialog" class="modal" aria-labelledby="deactivateHeading">
+  <div class="dialog-heading"><h2 id="deactivateHeading">Deactivate your account?</h2><button type="button" class="close" aria-label="Close deactivation" data-close>×</button></div>
+  <form id="deactivateForm" class="form-fields">
+   <p class="muted">You will be signed out immediately. Your assigned tasks and history remain, and an administrator must reactivate you before you can sign in again.</p>
+   <label for="deactivatePassword">Your personal password</label><input id="deactivatePassword" type="password" autocomplete="current-password" required>
+   <label for="deactivateConfirmation">Type DEACTIVATE to confirm</label><input id="deactivateConfirmation" type="text" autocomplete="off" spellcheck="false" required>
+   <p id="deactivateMessage" class="error" role="alert"></p>
+   <div class="form-actions"><button id="deactivateCancel" class="text-btn" type="button">Cancel</button><button id="deactivateSubmit" class="small-btn settings-danger" type="submit">Deactivate account</button></div>
+  </form>
  </dialog>
  <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="emailForm" class="form-fields"><p class="muted">Add your email to receive task and deadline updates. This is optional; you can skip and keep using the portal. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> Send me email alerts</label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSkip" type="button" class="text-btn">Skip for now</button><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
  <dialog id="personDialog" class="modal" aria-labelledby="personHeading"><div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="personForm" class="form-fields"><input id="personId" type="hidden"><label for="personName">Name</label><input id="personName" maxlength="100" required><label for="personPortalType">Login type</label><select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Other</option></select><div id="otherLabelFields" class="hidden"><label for="personOtherLabel">Other account label</label><select id="personOtherLabel"><option value="member">Member</option><option value="volunteer">Volunteer</option></select></div><div id="leadershipRoleFields"><label>Leadership roles (optional)</label><div id="personRoles" class="roles-checkboxes"></div></div><label class="admin-checkbox"><input id="personAdmin" type="checkbox"> Administrator access</label><div id="passwordGroup"><label for="personPassword">Personal password <span id="passwordOptional" class="muted"></span></label><input id="personPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password"><small class="muted">Set or change their password here (at least 8 characters). Password changes sign that person out.</small></div><p id="newPersonHint" class="muted">You can set a password later from Edit.</p><div id="personAccountControls" class="account-controls hidden"><p id="personStatus" class="muted"></p>
