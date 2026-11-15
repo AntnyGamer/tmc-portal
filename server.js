@@ -509,7 +509,7 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
-  await client.query('UPDATE people SET is_active=$2,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
+  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
