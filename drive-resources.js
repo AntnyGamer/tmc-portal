@@ -2,8 +2,8 @@
 const crypto=require('node:crypto');
 const {UserRefreshClient,JWT}=require('google-auth-library');
 
-// This folder contains only resources intentionally published to portal members.
-// Never use the unrestricted parent "TMC Files" folder, which contains donor records.
+// Each instance is restricted to one explicit folder: shared or admin-only.
+// Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
 const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
@@ -38,7 +38,7 @@ function safeFile(file){
  if(file.mimeType==='application/vnd.google-apps.folder'||file.mimeType==='application/vnd.google-apps.shortcut')return null;
  if(file.mimeType?.startsWith('application/vnd.google-apps.')&&!NATIVE_TYPES.has(file.mimeType))return null;
  return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
-  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null};
+  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null};
 }
 function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest}={}){
  const validFolder=validId(folderId);
@@ -72,7 +72,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function list(){
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime)',
+   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime)',
    pageSize:100,orderBy:'name',supportsAllDrives:true
   }});
   if(data.nextPageToken)throw failure('Too many files in the resources folder. Organize it into a smaller collection.');
@@ -81,7 +81,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function lookup(id){
   if(!validId(id))throw failure('Invalid resource ID.',400);
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
-   fields:'id,name,mimeType,size,modifiedTime,trashed,parents',supportsAllDrives:true
+   fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents',supportsAllDrives:true
   }});
   if(data.trashed||!Array.isArray(data.parents)||!data.parents.includes(folderId)||!safeFile(data))throw failure('Resource not found.',404);
   return safeFile(data);
