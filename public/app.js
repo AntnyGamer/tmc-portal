@@ -63,7 +63,12 @@ function clearPrivateData(){
  $('adminTools').classList.add('hidden');$('notice').classList.add('hidden');
  clearTimeout(notice.timer);
 }
+function toggleAccountMenu(open=false){
+ $('accountMenu').classList.toggle('hidden',!open);
+ $('accountMenuButton').setAttribute('aria-expanded',String(open));
+}
 function screen(stage){
+ toggleAccountMenu(false);
  if(stage==='locked'||(authenticated()&&!['member','admin'].includes(stage)))clearPrivateData();
  state.stage=stage;
  for(const name of ['loading','login','identity','app'])$(name).classList.add('hidden');
@@ -340,7 +345,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
 $('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';state.personId=d.personId;state.personName=d.personName;state.gateType=d.gateType||state.gateType;screen(d.admin?'admin':'member');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
-$('donationLog').addEventListener('click',()=>{if(!authenticated())return;$('donationDialog').showModal();loadDonations();});
+$('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);$('donationDialog').showModal();loadDonations();});
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
  if(!authenticated()||donations.saving)return;
@@ -378,6 +383,11 @@ $('donationEdit').addEventListener('submit',async event=>{
   donations.saving=false;await loadDonations(page.start,page.sheetId);
  }catch(error){if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';}
  finally{if(version===sessionVersion){donations.saving=false;$('donationSave').disabled=false;}}
+});
+$('accountMenuButton').addEventListener('click',()=>{
+ const open=$('accountMenu').classList.contains('hidden');
+ toggleNotifications(false);
+ toggleAccountMenu(open);
 });
 $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
@@ -465,11 +475,11 @@ $('archivedTasks').addEventListener('click',async e=>{
 $('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
-$('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});
+$('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
 $('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});
-document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);});
-document.addEventListener('keydown',event=>{if(event.key==='Escape')toggleNotifications(false);});
+document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);if(!event.target.closest('.account-menu-area'))toggleAccountMenu(false);});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menuWasOpen=!$('accountMenu').classList.contains('hidden');toggleNotifications(false);toggleAccountMenu(false);if(menuWasOpen)$('accountMenuButton').focus();}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')refreshNotifications();});
 setInterval(refreshNotifications,15000);
 if(sessionChannel)sessionChannel.onmessage=({data})=>{
