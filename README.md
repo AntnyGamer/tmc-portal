@@ -133,6 +133,12 @@ Task assignees still have **Accepted**, **Need Help** and **Can't Do** responses
 
 The portal supports **Add to Home Screen** using an app manifest and the official embedded TMC emblem. Its service worker is network-only: private tasks, sessions, donations, and resource data are **never cached for offline use**. An internet connection is still required; no weekly email summaries were added.
 
+## Personal settings
+
+The three-dot account menu includes **Settings**. Email alerts and the administrator-only **Download data backup** action now live there instead of directly in the menu. Each signed-in account can choose light/dark appearance, 12/24-hour clock, and short/US/day-first/ISO date display. Preferences are saved in the user's PostgreSQL record and reloaded after sign-in on any device. Date and time display formatting does not change task deadlines or stored timestamps.
+
+Settings also includes **Deactivate my account**. Members must enter their current personal password and type `DEACTIVATE`; the server revokes all sessions and disables sign-in and email alerts while retaining task assignments, roles and history. Only an administrator can reactivate the account later. The last active administrator cannot deactivate until another active administrator with a password exists. Existing organization backups remain administrator-only.
+
 ## Announcements, member rules, dashboard and resources
 
 The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
