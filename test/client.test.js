@@ -61,6 +61,18 @@ test('administrators can filter people by area and reset the filter on Lock',asy
  p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
 });
 
+test('switching a person to Other and back does not silently erase selected leadership roles',async t=>{
+ const p=await portal(t);p.activate();
+ p.$('addPerson').click();
+ const president=p.$('personRoles').querySelector('input[value="President"]');
+ assert.ok(president);president.checked=true;
+ p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
+ assert.equal(president.checked,true);
+});
+
 test('admin filter preserves leadership ordering and shares one deadline clock across tasks',async t=>{
  const p=await portal(t);p.activate();
  const state=p.client.state;
