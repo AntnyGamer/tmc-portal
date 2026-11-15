@@ -792,7 +792,7 @@ test('dashboard, announcements, rules and recently added Drive files stay person
   if(url==='/api/rules')return json({acknowledged:false,version:'1'});
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
   if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
-  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;return json({ok:true});}
+  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;state.read=true;return json({ok:true});}
   return undefined;
  },{withContent:true});
  p.activate();
@@ -808,6 +808,9 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  ack.click();
  await turn();await turn();await turn();
  assert.equal(state.ack,true);
+ assert.equal(state.read,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/acknowledge').length,1);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/read').length,0);
  assert.equal(p.$('dashboardUnread').textContent,'0');
  p.client.screen('locked');
  assert.equal(p.$('announcementsDialog').open,false);
