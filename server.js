@@ -212,6 +212,18 @@ async function initializeDatabase(){await pool.query(`
   progress_count INTEGER,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
+
+ ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'completed';
+ CREATE TABLE IF NOT EXISTS activity_log (
+  id BIGSERIAL PRIMARY KEY,
+  actor_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
+  actor_name VARCHAR(100) NOT NULL,
+  action VARCHAR(32) NOT NULL,
+  subject VARCHAR(180) NOT NULL,
+  detail VARCHAR(450) NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+ CREATE INDEX IF NOT EXISTS activity_log_recent ON activity_log(id DESC);
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -264,6 +276,18 @@ async function findRoleConflict(client,roles,ignoreId=null){
   ORDER BY array_position($1::text[],a.role) LIMIT 1`,[roles,ignoreId]);
  if(!rows.length)return null;
  return {status:409,body:{error:`${rows[0].role} is already assigned to ${rows[0].name}. Remove it from that person before assigning it to someone else.`}};
+}
+async function recordActivity(client,user,action,subject,detail=''){
+ await client.query(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT id,name,$2,$3,$4 FROM people WHERE id=$1`,
+  [user.personId,action,String(subject).slice(0,180),String(detail).slice(0,450)]);
+}
+async function sendAssignmentNotice(client,user,taskId,recipientId,title,kind){
+ await client.query(`WITH event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT $1,p.id,p.name,$3,$4 FROM people p WHERE p.id=$2 RETURNING id
+ ) INSERT INTO notification_recipients(notification_id,person_id)
+ SELECT id,$5::bigint FROM event`,[taskId,user.personId,title,kind,recipientId]);
 }
 async function adminWrite(user,work){
  const client=await pool.connect();
@@ -345,6 +369,7 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
   const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES($1,$2,$3,$4,$5) RETURNING id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password',[name,ranks[0],ranks,passwordHash,isAdmin]);
+  await recordActivity(client,req.user,'person_added',name,'Roles: '+ranks.join(', '));
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
@@ -368,7 +393,16 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
     if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
    }
   }
+  const previousResult=await client.query('SELECT name,roles,is_admin FROM people WHERE id=$1 FOR UPDATE',[id]);
+  if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
+  const previous=previousResult.rows[0];
   const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 THEN credential_version ELSE credential_version+1 END,is_admin=$6 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password`,[name,ranks[0],ranks,passwordHash,id,isAdmin]);
+  const changes=[];
+  if(previous.name!==name)changes.push('Renamed from '+previous.name);
+  if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
+  if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
+  if(passwordHash)changes.push('Personal password changed');
+  if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
@@ -382,7 +416,8 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res
    const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
    if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
   }
-  const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id',[id]);
+  const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id,name,roles',[id]);
+  if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
@@ -412,6 +447,9 @@ app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=
   const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
   VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
   CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+  await recordActivity(client,req.user,'task_added',p.title,'Assigned to '+(assignee.rows[0]?.name||'member'));
+  await sendAssignmentNotice(client,req.user,r.rows[0].id,p.personId,p.title,'assigned');
   return {status:201,body:r.rows[0]};
  });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
@@ -419,7 +457,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   await advanceTaskCycles(client,id);
-  const before=await client.query('SELECT person_id::text,status,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE',[id]);
+  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE",[id]);
   if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
   const old=before.rows[0],p=parseTask(req.body,old);
   if(p.error)return {status:400,body:{error:p.error}};
@@ -433,6 +471,25 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
+  const reassigned=!sameId(old.person_id,p.personId);
+  const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
+  const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
+  const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
+  if(changed){
+   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+   const changes=[];
+   if(reassigned)changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   if(deadlineChanged)changes.push('Deadline changed');
+   if(old.status!==p.status)changes.push('Status: '+old.status+' → '+p.status);
+   if(old.title!==p.title)changes.push('Renamed from '+old.title);
+   if(old.notes!==p.notes)changes.push('Notes updated');
+   if(old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays)changes.push('Goal or repeat schedule updated');
+   await recordActivity(client,req.user,reassigned?'task_reassigned':'task_edited',p.title,changes.join('; '));
+  }
+  if(reassigned){
+   await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'reassigned');
+   await sendAssignmentNotice(client,req.user,id,old.person_id,p.title,'unassigned');
+  }else if(deadlineChanged)await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'deadline');
   return {status:200,body:{ok:true}};
  });
  res.status(result.status).json(result.body);
@@ -464,17 +521,26 @@ app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
-  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
+  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id,title',[id]);
+  if(r.rowCount)await recordActivity(client,req.user,'task_deleted',r.rows[0].title,'Task permanently deleted');
+  return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  const result=await pool.query(`WITH latest AS MATERIALIZED (
-   SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.created_at,r.read_at
+   SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
    WHERE r.person_id=$1 ORDER BY n.id DESC LIMIT 15
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
    COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId]);
  res.json(result.rows[0]);
+}catch(error){next(error);}});
+app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const before=req.query.before;
+ if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid activity cursor.'});
+ const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log
+  WHERE ($1::bigint IS NULL OR id<$1::bigint) ORDER BY id DESC LIMIT 31`,[before||null]);
+ res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
 }catch(error){next(error);}});
 app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});

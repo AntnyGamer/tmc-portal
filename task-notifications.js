@@ -9,6 +9,11 @@ const delivery=`
 ), delivered AS (
  INSERT INTO notification_recipients(notification_id,person_id)
  SELECT event.id,p.id FROM event CROSS JOIN people p RETURNING notification_id
+), recorded AS (
+ INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+ SELECT c.person_id,p.name,'task_completed',c.title,
+  CASE WHEN c.status='completed' THEN 'Completed assigned task' ELSE 'Reached task goal' END
+ FROM changed c JOIN people p ON p.id=c.person_id WHERE c.notify_completion RETURNING id
 )
 SELECT id::text,status,progress_count,goal_count,progress_version FROM changed`;
 

@@ -260,6 +260,43 @@ test('an unchanged background refresh updates deadlines without replacing the li
  const deadline=p.$('leaders').querySelector('time.due');deadline.classList.remove('overdue');await p.client.reload({background:true});assert.equal(p.$('leaders').querySelector('time.due'),deadline);assert.equal(deadline.classList.contains('overdue'),true);
 });
 
+test('overdue dates are highlighted and administrators can filter only their overdue assignments',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks=[
+  {id:'201',person_id:'2',title:'Late date-only task',status:'current',due_date:'2000-01-01'},
+  {id:'202',person_id:'2',title:'Late timed task',status:'current',due_at:'2000-01-01T11:00:00Z'},
+  {id:'203',person_id:'1',title:'Future current task',status:'current',due_date:'2999-01-01'},
+  {id:'204',person_id:'1',title:'Future tab item',status:'future',due_date:'2000-01-01'}
+ ];
+ p.client.render();
+ assert.equal(p.$('leaders').querySelectorAll('.overdue-label').length,2);
+ p.$('overdueFilter').click();
+ assert.equal(p.$('overdueFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
+ assert.equal(p.$('leaders').querySelectorAll('.task').length,2);
+ assert.doesNotMatch(p.$('leaders').textContent,/Future current task|Future tab item/);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(p.$('overdueFilter').getAttribute('aria-pressed'),'false');
+ assert.match(p.$('leaders').textContent,/Future tab item/);
+ p.client.state.stage='member';p.client.render();
+ assert.equal(p.$('overdueFilter').classList.contains('hidden'),true);
+ assert.equal(p.$('activityToggle').classList.contains('hidden'),true);
+});
+
+test('activity history stays collapsed and administrator-only until opened',async t=>{
+ const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
+ p.activate();
+ assert.equal(p.$('activityToggle').open,false);
+ assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,0);
+ p.$('activityToggle').open=true;p.$('activityToggle').dispatchEvent(new p.w.Event('toggle'));
+ await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,1);
+ assert.match(p.$('activityEntries').textContent,/Test Admin.*Prepare event/);
+ await p.client.lockPortal();
+ assert.equal(p.$('activityEntries').textContent,'');
+ assert.equal(p.$('activityToggle').open,false);
+});
+
 test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
  const check=p.$('personRoles').querySelector('input[value="President"]');

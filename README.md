@@ -72,6 +72,14 @@ Assignments refresh every minute while the page is visible, when returning to th
 - Tasks belong to people with a title, notes, optional deadline, goal, repeat interval, and status (`current`, `future`, `completed`). Completion time and recorded repeat cycles are retained.
 - The schema is automatically created at service startup; no real assignments are invented.
 
+## Management enhancements
+
+The main portal remains compact. Administrators have a small **Overdue only** filter that shows current tasks with elapsed timed deadlines or date-only deadlines from previous calendar days. Members see overdue labels on their own and teammates' relevant current tasks, but not the admin filter.
+
+The existing notification bell also tells the affected members when an administrator creates an assignment, reassigns it, or changes its deadline; the former assignee is informed of reassignment. Each recipient maintains their own read state. Completion notifications continue as before.
+
+The **Activity history** section is collapsed beneath completed tasks and is visible only to administrators. It loads entries only when opened, in pages of 30. It records who added, changed or removed people and tasks, role/administrator changes, task reassignments, and members finishing goals. Changes and audit entries are committed together. Passwords and password hashes are never stored in the audit log; history begins when the feature is deployed, not retroactively.
+
 ## Security and hosting caveats
 
 Render free web services can idle and need time to wake, even though this site itself has a lightweight frontend. For consistently fast response times choose an always-on service or edge hosting with a compatible API backend. Neon stores the persistent data even if the Render instance restarts. Keep the repository private if future internal material is added to source, even though no passwords or task data should ever be committed.

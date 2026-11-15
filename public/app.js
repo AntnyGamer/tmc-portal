@@ -1,12 +1,13 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',overdueOnly:false,ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
+const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null};
 const taskActions=new Set();
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -17,24 +18,26 @@ const byRank=(a,b)=>state.ranks.indexOf(firstRank(a))-state.ranks.indexOf(firstR
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
 const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+const isOverdue=t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<Date.now():!!(t.due_date&&String(t.due_date)<localDateParts(new Date()).date));
 function localDateParts(value){const date=new Date(value),pad=n=>String(n).padStart(2,'0');return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};}
 function notice(msg){const el=$('notice');el.textContent=msg;el.classList.remove('hidden');clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.classList.add('hidden'),3500);}
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,view:'current',ranks:[],people:[],tasks:[]});
+ Object.assign(state,{admin:false,personId:null,personName:null,view:'current',overdueOnly:false,ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  taskActions.clear();
  Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
+ Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null});
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
- for(const id of ['leaders','archivedTasks','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
+ for(const id of ['leaders','archivedTasks','activityEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;
- $('loadArchiveMore').classList.add('hidden');
+ $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;
+ $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('notice').classList.add('hidden');
  clearTimeout(notice.timer);
 }
@@ -101,7 +104,23 @@ async function api(path,options={}){
 }
 async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;if(!unchanged)screen(r.stage);if(r.stage==='gate')await loadNames();return r;}
 async function loadNames(){const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
-function refreshDeadlines(){document.querySelectorAll('time.due[datetime]').forEach(time=>time.classList.toggle('overdue',time.dateTime.includes('T')&&new Date(time.dateTime).getTime()<Date.now()));}
+function refreshDeadlines(){
+ if(!authenticated())return;
+ const today=localDateParts(new Date()).date;
+ let filterChanged=false;
+ for(const time of document.querySelectorAll('time.due[datetime]')){
+  const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<Date.now():time.dateTime<today);
+  const wasLate=time.classList.contains('overdue');
+  time.classList.toggle('overdue',late);
+  if(wasLate!==late){
+   filterChanged=true;
+   const label=time.closest('.task')?.querySelector('.overdue-label');
+   if(late&&!label)time.closest('.task')?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
+   else if(!late)label?.remove();
+  }
+ }
+ if(filterChanged&&state.overdueOnly)render();
+}
 async function reload({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
  if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
@@ -112,7 +131,17 @@ async function reload({background=false}={}){
  if(archiveChanged)Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});render();if(!background)refreshNotifications();
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
-function notificationMessage(item){const who=same(item.actor_id,state.personId)?'You':item.actor_name;return `${who} completed “${item.task_title}”.`;}
+function notificationMessage(item){
+ const who=same(item.actor_id,state.personId)?'You':item.actor_name;
+ const title='“'+item.task_title+'”';
+ switch(item.kind){
+  case 'assigned':return who+' assigned you '+title+'.';
+  case 'reassigned':return who+' reassigned '+title+' to you.';
+  case 'unassigned':return who+' reassigned '+title+' to someone else.';
+  case 'deadline':return who+' changed the deadline for '+title+'.';
+  default:return who+' completed '+title+'.';
+ }
+}
 function renderNotifications(){
  const badge=$('notificationBadge');badge.textContent=notifications.unread>99?'99+':String(notifications.unread);badge.classList.toggle('hidden',!notifications.unread);
  $('notificationsButton').setAttribute('aria-label',notifications.unread?`Notifications, ${notifications.unread} unread`:'Notifications');
@@ -147,8 +176,10 @@ function taskRow(t,p){
  const doneAction=owns&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
  const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${escapeHtml(t.id)}">Edit</button>`:'';
  const history=t.has_history?`<details class="cycle-history" data-task-id="${escapeHtml(t.id)}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
- const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${t.due_at&&new Date(t.due_at).getTime()<Date.now()?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
- return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${progressAction}${doneAction}</div></li>`;
+ const late=isOverdue(t);
+ const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
+ const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
+ return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
  if(!['member','admin'].includes(state.stage))return;
@@ -158,15 +189,19 @@ function render(){
  tasksByPerson.clear();
  for(const task of state.tasks){const key=String(task.person_id);if(!tasksByPerson.has(key))tasksByPerson.set(key,new Map());const statuses=tasksByPerson.get(key);if(!statuses.has(task.status))statuses.set(task.status,[]);statuses.get(task.status).push(task);}
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
+ $('activityToggle').classList.toggle('hidden',!state.admin);
+ $('overdueFilter').classList.toggle('hidden',!state.admin);
+ $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
+ $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
- const people=state.people.slice().sort(byRank);
+ const people=state.people.slice().sort(byRank).filter(p=>!state.overdueOnly||tasksFor(p,'current').some(isOverdue));
  $('leaders').innerHTML=people.length?people.map(p=>{
   const roles=(p.roles||[p.rank]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
-  const tasks=tasksFor(p,state.view);
+  const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
- }).join(''):'<p class="no-people">No people added yet.</p>';
+ }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':'No people added yet.'}</p>`;
  for(const details of $('leaders').querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
  if(focusedButton||focusedHistory){const target=focusedButton?[...$('leaders').querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...$('leaders').querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
@@ -258,9 +293,30 @@ $('leaders').addEventListener('toggle',async e=>{
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}});
+async function loadActivity(){
+ if(!state.admin||!authenticated()||activity.loading||(activity.loaded&&!activity.nextCursor))return;
+ const version=sessionVersion,revision=activity.revision;
+ activity.loading=true;$('loadActivityMore').disabled=true;
+ if(!activity.loaded)$('activityEntries').textContent='Loading activity…';
+ try{
+  const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
+  if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
+  if(!Array.isArray(data.items))throw Error('Invalid activity response.');
+  const seen=new Set(activity.items.map(item=>item.id));
+  activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
+  activity.nextCursor=data.nextCursor||null;activity.loaded=true;
+  $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
+  $('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
+ }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin)$('activityEntries').textContent=error.message;}
+ finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}
+}
+$('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});
+$('loadActivityMore').addEventListener('click',loadActivity);
+
 $('loadArchiveMore').addEventListener('click',loadArchive);
 $('archivedTasks').addEventListener('click',async e=>{const b=e.target.closest('button[data-action="restore"]');if(!b||!state.admin||taskActions.has(String(b.dataset.id)))return;const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}});
-document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;render();}));
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
+$('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
 $('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});
