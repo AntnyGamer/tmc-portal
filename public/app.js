@@ -349,7 +349,7 @@ function render(){
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
- $('mineFilter').textContent=state.mineOnly?'View team tasks':'Show my tasks';
+ $('mineFilter').textContent='My tasks only';
  $('taskPageTitle').textContent=state.mineOnly?'My tasks':'Team tasks';
  $('overdueFilter').classList.toggle('hidden',!state.admin);
  $('downloadBackup').classList.toggle('hidden',!state.admin);
