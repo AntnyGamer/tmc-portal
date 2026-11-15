@@ -693,16 +693,10 @@ $('leaders').addEventListener('change',async event=>{
  const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
  const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));
  if(!t||!same(t.person_id,state.personId)||taskActions.has(String(id)))return;
- let note='';
- if(select.value!=='accepted'){
-  note=window.prompt('Optional explanation (up to 500 characters)',t.response_note||'');
-  if(note===null){select.value=t.response_status||'accepted';return;}
-  if(note.length>500){select.value=t.response_status||'accepted';notice('Use an explanation under 500 characters.');return;}
- }
  const version=sessionVersion;taskActions.add(String(id));select.disabled=true;
  try{
-  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status:select.value,note})});
-  await reload();notice('Task response updated.');
+  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status:select.value,note:''})});
+  await reload();notice(select.value==='accepted'?'Task accepted.':'Task response updated. You can add an explanation if needed.');
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
