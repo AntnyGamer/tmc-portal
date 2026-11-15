@@ -30,7 +30,7 @@ The login screen, compact header, and favicon use the **original TMC flag-and-cr
 
 ## Install and run
 
-Requirements: Node.js 24.22.3 LTS (as pinned in `.node-version`) and PostgreSQL 14+ (Neon compatible).
+Requirements: Node.js 26.13.1 LTS (as pinned in `.node-version`) and PostgreSQL 14+ (Neon compatible).
 
 ```bash
 npm install
@@ -51,7 +51,7 @@ Set `NODE_ENV=production` when served behind HTTPS, so cookies get the `Secure` 
 
 Generate separate hashes for Leadership (`VIEW_PASSWORD_HASH`) and Other (`OTHER_PASSWORD_HASH`) in the deployment's private environment settings. Keep hashes and passwords out of source control. Updating the environment requires a deployment to take effect. No fallback allows one gate to use the other's secret.
 
-For development, use the pinned Node.js 24.22.3 LTS. Node.js 22.23.5+ (22.x) or 26+ also meets the current DOM test dependency requirements. Run `npm ci` followed by `npm test` for the complete API, DOM, and isolated PostgreSQL-engine suite. Production installs omit development dependencies; `postinstall` runs the server tests and generates the versioned asset files. `npm run build` can also regenerate assets after frontend changes. Commit the resulting hashed files and updated HTML together; the build retains existing hashed files for older pages.
+For development, use the pinned Node.js 26.13.1 LTS. Use the pinned Node.js 26 LTS version for reproducible installs and tests. Run `npm ci` followed by `npm test` for the complete API, DOM, and isolated PostgreSQL-engine suite. Production installs omit development dependencies; `postinstall` runs the server tests and generates the versioned asset files. `npm run build` can also regenerate assets after frontend changes. Commit the resulting hashed files and updated HTML together; the build retains existing hashed files for older pages.
 
 Completed history is fetched on demand from `/api/archive` in pages of 50, using timestamp-and-ID cursors that preserve PostgreSQL microsecond precision. The current client requests `/api/overview?active=1`; the unfiltered overview remains available for existing clients during rollout.
 
