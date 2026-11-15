@@ -133,7 +133,7 @@ Task assignees still have **Accepted**, **Need Help** and **Can't Do** responses
 
 The portal supports **Add to Home Screen** using an app manifest and the official embedded TMC emblem. Its service worker is network-only: private tasks, sessions, donations, and resource data are **never cached for offline use**. An internet connection is still required; no weekly email summaries were added.
 
-## Announcements, acknowledgments, dashboard and admin resources
+## Announcements, member rules, dashboard and resources
 
 The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
 
@@ -141,7 +141,7 @@ The same dialog links to the organization's **Member Rules** page (https://www.t
 
 The compact dashboard displays the signed-in person's current tasks, deadlines in the coming seven days, unread announcements and newly added shared resources. The resources counter shows a dash if Google Drive isn't connected. Resource search is client-side and adds **zero additional Drive scans**; the library still loads only when opened, except for one summary query after login.
 
-Administrators can use the separate **Admin-only resources** selection, which is secured by a second dedicated private Google Drive folder; users of any other role receive an HTTP 403 even if they guess its URL. Administrators may mark selected shared files as requiring acknowledgment and review individual confirmations. The **Resource activity history** shows upload/rename/trash/requirement changes with the actor and timestamp from PostgreSQL. No file descriptions were added.
+Administrators can use the separate **Admin-only resources** selection, which is secured by a second dedicated private Google Drive folder; users of any other role receive an HTTP 403 even if they guess its URL. The **Resource activity history** shows uploads, renames and moves to trash, with the actor and timestamp recorded in PostgreSQL. Promotional resources do not require acknowledgments. No file descriptions were added.
 
 The two Drive folders were created under the organization account without moving other files:
 - Shared: [TMC Member Resources](https://drive.google.com/drive/folders/1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39).
