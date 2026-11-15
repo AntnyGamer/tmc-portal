@@ -179,4 +179,4 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  }catch(e){next(e);}});
  return {scopeFrom};
 }
-module.exports={schema,registerPortalFeatures,validateAnnouncement,rulesVersion,scopeFrom,RULES_URL};
+module.exports={schema,registerPortalFeatures,scopeFrom};
