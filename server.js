@@ -128,7 +128,15 @@ function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete
 function restrictOrigin(req,res,next){
  if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
   const origin=req.headers.origin;
-  if(origin){try{if(new URL(origin).origin!==`${req.protocol}://${req.headers.host}`)return res.status(403).json({error:'Invalid request origin.'});}catch{return res.status(403).json({error:'Invalid request origin.'});}}
+  if(origin){try{
+   const received=new URL(origin).origin;
+   const direct=`${req.protocol}://${req.headers.host}`;
+   // Render terminates HTTPS before Node. Compare against the configured public
+   // HTTPS origin only when the request also targets that exact public host.
+   const publicOrigin=publicPortalOrigin();
+   const proxyHttps=req.headers.host===new URL(publicOrigin).host&&received===publicOrigin;
+   if(received!==direct&&!proxyHttps)return res.status(403).json({error:'Invalid request origin.'});
+  }catch{return res.status(403).json({error:'Invalid request origin.'});}}
   else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
  }next();
 }
@@ -842,8 +850,13 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,
 });
 // Members choose their own verified email address. Administrators cannot opt in other users.
 app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at FROM people WHERE id=$1',[req.user.personId]);
- res.json({configured:emailAvailable(),email:rows[0]?.email_address||'',enabled:rows[0]?.email_enabled||false,pending:rows[0]?.email_pending||'',prompt:!rows[0]?.email_prompt_dismissed_at&&!rows[0]?.email_address&&!rows[0]?.email_pending});
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
+ const preference=rows[0]||{};
+ const pending=preference.email_pending||'';
+ const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
+ res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),pending,
+  resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
+  prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
 }catch(error){next(error);}});
 app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
@@ -864,7 +877,7 @@ app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>
  const token=crypto.randomBytes(32).toString('hex');
  const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
   email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
-  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING id`,
+  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING email_verification_sent_at,email_verify_expires`,
   [req.user.personId,address,tokenHash(token)]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
@@ -874,7 +887,9 @@ ${publicPortalOrigin()}/email/verify?token=${token}
 This request expires in 24 hours. If you did not request this, ignore this message.`,
   idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
- res.json({ok:true,pending:address,verified:false});
+ const sentAt=changed.rows[0].email_verification_sent_at;
+ res.json({ok:true,pending:address,verified:false,
+  resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET only displays a confirmation form; link-preview crawlers cannot activate emails.
 app.get('/email/verify',(req,res)=>{
@@ -926,7 +941,7 @@ app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{tr
  await pipeline(file.stream,limit,res);
 }catch(error){if(res.headersSent)res.destroy();else next(error);}});
 app.post('/api/resources',session,requireMember,requireAdmin,db,
- express.raw({type:'application/octet-stream',limit:'8mb'}),async(req,res,next)=>{try{
+ express.raw({type:'application/octet-stream',limit:'25mb'}),async(req,res,next)=>{try{
  let name;
  try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
  catch{return res.status(400).json({error:'Invalid file name.'});}
