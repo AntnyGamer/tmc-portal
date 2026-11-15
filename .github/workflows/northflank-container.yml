@@ -1,0 +1,29 @@
+name: Northflank container verification
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package.json
+      - package-lock.json
+      - server.js
+      - scripts/**
+      - .github/workflows/northflank-container.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image without credentials
+        run: docker build --tag tmc-portal:northflank .
+      - name: Smoke-test the production image
+        run: |
+          docker run --rm --entrypoint node tmc-portal:northflank -e "const fs=require('node:fs');require('express');require('pg');require('./donation-sheet');if(!fs.existsSync('public/index.html'))process.exit(1);"
+          test "$(docker run --rm --entrypoint id tmc-portal:northflank -u)" = "1000"
