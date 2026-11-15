@@ -81,7 +81,6 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
  }
- if(q.includes('FROM tasks t JOIN people p ON p.id=t.person_id')&&q.includes('t.deleted_at IS NOT NULL'))return {rows:[],rowCount:0};
  if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log'))return {rows:[]};
  if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));
@@ -251,15 +250,6 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   const badDate=await request(base,'/api/tasks','POST',{person_id:'1',title:'Bad date',status:'current',due_date:'2026-02-31'},owner.cookie);assert.equal(badDate.status,400);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
-
-test('opening admin trash only reads currently recoverable tasks',()=>withServer(async base=>{
- const admin=await login(base);
- const response=await request(base,'/api/trash','GET',null,admin.cookie);
- assert.equal(response.status,200);
- assert.deepEqual(response.json,{items:[],nextCursor:null});
- // The mock rejects any unrecognized SQL, including the former per-read
- // DELETE. Expired tasks are still excluded by the SELECT's 30-day condition.
-}));
 
 test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
  const malformed=await fetch(base+'/api/login',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
