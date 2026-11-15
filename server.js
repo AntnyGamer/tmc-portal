@@ -599,29 +599,28 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-// Activation codes are shown only to admins. Key six-digit digests so a leaked database cannot cheaply enumerate them.
-// Preserve verification of existing 32-character codes until those codes expire.
-const activationDigest=code=>/^[0-9]{6}$/.test(code)?crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex'):crypto.createHash('sha256').update(code).digest('hex');
+// Six-digit activation codes are shown only to administrators and stored as keyed hashes.
+const activationDigest=code=>crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex');
 app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
  const digest=activationDigest(code);
- const expires=new Date(Date.now()+7*24*60*60_000);
+ const expires=new Date(Date.now()+24*60*60_000);
  const result=await adminWrite(req.user,async client=>{
   const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
   if(!rows.length)return {status:409,body:{error:'Only active accounts without a personal password can be activated this way.'}};
-  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for seven days');
+  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for 24 hours');
   return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
  });
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-app.post('/api/activate',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req,res,next)=>{try{
  if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
  const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
- if(!id||typeof code!=='string'||!/^(?:[0-9]{6}|[A-Za-z0-9_-]{32})$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
+ if(!id||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
  const digest=activationDigest(code);
  const hash=await encodePassword(password);
  const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
