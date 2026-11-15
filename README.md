@@ -28,6 +28,10 @@ The login screen, compact header, and favicon use the **original TMC flag-and-cr
 - Leaving the page clears private content from the browser's page cache. Returning with Back or Forward validates the session and loads fresh data before showing member content.
 - Keep passwords and password hashes out of the Git repository. An earlier README exposed the shared entry password; rotate it in the deployment secrets because removing it from the current file does not erase repository history.
 
+## Alternative always-on hosting (Northflank)
+
+The repository includes a production Node 24 `Dockerfile`, a secret-safe `.dockerignore`, and a staged migration checklist in [docs/northflank-migration.md](docs/northflank-migration.md). **Render remains the live service until a Northflank account, verified pilot, secret configuration, and controlled cutover are complete.** Keep the same Neon database; do not duplicate production data.
+
 ## Install and run
 
 Requirements: Node.js 20+ and PostgreSQL 14+ (Neon compatible).
