@@ -101,6 +101,17 @@ Render free web services can idle and need time to wake, even though this site i
 
 The hosting investigation and the requirements before moving production are in [docs/hosting-review.md](docs/hosting-review.md). Hosting has not changed as part of this branch.
 
+## Private Google Drive member resources
+
+The **Member resources** item in the signed-in account menu opens an on-demand file directory backed by the organization's dedicated [TMC Member Resources folder](https://drive.google.com/drive/folders/1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39). It is an initially empty subfolder of TMC Files, separate from the internal donation log, bylaws drafts and other documents. No existing Drive files were moved, and the folder's sharing permissions remain restricted.
+
+- **Every personally signed-in portal user** (Leadership or Other) can list and download files in this exact folder. A shared gate password alone is insufficient. The server streams non-native files and exports Google Docs, Sheets, Slides or Drawings as downloadable PDFs, so users do not need access to the owner's Google account.
+- **Only portal administrators** can upload supported files (PDF, PNG, JPEG, WebP, text, CSV, DOCX, XLSX and PPTX up to 8 MB each), rename files or move them to Google Drive's trash. The server validates the user's session on each action, and validates that any requested file has this folder as its direct parent. It never allows arbitrary Google Drive IDs, shortcuts, nested folders or another account's Drive contents.
+- Files are fetched only when the member opens the dialog, not during every portal refresh. The site cannot change the underlying Google Drive owner/sharing settings. A portal role grants access through the portal, not direct editing permission in Google Drive.
+- The server requires an authorized Google credential with **Drive read/write access** to the dedicated folder: set the `GOOGLE_DRIVE_CREDENTIALS_JSON` environment secret to an OAuth `authorized_user` credential for `themoralcoalition@gmail.com` with Google Drive access, or to a Google service account credential **after sharing only the dedicated folder** with that service account as Editor. Enable the Google Drive API for that credential's project. These secrets are not committed to GitHub. An existing `GOOGLE_SHEETS_CREDENTIALS_JSON` credential is tried as a fallback, but it may lack Google Drive scopes; if so, configure the separate Drive credential.
+- `GOOGLE_DRIVE_FOLDER_ID` can override the default folder ID if you intentionally create a new resources folder. Do **not** set it to the parent TMC Files folder or to a folder containing donor or internal records. The default is the dedicated folder created on November 15, 2026.
+- On a missing or failing credential, the portal does not expose documents; it shows an unavailable message. The rest of the portal, including its donation log, works independently. The existing Google Drive folder remains under Google's separate permissions.
+
 ## Private donation sheet editor
 
 Every personally authenticated portal user can open **Donation log**, read the existing **Donator List Log**, and save individual cells through the server. The public spreadsheet permission must remain **Restricted**. A shared-password gate alone cannot read or edit it. The original Google Sheets link remains administrator-only. Google still enforces the owner's account access for that original link.
