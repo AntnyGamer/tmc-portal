@@ -360,10 +360,16 @@ test('expired login counters are reusable without waiting for a full map sweep',
  for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403);
  assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,429);
  const clock=Date.now;
- Date.now=()=>clock()+16*60_000;
+ let now=clock();
+ Date.now=()=>now;
  try{
+  // At 14:59 the counter is still live. Sweep it then, so the next scheduled
+  // full sweep is at 15:59, after this counter's 15:00 expiry.
+  now+=14*60_000+59_000;
+  assert.equal((await request(base,'/api/login','POST',{password:'wrong'},'',{'X-Forwarded-For':'198.51.100.252'})).status,401);
+  now+=2_000;
   assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403,
-   'Expired IP and account counters should not block a fresh attempt');
+   'Expired IP and account counters should reset before the next map-wide sweep');
  }finally{Date.now=clock;}
 }));
 
