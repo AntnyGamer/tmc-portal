@@ -1,0 +1,25 @@
+{
+  "name": "tmc-leadership-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Moral Coalition's secure, lightweight leadership and task portal",
+  "engines": {
+    "node": "^26.13.1"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "test:server": "node --test test/auth.test.js",
+    "build": "node scripts/render-roles.js && node scripts/version-assets.js",
+    "postinstall": "npm run test:server && npm run build"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "google-auth-library": "^11.3.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "jsdom": "^31.0.1"
+  }
+}

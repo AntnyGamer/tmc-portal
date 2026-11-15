@@ -1,0 +1,288 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Readable}=require('node:stream');
+const {createResourceDrive,MAX_BYTES,safeName}=require('../drive-resources');
+const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
+const FILE='1saPzq4v1GdKX6T23bYT';
+const OTHER='1TnC38wNAd8PPkn9eXYz';
+
+test('resources are unavailable without authorized Google credentials',async()=>{
+ const drive=createResourceDrive({});
+ assert.equal(drive.enabled(),false);
+ await assert.rejects(()=>drive.list(),{status:503});
+ assert.equal(safeName('../private'),null);
+ assert.equal(safeName('x\nfile'),null);
+ assert.equal(safeName('quarterly-report.pdf'),'quarterly-report.pdf');
+});
+
+test('the reader lists only direct files, never folders or Google Drive shortcuts',async()=>{
+ let sent;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  sent=opts;
+  return {data:{files:[
+   {id:FILE,name:'Membership guide.pdf',mimeType:'application/pdf',size:'1802'},
+   {id:OTHER,name:'Secret folder',mimeType:'application/vnd.google-apps.folder'},
+   {id:'18cf67M28ph2QdkJ99L',name:'Shortcut',mimeType:'application/vnd.google-apps.shortcut'}
+  ]}};
+ }});
+ const files=await drive.list();
+ assert.equal(files.length,1);
+ assert.equal(files[0].name,'Membership guide.pdf');
+ assert.match(sent.params.q,/^'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39' in parents and trashed = false$/);
+ assert.equal(sent.params.pageSize,100);
+});
+
+test('file access checks direct parent before reading or changing bytes',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='GET'&&opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Private.pdf',mimeType:'application/pdf',parents:['different-folder']}};
+  throw Error('Must not fetch media or mutate a file outside the configured folder');
+ }});
+ for(const action of [
+  ()=>drive.download(FILE),()=>drive.rename(FILE,'Rename.pdf'),()=>drive.trash(FILE)
+ ])await assert.rejects(action(),{status:404});
+ assert.equal(calls.length,3);
+ await assert.rejects(()=>drive.download('..'),{status:400});
+});
+
+test('upload enforces a small file allowlist and pins the parent folder server-side',async()=>{
+ let operation;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  operation=opts;
+  return {data:{id:FILE,name:'Guide.pdf',mimeType:'application/pdf',size:'10'}};
+ }});
+ for(const name of ['virus.html','widget.svg','script.js','../secret.pdf',''])await assert.rejects(()=>drive.upload({name,buffer:Buffer.from('safe')}),{status:400});
+ await assert.rejects(()=>drive.upload({name:'Big.pdf',buffer:Buffer.alloc(MAX_BYTES+1)}),{status:400});
+ const result=await drive.upload({name:'Guide.pdf',buffer:Buffer.from('sample pdf')});
+ assert.equal(result.name,'Guide.pdf');
+ assert.equal(operation.method,'POST');
+ assert.match(operation.url,/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files$/);
+ assert.ok(operation.data.includes(Buffer.from('"parents":["'+FOLDER+'"]')));
+ assert.ok(operation.data.includes(Buffer.from('sample pdf')));
+ assert.match(operation.headers['Content-Type'],/^multipart\/related; boundary=/);
+});
+
+test('25 MB uploads use a Google Drive resumable session and stay inside the resources folder',async()=>{
+ assert.equal(MAX_BYTES,25*1024*1024);
+ const calls=[];
+ const session='https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=opaque-test-id';
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='POST')return {headers:{location:session},data:null};
+  if(opts.method==='PUT')return {data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(MAX_BYTES)}};
+  throw Error('Unexpected upload operation');
+ }});
+ const result=await drive.upload({name:'Large.pdf',buffer:Buffer.alloc(MAX_BYTES)});
+ assert.equal(result.name,'Large.pdf');
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].method,'POST');
+ assert.equal(calls[0].params.uploadType,'resumable');
+ assert.deepEqual(calls[0].data.parents,[FOLDER]);
+ assert.equal(calls[0].headers['X-Upload-Content-Length'],String(MAX_BYTES));
+ assert.equal(calls[1].method,'PUT');
+ assert.equal(calls[1].url,session);
+ assert.equal(calls[1].data.length,MAX_BYTES);
+ assert.equal(calls[1].timeout,90_000);
+});
+
+test('Drive upload refuses a resumable session outside the Google API host',async()=>{
+ const drive=createResourceDrive({request:async()=>({headers:{location:'https://elsewhere.example/collect'},data:null})});
+ await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+});
+
+test('native Docs can be downloaded as PDF but cannot access files outside the folder',async()=>{
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Welcome',parents:[FOLDER],mimeType:'application/vnd.google-apps.document'}};
+  if(opts.url.endsWith('/'+FILE+'/export'))return {data:Readable.from(['PDF_CONTENT'])};
+  throw Error('unexpected request');
+ }});
+ const file=await drive.download(FILE);
+ assert.equal(file.mimeType,'application/pdf');
+ assert.equal(file.name,'Welcome.pdf');
+ const chunks=[];for await(const chunk of file.stream)chunks.push(chunk);
+ assert.equal(Buffer.concat(chunks.map(x=>Buffer.from(x))).toString(),'PDF_CONTENT');
+});
+
+test('Drive lists thumbnails without revealing their private short-lived URLs',async()=>{
+ const drive=createResourceDrive({request:async opts=>{
+  assert.ok(opts.params.fields.includes('hasThumbnail'));
+  return {data:{files:[{id:FILE,name:'Flyer.png',mimeType:'image/png',
+   hasThumbnail:true,thumbnailLink:'https://lh3.googleusercontent.com/private-thumbnail'}]}};
+ }});
+ const files=await drive.list();
+ assert.equal(files[0].hasThumbnail,true);
+ assert.equal(files[0].thumbnailLink,undefined);
+ assert.equal(JSON.stringify(files).includes('googleusercontent'),false);
+});
+
+test('private previews verify folder membership and MIME type before sending file bytes',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('IMAGE_DATA')])};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',
+   size:'1234',parents:[FOLDER]}};
+  throw Error('Unexpected request');
+ }});
+ const file=await drive.download(FILE,{preview:true});
+ assert.equal(file.mimeType,'image/png');
+ assert.equal(file.name,'Flyer.png');
+ let bytes='';for await(const chunk of file.stream)bytes+=chunk.toString();
+ assert.equal(bytes,'IMAGE_DATA');
+ assert.equal(calls.length,2);
+ const office=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url.endsWith('/'+FILE),true,'Office previews must not download original bytes');
+  return {data:{id:FILE,name:'Flyer.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',parents:[FOLDER]}};
+ }});
+ await assert.rejects(()=>office.download(FILE,{preview:true}),{status:415});
+ const outside=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url.endsWith('/'+FILE),true);
+  return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:['private-other-folder']}};
+ }});
+ await assert.rejects(()=>outside.download(FILE,{preview:true}),{status:404});
+});
+
+test('private thumbnail proxy validates parents, Google host and image responses',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:[FOLDER],
+   thumbnailLink:'https://lh3.googleusercontent.com/a/thumbnail?sz=w240'}};
+  assert.equal(opts.url,'https://lh3.googleusercontent.com/a/thumbnail?sz=w240');
+  assert.equal(opts.responseType,'stream');
+  assert.equal(opts.maxRedirects,0);
+  return {data:Readable.from([Buffer.from('JPEG_BYTES')]),headers:{'content-type':'image/jpeg'}};
+ }});
+ const image=await drive.thumbnail(FILE);
+ assert.equal(image.mimeType,'image/jpeg');
+ assert.equal(image.maxBytes,2*1024*1024);
+ assert.equal(calls.length,2);
+ const payload=[];for await(const chunk of image.stream)payload.push(chunk);
+ assert.equal(Buffer.concat(payload).toString(),'JPEG_BYTES');
+ const invalid=createResourceDrive({request:async opts=>({data:{id:FILE,name:'Safe.png',
+  mimeType:'image/png',parents:[FOLDER],thumbnailLink:'https://evil.example/private'}})});
+ await assert.rejects(()=>invalid.thumbnail(FILE),{status:404});
+ const spoof=createResourceDrive({request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Safe.png',mimeType:'image/png',parents:[FOLDER],
+   thumbnailLink:'https://lh3.googleusercontent.com/something'}};
+  return {data:Readable.from(['not an image']),headers:{'content-type':'text/html'}};
+ }});
+ await assert.rejects(()=>spoof.thumbnail(FILE),{status:404});
+});
+
+test('renames and deletions remain soft changes only',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='GET')return {data:{id:FILE,name:'Guide.pdf',mimeType:'application/pdf',parents:[FOLDER]}};
+  if(opts.method==='PATCH'&&opts.data.name)return {data:{id:FILE,name:opts.data.name,mimeType:'application/pdf'}};
+  return {data:{}};
+ }});
+ const renamed=await drive.rename(FILE,'Guide updated.pdf');
+ assert.equal(renamed.name,'Guide updated.pdf');
+ assert.equal(renamed.previousName,'Guide.pdf');
+ const trashed=await drive.trash(FILE);
+ assert.deepEqual(trashed,{ok:true,previousName:'Guide.pdf'});
+ assert.equal(calls.filter(c=>c.method==='GET').length,2,
+  'Rename and trash each verify folder membership once, not twice');
+ assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
+ assert.deepEqual(calls.at(-1).data,{trashed:true});
+ assert.equal(calls.some(c=>c.method==='DELETE'),false);
+});
+
+test('raster images without Google thumbnails can be displayed through the private thumbnail endpoint',async()=>{
+ const calls=[],validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  // Google can send a generic content type for valid image media.
+  if(opts.params?.alt==='media')return {data:Readable.from([validPng]),headers:{'content-type':'application/octet-stream'}};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.png',mimeType:'image/png',
+   size:'4194304',hasThumbnail:false,parents:[FOLDER]}};
+  throw Error('Unexpected external request');
+ }});
+ const preview=await drive.thumbnail(FILE);
+ assert.equal(preview.mimeType,'image/png');
+ assert.equal(preview.maxBytes,MAX_BYTES);
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].params.alt,'media');
+ const parts=[];for await(const part of preview.stream)parts.push(part);
+ assert.deepEqual(Buffer.concat(parts.map(p=>Buffer.from(p))),validPng);
+});
+
+test('raster images fall back to original bytes when Google rejects its thumbnail URL',async()=>{
+ const calls=[],validWebp=Buffer.from('524946460000000057454250','hex');
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from([validWebp]),headers:{'content-type':'image/webp'}};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.webp',mimeType:'image/webp',
+   size:'150000',parents:[FOLDER],thumbnailLink:'https://lh3.googleusercontent.com/expired'}};
+  if(opts.url==='https://lh3.googleusercontent.com/expired')throw Error('Expired Drive thumbnail');
+  throw Error('Unexpected request');
+ }});
+ const preview=await drive.thumbnail(FILE);
+ assert.equal(preview.mimeType,'image/webp');
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].params.alt,'media');
+ const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
+ assert.deepEqual(Buffer.concat(chunks.map(c=>Buffer.from(c))),validWebp);
+ const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
+  data:{id:FILE,name:'Document.pdf',mimeType:'application/pdf',parents:[FOLDER]}
+ })});
+ await assert.rejects(()=>missing.thumbnail(FILE),{status:404});
+});
+
+
+test('image magic reads across chunk boundaries without changing delivered bytes',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const content=Buffer.concat([validPng,Buffer.alloc(128*1024,0x7a)]);
+ const pieces=[content.subarray(0,2),content.subarray(2,7),content.subarray(7,11),content.subarray(11)];
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:Readable.from(pieces),headers:{'content-type':'application/octet-stream'}};
+  return {data:{id:FILE,name:'Large flyer.png',mimeType:'image/png',size:String(content.length),parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ const received=[];for await(const chunk of preview.stream)received.push(chunk);
+ assert.deepEqual(Buffer.concat(received.map(x=>Buffer.from(x))),content);
+});
+
+test('canceling a verified thumbnail stream also closes the provider stream',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const source=Readable.from([validPng,Buffer.alloc(512*1024)]);
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:source};
+  return {data:{id:FILE,name:'Canceled flyer.png',mimeType:'image/png',size:'524300',parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ for await(const chunk of preview.stream){
+  assert.deepEqual(Buffer.from(chunk),validPng);
+  break;
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.destroyed,true,'Cancel must close the upstream Google Drive response');
+});
+
+test('canceled image preview closes Google stream even before its first read',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const source=Readable.from([validPng,Buffer.alloc(32*1024)]);
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:source};
+  return {data:{id:FILE,name:'Early cancel.png',mimeType:'image/png',size:'32780',parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ // Do not start reading the returned stream: its generator has not begun.
+ preview.stream.destroy();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.destroyed,true,'Early cancellation must release the upstream stream');
+});
+
+test('original-image thumbnail fallback refuses HTML or spoofed media bytes',async()=>{
+ const fake=createResourceDrive({folderId:FOLDER,request:async options=>{
+  if(options.params?.alt==='media')return {data:Readable.from(['<script>not an image</script>']),
+   headers:{'content-type':'image/png'}};
+  return {data:{id:FILE,name:'Fake.png',mimeType:'image/png',parents:[FOLDER],size:'30'}};
+ }});
+ await assert.rejects(()=>fake.thumbnail(FILE),{status:404});
+});

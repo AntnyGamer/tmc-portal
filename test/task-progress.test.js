@@ -1,0 +1,263 @@
+'use strict';
+process.env.NODE_ENV='test';
+process.env.SESSION_KEY='task-progress-test-session-key';
+process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
+process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
+const crypto=require('node:crypto');
+const pg=require('pg');
+const {PGlite}=require('@electric-sql/pglite');
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const salt=crypto.randomBytes(16).toString('hex');
+process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TASK_TEST_GATE',salt,64).toString('hex');
+let database,expireBeforeUpdate=null,revokeAfterValidation=false;
+pg.Pool.prototype.query=async function(sql,params=[]){
+ if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
+ if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
+ const result=await database.query(sql,params);
+ if(revokeAfterValidation&&String(sql).startsWith('SELECT s.id,p.id::text')){revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=FALSE,credential_version=credential_version+1 WHERE id=1');}
+ return {...result,rowCount:result.affectedRows||result.rows.length};
+};
+pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
+const {app,encodePassword}=require('../server');
+
+test('recurring tasks and owner progress work in PostgreSQL',async t=>{
+ database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
+ async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
+ async function login(id,password){const gate=await request('/api/login','POST',{password:'TASK_TEST_GATE'});return (await request('/api/member','POST',{person_id:id,password},gate.cookie)).cookie;}
+ async function row(id){return (await database.query('SELECT * FROM tasks WHERE id=$1',[id])).rows[0];}
+ let admin,member,id;
+ try{
+  assert.equal((await request('/api/login','POST',{password:'TASK_TEST_GATE'})).status,200);
+  await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
+  admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
+  await t.test('administrators assign a seven-day task with a goal of 35',async()=>{
+   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],unread_count:0});
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:35,repeat_days:7},admin);assert.equal(created.status,201);id=created.body.id;
+   const task=await row(id);assert.equal(task.goal_count,35);assert.equal(task.progress_count,0);assert.equal(task.repeat_days,7);assert.ok(task.repeat_at>new Date());assert.equal(new Date(task.repeat_at)-new Date(task.cycle_started_at),7*86400000);
+   const forbidden=await request('/api/tasks','POST',{person_id:'2',title:'Forbidden',status:'current',goal_count:35,repeat_days:7},member);assert.equal(forbidden.status,403);
+  });
+  await t.test('only the assigned person can update the count',async()=>{
+   const current=await row(id);
+   assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},admin)).status,403);
+   const saved=await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);assert.equal(saved.status,200);assert.equal(saved.body.progress_count,18);assert.equal(saved.body.goal_count,35);assert.equal(saved.body.status,'current');
+   assert.equal((await request(`/api/tasks/${id}/complete`,'POST',undefined,member)).status,403);
+   assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:19,progress_version:current.progress_version},member)).status,409);
+   assert.equal((await row(id)).progress_count,18);
+  });
+  await t.test('goals and counts reject invalid values',async()=>{
+   for(const values of [{repeat_days:0},{repeat_days:1.5},{repeat_days:3651},{goal_count:0},{goal_count:'35'},{goal_count:1000001}]){
+    const result=await request('/api/tasks','POST',{person_id:'2',title:'Invalid settings',status:'current',...values},admin);assert.equal(result.status,400,JSON.stringify(values));
+   }
+   for(const count of [-1,1.5,'18',1000001])assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:count,progress_version:(await row(id)).progress_version},member)).status,400);
+  });
+  await t.test('finishing early keeps the original reset date and allows corrections',async()=>{
+   const before=await row(id);
+   const finished=await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:35,progress_version:before.progress_version},member);assert.equal(finished.status,200);assert.equal(finished.body.status,'current');
+   assert.equal(new Date((await row(id)).repeat_at).getTime(),new Date(before.repeat_at).getTime());
+   assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:finished.body.progress_version},member)).status,200);
+  });
+  await t.test('the scheduled reset archives the total exactly once and rejects old counts',async()=>{
+   const oldVersion=(await row(id)).progress_version;
+   await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '7 days 1 second',repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);
+   const reset=await request('/api/overview?active=1','GET',undefined,member);assert.equal(reset.status,200);const task=reset.body.tasks.find(task=>task.id===id);assert.equal(task.progress_count,0);assert.equal(task.progress_version,oldVersion+1);assert.ok(new Date(task.repeat_at)>new Date());assert.equal(task.has_history,true);
+   assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:20,progress_version:oldVersion},member)).status,409);
+   await Promise.all(Array.from({length:3},()=>request('/api/overview?active=1','GET',undefined,member)));
+   const history=await request(`/api/tasks/${id}/history`,'GET',undefined,member);assert.equal(history.status,200);assert.equal(history.body.cycles.length,1);assert.equal(history.body.cycles[0].progress_count,18);assert.equal(history.body.cycles[0].goal_count,35);assert.equal((await row(id)).progress_version,oldVersion+1);
+   assert.equal((await request(`/api/tasks/${id}/history`)).status,401);
+  });
+  await t.test('long idle periods move to the current cycle without inventing work',async()=>{
+   await database.query("UPDATE tasks SET progress_count=12,cycle_started_at=NOW()-INTERVAL '29 days',repeat_at=NOW()-INTERVAL '22 days' WHERE id=$1",[id]);
+   await request('/api/overview?active=1','GET',undefined,member);const task=await row(id);assert.equal(task.progress_count,0);assert.ok(new Date(task.repeat_at)>new Date());assert.ok(new Date(task.repeat_at)-Date.now()<7*86400000);
+   assert.equal((await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body.cycles.length,2);
+  });
+  await t.test('goal edits preserve the count; interval changes and reassignments reset it',async()=>{
+   let current=await row(id);await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);const before=await row(id);
+   const edited=await request(`/api/tasks/${id}`,'PATCH',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:40,repeat_days:7},admin);assert.equal(edited.status,200);current=await row(id);assert.equal(current.progress_count,18);assert.equal(new Date(current.repeat_at).getTime(),new Date(before.repeat_at).getTime());
+   assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:40,repeat_days:14},admin)).status,200);current=await row(id);assert.equal(current.progress_count,0);assert.equal(new Date(current.repeat_at)-new Date(current.cycle_started_at),14*86400000);
+   assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'1',title:'Post Reddit comments',status:'current'},admin)).status,200);current=await row(id);assert.equal(current.repeat_days,14);assert.equal(current.goal_count,40);
+   assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:1,progress_version:current.progress_version},member)).status,403);
+  });
+  await t.test('future repeats start when current and default to one completion',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Attend meeting',status:'future',repeat_days:7},admin);assert.equal(created.status,201);const nextId=created.body.id;let task=await row(nextId);assert.equal(task.goal_count,1);assert.equal(task.repeat_at,null);
+   assert.equal((await request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:1,progress_version:task.progress_version},member)).status,409);
+   assert.equal((await request(`/api/tasks/${nextId}`,'PATCH',{person_id:'2',title:'Attend meeting',status:'current'},admin)).status,200);task=await row(nextId);assert.ok(task.repeat_at);assert.equal(task.progress_count,0);
+  });
+  await t.test('one-time goals archive on completion and restore at zero',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Prepare flyers',status:'current',goal_count:10},admin);const nextId=created.body.id;let task=await row(nextId);
+   const finished=await request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:10,progress_version:task.progress_version},member);assert.equal(finished.status,200);assert.equal(finished.body.status,'completed');assert.ok((await row(nextId)).completed_at);
+   assert.equal((await request(`/api/tasks/${nextId}`,'PATCH',{person_id:'2',title:'Prepare flyers',status:'current'},admin)).status,200);task=await row(nextId);assert.equal(task.progress_count,0);assert.equal(task.goal_count,10);
+  });
+  await t.test('concurrent updates cannot silently overwrite one another',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Concurrent count',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id,task=await row(nextId);
+   const results=await Promise.all([18,19].map(count=>request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:task.progress_version},member)));assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);assert.equal((await row(nextId)).progress_version,2);
+  });
+  await t.test('a cycle ending between the reset check and the write rejects stale progress',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Boundary count',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id,task=await row(nextId);expireBeforeUpdate=nextId;
+   assert.equal((await request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:18,progress_version:task.progress_version},member)).status,409);assert.equal((await row(nextId)).progress_count,0);
+  });
+  await t.test('one-time deadlines preserve the instant and older date-only assignments',async()=>{
+   const values={person_id:'2',title:'Submit meeting notes',status:'current'};
+   const created=await request('/api/tasks','POST',{...values,due_at:'2026-12-04T17:30:00-05:00'},admin);assert.equal(created.status,201);const deadlineId=created.body.id;
+   assert.equal(new Date((await row(deadlineId)).due_at).toISOString(),'2026-12-04T22:30:00.000Z');assert.equal((await row(deadlineId)).due_date,null);
+   assert.equal((await request(`/api/tasks/${deadlineId}`,'PATCH',{...values,title:'Updated notes'},admin)).status,200);
+   assert.equal(new Date((await row(deadlineId)).due_at).toISOString(),'2026-12-04T22:30:00.000Z');
+   const overview=(await request('/api/overview?active=1','GET',undefined,member)).body;assert.equal(overview.tasks.find(task=>task.id===deadlineId).due_at,'2026-12-04T22:30:00.000Z');
+   const old=await request('/api/tasks','POST',{...values,due_date:'2026-12-05'},admin);assert.equal(old.status,201);assert.equal((await row(old.body.id)).due_at,null);
+   assert.equal((await request('/api/overview?active=1','GET',undefined,member)).body.tasks.find(task=>task.id===old.body.id).due_date,'2026-12-05');
+   for(const due_at of ['2026-02-30T12:00:00Z','2026-12-04T24:00:00Z','2026-12-04T17:30','0001-01-01T00:00:00+14:00','9999-12-31T23:59:00-14:00','invalid',123])assert.equal((await request('/api/tasks','POST',{...values,due_at},admin)).status,400,String(due_at));
+   assert.equal((await request(`/api/tasks/${deadlineId}`,'PATCH',{...values,due_at:null,due_date:'2026-12-06'},admin)).status,200);assert.equal((await row(deadlineId)).due_at,null);
+  });
+  await t.test('assignment, deadline, reassignment and administrator history alerts',async()=>{
+   const assigned=await request('/api/tasks','POST',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-15'},admin);
+   assert.equal(assigned.status,201);const taskId=assigned.body.id;
+   const notices=async cookie=>(await request('/api/notifications','GET',undefined,cookie)).body.notifications.filter(n=>n.task_title==='Assignment flow');
+   assert.equal((await notices(member))[0].kind,'assigned');
+   assert.equal((await notices(admin)).some(n=>n.kind==='assigned'),false);
+   const changed=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal(changed.status,200);assert.equal((await notices(member))[0].kind,'deadline');
+   await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal((await notices(member)).filter(n=>n.kind==='deadline').length,1);
+   const shifted=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'1',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal(shifted.status,200);
+   assert.equal((await notices(member))[0].kind,'unassigned');
+   assert.equal((await notices(admin))[0].kind,'reassigned');
+   const history=await request('/api/activity','GET',undefined,admin);
+   assert.equal(history.status,200);
+   assert.ok(history.body.items.some(x=>x.action==='task_added'&&x.subject==='Assignment flow'));
+   assert.ok(history.body.items.some(x=>x.action==='task_edited'&&x.detail.includes('Deadline changed')));
+   assert.ok(history.body.items.some(x=>x.action==='task_reassigned'&&x.subject==='Assignment flow'));
+   assert.equal((await request('/api/activity','GET',undefined,member)).status,403);
+   assert.equal((await request('/api/activity?before=bogus','GET',undefined,admin)).status,400);
+  });
+  await t.test('completion reaches every member once and read status is personal',async()=>{
+   const before=Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total);
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Notify the team',status:'current'},admin);assert.equal(created.status,201);const notificationTask=created.body.id;
+   assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,admin)).status,403);
+   assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,member)).status,200);
+   assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,member)).status,403);
+   assert.equal(Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total),before+2);
+   const forAdmin=(await request('/api/notifications','GET',undefined,admin)).body,forMember=(await request('/api/notifications','GET',undefined,member)).body;
+   assert.equal(forAdmin.notifications[0].task_title,'Notify the team');assert.equal(forAdmin.notifications[0].actor_name,'Task Member');assert.equal(forAdmin.notifications[0].id,forMember.notifications[0].id);assert.equal(forAdmin.notifications[0].read_at,null);
+   assert.equal((await request('/api/notifications/read','POST',{person_id:'2'},admin)).status,200);
+   const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
+   assert.equal(read.unread_count,0);assert.ok(read.notifications[0].read_at);assert.ok(unread.unread_count>0);assert.equal(unread.notifications[0].read_at,null);
+   assert.equal((await request('/api/notifications')).status,401);assert.equal((await request('/api/notifications/read','POST')).status,401);
+  });
+  await t.test('a repeating goal notifies once per cycle even with corrections and concurrent writes',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Weekly notification target',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id;
+   async function countNotices(){return Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications WHERE task_id=$1',[nextId])).rows[0].total);}
+   async function progress(count){return request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:(await row(nextId)).progress_version},member);}
+   assert.equal((await progress(18)).status,200);assert.equal(await countNotices(),1);
+   const version=(await row(nextId)).progress_version;
+   const simultaneous=await Promise.all([35,36].map(count=>request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:version},member)));assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,409]);assert.equal(await countNotices(),2);
+   await progress(18);await progress(35);assert.equal(await countNotices(),2);
+   await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '7 days 1 second',repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[nextId]);
+   await request('/api/overview?active=1','GET',undefined,member);assert.equal((await row(nextId)).completion_notified,false);
+   assert.equal((await progress(35)).status,200);assert.equal(await countNotices(),3);
+   const recipients=(await database.query('SELECT COUNT(*) AS total FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id WHERE n.task_id=$1',[nextId])).rows[0].total;assert.equal(Number(recipients),5);
+  });
+  await t.test('deadline reminders are personal and deduplicated per exact deadline',async()=>{
+   const due=new Date(Date.now()+6*3600_000).toISOString();
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Timed reminder scenario',status:'current',due_at:due},admin);
+   assert.equal(created.status,201);const taskId=created.body.id;
+   const notices=async()=>(await request('/api/notifications','GET',undefined,member)).body.notifications.filter(n=>n.task_title==='Timed reminder scenario');
+   assert.equal((await notices()).filter(n=>n.kind==='reminder').length,1);
+   await notices();await notices();
+   assert.equal(Number((await database.query("SELECT COUNT(*) AS n FROM task_notifications WHERE task_id=$1 AND kind='reminder'",[taskId])).rows[0].n),1);
+   assert.equal((await request('/api/notifications','GET',undefined,admin)).body.notifications.some(n=>n.task_title==='Timed reminder scenario'),false);
+   const changed=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Timed reminder scenario',status:'current',due_at:new Date(Date.now()+7*3600_000).toISOString()},admin);
+   assert.equal(changed.status,200);await notices();
+   assert.equal(Number((await database.query("SELECT COUNT(*) AS n FROM task_notifications WHERE task_id=$1 AND kind='reminder'",[taskId])).rows[0].n),2);
+  });
+  await t.test('only assignees may mark tasks blocked and unblock before completion',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Blocked scenario',status:'current'},admin);
+   assert.equal(created.status,201);const taskId=created.body.id;
+   assert.equal((await request(`/api/tasks/${taskId}/blocked`,'POST',{blocked:true,reason:'Waiting for approval'},admin)).status,409);
+   const blocked=await request(`/api/tasks/${taskId}/blocked`,'POST',{blocked:true,reason:'Waiting for approval'},member);
+   assert.equal(blocked.status,200);assert.equal(blocked.body.blocked_reason,'Waiting for approval');
+   assert.equal((await request(`/api/tasks/${taskId}/complete`,'POST',undefined,member)).status,403);
+   assert.equal((await request(`/api/tasks/${taskId}/blocked`,'POST',{blocked:true,reason:'again'},member)).status,409);
+   assert.equal((await request('/api/notifications','GET',undefined,admin)).body.notifications[0].kind,'blocked');
+   const current=(await request('/api/overview?active=1','GET',undefined,member)).body.tasks.find(t=>t.id===taskId);
+   assert.equal(current.blocked_reason,'Waiting for approval');
+   assert.equal((await request(`/api/tasks/${taskId}/blocked`,'POST',{blocked:false},member)).status,200);
+   assert.equal((await request(`/api/tasks/${taskId}/complete`,'POST',undefined,member)).status,200);
+  });
+  await t.test('recent owners can undo completed tasks, preserving original future status and goal safety',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Undo future completion',status:'future'},admin);assert.equal(created.status,201);
+   const id=created.body.id;
+   assert.equal((await request(`/api/tasks/${id}/complete`,'POST',undefined,member)).status,200);
+   assert.equal((await row(id)).completed_from,'future');
+   assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,admin)).status,409);
+   assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,200);
+   assert.equal((await row(id)).status,'future');
+   assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,409);
+   const goal=await request('/api/tasks','POST',{person_id:'2',title:'Undo goal completion',status:'current',goal_count:10},admin);assert.equal(goal.status,201);
+   const goalId=goal.body.id;
+   assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:7,progress_version:(await row(goalId)).progress_version},member)).status,200);
+   assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:10,progress_version:(await row(goalId)).progress_version},member)).status,200);
+   assert.equal((await row(goalId)).status,'completed');
+   assert.equal((await row(goalId)).progress_before_completion,7);
+   assert.equal((await request(`/api/tasks/${goalId}/undo`,'POST',undefined,member)).status,200);
+   assert.equal((await row(goalId)).status,'current');assert.equal((await row(goalId)).progress_count,7);
+   assert.equal((await row(goalId)).progress_before_completion,null);
+   await request(`/api/tasks/${id}/complete`,'POST',undefined,member);
+   await database.query("UPDATE tasks SET completed_at=NOW()-INTERVAL '6 minutes' WHERE id=$1",[id]);
+   assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,409);
+  });
+  await t.test('deleted tasks are hidden, admin-only recoverable, and purged after 30 days',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Recoverable trash test',status:'current'},admin);assert.equal(created.status,201);
+   const id=created.body.id;
+   assert.equal((await request(`/api/tasks/${id}`,'DELETE',undefined,member)).status,403);
+   assert.equal((await request(`/api/tasks/${id}`,'DELETE',undefined,admin)).status,200);
+   assert.equal((await request('/api/overview?active=1','GET',undefined,member)).body.tasks.some(x=>x.id===id),false);
+   assert.equal((await request('/api/trash','GET',undefined,member)).status,403);
+   const trash=await request('/api/trash','GET',undefined,admin);
+   assert.equal(trash.status,200);assert.ok(trash.body.items.some(x=>x.id===id));
+   assert.equal((await request('/api/trash?before=invalid','GET',undefined,admin)).status,400);
+   assert.equal((await request(`/api/tasks/${id}/complete`,'POST',undefined,member)).status,403);
+   assert.equal((await request(`/api/tasks/${id}/recover`,'POST',undefined,member)).status,403);
+   assert.equal((await request(`/api/tasks/${id}/recover`,'POST',undefined,admin)).status,200);
+   assert.ok((await request('/api/overview?active=1','GET',undefined,member)).body.tasks.some(x=>x.id===id));
+   assert.equal((await request(`/api/tasks/${id}`,'DELETE',undefined,admin)).status,200);
+   await database.query("UPDATE tasks SET deleted_at=NOW()-INTERVAL '31 days' WHERE id=$1",[id]);
+   assert.equal((await request('/api/trash','GET',undefined,admin)).status,200);
+   assert.equal((await database.query('SELECT id FROM tasks WHERE id=$1',[id])).rows.length,0);
+  });
+  await t.test('trash pages preserve deletion order and microsecond cursor precision',async()=>{
+   await database.exec("INSERT INTO tasks(person_id,title,status,deleted_at) SELECT 2,'Old deleted task '||i,'current',NOW()-INTERVAL '1 hour'+i*INTERVAL '1 microsecond' FROM generate_series(1,33) AS i");
+   const first=await request('/api/trash','GET',undefined,admin);
+   assert.equal(first.status,200);assert.equal(first.body.items.length,30);assert.ok(first.body.nextCursor);
+   assert.equal(first.body.items[0].title,'Old deleted task 33');
+   const cursor=JSON.parse(Buffer.from(first.body.nextCursor,'base64url').toString('utf8'));
+   assert.match(cursor.at,/\.\d{6}Z$/);
+   const second=await request('/api/trash?before='+first.body.nextCursor,'GET',undefined,admin);
+   assert.equal(second.status,200);assert.equal(second.body.nextCursor,null);
+   assert.equal(second.body.items.length,3);
+   const all=[...first.body.items,...second.body.items];
+   assert.equal(new Set(all.map(x=>x.id)).size,33);
+   for(let i=1;i<all.length;i++)assert.ok(new Date(all[i-1].deleted_at)>=new Date(all[i].deleted_at));
+  });
+  await t.test('revoking an administrator during validation prevents every task-management write',async()=>{
+   const original=(await database.query('SELECT credential_version FROM people WHERE id=1')).rows[0];const before=await row(id);
+   for(const [method,url,body] of [['POST','/api/tasks',{person_id:'2',title:'Revoked admin assignment',status:'current'}],['PATCH',`/api/tasks/${id}`,{person_id:'2',title:'Revoked admin edit',status:'current'}],['DELETE',`/api/tasks/${id}`,undefined]]){
+    revokeAfterValidation=true;
+    try{assert.equal((await request(url,method,body,admin)).status,403,method);}
+    finally{revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=TRUE,credential_version=$1 WHERE id=1',[original.credential_version]);}
+   }
+   assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
+  });
+  await t.test('only the latest 15 notices appear and older unread notices do not inflate the badge',async()=>{
+   await database.query(`WITH added AS (
+    INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title)
+    SELECT $1,2,'Task Member','Latest notification '||number FROM generate_series(1,20) number RETURNING id
+   ) INSERT INTO notification_recipients(notification_id,person_id) SELECT a.id,p.id FROM added a CROSS JOIN people p`,[id]);
+   await database.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=1 AND notification_id IN(SELECT id FROM task_notifications ORDER BY id DESC LIMIT 15)');
+   const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
+   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,0);assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,15);
+   assert.equal(read.notifications[0].task_title,'Latest notification 20');assert.equal(read.notifications[14].task_title,'Latest notification 6');
+   assert.ok(Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total)>0);
+  });
+ }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+});

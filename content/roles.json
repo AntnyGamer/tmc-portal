@@ -1,0 +1,199 @@
+{
+  "title": "The Moral Coalition - Leadership Position Descriptions",
+  "sourceUrl": "https://docs.google.com/document/d/1915RZeTZ06O3-uG4YicvD84R_SpXJVuyW1EnMtclV14/edit",
+  "sourceModifiedAt": "2026-11-13T00:37:26.864Z",
+  "authorityTitle": "Leadership Hierarchy and Authority",
+  "authority": "The following positions are ranked from highest to lowest authority and importance. The President and Vice President give final executive instructions, with the President taking precedence. Leaders supervise their assigned responsibilities, but rank alone does not give control over unrelated departments. The Executive Director coordinates minor leaders without overriding Chief Officers' supervision of their teams. All decisions remain subject to the organization's rules, bylaws, and the Board of Directors' ultimate governing authority.",
+  "roles": [
+    {
+      "name": "President",
+      "slug": "president",
+      "description": "The President leads The Moral Coalition, oversees its operations, and holds the highest executive authority among its officers. The President gives final executive instructions to the leadership team and supervises the Vice President. This position is intended for the Founder or a Board Member, subject to the bylaws and the Board's governing authority.",
+      "duties": [
+        "Set organizational priorities and oversee approved projects.",
+        "Approve or use organizational funds within the spending limits established by the Board and coordinate with the Treasurer.",
+        "Review member misconduct and authorize disciplinary actions in accordance with the Member Rules, Terms and Conditions, and bylaws."
+      ]
+    },
+    {
+      "name": "Vice President",
+      "slug": "vice-president",
+      "description": "The Vice President is the second-highest-ranking executive leader of The Moral Coalition. This role assists the President, helps oversee organizational activities, and may issue final executive instructions within responsibilities delegated by the President. When the President is unavailable, the Vice President performs the President's duties in accordance with the bylaws.",
+      "duties": [
+        "Help the President supervise major projects and follow up with leadership members.",
+        "Give executive instructions on matters assigned by the President.",
+        "Lead meetings and carry out the President's duties when the President is unavailable."
+      ]
+    },
+    {
+      "name": "Treasurer",
+      "slug": "treasurer",
+      "description": "The Treasurer oversees The Moral Coalition's finances, including expenses, revenue, and the accuracy of donation records. This role manages and supersedes the Donations Manager on financial matters.",
+      "duties": [
+        "Review and verify donation records submitted by the Donations Manager.",
+        "Report on the financial conditions of the organization.",
+        "Double check the origins and usage of organization funds."
+      ]
+    },
+    {
+      "name": "Secretary",
+      "slug": "secretary",
+      "description": "The Secretary is the in-house note-taker and announcement-maker for the organization. This role keeps track of important events, statements, minutes, etc.",
+      "duties": [
+        "Record meeting minutes.",
+        "Organize official documents, policies, leadership records, and meeting notices.",
+        "Send important messages or announcements to organization members."
+      ]
+    },
+    {
+      "name": "Executive Director",
+      "slug": "executive-director",
+      "description": "The Executive Director manages and coordinates the organization's minor leadership positions, including its directors, managers, and coordinators. This role helps make sure they complete their responsibilities and work together. The Executive Director coordinates with Chief Officers on departmental work but does not bypass their supervision of their own teams.",
+      "duties": [
+        "Check in with minor leadership members about their progress and any problems they are facing.",
+        "Assign or coordinate tasks and make sure leaders understand their responsibilities.",
+        "Report problems, unfinished work, and important progress to the President or other appropriate officers."
+      ]
+    },
+    {
+      "name": "Chief Communications Officer",
+      "slug": "chief-communications-officer",
+      "description": "The Chief Communications Officer leads communication with interested individuals, organizations, and potential partners in person, by phone, or by email. This role manages and supersedes the Communications Director.",
+      "duties": [
+        "Contact and respond to potential partners, organizations, and people interested in working with The Moral Coalition.",
+        "Arrange and participate in calls, meetings, and email conversations about possible partnerships or opportunities.",
+        "Oversee the Communications Director and review important external messages before they are sent when needed."
+      ]
+    },
+    {
+      "name": "Chief Outreach Officer",
+      "slug": "chief-outreach-officer",
+      "description": "The Chief Outreach Officer leads The Moral Coalition's online outreach across multiple social media platforms. They work to make the organization more active and encourage members and volunteers to participate in events, projects, and other activities. This role manages and supersedes the Digital Content Director and Social Media Outreach Director.",
+      "duties": [
+        "Oversee activity and outreach on multiple social media platforms.",
+        "Encourage members and volunteers to help with posts, outreach projects, and upcoming events.",
+        "Direct the Digital Content Director and Social Media Outreach Director and review their progress."
+      ]
+    },
+    {
+      "name": "Chief Membership Officer",
+      "slug": "chief-membership-officer",
+      "description": "The Chief Membership Officer oversees member recruitment, reviews, participation, and rule compliance. They recommend disciplinary action when needed and manage and supersede the Membership Director.",
+      "duties": [
+        "Find and recruit potential new members and help review membership requests.",
+        "Review member participation, behavior, and contributions to the organization.",
+        "Report membership concerns and recommend warnings or other action to leaders authorized to make those decisions."
+      ]
+    },
+    {
+      "name": "Chapter Director",
+      "slug": "chapter-director",
+      "description": "The Chapter Director supervises approved local and online chapters and acts as the main contact between chapter leaders and The Moral Coalition's leadership.",
+      "duties": [
+        "Check in with chapter leaders about membership, meetings, activities, and progress.",
+        "Review chapter activities to make sure they follow the organization's values, rules, and terms.",
+        "Report chapter accomplishments, concerns, and rule violations to the appropriate leadership."
+      ]
+    },
+    {
+      "name": "Membership Director",
+      "slug": "membership-director",
+      "description": "The Membership Director helps manage the day-to-day membership process under the Chief Membership Officer. This role focuses on welcoming members, keeping membership information organized, and helping members get involved.",
+      "duties": [
+        "Respond to people interested in joining and explain how membership works.",
+        "Keep membership records organized and help welcome new members.",
+        "Follow up with members about participation and report relevant updates to the Chief Membership Officer."
+      ]
+    },
+    {
+      "name": "Events Director",
+      "slug": "events-director",
+      "description": "The Events Director finds, plans, and helps coordinate activities that The Moral Coalition can participate in or host. This includes community events, information tables, meetings, and online events.",
+      "duties": [
+        "Look for suitable events and check dates, costs, applications, and participation rules.",
+        "Coordinate event supplies, volunteers, transportation or setup needs, and schedules.",
+        "Give leadership updates about upcoming events and report how completed events went."
+      ]
+    },
+    {
+      "name": "Community Outreach Director",
+      "slug": "community-outreach-director",
+      "description": "The Community Outreach Director helps The Moral Coalition connect with people and groups in local communities. This role focuses on introducing the organization, building relationships, and finding opportunities for community involvement.",
+      "duties": [
+        "Reach out to churches, community groups, schools, and other suitable organizations.",
+        "Look for opportunities for community service, informational tables, and joint activities.",
+        "Share promising contacts or partnership opportunities with the Chief Communications Officer for follow-up and approval."
+      ]
+    },
+    {
+      "name": "Communications Director",
+      "slug": "communications-director",
+      "description": "The Communications Director handles routine written and verbal communication for The Moral Coalition under the Chief Communications Officer. This role helps prepare messages, respond to ordinary inquiries, and keep communication organized.",
+      "duties": [
+        "Draft emails, announcements, letters, and responses to routine questions.",
+        "Help manage incoming messages and send approved information to interested people.",
+        "Coordinate with and follow directions from the Chief Communications Officer on important conversations or partnerships."
+      ]
+    },
+    {
+      "name": "Social Media Outreach Director",
+      "slug": "social-media-outreach-director",
+      "description": "The Social Media Outreach Director helps promote The Moral Coalition and reach new audiences through social media. This role works under the Chief Outreach Officer and concentrates on posting, sharing, and interacting with people online.",
+      "duties": [
+        "Publish approved posts and updates on the organization's social media accounts.",
+        "Respond to routine comments or messages and encourage interested people to learn more or join.",
+        "Track which posts reach people and suggest ways to improve social media outreach."
+      ]
+    },
+    {
+      "name": "Digital Content Director",
+      "slug": "digital-content-director",
+      "description": "The Digital Content Director creates digital materials for The Moral Coalition, including graphics, videos, flyers, and other online content. This role works under the Chief Outreach Officer and focuses on actually making the content used in outreach.",
+      "duties": [
+        "Create or edit social media graphics, videos, digital flyers, and other promotional materials.",
+        "Prepare content requested for campaigns, events, or educational posts.",
+        "Submit content for review before publication and keep finished files organized for future use."
+      ]
+    },
+    {
+      "name": "Volunteer Coordinator",
+      "slug": "volunteer-coordinator",
+      "description": "The Volunteer Coordinator helps organize members and volunteers who want to assist The Moral Coalition. This role makes sure people know what they can help with and when they are needed.",
+      "duties": [
+        "Ask volunteers about their interests, availability, and the types of tasks they can perform.",
+        "Help assign volunteers to events, online projects, and other activities.",
+        "Remind volunteers about upcoming responsibilities and report where more help is needed."
+      ]
+    },
+    {
+      "name": "Education Director",
+      "slug": "education-director",
+      "description": "The Education Director develops educational materials and activities that explain The Moral Coalition's mission and moral values.",
+      "duties": [
+        "Prepare educational posts, presentations, discussion topics, and informational materials.",
+        "Research topics and check factual claims before sharing educational content.",
+        "Help organize discussions or learning activities for members and interested people."
+      ]
+    },
+    {
+      "name": "Donations Manager",
+      "slug": "donations-manager",
+      "description": "The Donations Manager organizes donation campaigns, records incoming donations, and communicates with donors under the Treasurer's supervision.",
+      "duties": [
+        "Help organize approved donation requests and fundraising campaigns.",
+        "Record incoming donations and provide records to the Treasurer.",
+        "Thank donors when appropriate and report any donation or payment issues to the Treasurer."
+      ]
+    },
+    {
+      "name": "Standards Director",
+      "slug": "standards-director",
+      "description": "The Standards Director helps make sure members and leaders follow The Moral Coalition's rules, terms, and expected standards of behavior. This role watches for potential issues and reports them to the appropriate leadership rather than independently deciding punishments.",
+      "duties": [
+        "Review reported rule violations or concerns about member conduct.",
+        "Remind members of the organization's rules and expectations when appropriate.",
+        "Document serious issues and send them to authorized leadership for review and possible disciplinary action."
+      ]
+    }
+  ]
+}

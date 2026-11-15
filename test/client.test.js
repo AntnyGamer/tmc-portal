@@ -1,0 +1,1355 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {JSDOM}=require('jsdom');
+const root=path.join(__dirname,'..');
+const html=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
+const source=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
+const contentSource=fs.readFileSync(path.join(root,'public/content-features.js'),'utf8');
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false}={}){
+ const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window,requests=[];
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'));}};
+ w.BroadcastChannel=class{
+  constructor(){bus.push(this);}
+  postMessage(data){for(const channel of bus)if(channel!==this)queueMicrotask(()=>channel.onmessage?.({data}));}
+ };
+ const nativeTimeout=w.setTimeout.bind(w);
+ w.setTimeout=(fn,ms)=>nativeTimeout(fn,ms===15000?timeout:ms);
+ w.fetch=async(url,options)=>{
+  requests.push({url,options});
+  const result=await handler(url,options,w);
+  if(result!==undefined)return result;
+  if(url==='/api/session')return json({stage:'locked',admin:false,personId:null,personName:null});
+  if(url==='/api/lock')return json({ok:true});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:0});
+  if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
+  throw Error('Unexpected test request: '+url);
+ };
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ t.after(()=>w.close());await turn();await turn();
+ const client=w.portalTest;
+ const activate=()=>{
+  Object.assign(client.state,{stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',ranks:['President','Secretary'],people:[{id:'1',name:'Synthetic Admin',roles:['President']},{id:'2',name:'Synthetic Member',roles:['Secretary']}],tasks:[{id:'101',person_id:'1',title:'Private task',status:'current'}]});
+  client.screen('admin');
+ };
+ return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
+}
+
+test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
+ const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
+ assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
+ assert.equal(p.$('identityHeading').textContent,'Other sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
+});
+
+test('switching from a signed-in session to Other gate retains the Other login area',async t=>{
+ const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):
+  url==='/api/people-options'?json({people:[{id:'4',name:'Other volunteer'}]}):undefined);
+ p.activate();
+ assert.equal(p.client.state.stage,'admin');
+ await p.client.refreshSession();
+ assert.equal(p.client.state.stage,'gate');
+ assert.equal(p.client.state.gateType,'other','Screen cleanup must not reset the selected login area');
+ assert.equal(p.$('identityHeading').textContent,'Other sign-in');
+ assert.match(p.$('memberSelect').textContent,/Other volunteer/);
+});
+
+test('administrators can filter people by area and reset the filter on Lock',async t=>{
+ const p=await portal(t);p.activate();
+ const admin=p.client.state;
+ admin.people=[{id:'1',name:'A Leader',portal_type:'leadership',roles:['President']},{id:'2',name:'A Member',portal_type:'other',other_label:'member',roles:[]},{id:'3',name:'A Volunteer',portal_type:'other',other_label:'volunteer',roles:[]}];
+ admin.tasks=[{id:'101',person_id:'1',title:'Leadership task',status:'current'},{id:'102',person_id:'2',title:'Member task',status:'current'},{id:'103',person_id:'3',title:'Volunteer task',status:'current'}];
+ p.client.render();assert.equal(p.$('leaders').querySelectorAll('section.person').length,3);
+ assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),false);
+ p.$('areaFilter').value='other';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Member','A Volunteer']);
+ assert.ok(p.$('leaders').textContent.includes('Volunteer'));assert.ok(p.$('leaders').textContent.includes('Member'));
+ p.$('areaFilter').value='leadership';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Leader You']);
+ await p.client.lockPortal();assert.equal(admin.peopleFilter,'all');
+ p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
+});
+
+test('switching a person to Other and back does not silently erase selected leadership roles',async t=>{
+ const p=await portal(t);p.activate();
+ p.$('addPerson').click();
+ const president=p.$('personRoles').querySelector('input[value="President"]');
+ assert.ok(president);president.checked=true;
+ p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
+ assert.equal(president.checked,true);
+});
+
+test('admin filter preserves leadership ordering and shares one deadline clock across tasks',async t=>{
+ const p=await portal(t);p.activate();
+ const state=p.client.state;
+ state.ranks=['President','Vice President','Secretary'];
+ state.people=[
+  {id:'9',name:'Volunteer',portal_type:'other',other_label:'volunteer',roles:[]},
+  {id:'2',name:'Secretary',portal_type:'leadership',roles:['Secretary']},
+  {id:'1',name:'President',portal_type:'leadership',roles:['President']},
+  {id:'8',name:'Member',portal_type:'other',other_label:'member',roles:[]}
+ ];
+ const yesterday=new Date(Date.now()-48*60*60*1000).toISOString();
+ state.tasks=Array.from({length:45},(_,i)=>({id:String(200+i),person_id:i%2?'2':'1',title:'Overdue '+i,status:'current',due_at:yesterday}));
+ state.overdueOnly=true;state.peopleFilter='leadership';
+ const dateNow=p.w.Date.now;let checks=0;
+ p.w.Date.now=()=>{checks++;return dateNow();};
+ try{p.client.render();}finally{p.w.Date.now=dateNow;}
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(h=>h.textContent.trim()),['President You','Secretary']);
+ assert.equal(p.$('leaders').querySelectorAll('li.task').length,45);
+ assert.equal(p.$('leaders').querySelectorAll('.overdue-label').length,45);
+ assert.ok(checks<=2,'Deadline evaluation should snapshot the clock once rather than once per task');
+});
+
+test('escaping special characters preserves exact text without creating HTML nodes',async t=>{
+ const p=await portal(t);p.activate();
+ const title=`Review <img src=x onerror=alert(1)> & "special" 'text'`;
+ const notes=`A & B < C > D "quoted" 'single'`;
+ const displayName=`A <b>Person</b> & "Co" 'Ops'`;
+ p.client.state.people[0].name=displayName;
+ Object.assign(p.client.state.tasks[0],{title,notes});
+ p.client.render();
+ const person=p.$('leaders').querySelector('section.person');
+ assert.equal(person.querySelector('h2').textContent.trim(),displayName+' You');
+ assert.equal(person.querySelector('li.task strong').textContent,title);
+ assert.equal(person.querySelector('li.task p').textContent,notes);
+ assert.equal(person.querySelector('img,b,script'),null);
+});
+
+test('Other account labels appear only in Other edit form and survive saving',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people'||url==='/api/people/2'){requests.push({url,body:JSON.parse(options.body)});return json({ok:true});}
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},{id:'2',name:'Helper',portal_type:'other',other_label:'volunteer',roles:[]}],tasks:[],ranks:['President']});
+ });
+ p.activate();p.$('addPerson').click();
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),true);
+ p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ p.$('personName').value='New helper';p.$('personOtherLabel').value='volunteer';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(requests[0].body.portal_type,'other');assert.equal(requests[0].body.other_label,'volunteer');assert.deepEqual(requests[0].body.roles,[]);
+ p.$('addPerson').click();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ p.$('personName').value='New leader';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(requests[1].body.other_label,null);
+});
+
+test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
+ const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
+ let finish;
+ const p=await portal(t,(url,options)=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.activate();p.client.screen('member');assert.equal(p.$('donationLog').classList.contains('hidden'),false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
+ p.$('donationLog').click();await turn();await turn();assert.equal(p.$('donationDialog').open,true);assert.equal(p.$('donationGrid').querySelector('img'),null);
+ p.$('donationGrid').querySelector('[data-cell]').click();p.$('donationValue').value='Edited donor';
+ p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ const write=p.requests.find(r=>r.url==='/api/donation-sheet');assert.equal(write.options.method,'PATCH');assert.deepEqual(JSON.parse(write.options.body),{sheetId:0,address:'A1',value:'Edited donor',revision:'a'.repeat(64)});
+ p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(p.requests.filter(r=>r.url==='/api/donation-sheet').length,1);
+ await p.client.lockPortal();finish(json({ok:true}));await turn();await turn();assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationValue').value,'');assert.equal(p.$('donationDialog').open,false);assert.equal(p.$('donationSave').disabled,false);
+});
+
+test('donation cell lookup selects a late cell without flattening the entire sheet',async t=>{
+ const cells=Array.from({length:28},(_,i)=>{
+  const column=i<26?String.fromCharCode(65+i):'A'+String.fromCharCode(65+i-26);
+  return {address:column+'2',value:column+' donor',display:column+' donor',revision:'b'.repeat(64)};
+ });
+ const page={title:'Wide log',sheets:[{id:7,title:'Wide'}],sheetId:7,start:2,end:2,totalRows:2,
+  columns:cells.map(c=>c.address.slice(0,-1)),rows:[{number:2,cells}]};
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):undefined);
+ p.activate();p.$('donationLog').click();await turn();await turn();
+ p.$('donationGrid').querySelector('[data-cell="AB2"]').click();
+ assert.equal(p.$('donationCellLabel').textContent,'Cell AB2');
+ assert.equal(p.$('donationValue').value,'AB donor');
+ assert.equal(p.$('donationEdit').classList.contains('hidden'),false);
+});
+
+test('a late sheet read cannot repopulate locked content',async t=>{
+ let finish;const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.activate();p.$('donationLog').click();await turn();await p.client.lockPortal();finish(json({rows:[{number:1,cells:[{display:'Private'}]}],columns:['A'],sheets:[]}));await turn();await turn();
+ assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationMessage').textContent,'');
+});
+
+test('Lock clears private data and forms even when server logout fails, and retry confirms logout',async t=>{
+ let offline=true;
+ const p=await portal(t,(url,options,w)=>{if(url==='/api/lock'&&offline)throw new w.TypeError('offline');});
+ p.activate();p.$('archivedTasks').innerHTML='<p>Private archived task</p>';
+ p.$('personDialog').showModal();p.$('personPassword').value='synthetic-password';p.$('memberPassword').value='synthetic-password';
+ await p.client.lockPortal();
+ assert.equal(p.client.state.stage,'locked');assert.equal(p.client.state.admin,false);
+ assert.equal(p.client.state.people.length,0);assert.equal(p.client.state.tasks.length,0);
+ assert.equal(p.$('leaders').innerHTML,'');assert.equal(p.$('archivedTasks').innerHTML,'');
+ assert.equal(p.$('personPassword').value,'');assert.equal(p.$('memberPassword').value,'');
+ assert.equal(p.$('personDialog').open,false);assert.equal(p.$('viewerPassword').disabled,true);
+ assert.equal(p.$('retryLock').classList.contains('hidden'),false);
+ assert.match(p.$('loginError').textContent,/Couldn’t finish signing out/);
+ await assert.rejects(p.client.api('/api/login',{method:'POST',body:'{}'}),/retry sign out/);
+ offline=false;await p.client.lockPortal();
+ assert.equal(p.client.getLockPending(),false);assert.equal(p.$('viewerPassword').disabled,false);
+ assert.equal(p.$('retryLock').classList.contains('hidden'),true);
+});
+
+test('a late overview response cannot repopulate a locked page',async t=>{
+ let resolveOverview;
+ const p=await portal(t,url=>{if(url==='/api/overview?active=1')return new Promise(resolve=>{resolveOverview=resolve;});});
+ p.activate();const pending=p.client.reload();const rejected=assert.rejects(pending,/Session changed/);
+ await turn();await p.client.lockPortal();
+ resolveOverview(json({people:[{id:'1',name:'Should not return'}],tasks:[{id:'999',title:'Stale private task'}],ranks:[]}));
+ await rejected;assert.equal(p.client.state.tasks.length,0);assert.equal(p.$('leaders').textContent,'');
+});
+
+test('HTML and malformed JSON API responses are rejected',async t=>{
+ const p=await portal(t,url=>url==='/api/html'?new Response('<html>app shell</html>',{headers:{'Content-Type':'text/html'}}):url==='/api/bad-json'?new Response('{',{headers:{'Content-Type':'application/json'}}):undefined);
+ await assert.rejects(p.client.api('/api/html'),/Unexpected server response/);
+ await assert.rejects(p.client.api('/api/bad-json'),/Invalid server response/);
+});
+
+test('a 401 from the session endpoint never recursively refreshes itself',async t=>{
+ let expired=false;
+ const p=await portal(t,url=>url==='/api/session'&&expired?json({error:'Expired'},401):undefined);
+ expired=true;const before=p.requests.length;
+ await assert.rejects(p.client.api('/api/session'),/Expired/);
+ assert.equal(p.requests.length-before,1);
+});
+
+test('a stalled API read times out and aborts its request',async t=>{
+ let aborted=false;
+ const p=await portal(t,(url,options,w)=>{
+  if(url==='/api/stalled')return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>{aborted=true;reject(new w.DOMException('Aborted','AbortError'));},{once:true}));
+ },{timeout:10});
+ await assert.rejects(p.client.api('/api/stalled'),/timed out/);assert.equal(aborted,true);
+});
+
+test('logout in one tab clears private content in another tab',async t=>{
+ const bus=[];const first=await portal(t,()=>undefined,{bus});const second=await portal(t,()=>undefined,{bus});
+ first.activate();second.activate();await first.client.lockPortal();await turn();
+ assert.equal(second.client.state.stage,'locked');assert.equal(second.client.state.people.length,0);
+ assert.equal(second.$('leaders').innerHTML,'');assert.equal(second.$('viewerPassword').disabled,false);
+});
+
+test('session expiry closes private dialogs and clears sensitive input',async t=>{
+ const p=await portal(t);p.activate();p.$('personDialog').showModal();p.$('personPassword').value='synthetic-password';
+ await p.client.checkVisibleSession();
+ assert.equal(p.client.state.stage,'locked');assert.equal(p.$('personDialog').open,false);assert.equal(p.$('personPassword').value,'');
+});
+
+test('closing the person dialog clears the password field',async t=>{
+ const p=await portal(t);p.$('personDialog').showModal();p.$('personPassword').value='synthetic-password';p.$('personDialog').close();
+ assert.equal(p.$('personPassword').value,'');
+});
+
+test('the task index preserves person and status grouping and escapes text',async t=>{
+ const p=await portal(t);p.activate();p.client.state.tasks.push({id:'102',person_id:'2',title:'<img src=x onerror=alert(1)>',status:'current'},{id:'103',person_id:'1',title:'Future task',status:'future'});
+ p.client.render();
+ const first=p.$('leaders').querySelector('[data-person-id="1"]');const second=p.$('leaders').querySelector('[data-person-id="2"]');
+ assert.match(first.textContent,/Private task/);assert.doesNotMatch(first.textContent,/Future task/);
+ assert.match(second.textContent,/<img src=x/);assert.equal(second.querySelector('.task-copy img'),null);
+});
+
+test('completed tasks load only on demand and append a second page',async t=>{
+ const p=await portal(t,url=>url==='/api/archive'?json({tasks:[{id:'201',person_id:'1',title:'First archived task',status:'completed'}],nextCursor:'next-page'}):url==='/api/archive?before=next-page'?json({tasks:[{id:'202',person_id:'2',title:'Second archived task',status:'completed'}],nextCursor:null}):undefined);
+ p.activate();assert.equal(p.requests.some(r=>r.url.startsWith('/api/archive')),false);
+ p.$('archiveToggle').open=true;await p.client.loadArchive();
+ assert.match(p.$('archivedTasks').textContent,/First archived task/);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),false);
+ await p.client.loadArchive();
+ assert.match(p.$('archivedTasks').textContent,/Second archived task/);assert.equal(p.client.archive.tasks.length,2);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),true);
+});
+
+test('a stale archive response is discarded after task data is refreshed',async t=>{
+ let resolveArchive;
+ const p=await portal(t,url=>url==='/api/archive'?new Promise(resolve=>{resolveArchive=resolve;}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']}):undefined);
+ p.activate();const oldPage=p.client.loadArchive();await turn();
+ await p.client.reload();
+ resolveArchive(json({tasks:[{id:'999',person_id:'1',title:'Old archived task'}],nextCursor:null}));await oldPage;
+ assert.equal(p.client.archive.tasks.length,0);assert.doesNotMatch(p.$('archivedTasks').textContent,/Old archived task/);
+});
+
+test('the public page preserves all source role descriptions and duties',()=>{
+ const data=require('../content/roles.json');const page=fs.readFileSync(path.join(root,'public/roles.html'),'utf8');const dom=new JSDOM(page);const document=dom.window.document;
+ try{
+  assert.equal(document.querySelectorAll('.role-profile').length,19);
+  assert.equal(document.querySelector('.authority-note p').textContent,data.authority);
+  for(const [index,role] of data.roles.entries()){
+   const card=document.getElementById(role.slug);assert.ok(card,role.name);assert.equal(card.querySelector('h2').textContent,`${role.name} (#${index+1})`);assert.equal([...card.querySelectorAll(':scope > p')].map(p=>p.textContent).join('\n\n'),role.description);
+   assert.equal(document.querySelector(`.role-index a[href="#${role.slug}"]`).textContent,`${role.name} (#${index+1})`);
+   assert.deepEqual([...card.querySelectorAll('li')].map(li=>li.textContent),role.duties);
+  }
+  assert.equal(document.querySelector('script'),null);
+ }finally{dom.window.close();}
+});
+
+test('numeric progress uses a native bar and only the assignee gets an update button',async t=>{
+ const p=await portal(t);p.activate();
+ Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:18,repeat_days:7,repeat_at:'2026-12-01T12:00:00Z',progress_version:2});
+ p.client.state.tasks.push({id:'102',person_id:'2',title:'Other person’s goal',status:'current',goal_count:10,progress_count:3,progress_version:1});p.client.render();
+ const own=p.$('leaders').querySelector('[data-person-id="1"]'),other=p.$('leaders').querySelector('[data-person-id="2"]');
+ assert.equal(own.querySelector('progress').value,18);assert.equal(own.querySelector('progress').max,35);assert.match(own.textContent,/18 of 35/);assert.match(own.textContent,/51%/);
+ assert.ok(own.querySelector('[data-action="progress"]'));assert.equal(other.querySelector('[data-action="progress"]'),null);
+ assert.equal(own.querySelector('[data-action="complete"]'),null);
+});
+
+test('task settings fill the goal and interval and keep date controls out of repeating tasks',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});
+ assert.equal(p.$('taskGoal').value,'35');assert.equal(p.$('taskRepeat').value,'7');assert.equal(p.$('taskDate').disabled,true);
+ p.$('taskRepeat').value='';p.$('taskRepeat').dispatchEvent(new p.w.Event('input'));assert.equal(p.$('taskDate').disabled,false);
+});
+
+test('saving progress sends only the count and revision and updates the visible bar',async t=>{
+ const task={id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,progress_count:4,repeat_days:7,repeat_at:'2026-12-01T12:00:00Z',progress_version:2};
+ const p=await portal(t,url=>url==='/api/tasks/101/progress'?json({ok:true,status:'current',progress_count:18,goal_count:35,progress_version:3}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{...task,progress_count:18,progress_version:3}]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.render();p.client.openProgress(task);p.$('progressCount').value='18';
+ const button=p.$('progressForm').querySelector('button[type="submit"]');p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();
+ const sent=p.requests.find(r=>r.url==='/api/tasks/101/progress');assert.ok(sent);assert.deepEqual(JSON.parse(sent.options.body),{progress_count:18,progress_version:2});assert.equal(p.$('leaders').querySelector('progress').value,18);assert.equal(p.$('progressDialog').open,false);
+});
+
+test('stale cycle submissions reopen the dialog with the current count and revision',async t=>{
+ const task={id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,progress_count:18,repeat_days:7,progress_version:2};
+ const p=await portal(t,url=>url==='/api/tasks/101/progress'?json({error:'This task has changed. Check its current progress and try again.'},409):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{...task,progress_count:0,progress_version:3}]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.openProgress(task);
+ const button=p.$('progressForm').querySelector('button[type="submit"]');p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();await turn();
+ assert.equal(p.$('progressCount').value,'0');assert.equal(p.$('progressVersion').value,'3');assert.match(p.$('progressError').textContent,/task has changed/);
+});
+
+test('locking clears the progress dialog and its values',async t=>{
+ const p=await portal(t);p.activate();p.client.openProgress({id:'101',person_id:'1',title:'Private progress title',goal_count:35,progress_count:18,progress_version:2});await p.client.lockPortal();
+ assert.equal(p.$('progressDialog').open,false);assert.equal(p.$('progressCount').value,'');assert.equal(p.$('progressTaskTitle').textContent,'');assert.equal(p.$('progressTaskId').value,'');
+});
+
+test('one-time task date and time round-trip through local controls to an absolute deadline',async t=>{
+ const instant='2026-12-04T22:30:00.000Z',local=new Date(instant),pad=n=>String(n).padStart(2,'0');
+ const task={id:'101',person_id:'1',title:'Send notes',status:'current',due_at:instant};
+ const p=await portal(t,url=>url==='/api/tasks/101'?json({ok:true}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[task]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.render();p.client.openTask(task);
+ assert.equal(p.$('taskDate').value,`${local.getFullYear()}-${pad(local.getMonth()+1)}-${pad(local.getDate())}`);assert.equal(p.$('taskTime').value,`${pad(local.getHours())}:${pad(local.getMinutes())}`);assert.equal(p.$('taskExtras').open,true);
+ assert.equal(p.$('leaders').querySelector('time.due').dateTime,instant);
+ const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();
+ const saved=JSON.parse(p.requests.find(r=>r.url==='/api/tasks/101').options.body);assert.equal(saved.due_at,instant);assert.equal(saved.due_date,null);assert.equal(saved.repeat_days,null);
+});
+
+test('a time without a date is rejected before sending a task',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
+ const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();
+ assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
+});
+
+test('notification text is escaped, new completions are announced, and read status is refreshed',async t=>{
+ let items=[],unread=0;
+ const p=await portal(t,url=>url==='/api/notifications'?json({notifications:items,unread_count:unread}):url==='/api/notifications/read'?(unread=0,items=items.map(item=>({...item,read_at:'2026-11-14T18:00:00Z'})),json({ok:true})):undefined);
+ p.activate();await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/No notifications/);
+ items=[{id:'1',actor_id:'2',actor_name:'<img src=x>',task_title:'<script>bad</script>',created_at:'2026-11-14T17:00:00Z',read_at:null}];unread=1;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationBadge').textContent,'1');assert.equal(p.$('notificationBadge').classList.contains('hidden'),false);assert.equal(p.$('notificationsList').querySelector('img,script'),null);assert.match(p.$('notificationsList').textContent,/<img src=x> completed/);assert.match(p.$('notice').textContent,/<script>bad/);
+ p.client.toggleNotifications(true);p.$('markNotificationsRead').click();await turn();await turn();assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
+ await p.client.lockPortal();assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationsPanel').classList.contains('hidden'),true);assert.equal(p.$('notificationsButton').getAttribute('aria-label'),'Notifications');
+});
+
+test('a notification response arriving after Lock cannot restore private text',async t=>{
+ let finish;
+ const p=await portal(t,url=>url==='/api/notifications'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();
+ const pending=p.client.refreshNotifications();await turn();await p.client.lockPortal();finish(json({notifications:[{id:'1',actor_id:'2',actor_name:'Private member',task_title:'Private task',created_at:'2026-11-14T17:00:00Z'}],unread_count:1}));await pending;
+ assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationBadge').textContent,'');
+});
+
+test('browser navigation clears private content before caching and Back restores fresh data',async t=>{
+ let active=false;const fresh={id:'102',person_id:'1',title:'Fresh assignment',status:'current'};
+ const p=await portal(t,url=>url==='/api/session'&&active?json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[fresh]}):undefined);
+ p.activate();p.client.openProgress({id:'101',person_id:'1',title:'Private progress',goal_count:35,progress_count:18,progress_version:2});active=true;
+ p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));assert.equal(p.$('leaders').textContent,'');assert.equal(p.client.state.tasks.length,0);assert.equal(p.$('progressDialog').open,false);assert.equal(p.$('app').classList.contains('hidden'),true);
+ p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await turn();await turn();assert.equal(p.client.state.stage,'admin');assert.match(p.$('leaders').textContent,/Fresh assignment/);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('returning to an open portal refreshes assignments while unchanged reads preserve expanded history',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/session'&&data?json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);
+ p.activate();p.client.state.tasks[0].has_history=true;p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.open=true;await p.client.checkVisibleSession();assert.equal(p.$('leaders').querySelector('.cycle-history'),details);assert.equal(details.open,true);
+ data.tasks=[{id:'103',person_id:'1',title:'Newly assigned task',status:'current'}];await p.client.checkVisibleSession();assert.match(p.$('leaders').textContent,/Newly assigned task/);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('a slower overview response cannot overwrite a newer count',async t=>{
+ const answers=[];const p=await portal(t,url=>url==='/api/overview?active=1'?new Promise(resolve=>answers.push(resolve)):undefined);p.activate();const first=p.client.reload({background:true}),second=p.client.reload({background:true});await turn();
+ const data=count=>({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{id:'101',person_id:'1',title:'Count',status:'current',goal_count:35,progress_count:count}]});
+ answers[1](json(data(18)));await second;answers[0](json(data(4)));await first;assert.equal(p.client.state.tasks[0].progress_count,18);assert.equal(p.$('leaders').querySelector('progress').value,18);
+});
+
+test('completion notices refresh the task list without another page load',async t=>{
+ let items=[];const p=await portal(t,url=>url==='/api/notifications'?json({notifications:items,unread_count:items.length}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();await p.client.refreshNotifications();
+ items=[{id:'1',actor_id:'2',actor_name:'Synthetic Member',task_title:'Finished assignment',created_at:'2026-11-14T17:00:00Z',read_at:null}];await p.client.refreshNotifications();await turn();await turn();assert.equal(p.client.state.tasks.length,0);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('marking notifications read wins over an older unread response',async t=>{
+ let slow=false,finish,read=false;const item={id:'1',actor_id:'2',actor_name:'Member',task_title:'Task',created_at:'2026-11-14T17:00:00Z',read_at:null};
+ const p=await portal(t,url=>{if(url==='/api/notifications/read'){read=true;slow=false;return json({ok:true});}if(url==='/api/notifications'){if(slow)return new Promise(resolve=>{finish=resolve;});return json({notifications:[{...item,read_at:read?'2026-11-14T18:00:00Z':null}],unread_count:read?0:1});}});p.activate();await p.client.refreshNotifications();slow=true;
+ const stale=p.client.refreshNotifications();await turn();p.$('markNotificationsRead').click();await turn();await turn();assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+ finish(json({notifications:[item],unread_count:1}));await stale;assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
+});
+
+test('closing notifications returns keyboard focus to the bell',async t=>{
+ const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
+});
+
+test('an unchanged background refresh updates deadlines without replacing the list',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);p.activate();p.client.state.tasks[0].due_at='2026-11-01T12:00:00Z';p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const deadline=p.$('leaders').querySelector('time.due');deadline.classList.remove('overdue');await p.client.reload({background:true});assert.equal(p.$('leaders').querySelector('time.due'),deadline);assert.equal(deadline.classList.contains('overdue'),true);
+});
+
+test('overdue dates are highlighted and administrators can filter only their overdue assignments',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks=[
+  {id:'201',person_id:'2',title:'Late date-only task',status:'current',due_date:'2000-01-01'},
+  {id:'202',person_id:'2',title:'Late timed task',status:'current',due_at:'2000-01-01T11:00:00Z'},
+  {id:'203',person_id:'1',title:'Future current task',status:'current',due_date:'2999-01-01'},
+  {id:'204',person_id:'1',title:'Future tab item',status:'future',due_date:'2000-01-01'}
+ ];
+ p.client.render();
+ assert.equal(p.$('leaders').querySelectorAll('.overdue-label').length,2);
+ p.$('overdueFilter').click();
+ assert.equal(p.$('overdueFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
+ assert.equal(p.$('leaders').querySelectorAll('.task').length,2);
+ assert.doesNotMatch(p.$('leaders').textContent,/Future current task|Future tab item/);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(p.$('overdueFilter').getAttribute('aria-pressed'),'false');
+ assert.match(p.$('leaders').textContent,/Future tab item/);
+ p.client.state.stage='member';p.client.render();
+ assert.equal(p.$('overdueFilter').classList.contains('hidden'),true);
+ assert.equal(p.$('activityToggle').classList.contains('hidden'),true);
+});
+
+test('activity history stays collapsed and administrator-only until opened',async t=>{
+ const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
+ p.activate();
+ assert.equal(p.$('activityToggle').open,false);
+ assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,0);
+ p.$('activityToggle').open=true;p.$('activityToggle').dispatchEvent(new p.w.Event('toggle'));
+ await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,1);
+ assert.match(p.$('activityEntries').textContent,/Test Admin.*Prepare event/);
+ await p.client.lockPortal();
+ assert.equal(p.$('activityEntries').textContent,'');
+ assert.equal(p.$('activityToggle').open,false);
+});
+
+test('My Tasks toggles the list without changing task ownership or the active tab',async t=>{
+ const p=await portal(t);p.activate();
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
+ p.$('mineFilter').click();assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
+ assert.match(p.$('leaders').textContent,/Synthetic Admin/);assert.doesNotMatch(p.$('leaders').textContent,/Synthetic Member/);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ p.$('mineFilter').click();assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ assert.equal(p.$('mineFilter').textContent,'My tasks only');
+});
+
+test('blocked assignments show the reason safely and withhold completion and progress actions',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks[0].blocked_at='2026-11-14T10:00:00Z';
+ p.client.state.tasks[0].blocked_reason='<img src=x onerror=alert(1)>';
+ p.client.render();
+ const row=p.$('leaders').querySelector('.task');
+ assert.match(row.textContent,/Blocked/);
+ assert.equal(row.querySelector('.blocked-reason').textContent,'<img src=x onerror=alert(1)>');
+ assert.equal(row.querySelector('img'),null);
+ assert.equal(row.querySelector('[data-action="complete"]'),null);
+ assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
+});
+
+test('account menu contains Roles, donation log, and Lock without extra header controls',async t=>{
+ const p=await portal(t);p.activate();
+ const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
+ assert.equal(button.getAttribute('aria-label'),'Account menu');
+ assert.equal(button.getAttribute('aria-expanded'),'false');
+ assert.ok(menu.classList.contains('hidden'));
+ assert.equal(p.w.document.querySelectorAll('.header-actions > .header-roles-link, .header-actions > #donationLog, .header-actions > #exitButton').length,0);
+ button.click();
+ assert.equal(button.getAttribute('aria-expanded'),'true');
+ assert.equal(menu.classList.contains('hidden'),false);
+ assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Roles');
+ assert.equal(p.$('donationLog').textContent,'Donation Log');
+ assert.equal(p.$('exitButton').textContent.trim(),'Lock');
+ p.w.document.body.click();
+ assert.equal(menu.classList.contains('hidden'),true);
+ button.click();
+ p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert.equal(menu.classList.contains('hidden'),true);
+ assert.equal(button.getAttribute('aria-expanded'),'false');
+ button.click();p.$('exitButton').click();await turn();await turn();
+ assert.equal(p.client.state.stage,'locked');
+ assert.equal(menu.classList.contains('hidden'),true);
+});
+
+test('donation log selection closes the account menu but opens the sheet',async t=>{
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json({title:'Log',sheets:[],sheetId:0,start:1,end:0,totalRows:0,columns:[],rows:[]}):undefined);
+ p.activate();p.$('accountMenuButton').click();p.$('donationLog').click();await turn();
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ assert.equal(p.$('accountMenuButton').getAttribute('aria-expanded'),'false');
+ assert.equal(p.$('donationDialog').open,true);
+});
+
+test('the administrator trash remains collapsed, lazy and unavailable to ordinary members',async t=>{
+ const deleted={id:'77',title:'Recover this task',status:'current',person_name:'Synthetic Member',deleted_at:'2026-11-14T20:00:00Z'};
+ const p=await portal(t,url=>url==='/api/trash'?json({items:[deleted],nextCursor:null}):undefined);
+ p.activate();assert.equal(p.$('trashToggle').open,false);
+ assert.equal(p.requests.filter(r=>r.url==='/api/trash').length,0);
+ p.$('trashToggle').open=true;p.$('trashToggle').dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/trash').length,1);
+ assert.match(p.$('trashEntries').textContent,/Recover this task/);
+ p.$('trashToggle').open=false;p.client.state.stage='member';p.client.render();
+ assert.equal(p.$('trashToggle').classList.contains('hidden'),true);
+});
+test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
+ const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
+ const check=p.$('personRoles').querySelector('input[value="President"]');
+ assert.equal(check.value,'President');assert.equal(check.disabled,true);
+ assert.match(check.closest('label').textContent,/President \(#1\).*Assigned to Synthetic Admin/);
+ const other=p.$('personRoles').querySelector('input[value="Secretary"]');
+ assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
+ p.$('personDialog').close();
+ p.client.render();p.$('leaders').querySelector('button[data-action="editperson"][data-id="1"]').click();
+ const selfRole=p.$('personRoles').querySelector('input[value="President"]');
+ assert.equal(selfRole.checked,true);assert.equal(selfRole.disabled,false);
+ assert.equal(p.$('personRoles').querySelector('input[value="Secretary"]').disabled,true);
+});
+
+test('clicking dialog padding keeps the form open while a backdrop click closes it',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Unsaved assignment';const dialog=p.$('taskDialog');dialog.getBoundingClientRect=()=>({left:100,right:500,top:100,bottom:500});
+ dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:110,clientY:110}));assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'Unsaved assignment');
+ dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:90,clientY:200}));assert.equal(dialog.open,false);
+});
+
+test('a form submission without a submitter still saves the task',async t=>{
+ const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskTitle').value='Submit without a button';
+ p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true}));await turn();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,1);assert.equal(p.$('taskDialog').open,false);assert.equal(p.$('taskForm').querySelector('button[type="submit"]').disabled,false);
+});
+
+test('changed background reads preserve open cycle history, keyboard focus, and older archive pages',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:4,repeat_days:7,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
+ const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML='<p>Prior cycle: 35 of 35</p>';details.open=true;details.querySelector('summary').focus();
+ Object.assign(p.client.archive,{loaded:true,nextCursor:'older-page',tasks:[{id:'201',person_id:'1',title:'Older archived assignment'}]});p.$('archiveToggle').open=true;await turn();
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].progress_count=18;const revision=p.client.archive.revision,archived=p.$('archivedTasks').firstElementChild;await p.client.reload({background:true});await turn();
+ const restored=p.$('leaders').querySelector('.cycle-history');assert.equal(restored.open,true);assert.match(restored.textContent,/Prior cycle: 35 of 35/);assert.equal(p.w.document.activeElement,restored.querySelector('summary'));assert.equal(p.client.archive.nextCursor,'older-page');assert.equal(p.client.archive.revision,revision);assert.equal(p.client.archive.tasks.length,1);assert.equal(p.$('archivedTasks').firstElementChild,archived);assert.equal(p.$('leaders').querySelector('progress').value,18);
+});
+
+test('a new cycle reloads expanded history rather than reusing the old cycle cache',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[{cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:18,goal_count:35,person_name:'Synthetic Admin'}]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:18,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
+ const before=p.$('leaders').querySelector('.cycle-history');before.dataset.loaded='true';before.querySelector('.cycle-history-list').textContent='Old cached history';before.open=true;
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].cycle_started_at='2026-11-14T12:00:00Z';data.tasks[0].progress_count=0;await p.client.reload({background:true});const after=p.$('leaders').querySelector('.cycle-history');after.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ assert.equal(after.open,true);assert.match(after.textContent,/18 of 35/);assert.doesNotMatch(after.textContent,/Old cached history/);
+});
+
+test('repeat Done clicks remain blocked through a render and can retry after a failed request',async t=>{
+ let finish;const p=await portal(t,url=>url==='/api/tasks/101/complete'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();const first=p.$('leaders').querySelector('[data-action="complete"]');first.click();first.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
+ p.client.render();const replaced=p.$('leaders').querySelector('[data-action="complete"]');assert.equal(replaced.disabled,true);replaced.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true}));await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
+ finish(json({error:'Try again.'},503));await turn();await turn();assert.equal(replaced.disabled,false);replaced.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);finish(json({error:'Try again.'},503));await turn();
+});
+
+test('notifications show at most 15 and unchanged polls keep the existing feed nodes',async t=>{
+ let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
+ const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
+ const first=p.$('notificationsList').firstElementChild;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').firstElementChild,first);
+ failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/Couldn’t load/);failed=false;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
+});
+
+test('Restore cannot be submitted twice while the first restore is pending',async t=>{
+ let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
+ button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
+});
+
+test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
+ const p=await portal(t);
+ p.activate();p.client.render();
+ assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
+ assert.equal(p.$('accountMenu').firstElementChild,p.$('openSettings'),'Settings should be the first three-dot menu option');
+ assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
+ p.$('accountMenuButton').click();p.$('openSettings').click();
+ await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,true);
+ assert.equal(p.$('settingsDialog').querySelector('#settingsCancel'),null,'Settings should not have a redundant footer Close button');
+ assert.equal(p.$('settingsDialog').querySelectorAll('button[data-close]').length,1,'Keep the top-right close control');
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ p.$('settingsDialog').querySelector('button[data-close]').click();
+ assert.equal(p.$('settingsDialog').open,false,'The top-right close control still dismisses Settings');
+ p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,true);
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('emailDialog').open,true);
+});
+
+test('Save settings is left aligned while other dialogs keep their button alignment',async t=>{
+ const p=await portal(t);
+ const style=p.w.document.createElement('style');
+ style.textContent=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ p.w.document.head.append(style);
+ assert.equal(p.w.getComputedStyle(p.$('settingsSave')).marginLeft,'0px');
+ assert.equal(p.w.getComputedStyle(p.$('settingsSave').parentElement).marginTop,'6px');
+ assert.equal(p.w.getComputedStyle(p.$('emailSave')).marginLeft,'auto');
+ assert.equal(p.w.getComputedStyle(p.$('emailSave').parentElement).marginTop,'12px');
+});
+
+test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsDateFormat').value='dmy';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.match(p.client.dateTimeString('2026-11-15T13:30:00'),/15\/11\/2026.*13:30/);
+ assert.equal(p.client.dateString('2026-11-15'),'15/11/2026');
+ p.client.screen('locked');
+ assert.equal(p.w.document.documentElement.dataset.theme,'light');
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.client.getDisplaySettings().dateFormat,'short');
+});
+
+test('loading unchanged display preferences does not rebuild existing task controls',async t=>{
+ const p=await portal(t,url=>url==='/api/settings'?json({
+  preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}
+ }):undefined);
+ p.activate();
+ const existingRow=p.$('leaders').querySelector('.person');
+ assert.ok(existingRow);
+ p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+ assert.equal(p.$('settingsMessage').textContent,'');
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ // The mock has no PATCH handler, so the server-side refusal leaves the DOM untouched.
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+});
+
+test('appearance-only changes use CSS without rebuilding task controls',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ const existing=p.$('leaders').querySelector('.person');
+ assert.ok(existing);
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.equal(p.$('leaders').querySelector('.person'),existing,
+  'Switching dark mode must not rebuild the task list');
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'short'});
+ assert.notEqual(p.$('leaders').querySelector('.person'),existing,
+  'Changing time format should refresh displayed task timestamps');
+});
+test('deactivation requires user confirmation and locks the portal on success',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
+  if(url==='/api/account/deactivate'){requests.push(JSON.parse(options.body));return json({ok:true});}
+ });
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('deactivateAccount').click();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('deactivateDialog').open,true);
+ p.$('deactivatePassword').value='test-password';
+ p.$('deactivateConfirmation').value='DEACTIVATE';
+ p.$('deactivateForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(requests,[{password:'test-password',confirm:'DEACTIVATE'}]);
+ assert.equal(p.client.state.stage,'locked');
+ assert.equal(p.$('deactivateDialog').open,false);
+ assert.equal(p.$('deactivatePassword').value,'');
+});
+
+test('account header order, skippable email prompt, and default-enabled form',async t=>{
+ let skipped=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+  if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
+ });
+ p.activate();
+ const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
+ assert.deepEqual(ids,['signedInName','notifications-area','account-menu-area']);
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailSave').disabled,false);
+ p.$('emailSkip').click();await turn();await turn();
+ assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
+ await p.client.reload();await turn();
+ assert.equal(p.$('emailDialog').open,false);
+});
+
+test('email confirmation closes the prompt and shows a 24-hour reminder instead',async t=>{
+ const prefs={configured:true,email:'',enabled:false,pending:'',resendAfter:null,expiresAt:null};
+ let calls=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   calls++;
+   const email=JSON.parse(options.body).email;
+   Object.assign(prefs,{pending:email,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*60*60_000).toISOString()});
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ p.$('emailAddress').value='user@example.org';
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(calls,1);
+ assert.equal(p.$('emailDialog').open,false,'saving should close the modal');
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.match(p.$('emailPendingNotice').textContent,/Check your email/);
+ assert.match(p.$('emailPendingNotice').textContent,/24 hours/);
+ assert.match(p.$('emailPendingNotice').textContent,/user@example.org/);
+ assert.equal(p.$('emailPendingResend').disabled,true,'cooldown should prevent immediate resend');
+});
+
+test('pending email confirmation can be resent after cooldown and cleared on verification',async t=>{
+ let resends=0;
+ let prefs={configured:true,email:'',enabled:false,pending:'pending@example.org',resendAfter:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+3600_000).toISOString()};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   resends++;
+   prefs={...prefs,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*3600_000).toISOString()};
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.equal(p.$('emailPendingResend').disabled,false);
+ p.$('emailPendingResend').click();await turn();await turn();
+ assert.equal(resends,1);
+ assert.equal(p.$('emailPendingResend').disabled,true);
+ assert.match(p.$('emailPendingMessage').textContent,/new verification email was sent/);
+ prefs={...prefs,pending:'',enabled:true,email:'pending@example.org',resendAfter:null,expiresAt:null};
+ await p.client.refreshEmailStatus();
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
+});
+
+test('sign-in shares its email status request with the optional popup',async t=>{
+ let statusReads=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'',enabled:false,pending:'',prompt:true});
+  }
+ });
+ p.activate();
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(statusReads,1,'sign-in and popup should reuse the same request');
+});
+
+test('session checks skip email preference polling when no verification is pending',async t=>{
+ let statusReads=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/session')return json({stage:'admin',personId:'1',personName:'Synthetic Admin',admin:true,gateType:'leadership',emailPrompt:false});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'person@example.org',enabled:true,pending:''});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ const initialReads=statusReads;
+ assert.ok(initialReads>=1);
+ await p.client.checkVisibleSession();await turn();await turn();
+ assert.equal(statusReads,initialReads,'no extra status request without an outstanding confirmation');
+});
+
+test('reordering tasks does not discard already-loaded archive history',async t=>{
+ const tasks=[
+  {id:'101',person_id:'1',title:'Task A',status:'current'},
+  {id:'102',person_id:'1',title:'Task B',status:'current'}
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[...tasks],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ const before=p.client.archive.revision;
+ tasks.reverse();
+ await p.client.reload({background:true});
+ assert.equal(p.client.archive.revision,before);
+});
+test('task responses default to Accepted and update without expanding controls',async t=>{
+ const posts=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[{id:'101',person_id:'1',title:'Private task',status:'current',response_status:'need_help'}],ranks:['President']});
+  if(url==='/api/tasks/101/response'){posts.push(JSON.parse(options.body));return json({ok:true,response_status:'need_help'});}
+ });
+ p.activate();p.client.render();
+ let select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'accepted');
+ p.client.state.tasks[0].response_status='cant_do';p.client.render();
+ assert.ok(p.$('leaders').textContent.includes('Can’t Do'));
+ select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'cant_do');
+ select.value='need_help';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ await turn();await turn();
+ assert.deepEqual(posts,[{status:'need_help',note:''}]);
+});
+
+test('Member resources only show readable files to regular members and clear on Lock',async t=>{
+ const fileId='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[{id:fileId,name:'Handbook.pdf',mimeType:'application/pdf',size:15360}],canManage:false}):undefined);
+ p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.render();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
+ assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file\?scope=member$/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesDialog').open,false);
+ assert.equal(p.$('resourcesList').textContent,'');
+});
+
+test('resource library has no acknowledgment, requirement, or response controls',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',mimeType:'image/png',size:1024,requires_ack:true,is_acknowledged:false}
+ ],canManage:true}):undefined);
+ p.activate();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ const actions=[...p.$('resourcesList').querySelectorAll('button[data-resource-action]')].map(b=>b.dataset.resourceAction);
+ assert.deepEqual(actions,['rename','remove']);
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.doesNotMatch(p.$('resourcesList').textContent,/acknowledge|responses|require/i);
+ const count=p.requests.length;
+ await turn();
+ assert.equal(p.requests.length,count,'rendering resources must not send acknowledgment requests');
+});
+
+test('Drive administrator controls are visible only when a connection is available',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
+ p.activate();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+});
+
+
+test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
+ const id='11';
+ const state={read:false,ack:false};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return json({items:[{id,title:'Important update',body:'Attend the next meeting.',audience:'all',
+   pinned:true,requires_ack:true,revision:1,is_read:state.read,is_acknowledged:state.ack,created_at:new Date().toISOString()}]});
+  if(url==='/api/rules')return json({acknowledged:false,version:'1'});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
+  if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
+  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;state.read=true;return json({ok:true});}
+  return undefined;
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.$('dashboardCurrent').textContent,'1');
+ assert.equal(p.$('dashboardUnread').textContent,'1');
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ p.$('shortcutUpdates').click();
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Important update'));
+ const ack=p.$('announcementsList').querySelector('button[data-ann-action="ack"]');
+ assert.ok(ack);
+ ack.click();
+ await turn();await turn();await turn();
+ assert.equal(state.ack,true);
+ assert.equal(state.read,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/acknowledge').length,1);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/read').length,0);
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+ p.client.screen('locked');
+ assert.equal(p.$('announcementsDialog').open,false);
+ assert.equal(p.$('announcementsList').textContent,'');
+});
+
+test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'1',person_id:'1',title:'Late',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'2',person_id:'1',title:'Soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'3',person_id:'1',title:'Later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
+  {id:'4',person_id:'1',title:'Complete',status:'completed',due_at:new Date(now-3600_000).toISOString()},
+  {id:'5',person_id:'2',title:'Someone else',status:'current',due_at:new Date(now-3600_000).toISOString()}
+ ];
+ p.client.render();
+ p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardCurrent').textContent,'3');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
+});
+
+test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
+ let finishResources;
+ const pending=new Promise(resolve=>{finishResources=resolve;});
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return pending;
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true,version:'1'});
+ },{withContent:true});
+ p.activate();await turn();
+ p.$('shortcutResources').click();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,1);
+ finishResources(json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',
+  mimeType:'image/png',createdTime:new Date().toISOString()}],canManage:true}));
+ await turn();await turn();await turn();
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ // Once the in-flight request finishes, a later explicit refresh is fresh.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
+});
+
+test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
+ const items=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Fundraising Flyer.png',mimeType:'image/png',hasThumbnail:true,size:1048},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Newsletter.pdf',mimeType:'application/pdf',hasThumbnail:true,size:2056},
+  {id:'18cf67M28ph2QdkJ99L',name:'Recruitment Plan.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:true}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:items,canManage:true}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('article.resource-row').length,3);
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail[loading="lazy"]').length,3);
+ assert.match(p.$('resourcesList').querySelector('img').getAttribute('src'),
+  /^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/thumbnail\?scope=member$/);
+ assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,3);
+ const thumb=p.$('resourcesList').querySelector('[data-resource-preview="1saPzq4v1GdKX6T23bYT"]');
+ thumb.click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.match(p.$('resourcePreviewHeading').textContent,/Fundraising Flyer/);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/preview?scope=member');
+ assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/file?scope=member');
+ p.$('resourcePreviewDialog').close();
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+ p.$('resourcesList').querySelector('[data-resource-preview="1TnC38wNAd8PPkn9eXYz"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('iframe').getAttribute('src'),
+  '/api/resources/1TnC38wNAd8PPkn9eXYz/preview?scope=member');
+ p.$('resourcePreviewDialog').close();
+ p.$('resourcesList').querySelector('[data-resource-preview="18cf67M28ph2QdkJ99L"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/18cf67M28ph2QdkJ99L/thumbnail?scope=member');
+ assert.match(p.$('resourcePreviewMessage').textContent,/Thumbnail preview only/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcePreviewDialog').open,false);
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+});
+
+test('Resources use a file tile when Drive has no generated thumbnail',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Poster.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:false}]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,0);
+ assert.match(p.$('resourcesList').textContent,/Document/);
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ assert.match(p.$('resourcePreviewMessage').textContent,/not available/);
+});
+
+test('resource search preserves thumbnail elements and makes no new Drive requests',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf',hasThumbnail:true},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf',hasThumbnail:true}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();
+ await turn();await turn();
+ const cards=[...p.$('resourcesList').querySelectorAll('article.resource-row')];
+ const images=cards.map(card=>card.querySelector('img.resource-thumbnail'));
+ assert.equal(cards.length,2);
+ assert.equal(images.length,2);
+ const count=p.requests.filter(x=>x.url==='/api/resources?scope=member').length;
+ const search=term=>{
+  p.$('resourcesSearch').value=term;
+  p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ };
+ search('hand');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,true);
+ search('unmatched');
+ assert.equal(cards[0].hidden,true);
+ assert.equal(cards[1].hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,false);
+ search('');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,false);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(cards[0].querySelector('img'),images[0],'thumbnail must not be recreated');
+ assert.equal(cards[1].querySelector('img'),images[1],'thumbnail must not be recreated');
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
+ // Reopening the folder triggers a fresh request and replaces the old cards.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.notEqual(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count+1);
+});
+
+
+test('ordinary members start on only their own tasks with easy navigation to team tasks',async t=>{
+ const p=await portal(t);
+ p.activate();
+ p.client.screen('locked');
+ Object.assign(p.client.state,{personId:'2',personName:'Synthetic Member',gateType:'other',
+  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',roles:[]}],
+  tasks:[{id:'101',person_id:'1',title:'Other person task',status:'current'},
+   {id:'102',person_id:'2',title:'My own task',status:'current'}]});
+ p.client.screen('member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('taskPageTitle').textContent,'My tasks');
+ assert.ok(p.$('leaders').textContent.includes('My own task'));
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+ p.$('mineFilter').click();
+ assert.equal(p.client.state.mineOnly,false);
+ assert.equal(p.$('taskPageTitle').textContent,'Team tasks');
+ assert.ok(p.$('leaders').textContent.includes('Other person task'));
+ p.$('shortcutTasks').click();
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+});
+
+test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/activate')return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
+  return undefined;
+ });
+ p.client.state.gateType='other';
+ p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.client.screen('gate');p.$('showActivation').click();
+ assert.equal(p.client.state.stage,'activation');
+ assert.ok(p.$('activationName').textContent.includes('New Member'));
+ p.$('activationCode').value='A'.repeat(32);
+ p.$('activationPassword').value='PASSWORD_ONE';
+ p.$('activationConfirm').value='PASSWORD_DIFFERENT';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ assert.ok(p.$('activationError').textContent.includes('do not match'));
+ assert.equal(p.requests.some(x=>x.url==='/api/activate'),false);
+ p.$('activationConfirm').value='PASSWORD_ONE';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,1);
+ assert.equal(p.$('activationPassword').value,'');
+});
+
+test('admin can issue activation code and deactivate member without deleting profile',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/people/2/activation')return json({code:'A'.repeat(32),expiresAt:new Date().toISOString()});
+  if(url==='/api/people/2/active')return json({ok:true,active:false});
+  if(url==='/api/overview?active=1')return json({ranks:['President'],people:[
+   {id:'1',name:'Synthetic Admin',roles:['President'],has_password:true,is_active:true},
+   {id:'2',name:'New Member',roles:[],has_password:false,is_active:false}],
+   tasks:[]});
+  return undefined;
+ });
+ p.activate();p.client.state.people[1].has_password=false;p.client.state.people[1].is_active=true;
+ p.client.render();
+ const edit=p.$('leaders').querySelector('button[data-action="editperson"][data-id="2"]');
+ assert.ok(edit);edit.click();
+ assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+ p.$('issueActivation').click();await turn();await turn();
+ assert.equal(p.$('activationIssuedCode').textContent,'A'.repeat(32));
+ p.w.confirm=()=>true;
+ p.$('personActiveToggle').click();await turn();await turn();await turn();
+ assert.equal(p.client.state.people[1].is_active,false);
+ assert.ok(p.$('leaders').textContent.includes('Inactive'));
+});
+
+
+test('resource activity coalesces overlapping pages and refreshes after a mutation',async t=>{
+ const pending=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>pending.push({url,resolve}));
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const entry=(id,subject)=>({id,actor_name:'Test Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ const first=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity();
+ assert.equal(pending.length,1,'Duplicate initial history requests must share the same in-flight read');
+ assert.equal(p.$('resourcesHistoryMore').disabled,true);
+ pending.shift().resolve(json({items:[entry('10','First file')],nextCursor:'10'}));
+ await first;
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+
+ const more=p.client.loadResourceActivity(true);
+ await p.client.loadResourceActivity(true);
+ assert.equal(pending.length,1,'Repeated pagination clicks must not request or append the same page twice');
+ assert.ok(pending[0].url.includes('before=10'));
+ pending.shift().resolve(json({items:[entry('9','Second file')],nextCursor:null}));
+ await more;
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,2);
+
+ const stale=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity(false,true);
+ assert.equal(pending.length,1,'A mutation during an outstanding request should queue a refresh, not overlap requests');
+ pending.shift().resolve(json({items:[entry('10','Stale file')],nextCursor:'10'}));
+ await stale;
+ await turn();
+ assert.equal(pending.length,1,'Exactly one follow-up refresh should run after a mutation');
+ pending.shift().resolve(json({items:[entry('11','Updated file')],nextCursor:null}));
+ await turn();await turn();
+ const entries=[...p.$('resourcesHistoryList').querySelectorAll('.resources-history-item')];
+ assert.equal(entries.length,1,'Queued refresh should replace stale activity rather than duplicate it');
+ assert.ok(entries[0].textContent.includes('Updated file'));
+});
+
+
+test('announcement refreshes share in-flight reads and discard stale results',async t=>{
+ const announcementReplies=[],rulesReplies=[];
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return new Promise(resolve=>announcementReplies.push(resolve));
+  if(url==='/api/rules')return new Promise(resolve=>rulesReplies.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ assert.equal(announcementReplies.length,1);
+ assert.equal(rulesReplies.length,1);
+ p.$('shortcutUpdates').click();
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
+ assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
+
+ // A user-requested refresh should get fresh results even if older reads are pending.
+ p.$('announcementsRefresh').click();
+ assert.equal(announcementReplies.length,2);
+ assert.equal(rulesReplies.length,2);
+ const item=(title)=>({
+  id:'15',title,body:'Text',audience:'all',requires_ack:false,pinned:false,
+  is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'
+ });
+ announcementReplies[1](json({items:[item('Newest announcement')]}));
+ rulesReplies[1](json({acknowledged:true}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version');
+ announcementReplies[0](json({items:[item('Outdated announcement')]}));
+ rulesReplies[0](json({acknowledged:false}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'),
+  'An older response must not replace the manually refreshed announcement');
+ assert.ok(!p.$('announcementsList').textContent.includes('Outdated announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version',
+  'An older rules response must not undo a fresh acknowledgment status');
+
+ // Coalescing is only in-flight; subsequent openings must still check the server.
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,3);
+ assert.equal(rulesReplies.length,3);
+ announcementReplies[2](json({items:[item('Newest announcement')]}));
+ rulesReplies[2](json({acknowledged:true}));
+ await turn();await turn();
+});
+
+
+test('unchanged announcements preserve DOM nodes until a display-format change',async t=>{
+ const announcement={id:'21',title:'Same announcement',body:'Message',audience:'all',
+  requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
+  created_at:'2026-11-15T12:00:00Z'};
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[announcement]});
+  if(url==='/api/rules')return json({acknowledged:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();
+ p.$('shortcutUpdates').click();
+ await turn();await turn();
+ const original=p.$('announcementsList').querySelector('article.announcement-row');
+ assert.ok(original);
+ const action=original.querySelector('button[data-ann-action="read"]');
+ assert.ok(action);
+ action.focus();
+ p.$('announcementsRefresh').click();
+ await turn();await turn();
+ assert.equal(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Identical data should preserve announcement nodes');
+ assert.equal(p.$('announcementsList').querySelector('button[data-ann-action="read"]'),action);
+ p.w.TMCContent.onDisplaySettingsChange();
+ assert.notEqual(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Display-format changes must reformat the announcement dates');
+});
+
+
+test('switching acknowledgment reports cannot display a stale response',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.includes('/acknowledgments'))return new Promise(resolve=>responses.push({url,resolve}));
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ const first=p.w.TMCContent.openReport('announcement','10');
+ const second=p.w.TMCContent.openReport('announcement','11');
+ assert.equal(responses.length,2);
+ responses[1].resolve(json({title:'Current report',people:[{name:'Current member',portal_type:'leadership',acknowledged_at:null}]}));
+ await second;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ responses[0].resolve(json({title:'Outdated report',people:[{name:'Old member',portal_type:'leadership',acknowledged_at:null}]}));
+ await first;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ assert.ok(p.$('acknowledgmentsReportContent').textContent.includes('Current member'));
+ assert.ok(!p.$('acknowledgmentsReportContent').textContent.includes('Old member'));
+
+ const third=p.w.TMCContent.openReport('rules');
+ p.$('acknowledgmentsClose').click();
+ responses[2].resolve(json({title:'Closed report',people:[{name:'Hidden member',portal_type:'other',acknowledged_at:null}]}));
+ await third;
+ assert.equal(p.$('acknowledgmentsReport').classList.contains('hidden'),true);
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+ const fourth=p.w.TMCContent.openReport('announcement','12');
+ p.$('announcementsDialog').close();
+ responses[3].resolve(json({title:'Dialog closed',people:[{name:'Another member',portal_type:'other',acknowledged_at:null}]}));
+ await fourth;
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+});
+
+test('reopened resource history discards stale responses from the closed dialog',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>responses.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const oldRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,1);
+ p.$('resourcesDialog').close();
+ p.$('resourcesDialog').showModal();
+ const newRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,2,'Reopening must not reuse the in-flight history request from a closed dialog');
+ const entry=(id,subject)=>({id,actor_name:'Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ responses[1](json({items:[entry('12','New activity')],nextCursor:null}));
+ await newRequest;
+ responses[0](json({items:[entry('11','Old activity')],nextCursor:null}));
+ await oldRequest;
+ assert.ok(p.$('resourcesHistoryList').textContent.includes('New activity'));
+ assert.ok(!p.$('resourcesHistoryList').textContent.includes('Old activity'));
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
+});
+
+test('image resources load a private preview even when Drive lists no thumbnail',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:[{id,name:'Coalition graphic.png',mimeType:'image/png',
+   size:1250000,hasThumbnail:false}]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const thumbnail=p.$('resourcesList').querySelector('img.resource-thumbnail');
+ assert.ok(thumbnail,'Image files should request a preview regardless of Drive hasThumbnail flag');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/'+id+'/preview?scope=member');
+});
+
+
+test('non-PDF resources do not create unnecessary PDF preview frames',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Image.png',mimeType:'image/png',hasThumbnail:false,size:512},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Notes.txt',mimeType:'text/plain',hasThumbnail:false}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('iframe.resource-thumbnail-frame').length,0);
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,1);
+ assert.equal(p.$('resourcesList').querySelectorAll('button.resource-thumbnail-button').length,2);
+});
+
+test('PDF resources without Google thumbnail metadata render actual first-page previews',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id,name:'Member brochure.pdf',mimeType:'application/pdf',hasThumbnail:false,size:200000}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ const frame=card.querySelector('iframe.resource-thumbnail-frame');
+ assert.ok(frame,'PDF should embed a real page preview rather than only an icon');
+ assert.match(frame.getAttribute('src'),/^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/preview\?scope=member#toolbar=0/);
+ assert.equal(frame.getAttribute('loading'),'lazy');
+ assert.equal(frame.getAttribute('tabindex'),'-1');
+ assert.equal(frame.closest('button'),null,'PDF frame must not be nested inside an interactive button');
+ assert.ok(card.querySelector('button.resource-thumbnail-button[aria-label]'));
+ card.querySelector('button.resource-thumbnail-button').click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.equal(p.$('resourcePreviewStage').querySelector('iframe.resource-preview-frame').getAttribute('src'),
+  '/api/resources/'+id+'/preview?scope=member');
+});
+
+test('failed thumbnails retry images directly and render PDF first pages instead of silently showing icons',async t=>{
+ const images=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Poster.png',mimeType:'image/png',hasThumbnail:true},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Handbook.pdf',mimeType:'application/pdf',hasThumbnail:true}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:images}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const cards=[...p.$('resourcesList').querySelectorAll('.resource-row')];
+ const image=cards[0].querySelector('img.resource-thumbnail');
+ image.dispatchEvent(new p.w.Event('error'));
+ assert.equal(image.getAttribute('src'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/preview?scope=member');
+ assert.equal(image.dataset.triedOriginal,'true');
+ image.dispatchEvent(new p.w.Event('error'));
+ assert.equal(cards[0].querySelector('img.resource-thumbnail'),null);
+ assert.match(cards[0].textContent,/Preview unavailable/);
+ const pdf=cards[1].querySelector('img.resource-thumbnail');
+ pdf.dispatchEvent(new p.w.Event('error'));
+ assert.equal(cards[1].querySelector('img.resource-thumbnail'),null);
+ assert.ok(cards[1].querySelector('iframe.resource-thumbnail-frame'));
+ assert.ok(cards[1].querySelector('button.resource-thumbnail-button'));
+});

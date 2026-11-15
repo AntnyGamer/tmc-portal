@@ -1,0 +1,1131 @@
+'use strict';
+const express = require('express');
+const pg = require('pg');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const {Transform}=require('node:stream');
+const {pipeline}=require('node:stream/promises');
+const {promisify}=require('node:util');
+const scrypt=promisify(crypto.scrypt);
+const {advanceTaskCycles}=require('./task-cycles');
+const {completeTask,saveTaskProgress}=require('./task-notifications');
+const {databaseUrl}=require('./database-url');
+const {createDonationSheet}=require('./donation-sheet');
+const {createResourceDrive}=require('./drive-resources');
+const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
+const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
+
+const RANKS = Object.freeze([
+ 'President','Vice President','Treasurer','Secretary','Executive Director',
+ 'Chief Communications Officer','Chief Outreach Officer','Chief Membership Officer',
+ 'Chapter Director','Membership Director','Events Director','Community Outreach Director',
+ 'Communications Director','Social Media Outreach Director','Digital Content Director',
+ 'Volunteer Coordinator','Education Director','Donations Manager','Standards Director'
+]);
+const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use((req,res,next)=>{
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('X-Frame-Options','DENY');
+ res.setHeader('Referrer-Policy','no-referrer');
+ res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'");
+ if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+ if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
+ next();
+});
+app.use('/api',restrictOrigin,(req,res,next)=>{
+ const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
+ if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
+ next();
+});
+app.use(express.json({limit:'12kb'}));
+app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
+ if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
+ else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+}}));
+const PORT=Number(process.env.PORT)||3000;
+const SESSION_KEY=process.env.SESSION_KEY||'';
+const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
+const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
+const resourceDrives=Object.freeze({
+ member:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+});
+const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
+// The historical VIEW secret belongs exclusively to Leadership.
+const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
+const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
+const TEST_MODE=process.env.NODE_ENV==='test';
+if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!OTHER_PASSWORD_HASH||!DATABASE_URL)){
+ console.error('Missing a required secret or DATABASE_URL');process.exit(1);
+}
+const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
+if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
+let passwordJobs=0;
+async function hashPassword(password,salt){
+ if(passwordJobs>=4){const error=Error('Password service busy. Try again shortly.');error.status=503;throw error;}
+ passwordJobs++;
+ try{return (await scrypt(password,salt,64)).toString('hex');}finally{passwordJobs--;}
+}
+async function encodePassword(password){const salt=crypto.randomBytes(16).toString('hex');return `${salt}:${await hashPassword(password,salt)}`;}
+async function verifyPassword(password,encoded){
+ if(typeof password!=='string'||password.length>400||!encoded||typeof encoded!=='string')return false;
+ const [salt,expected]=encoded.split(':');
+ if(!/^[a-f0-9]{32}$/.test(salt||'')||!/^[a-f0-9]{128}$/.test(expected||''))return false;
+ return crypto.timingSafeEqual(Buffer.from(await hashPassword(password,salt),'hex'),Buffer.from(expected,'hex'));
+}
+function cookies(req){const out={};for(const part of(req.headers.cookie||'').split(';')){const i=part.indexOf('=');if(i>0)out[part.slice(0,i).trim()]=part.slice(i+1).trim();}return out;}
+function sign(payload){const raw=Buffer.from(JSON.stringify(payload)).toString('base64url');const sig=crypto.createHmac('sha256',SESSION_KEY).update(raw).digest('base64url');return `${raw}.${sig}`;}
+function unsign(token){try{
+ if(typeof token!=='string'||token.length>2000)return null;
+ const parts=token.split('.');if(parts.length!==2)return null;
+ const [raw,sig]=parts;
+ const want=crypto.createHmac('sha256',SESSION_KEY).update(raw).digest();
+ const got=Buffer.from(sig,'base64url');if(got.length!==want.length||!crypto.timingSafeEqual(got,want))return null;
+ const p=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
+ if(!['gate','member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
+ if(!/^[a-f0-9]{64}$/.test(p.sid||''))return null;
+ if(!validPortalType(p.gateType))return null;
+ if(p.level!=='gate'&&(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version)))return null;
+ return p;
+}catch{return null;}}
+async function setSession(res,level,personId=null,version=null,previousId=null,requirePrevious=false,gateType=null){
+ const duration=level==='admin'?8*60*60_000:level==='member'?24*60*60_000:60*60_000;
+ const payload={level,exp:Date.now()+duration,sid:crypto.randomBytes(32).toString('hex')};
+ if(level!=='gate'){payload.personId=String(personId);payload.version=version;}
+ payload.gateType=gateType||'leadership';
+ await initDb();
+ const result=await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1 RETURNING id)
+ INSERT INTO portal_sessions(id,person_id,expires_at)
+ SELECT $2,$3,$4 WHERE $5::boolean=FALSE OR EXISTS(SELECT 1 FROM previous) RETURNING id`,
+ [previousId,payload.sid,personId,new Date(payload.exp),requirePrevious]);
+ if(!result.rowCount){clearSession(res);const error=Error('Your session has ended. Enter the shared password again.');error.status=401;throw error;}
+ const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';
+ res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(duration/1000)}${secure}`);
+}
+function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
+function currentUser(req){return unsign(cookies(req).tmc_session||'');}
+const attempts=new Map();
+let nextAttemptCleanup=0;
+function throttle(scope){return(req,res,next)=>{
+ const now=Date.now(),ip=req.ip||'unknown';
+ const keys=[`${scope}:ip:${ip}`];
+ const personId=safeId(req.body?.person_id);
+ if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
+ // Expire the requested counters immediately, without scanning every other
+ // visitor's counters for each sign-in. Sweep the map periodically or at cap.
+ for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
+ if(now>=nextAttemptCleanup||attempts.size+keys.filter(key=>!attempts.has(key)).length>10000){
+  for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
+  nextAttemptCleanup=now+60_000;
+ }
+ const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
+ const blocked=entries.find(([,value])=>value.count>=10);
+ if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
+  res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((blocked[1].until-now)/1000)):60));
+  return res.status(429).json({error:'Too many attempts. Try again later.'});
+ }
+ for(const [key,value] of entries){value.count++;attempts.set(key,value);}
+ req.loginAttempt=keys;next();
+};}
+function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete(key);}
+function restrictOrigin(req,res,next){
+ if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
+  const origin=req.headers.origin;
+  if(origin){
+   try{
+    const received=new URL(origin).origin;
+    const host=String(req.headers.host||'').toLowerCase();
+    const direct=`${req.protocol}://${host}`;
+    // Render may forward an HTTPS browser request to Node over HTTP.
+    // Accept HTTPS only for this service's known public hosts, even when
+    // PUBLIC_BASE_URL selects a different custom domain.
+    const publicHost=new URL(publicPortalOrigin()).host.toLowerCase();
+    const platformHost='tmc-leadership-portal.onrender.com';
+    const proxiedHttps=(host===publicHost||host===platformHost)&&received===`https://${host}`;
+    if(received!==direct&&!proxiedHttps)return res.status(403).json({error:'Invalid request origin.'});
+   }catch{return res.status(403).json({error:'Invalid request origin.'});}
+  }else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
+ }next();
+}
+let databaseInitialization=null;
+async function initDb(){
+ if(!pool)throw Error('Missing database connection');
+ if(!databaseInitialization)databaseInitialization=initializeDatabase().catch(error=>{databaseInitialization=null;throw error;});
+ return databaseInitialization;
+}
+async function initializeDatabase(){await pool.query(`
+ CREATE TABLE IF NOT EXISTS people (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  rank VARCHAR(100) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(name,rank)
+ );
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS roles TEXT[] NOT NULL DEFAULT '{}';
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership';
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS other_label VARCHAR(9);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_address VARCHAR(254);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending VARCHAR(254);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_hash VARCHAR(64);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_expires TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_hash VARCHAR(64);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_expires_at TIMESTAMPTZ;
+ ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
+ -- Repair role holders classified by the unfinished two-area migration, once.
+ CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ UPDATE people SET portal_type='leadership',credential_version=credential_version+1
+ WHERE portal_type IN ('member','volunteer') AND (cardinality(roles)>0 OR rank NOT IN ('Member','Volunteer'))
+ AND NOT EXISTS(SELECT 1 FROM portal_migrations WHERE name='leadership-other-v1');
+ UPDATE people SET portal_type='other',credential_version=credential_version+1 WHERE portal_type IN ('member','volunteer');
+ ALTER TABLE people ALTER COLUMN portal_type SET DEFAULT 'leadership';
+ ALTER TABLE people ADD CONSTRAINT people_portal_type_check CHECK(portal_type IN ('leadership','other'));
+ -- New Other labels are set on account creation or edit; no backfill of existing accounts.
+ DO $other_label_constraint$
+ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='people_other_label_check' AND conrelid='people'::regclass) THEN
+   ALTER TABLE people ADD CONSTRAINT people_other_label_check CHECK(
+    (portal_type='leadership' AND other_label IS NULL) OR
+    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
+   );
+  END IF;
+ END $other_label_constraint$;
+ INSERT INTO portal_migrations(name) VALUES('leadership-other-v1') ON CONFLICT DO NOTHING;
+ UPDATE people SET roles=ARRAY[rank] WHERE cardinality(roles)=0 AND rank NOT IN ('Volunteer','Member','Other','Leadership');
+
+ -- Keep each leadership title exclusive to one person, including for direct SQL writes.
+ -- A primary key on the individual role prevents concurrent assignments to two people.
+ CREATE TABLE IF NOT EXISTS person_role_assignments (
+  role VARCHAR(100) PRIMARY KEY,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE
+ );
+ DO $check_existing_roles$
+ BEGIN
+  IF EXISTS (
+   SELECT assigned.role
+   FROM people p CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
+   GROUP BY assigned.role HAVING COUNT(DISTINCT p.id)>1
+  ) THEN
+   RAISE EXCEPTION 'Existing duplicate leadership roles require administrator review';
+  END IF;
+ END $check_existing_roles$;
+ INSERT INTO person_role_assignments(role,person_id)
+ SELECT assigned.role,p.id FROM people p
+ CROSS JOIN LATERAL unnest(p.roles) AS assigned(role)
+ ON CONFLICT (role) DO NOTHING;
+ CREATE OR REPLACE FUNCTION sync_person_role_assignments()
+ RETURNS trigger LANGUAGE plpgsql AS $sync_roles$
+ BEGIN
+  IF TG_OP='UPDATE' THEN
+   DELETE FROM person_role_assignments WHERE person_id=NEW.id;
+  END IF;
+  INSERT INTO person_role_assignments(role,person_id)
+  SELECT assigned.role,NEW.id FROM unnest(NEW.roles) AS assigned(role);
+  RETURN NEW;
+ END;
+ $sync_roles$;
+ CREATE OR REPLACE TRIGGER enforce_unique_person_roles
+ AFTER INSERT OR UPDATE OF roles ON people
+ FOR EACH ROW EXECUTE FUNCTION sync_person_role_assignments();
+ CREATE TABLE IF NOT EXISTS tasks (
+  id BIGSERIAL PRIMARY KEY,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  title VARCHAR(180) NOT NULL,
+  notes VARCHAR(1200) NOT NULL DEFAULT '',
+  status VARCHAR(12) NOT NULL CHECK(status IN ('current','future','completed')),
+  due_date DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+ CREATE INDEX IF NOT EXISTS tasks_person_status ON tasks(person_id,status);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS goal_count INTEGER CHECK(goal_count BETWEEN 1 AND 1000000);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_count INTEGER NOT NULL DEFAULT 0 CHECK(progress_count BETWEEN 0 AND 1000000);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_days INTEGER CHECK(repeat_days BETWEEN 1 AND 3650);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cycle_started_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_version INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_notified BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(500);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_from VARCHAR(12) CHECK(completed_from IN ('current','future'));
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_before_completion INTEGER CHECK(progress_before_completion>=0);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_status VARCHAR(16) NOT NULL DEFAULT 'accepted' CHECK(response_status IN ('accepted','need_help','cant_do'));
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_updated_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_note VARCHAR(500);
+ CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
+ CREATE TABLE IF NOT EXISTS task_cycle_history (
+  id BIGSERIAL PRIMARY KEY,
+  task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  title VARCHAR(180) NOT NULL,
+  notes VARCHAR(1200) NOT NULL DEFAULT '',
+  goal_count INTEGER NOT NULL,
+  progress_count INTEGER NOT NULL,
+  cycle_started_at TIMESTAMPTZ NOT NULL,
+  ended_at TIMESTAMPTZ NOT NULL,
+  UNIQUE(task_id,cycle_started_at)
+ );
+ CREATE TABLE IF NOT EXISTS task_notifications (
+  id BIGSERIAL PRIMARY KEY,
+  task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  actor_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  actor_name VARCHAR(100) NOT NULL,
+  task_title VARCHAR(180) NOT NULL,
+  goal_count INTEGER,
+  progress_count INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+
+ ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'completed';
+ ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS reminder_key VARCHAR(120);
+ CREATE UNIQUE INDEX IF NOT EXISTS one_reminder_per_deadline ON task_notifications(task_id,kind,reminder_key) WHERE reminder_key IS NOT NULL;
+ CREATE TABLE IF NOT EXISTS activity_log (
+  id BIGSERIAL PRIMARY KEY,
+  actor_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
+  actor_name VARCHAR(100) NOT NULL,
+  action VARCHAR(32) NOT NULL,
+  subject VARCHAR(180) NOT NULL,
+  detail VARCHAR(450) NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+ CREATE INDEX IF NOT EXISTS activity_log_recent ON activity_log(id DESC);
+ CREATE TABLE IF NOT EXISTS notification_recipients (
+  notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  read_at TIMESTAMPTZ,
+  PRIMARY KEY(notification_id,person_id)
+ );
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_sent_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_claimed_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_next_retry_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_attempts INTEGER NOT NULL DEFAULT 0;
+ CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
+ CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
+ CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
+ ${FEATURES_SCHEMA}
+ CREATE TABLE IF NOT EXISTS portal_sessions (
+  id VARCHAR(64) PRIMARY KEY,
+  person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
+ `);
+ if(process.env.BOOTSTRAP_OWNER_PASSWORD_HASH){
+  await pool.query("UPDATE people SET password_hash=$1,is_admin=TRUE,credential_version=credential_version+1 WHERE id=1 AND name='Anthony Bongiovanni' AND password_hash IS NULL",[process.env.BOOTSTRAP_OWNER_PASSWORD_HASH]);
+ }
+}
+async function db(req,res,next){try{if(pool)await initDb();else if(!TEST_MODE)throw Error('Missing pool');next();}catch(err){console.error('Database unavailable:',err.code||err.name);res.status(503).json({error:'Database temporarily unavailable.'});}}
+async function session(req,res,next){
+ const u=currentUser(req);
+ if(!u){req.user=null;return next();}
+ try{
+  await initDb();
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active
+   FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
+   WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
+  const row=rows[0];
+  if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
+  clearSession(res);req.user=null;next();
+ }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
+}
+function requireGate(req,res,next){if(!req.user)return res.status(401).json({error:'Enter the shared password first.'});next();}
+function requireMember(req,res,next){if(!req.user||req.user.level==='gate')return res.status(401).json({error:'Please select your name and sign in.'});next();}
+function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
+function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
+function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
+function validPortalType(type){return type==='leadership'||type==='other';}
+function validOtherLabel(label){return label==null||label==='member'||label==='volunteer';}
+function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
+function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
+function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
+function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
+function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
+function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
+
+function parseTimestampCursor(encoded){
+ if(encoded===undefined)return {beforeDate:null,beforeId:null};
+ if(typeof encoded!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(encoded))throw Error('Invalid cursor');
+ const cursor=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+ if(!safeId(cursor.id)||typeof cursor.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(cursor.at)||new Date(cursor.at).toISOString()!==cursor.at.replace(/(\.\d{3})\d{3}Z$/,'$1Z'))throw Error('Invalid cursor');
+ return {beforeDate:cursor.at,beforeId:cursor.id};
+}
+function makeTimestampCursor(last){
+ return Buffer.from(JSON.stringify({id:last.id,at:last.cursor_at})).toString('base64url');
+}
+
+
+async function findRoleConflict(client,roles,ignoreId=null){
+ // Member and volunteer profiles have no leadership roles to reserve.
+ if(roles.length===0)return null;
+ const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
+  JOIN people p ON p.id=a.person_id
+  WHERE a.role=ANY($1::text[]) AND ($2::bigint IS NULL OR a.person_id<>$2::bigint)
+  ORDER BY array_position($1::text[],a.role) LIMIT 1`,[roles,ignoreId]);
+ if(!rows.length)return null;
+ return {status:409,body:{error:`${rows[0].role} is already assigned to ${rows[0].name}. Remove it from that person before assigning it to someone else.`}};
+}
+async function recordActivity(client,user,action,subject,detail=''){
+ await client.query(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT id,name,$2,$3,$4 FROM people WHERE id=$1`,
+  [user.personId,action,String(subject).slice(0,180),String(detail).slice(0,450)]);
+}
+async function sendAssignmentNotice(client,user,taskId,recipientId,title,kind){
+ await client.query(`WITH event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT $1,p.id,p.name,$3,$4 FROM people p WHERE p.id=$2 RETURNING id
+ ) INSERT INTO notification_recipients(notification_id,person_id)
+ SELECT id,$5::bigint FROM event`,[taskId,user.personId,title,kind,recipientId]);
+}
+async function adminWrite(user,work){
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(214,1)');
+  const actor=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[user.personId]);
+  let result;
+  if(!actor.rows[0]?.is_admin||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
+  else result=await work(client);
+  await client.query('COMMIT');return result;
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+}
+app.get('/health',(req,res)=>res.json({ok:true}));
+app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt&&emailAvailable())}));
+app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
+ const gateType=req.body?.entry_type||'leadership';
+ if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});
+ const gateHash={leadership:PASSWORD_HASH,other:OTHER_PASSWORD_HASH}[gateType];
+ if(!await verifyPassword(req.body?.password,gateHash))return res.status(401).json({error:'Incorrect entry password.'});
+ await setSession(res,'gate',null,null,currentUser(req)?.sid||null,false,gateType);
+ correctLogin(req);res.json({ok:true});
+ }catch(error){next(error);}
+});
+app.get('/api/people-options',session,requireGate,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[req.user.gateType]);res.json({people:rows});
+}catch(err){next(err);}});
+app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+ if(req.user.level!=='gate')return res.status(403).json({error:'Enter the shared password again to switch accounts.'});
+ const personId=safeId(req.body?.person_id),password=req.body?.password;
+ if(!personId||typeof password!=='string')return res.status(400).json({error:'Select your name and enter your personal password.'});
+ const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1',[personId]);
+ const p=rows[0];
+ if(!p||p.portal_type!==req.user.gateType||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
+ if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
+  return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
+ }
+ await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
+ correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
+}catch(err){next(err);}});
+// Display preferences belong to the individual account and are shared across devices.
+const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const VALID_UI_PREFERENCES=Object.freeze({
+ appearance:['light','dark'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+});
+function normalizedPreferences(value){
+ const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+ return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
+  [key,VALID_UI_PREFERENCES[key].includes(raw[key])?raw[key]:fallback]));
+}
+function validPreferencePatch(value){
+ return value&&typeof value==='object'&&!Array.isArray(value)&&
+  Object.keys(value).length===3&&
+  Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.prototype.hasOwnProperty.call(value,key)&&VALID_UI_PREFERENCES[key].includes(value[key]));
+}
+app.get('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.patch('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, and date format.'});
+ const {rows}=await pool.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1 AND is_active=TRUE RETURNING ui_preferences',
+  [req.user.personId,JSON.stringify(req.body)]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),db,async(req,res,next)=>{try{
+ if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
+  return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
+ const client=await pool.connect();
+ let response;
+ try{
+  await client.query('BEGIN');
+  // Match administrator changes, preventing two admins from retiring together.
+  await client.query('SELECT pg_advisory_xact_lock(214,1)');
+  const {rows}=await client.query('SELECT name,is_admin,is_active,password_hash FROM people WHERE id=$1 FOR UPDATE',[req.user.personId]);
+  const account=rows[0];
+  if(!account?.is_active)response={status:401,error:'Account is no longer active.'};
+  else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
+  else{
+   if(account.is_admin){
+    const admins=await client.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1',[req.user.personId]);
+    if(admins.rows[0].count<1)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+   }
+   if(!response){
+    await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
+      email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+      activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
+      WHERE id=$1`,[req.user.personId]);
+    await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+    await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
+   }
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ if(response)return res.status(response.status).json({error:response.error});
+ correctLogin(req);
+ clearSession(res);
+ res.json({ok:true});
+}catch(error){next(error);}});
+
+app.post('/api/lock',async(req,res,next)=>{try{
+ const user=currentUser(req);
+ if(user){await initDb();await pool.query('DELETE FROM portal_sessions WHERE id=$1',[user.sid]);}
+ clearSession(res);res.json({ok:true});
+ }catch(error){next(error);}
+});
+app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
+ const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
+ await advanceTaskCycles(pool,null,group);
+ const [p,t]=await Promise.all([
+  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
+ ]);
+ res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label}),tasks:t.rows});
+}catch(err){next(err);}});
+app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid archive cursor.'});}
+ const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
+ COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
+ to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
+ WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
+ ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user)]);
+ const page=result.rows.slice(0,50),last=page.at(-1);
+ const tasks=page.map(({cursor_at,...task})=>task);
+ const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
+ res.json({tasks,nextCursor});
+}catch(error){next(error);}});
+app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label;
+ if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
+ if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
+ if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ const savedLabel=portalType==='other'?otherLabel??'member':null;
+ const ranks=sortedRoles(roles);
+ const passwordHash=password?await encodePassword(password):null;
+ const result=await adminWrite(req.user,async client=>{
+  const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
+  if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
+  const roleConflict=await findRoleConflict(client,ranks);
+  if(roleConflict)return roleConflict;
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel]);
+  await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
+  return {status:201,body:rows[0]};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
+app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
+ let portalType=req.body?.portal_type;
+ const otherLabel=req.body?.other_label;
+ if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
+ if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
+ if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ const ranks=sortedRoles(roles);
+ const passwordHash=password?await encodePassword(password):null;
+ const result=await adminWrite(req.user,async client=>{
+  const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
+  if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
+  const roleConflict=await findRoleConflict(client,ranks,id);
+  if(roleConflict)return roleConflict;
+  // The row lock doubles as the authorization snapshot. Avoid a separate
+  // unlocked lookup when checking whether this edit demotes the last admin.
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
+  if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
+  const previous=previousResult.rows[0];
+  if(!isAdmin&&previous.is_admin&&previous.has_password){
+   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
+   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
+  }
+  portalType=portalType??previous.portal_type;
+  if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
+  if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
+  const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel]);
+  const changes=[];
+  if(previous.name!==name)changes.push('Renamed from '+previous.name);
+  if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
+  if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
+  if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
+  if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
+  if(passwordHash)changes.push('Personal password changed');
+  if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
+  return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
+// Administrator-managed inactivity: retain assignments/history but immediately revoke sessions.
+app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),active=req.body?.active;
+ if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
+ if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
+ const result=await adminWrite(req.user,async client=>{
+  const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
+  if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
+  if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
+  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
+  await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
+  return {status:200,body:{ok:true,active}};
+ });
+ res.status(result.status).json(result.body);
+}catch(error){next(error);}});
+
+// One-time activation codes are shown only to admins and stored only as SHA-256 hashes.
+app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
+ const code=crypto.randomBytes(24).toString('base64url');
+ const digest=crypto.createHash('sha256').update(code).digest('hex');
+ const expires=new Date(Date.now()+7*24*60*60_000);
+ const result=await adminWrite(req.user,async client=>{
+  const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
+   WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
+   RETURNING name,portal_type`,[id,digest,expires]);
+  if(!rows.length)return {status:409,body:{error:'Only active accounts without a personal password can be activated this way.'}};
+  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for seven days');
+  return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
+ });
+ res.status(result.status).json(result.body);
+}catch(error){next(error);}});
+
+app.post('/api/activate',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+ if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
+ const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
+ if(!id||typeof code!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
+ const digest=crypto.createHash('sha256').update(code).digest('hex');
+ const hash=await encodePassword(password);
+ const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
+   activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2
+   AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
+   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,req.user.gateType,hash,digest]);
+ if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
+ const person=rows[0];
+ await setSession(res,person.is_admin?'admin':'member',person.id,person.credential_version,req.user.sid,true,person.portal_type);
+ correctLogin(req);
+ res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
+}catch(error){next(error);}});
+app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
+ if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
+ const result=await adminWrite(req.user,async client=>{
+  const check=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
+  if(check.rows[0]?.is_admin&&check.rows[0].has_password){
+   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
+   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
+  }
+  const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id,name,roles',[id]);
+  if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
+  return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){next(err);}});
+function parseTask(b,existing={}){
+ const title=cleanString(b?.title,180),notes=cleanString(b?.notes,1200),status=cleanString(b?.status,12),personId=safeId(b?.person_id),dueDate=b?.due_date||null;
+ if(!title||!['current','future','completed'].includes(status)||!personId)return {error:'Provide a title, person, and status.'};
+ if(dueDate){const date=typeof dueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(dueDate)?new Date(dueDate+'T12:00:00Z'):null;if(!date||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==dueDate||dueDate<'0001-01-01')return {error:'Invalid due date.'};}
+ const repeatDays=b?.repeat_days===undefined?(existing.repeat_days??null):b.repeat_days;
+ let goalCount=b?.goal_count===undefined?(existing.goal_count??null):b.goal_count;
+ if(repeatDays!==null&&(!Number.isInteger(repeatDays)||repeatDays<1||repeatDays>3650))return {error:'Repeat days must be a whole number from 1 to 3650.'};
+ if(goalCount!==null&&(!Number.isInteger(goalCount)||goalCount<1||goalCount>1000000))return {error:'The goal must be a whole number from 1 to 1,000,000.'};
+ if(repeatDays!==null&&goalCount===null)goalCount=1;
+ const storedDueAt=existing.due_at instanceof Date?existing.due_at.toISOString():(existing.due_at??null);
+ const dueAt=b?.due_at===undefined?storedDueAt:b.due_at;
+ if(dueAt!==null){
+  if(typeof dueAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt)||!Number.isFinite(new Date(dueAt).getTime()))return {error:'Choose a valid deadline date and time.'};
+  const day=new Date(dueAt.slice(0,10)+'T12:00:00Z');if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==dueAt.slice(0,10)||dueAt.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
+  const normalized=new Date(dueAt).toISOString();if(normalized.length!==24||normalized.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
+ }
+ return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null&&dueAt!==null?new Date(dueAt).toISOString():null,repeatDays,goalCount};
+}
+app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
+ if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
+ const result=await adminWrite(req.user,async client=>{
+  const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
+  VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
+  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+  await recordActivity(client,req.user,'task_added',p.title,'Assigned to '+(assignee.rows[0]?.name||'member'));
+  await sendAssignmentNotice(client,req.user,r.rows[0].id,p.personId,p.title,'assigned');
+  return {status:201,body:r.rows[0]};
+ });res.status(result.status).json(result.body);
+}catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const result=await adminWrite(req.user,async client=>{
+  await advanceTaskCycles(client,id);
+  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+  if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
+  const old=before.rows[0],p=parseTask(req.body,old);
+  if(p.error)return {status:400,body:{error:p.error}};
+  if(p.status==='completed'&&old.status!=='completed')return {status:403,body:{error:'Only the assigned person can complete a task.'}};
+  const reset=!sameId(old.person_id,p.personId)||(old.status==='completed'&&p.status!=='completed')||(p.repeatDays!==null&&(p.repeatDays!==old.repeat_days||(old.status==='future'&&p.status==='current')));
+  const count=reset||p.goalCount===null?0:old.progress_count;
+  const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
+  await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
+     response_status=CASE WHEN person_id<>$1::bigint THEN 'accepted' ELSE response_status END,
+     response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
+     progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
+     cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
+     repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
+     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,
+     progress_before_completion=NULL,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
+     [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
+  const reassigned=!sameId(old.person_id,p.personId);
+  const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
+  const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
+  const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
+  if(changed){
+   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+   const changes=[];
+   if(reassigned)changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   if(deadlineChanged)changes.push('Deadline changed');
+   if(old.status!==p.status)changes.push('Status: '+old.status+' → '+p.status);
+   if(old.title!==p.title)changes.push('Renamed from '+old.title);
+   if(old.notes!==p.notes)changes.push('Notes updated');
+   if(old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays)changes.push('Goal or repeat schedule updated');
+   await recordActivity(client,req.user,reassigned?'task_reassigned':'task_edited',p.title,changes.join('; '));
+  }
+  if(reassigned){
+   await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'reassigned');
+   await sendAssignmentNotice(client,req.user,id,old.person_id,p.title,'unassigned');
+  }else if(deadlineChanged)await sendAssignmentNotice(client,req.user,id,p.personId,p.title,'deadline');
+  return {status:200,body:{ok:true}};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+// Every new task starts Accepted. Only the current assignee can change the response.
+app.post('/api/tasks/:id/response',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
+ if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
+ const note=status==='accepted'?'':rawNote.trim();
+ const {rows}=await pool.query(`WITH changed AS (
+  UPDATE tasks t SET response_status=$3,response_note=NULLIF($4::text,''),response_updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status IN ('current','future')
+    AND t.deleted_at IS NULL AND (t.response_status<>$3 OR COALESCE(t.response_note,'')<>$4)
+  RETURNING t.id,t.title,t.response_status,t.response_note
+ ), event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT c.id,p.id,p.name,c.title,$3::text FROM changed c JOIN people p ON p.id=$2::bigint
+  WHERE $3<>'accepted' RETURNING id
+ ), delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint RETURNING notification_id
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,'task_response',c.title,
+    LEFT((CASE c.response_status WHEN 'need_help' THEN 'Need Help' WHEN 'cant_do' THEN 'Can’t Do' ELSE 'Accepted' END)
+     ||CASE WHEN c.response_note IS NOT NULL THEN ': '||c.response_note ELSE '' END,450)
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,response_status,response_note FROM changed`,[id,req.user.personId,status,note]);
+ if(!rows.length)return res.status(409).json({error:'Task response is already set, or this task cannot be changed.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
+// Assigned members may flag or resolve a blocked task, but cannot alter others' tasks.
+app.post('/api/tasks/:id/blocked',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
+ if(!id||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)return res.status(400).json({error:'Choose whether the task is blocked and add an optional note (500 characters maximum).'});
+ const note=blocked?reason.trim():'';
+ const {rows}=await pool.query(`WITH changed AS (
+  UPDATE tasks t SET blocked_at=CASE WHEN $3::boolean THEN NOW() ELSE NULL END,
+    blocked_reason=CASE WHEN $3::boolean THEN NULLIF($4::text,'') ELSE NULL END,
+    updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status IN ('current','future')
+    AND t.deleted_at IS NULL AND (t.blocked_at IS NULL)=$3::boolean
+  RETURNING t.id,t.title,t.blocked_at,t.blocked_reason
+ ), event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT c.id,p.id,p.name,c.title,CASE WHEN $3::boolean THEN 'blocked' ELSE 'unblocked' END
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ), delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
+  RETURNING notification_id
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,CASE WHEN $3::boolean THEN 'task_blocked' ELSE 'task_unblocked' END,
+    c.title,CASE WHEN $3::boolean THEN COALESCE(c.blocked_reason,'No reason provided') ELSE 'Block resolved' END
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,title,blocked_at,blocked_reason FROM changed`,[id,req.user.personId,blocked,note]);
+ if(!rows.length)return res.status(409).json({error:'This task cannot be changed. Refresh and check its current status.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
+
+// Undo only your own recent one-time completion. Goal progress stays below its target.
+app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const {rows}=await pool.query(`WITH undone AS (
+  UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
+    completed_at=NULL,completion_notified=FALSE,progress_version=t.progress_version+1,
+    progress_count=CASE WHEN t.goal_count IS NULL THEN t.progress_count
+      ELSE COALESCE(t.progress_before_completion,LEAST(t.progress_count,GREATEST(t.goal_count-1,0))) END,
+    progress_before_completion=NULL,updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status='completed'
+    AND t.deleted_at IS NULL AND t.completed_at>=NOW()-INTERVAL '5 minutes'
+  RETURNING t.id,t.title,t.status
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,'task_undone',u.title,'Undid recent completion'
+  FROM undone u JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,title,status FROM undone`,[id,req.user.personId]);
+ if(!rows.length)return res.status(409).json({error:'Only the assignee can undo a completion, within five minutes.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
+
+app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
+ if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
+ const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
+ if(!owned.rowCount)return res.status(403).json({error:'Only the assigned person can update progress.'});
+ await advanceTaskCycles(pool,id,visibleGroup(req.user));
+ const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
+ if(result.rowCount)return res.json({ok:true,...result.rows[0]});
+ const current=await pool.query('SELECT person_id::text,blocked_at FROM tasks WHERE id=$1 AND deleted_at IS NULL',[id]);
+ if(!current.rowCount)return res.status(404).json({error:'Task not found.'});
+ if(!sameId(current.rows[0].person_id,req.user.personId))return res.status(403).json({error:'Only the assigned person can update progress.'});
+ if(current.rows[0].blocked_at)return res.status(409).json({error:'Unblock the task before updating progress.'});
+ res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
+}catch(error){next(error);}});
+app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2))',[id,visibleGroup(req.user)]);
+ if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
+ await advanceTaskCycles(pool,id,visibleGroup(req.user));
+ const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user)]);
+ res.json({cycles:result.rows});
+}catch(error){next(error);}});
+app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const r=await completeTask(pool,id,req.user.personId);
+ if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
+ res.json({ok:true});
+}catch(err){next(err);}});
+app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const result=await adminWrite(req.user,async client=>{
+  const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING id,title',[id,req.user.personId]);
+  if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
+  return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
+ });res.status(result.status).json(result.body);
+}catch(err){next(err);}});
+// Deletions are recoverable by admins for 30 days; after that they are purged.
+app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
+ await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
+ const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name,
+   to_char(t.deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+  FROM tasks t JOIN people p ON p.id=t.person_id
+  WHERE t.deleted_at IS NOT NULL AND t.deleted_at>=NOW()-INTERVAL '30 days'
+    AND ($1::timestamptz IS NULL OR (t.deleted_at,t.id)<($1::timestamptz,$2::bigint))
+  ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
+ const page=rows.slice(0,30),last=page.at(-1);
+ res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
+}catch(err){next(err);}});
+app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const result=await adminWrite(req.user,async client=>{
+  const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
+   WHERE id=$1 AND deleted_at IS NOT NULL AND deleted_at>=NOW()-INTERVAL '30 days'
+   RETURNING id::text,title,status`,[id]);
+  if(!rows.length)return {status:404,body:{error:'Task not found in recoverable trash.'}};
+  await recordActivity(client,req.user,'task_recovered',rows[0].title,'Recovered from trash');
+  return {status:200,body:{ok:true,...rows[0]}};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){next(err);}});
+
+async function queueDeadlineReminders(personId){
+ // Lazy server-side delivery: one notice for each assignee and exact deadline,
+ // created during their ordinary notification polling (no external scheduler).
+ await pool.query(`WITH due AS (
+  SELECT t.id,t.person_id,t.title,d.deadline FROM tasks t
+  CROSS JOIN LATERAL (
+   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York',t.repeat_at) AS deadline
+  ) d
+  WHERE t.person_id=$1::bigint AND t.status='current' AND t.deleted_at IS NULL
+   AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
+   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
+ ), added AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
+  SELECT due.id,p.id,p.name,due.title,'reminder',
+   due.deadline::text||':'||due.person_id::text
+  FROM due JOIN people p ON p.id=due.person_id
+  ON CONFLICT DO NOTHING RETURNING id
+ ) INSERT INTO notification_recipients(notification_id,person_id)
+ SELECT id,$1::bigint FROM added`,[personId]);
+}
+app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
+ await queueDeadlineReminders(req.user.personId);
+ const result=await pool.query(`WITH latest AS MATERIALIZED (
+   SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
+    CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
+    n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
+   FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
+   JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
+   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2) ORDER BY n.id DESC LIMIT 15
+  ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
+   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
+ res.json(result.rows[0]);
+}catch(error){next(error);}});
+// A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
+app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const auth=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[req.user.personId]);
+  if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version){await client.query('ROLLBACK');return res.status(403).json({error:'Administrator access required.'});}
+  const sets={
+   people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled FROM people ORDER BY id',
+   role_assignments:'SELECT role,person_id::text FROM person_role_assignments ORDER BY role',
+   tasks:'SELECT id::text,person_id::text,title,notes,status,due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,completed_at,created_at,updated_at,blocked_at,blocked_reason,deleted_at,deleted_by_id::text,completed_from,progress_before_completion,response_status,response_updated_at FROM tasks ORDER BY id',
+   completion_history:'SELECT id::text,task_id::text,person_id::text,title,notes,goal_count,progress_count,cycle_started_at,ended_at FROM task_cycle_history ORDER BY id',
+   activity_history:'SELECT id::text,actor_id::text,actor_name,action,subject,detail,created_at FROM activity_log ORDER BY id'
+  };
+  const snapshot={format:'tmc-portal-backup',version:1,exported_at:new Date().toISOString(),data:{}};
+  for(const [name,sql] of Object.entries(sets))snapshot.data[name]=(await client.query(sql)).rows;
+  await client.query('COMMIT');
+  res.setHeader('Cache-Control','private, no-store');
+  res.setHeader('Content-Disposition',`attachment; filename="tmc-portal-backup-${snapshot.exported_at.slice(0,10)}.json"`);
+  res.type('application/json').send(JSON.stringify(snapshot,null,2));
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}
+ finally{client.release();}
+});
+// Members choose their own verified email address. Administrators cannot opt in other users.
+app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
+ const preference=rows[0]||{};
+ const pending=preference.email_pending||'';
+ const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
+ res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),pending,
+  resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
+  prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
+}catch(error){next(error);}});
+app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,next)=>{try{
+ await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+ res.json({ok:true});
+}catch(error){next(error);}});
+app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+ const enabled=req.body?.enabled;
+ if(typeof enabled!=='boolean')return res.status(400).json({error:'Specify whether you want email alerts.'});
+ if(!enabled){await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);return res.json({ok:true,enabled:false});}
+ if(!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
+ const address=emailAddress(req.body?.email);
+ if(!address)return res.status(400).json({error:'Enter a valid email address.'});
+ const current=await pool.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[req.user.personId]);
+ if(current.rows[0]?.email_address===address){
+  await pool.query('UPDATE people SET email_enabled=TRUE,email_enabled_at=NOW(),email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+  return res.json({ok:true,enabled:true,verified:true});
+ }
+ const token=crypto.randomBytes(32).toString('hex');
+ const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
+  email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
+  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING email_verification_sent_at,email_verify_expires`,
+  [req.user.personId,address,tokenHash(token)]);
+ if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
+ try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
+  text:`Confirm that you want optional task notifications by opening this link:
+${publicPortalOrigin()}/email/verify?token=${token}
+
+This request expires in 24 hours. If you did not request this, ignore this message.`,
+  idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
+ catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
+ const sentAt=changed.rows[0].email_verification_sent_at;
+ res.json({ok:true,pending:address,verified:false,
+  resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
+}catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
+// GET never activates email alerts: link-preview crawlers cannot use the token.
+function emailVerifyPage({kind='confirm',token=null}={}){
+ const valid=kind==='confirm';
+ const success=kind==='success';
+ const title=valid?'Confirm email alerts':success?'Email confirmed':'Confirmation link unavailable';
+ const message=valid?'Confirm that you want The Moral Coalition Portal to email you task notifications. You can change this preference in Settings at any time.':
+  success?'Your email address is verified and task notification emails are now enabled. You can return to your portal.':
+  'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
+ const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
+  '<a class="button" href="/">Return to portal</a>';
+ return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>${title} · The Moral Coalition</title>
+<link rel="stylesheet" href="/verify-email.css"></head>
+<body><main>
+<div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>
+<p class="eyebrow">${success?'Verification complete':valid?'Email verification':'Verification issue'}</p>
+<h1>${title}</h1><p>${message}</p>
+${valid?'<div class="note">This confirmation link expires 24 hours after it was sent. If you did not request email alerts, you can safely close this page.</div>':''}
+${action}
+${valid?'<a class="return-link" href="/">Back to portal</a>':''}
+</main></body></html>`;
+}
+app.get('/email/verify',(req,res)=>{
+ const token=typeof req.query.token==='string'&&/^[a-f0-9]{64}$/.test(req.query.token)?req.query.token:null;
+ res.setHeader('Cache-Control','no-store');
+ res.status(token?200:400).type('html').send(emailVerifyPage({kind:token?'confirm':'invalid',token}));
+});
+// Email verification requires possession of a random, single-use token and does not
+// consume or modify the requester's portal session. Browser Origin headers are
+// inconsistent behind forwarded mail-link/proxy domains, so this token-only
+// confirmation form is deliberately exempt from the session API's origin guard.
+app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
+ const token=req.body?.token;
+ res.setHeader('Cache-Control','no-store');
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
+  return res.status(400).type('html').send(emailVerifyPage({kind:'invalid'}));
+ await initDb();
+ const updated=await pool.query(`UPDATE people SET email_address=email_pending,email_enabled=TRUE,email_enabled_at=NOW(),
+  email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
+  WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
+ res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
+}catch(error){next(error);}});
+// The Drive folder is private. All reads require a named portal member; writes require admin.
+const resourceFeatures=registerPortalFeatures(app,{
+ pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives
+});
+async function resourceContext(req){
+ const scope=resourceFeatures.scopeFrom(req);
+ return {scope,drive:resourceDrives[scope]};
+}
+async function logResourceEvent(user,action,name,scope){
+ try{await recordActivity(pool,user,action,name,'Folder: '+(scope==='admin'?'Admin-only':'Shared'));}
+ catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
+}
+app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
+ const files=await drive.list();
+ res.json({configured:true,files,canManage:req.user.level==='admin',scope});
+}catch(error){next(error);}});
+async function sendResourceStream(req,res,next,mode){
+ try{
+  const {drive}=await resourceContext(req);
+  const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
+   await drive.download(req.params.id,{preview:mode==='preview'});
+  if(mode==='preview'){
+   res.setHeader('X-Frame-Options','SAMEORIGIN');
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  }
+  if(mode!=='thumbnail')res.setHeader('Content-Disposition',
+   `${mode==='preview'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+  // Text and CSV must not be interpreted as HTML even with misleading content.
+  res.type(mode==='preview'&&['text/plain','text/csv'].includes(file.mimeType)?
+   'text/plain; charset=utf-8':file.mimeType);
+  let bytes=0;
+  const limit=new Transform({transform(chunk,encoding,callback){
+   bytes+=chunk.length;
+   if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
+   callback(null,chunk);
+  }});
+  await pipeline(file.stream,limit,res);
+ }catch(error){if(res.headersSent)res.destroy();else next(error);}
+}
+app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
+app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
+app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
+app.post('/api/resources',session,requireMember,requireAdmin,db,
+ express.raw({type:'application/octet-stream',limit:'25mb'}),async(req,res,next)=>{try{
+ let name;
+ try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
+ catch{return res.status(400).json({error:'Invalid file name.'});}
+ if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
+ const {scope,drive}=await resourceContext(req);
+ const file=await drive.upload({name,buffer:req.body});
+ await logResourceEvent(req.user,'resource_added',file.name,scope);
+ res.status(201).json({file});
+}catch(error){next(error);}});
+app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
+ await logResourceEvent(req.user,'resource_renamed',file.name,scope);
+ res.json({file,previousName});
+}catch(error){next(error);}});
+app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const {scope,drive}=await resourceContext(req);
+ const result=await drive.trash(req.params.id);
+ await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
+ res.json({ok:true});
+}catch(error){next(error);}});
+app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
+app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
+ const start=req.query.start===undefined?1:Number(req.query.start);
+ if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
+ res.json(await donationSheet.read({sheetId:req.query.sheetId,start}));
+}catch(error){next(error);}});
+app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
+ let client;
+ try{
+  client=await pool.connect();
+  await client.query('BEGIN');
+  // Serializes portal edits across processes without storing any sheet content.
+  await client.query('SELECT pg_advisory_xact_lock(214,2)');
+  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
+  if(!actor.rowCount){await client.query('ROLLBACK');return res.status(401).json({error:'Your session ended. Sign in again.'});}
+  const result=await donationSheet.update(req.body);
+  await client.query('COMMIT');res.json(result);
+ }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
+});
+app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const before=req.query.before;
+ if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid activity cursor.'});
+ const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log
+  WHERE ($1::bigint IS NULL OR id<$1::bigint) ORDER BY id DESC LIMIT 31`,[before||null]);
+ res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+}catch(error){next(error);}});
+app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
+ await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
+}catch(error){next(error);}});
+app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
+app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
+app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
+app.use((req,res)=>res.status(404).type('text').send('Not found.'));
+app.use((err,req,res,next)=>{
+ if(res.headersSent)return next(err);
+ if(err.type==='entity.parse.failed')return res.status(400).json({error:'Invalid JSON request body.'});
+ if(err.type==='entity.too.large')return res.status(413).json({error:'Request body too large.'});
+ const status=[400,401,403,404,409,415,429,503].includes(err.status)?err.status:500;
+ if(status===500)console.error('Request error:',err.code||err.name||'Error');
+ res.status(status).json({error:status===500?'Something went wrong.':err.message});
+});
+if(require.main===module)initDb().then(()=>{
+ const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
+ const emailTimer=emailAvailable()?setInterval(()=>sendPendingEmails(pool),60_000):null;
+ emailTimer?.unref();
+ if(emailAvailable())setTimeout(()=>sendPendingEmails(pool),2000).unref();
+ const cleanup=setInterval(()=>{
+   pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
+   pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
+  },15*60_000);cleanup.unref();
+ const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ process.once('SIGTERM',stop);process.once('SIGINT',stop);
+}).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
+module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

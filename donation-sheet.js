@@ -1,0 +1,83 @@
+'use strict';
+const crypto=require('node:crypto');
+const {UserRefreshClient,JWT}=require('google-auth-library');
+// Fixed existing spreadsheet. No caller can select a different file or Google URL.
+const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
+const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
+const PAGE_SIZE=25;
+function failure(message,status=503){return Object.assign(Error(message),{status});}
+function columnName(index){let result='';for(let i=index;i>0;i=Math.floor((i-1)/26))result=String.fromCharCode(65+(i-1)%26)+result;return result;}
+function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
+ let client;
+ async function request(options){
+  if(providedRequest)return providedRequest(options);
+  try{
+   if(!client){
+    const credentials=JSON.parse(credentialJson||'null');
+    const owner=credentials?.type==='authorized_user'&&typeof credentials.refresh_token==='string'&&typeof credentials.client_id==='string'&&typeof credentials.client_secret==='string';
+    const service=credentials?.type==='service_account'&&typeof credentials.client_email==='string'&&typeof credentials.private_key==='string';
+    if(!owner&&!service)throw Error('Missing Google authorization');
+    client=(async()=>{
+     const connected=owner?new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token}):new JWT({email:credentials.client_email,key:credentials.private_key,scopes:['https://www.googleapis.com/auth/spreadsheets']});
+     if(owner){
+      const identity=await connected.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+      if(identity.data.email!=='themoralcoalition@gmail.com'||identity.data.email_verified!==true)throw Error('Use the sheet owner account');
+     }
+     return connected;
+    })();
+   }
+   return await (await client).request({...options,timeout:10000,retry:false});
+  }catch{
+   client=null;
+   // Provider errors can contain credentials, request bodies and donor values.
+   throw failure('Donation log is unavailable. Ask an administrator to check its Google connection.');
+  }
+ }
+ const revision=raw=>crypto.createHmac('sha256',signingKey).update(JSON.stringify(raw||{})).digest('hex');
+ async function metadata(){
+  const {data}=await request({url:BASE,method:'GET',params:{fields:'properties(title),sheets(properties(sheetId,title,hidden,gridProperties))'}});
+  const sheets=(data.sheets||[]).map(s=>s.properties).filter(s=>!s.hidden&&s.gridProperties);
+  if(!sheets.length)throw failure('No visible donation log tab is available.');
+  return {title:data.properties.title,sheets};
+ }
+ async function tab(sheetId){
+  const meta=await metadata(),sheet=sheetId===undefined?meta.sheets[0]:meta.sheets.find(s=>String(s.sheetId)===String(sheetId));
+  if(!sheet)throw failure('Donation log tab not found.',400);
+  if(sheet.gridProperties.columnCount>64)throw failure('This tab has too many columns for the portal editor.');
+  return {meta,sheet};
+ }
+ async function cells(sheet,range){
+  const quoted="'"+sheet.title.replaceAll("'","''")+"'!"+range;
+  const {data}=await request({url:BASE,method:'GET',params:{ranges:quoted,fields:'sheets(data(rowData(values(userEnteredValue,formattedValue))))'}});
+  return data.sheets?.[0]?.data?.[0]?.rowData||[];
+ }
+ function cell(raw={},address){
+  const entered=raw.userEnteredValue||{};
+  const value=entered.formulaValue??entered.stringValue??entered.numberValue??entered.boolValue??'';
+  return {address,value:String(value),display:raw.formattedValue??String(value),revision:revision(entered)};
+ }
+ async function read({sheetId,start=1}={}){
+  const {meta,sheet}=await tab(sheetId);
+  if(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount)throw failure('Invalid donation log page.',400);
+  const end=Math.min(start+PAGE_SIZE-1,sheet.gridProperties.rowCount),columns=sheet.gridProperties.columnCount;
+  // Compute each spreadsheet column label once, then reuse it for all 25 rows.
+  const headers=Array.from({length:columns},(_,i)=>columnName(i+1));
+  const rows=await cells(sheet,`A${start}:${headers.at(-1)}${end}`);
+  return {title:meta.title,sheets:meta.sheets.map(s=>({id:s.sheetId,title:s.title})),sheetId:sheet.sheetId,start,end,totalRows:sheet.gridProperties.rowCount,
+   columns:headers,rows:Array.from({length:end-start+1},(_,r)=>({number:start+r,cells:headers.map((name,c)=>cell(rows[r]?.values?.[c],name+(start+r)))}))};
+ }
+ async function update({sheetId,address,value,revision:expected}={}){
+  if(typeof address!=='string'||!/^([A-Z]{1,2})([1-9][0-9]{0,6})$/.test(address)||typeof value!=='string'||value.length>5000||typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))throw failure('Select a cell and enter up to 5,000 characters.',400);
+  const {sheet}=await tab(sheetId),[,letters,row]=address.match(/^([A-Z]+)([0-9]+)$/);
+  const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
+  if(column>sheet.gridProperties.columnCount||Number(row)>sheet.gridProperties.rowCount)throw failure('Cell is outside the donation log.',400);
+  const current=(await cells(sheet,address))[0]?.values?.[0]||{};
+  if(revision(current.userEnteredValue)!==expected)throw failure('This cell changed. Refresh the log before saving again.',409);
+  const range="'"+sheet.title.replaceAll("'","''")+"'!"+address;
+  await request({url:BASE+'/values/'+encodeURIComponent(range),method:'PUT',params:{valueInputOption:'USER_ENTERED'},data:{range,majorDimension:'ROWS',values:[[value]]}});
+  const saved=(await cells(sheet,address))[0]?.values?.[0]||{};
+  return {ok:true,cell:cell(saved,address)};
+ }
+ return {read,update};
+}
+module.exports={createDonationSheet,SPREADSHEET_ID,columnName};

@@ -1,0 +1,232 @@
+'use strict';
+const crypto=require('node:crypto');
+const {Readable}=require('node:stream');
+const {UserRefreshClient}=require('google-auth-library');
+
+// Each instance is restricted to one explicit folder: shared or admin-only.
+// Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
+const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
+const API='https://www.googleapis.com/drive/v3/files';
+const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
+const MAX_BYTES=25*1024*1024;
+const MAX_THUMBNAIL_BYTES=2*1024*1024;
+const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
+const MIME_BY_EXT=Object.freeze({
+ '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
+ '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
+ '.csv':'text/csv',
+ '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ '.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ '.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+});
+const NATIVE_TYPES=new Set([
+ 'application/vnd.google-apps.document',
+ 'application/vnd.google-apps.spreadsheet',
+ 'application/vnd.google-apps.presentation',
+ 'application/vnd.google-apps.drawing'
+]);
+function failure(message,status=503){return Object.assign(Error(message),{status});}
+function safeName(name){
+ if(typeof name!=='string')return null;
+ const clean=name.trim();
+ return clean&&clean.length<=160&&!/[\\/\u0000-\u001f\u007f]/.test(clean)&&clean!=='.'&&clean!=='..'?clean:null;
+}
+function mimeFor(name){
+ const match=/\.[^.]+$/.exec(name||'');
+ return match?MIME_BY_EXT[match[0].toLowerCase()]||null:null;
+}
+function validId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{10,120}$/.test(id);}
+function safeFile(file){
+ if(!file||typeof file!=='object'||!validId(file.id))return null;
+ if(file.mimeType==='application/vnd.google-apps.folder'||file.mimeType==='application/vnd.google-apps.shortcut')return null;
+ if(file.mimeType?.startsWith('application/vnd.google-apps.')&&!NATIVE_TYPES.has(file.mimeType))return null;
+ return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
+  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
+  hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
+}
+function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest}={}){
+ const validFolder=validId(folderId);
+ let connected=null;
+ const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
+ async function request(options){
+  if(!enabled())throw failure('Member resources are not connected yet.');
+  if(providedRequest)return providedRequest(options);
+  try{
+   if(!connected){
+    const credentials=JSON.parse(credentialJson);
+    const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
+    // A service account cannot own new files in this regular My Drive folder.
+    // Require user OAuth so administrator uploads really work.
+    if(!owner)throw Error('Google Drive owner OAuth authorization required');
+    connected=(async()=>{
+     const client=new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token});
+     const identity=await client.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+     if(identity.data?.email!=='themoralcoalition@gmail.com'||identity.data?.email_verified!==true)throw Error('Wrong Google account');
+     return client;
+    })();
+   }
+   return await (await connected).request({...options,timeout:options.timeout??15000,retry:false});
+  }catch(error){
+   connected=null;
+   // Google errors can contain bearer tokens, addresses and document content.
+   throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');
+  }
+ }
+ async function list(){
+  const {data}=await request({method:'GET',url:API,params:{
+   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
+   pageSize:100,orderBy:'name',supportsAllDrives:true
+  }});
+  if(data.nextPageToken)throw failure('Too many files in the resources folder. Organize it into a smaller collection.');
+  return (data.files||[]).map(safeFile).filter(Boolean);
+ }
+ async function checkedMetadata(id,fields=''){
+  if(!validId(id))throw failure('Invalid resource ID.',400);
+  const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
+   fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
+   supportsAllDrives:true
+  }});
+  if(!data||data.trashed||!Array.isArray(data.parents)||!data.parents.includes(folderId)||!safeFile(data))
+   throw failure('Resource not found.',404);
+  return data;
+ }
+ async function lookup(id){
+  return safeFile(await checkedMetadata(id));
+ }
+ async function thumbnail(id){
+  // Never expose Drive thumbnailLink to the browser. It is short-lived and
+  // may grant access to a private file; proxy only verified Google URLs.
+  const meta=await checkedMetadata(id,',thumbnailLink');
+  // Drive can report hasThumbnail without exposing a usable thumbnailLink.
+  // For raster images, serve the verified file itself as a last resort,
+  // without exposing private Google URLs to the browser.
+  const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
+  const original=async()=>{
+   if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
+   const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
+    params:{alt:'media'},responseType:'stream'});
+   // Google Drive sometimes responds with application/octet-stream (or omits
+   // Content-Type) for image bytes. Verify the actual PNG/JPEG/WebP magic
+   // instead of rejecting a genuine picture based on the HTTP header.
+   const stream=response.data;
+   const iter=stream?.[Symbol.asyncIterator]?.();
+   if(!iter)throw failure('Thumbnail is unavailable.',404);
+   const head=[],signature=Buffer.alloc(12);
+   let length=0;
+   try{
+    while(length<signature.length){
+     const part=await iter.next();
+     if(part.done)break;
+     // A provider chunk can be much larger than 12 bytes. Inspect only
+     // the signature without copying the entire chunk into a new buffer.
+     const bytes=Buffer.isBuffer(part.value)?part.value:Buffer.from(part.value);
+     head.push(bytes);
+     const count=Math.min(bytes.length,signature.length-length);
+     bytes.copy(signature,length,0,count);length+=count;
+    }
+    const format=signature.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
+     signature[0]===0xff&&signature[1]===0xd8&&signature[2]===0xff?'image/jpeg':
+     signature.toString('ascii',0,4)==='RIFF'&&signature.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+    if(format!==meta.mimeType)throw failure('Thumbnail is unavailable.',404);
+    const verified=Readable.from((async function*(){
+     try{
+      for(const bytes of head)yield bytes;
+      while(true){const part=await iter.next();if(part.done)break;yield part.value;}
+     }finally{
+      // Closing an active consumer also releases the upstream Drive response.
+      await iter.return?.();
+     }
+    })());
+    // A disconnect before the generator's first read skips its finally block.
+    // Always release the upstream response when this wrapper closes.
+    verified.once('close',()=>stream.destroy?.());
+    return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
+   }catch(error){stream.destroy?.();throw error;}
+  };
+  if(!meta.thumbnailLink)return original();
+  let url;
+  try{url=new URL(meta.thumbnailLink);}
+  catch{throw failure('Invalid preview thumbnail.',404);}
+  if(url.protocol!=='https:'||!(/^(?:lh[3456]\.googleusercontent\.com|drive\.google\.com)$/.test(url.hostname))||
+   url.username||url.password||url.port)throw failure('Invalid preview thumbnail.',404);
+  let result;
+  try{
+   result=await request({method:'GET',url:url.href,responseType:'stream',
+    maxRedirects:0,timeout:10_000});
+  }catch(error){
+   if(image)return original();
+   throw error;
+  }
+  const type=String(result.headers?.['content-type']||'').split(';')[0].toLowerCase();
+  if(!['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
+   result.data?.destroy?.();
+   if(image)return original();
+   throw failure('Thumbnail is unavailable.',404);
+  }
+  return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
+ }
+ async function download(id,{preview=false}={}){
+  const file=await lookup(id);
+  if(preview&&!PREVIEW_TYPES.has(file.mimeType)&&!NATIVE_TYPES.has(file.mimeType))
+   throw failure('A full preview is unavailable for this file type. Download it instead.',415);
+  if(!NATIVE_TYPES.has(file.mimeType)&&file.size>MAX_BYTES*2)throw failure('Resource is too large to download through the portal.',413);
+  const native=NATIVE_TYPES.has(file.mimeType);
+  const response=await request({method:'GET',
+   url:API+'/'+encodeURIComponent(id)+(native?'/export':''),
+   params:native?{mimeType:'application/pdf'}:{alt:'media'},
+   responseType:'stream'
+  });
+  const name=native?file.name+'.pdf':file.name;
+  return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes:MAX_BYTES*2};
+ }
+ async function upload({name,buffer}){
+  const clean=safeName(name),type=mimeFor(clean);
+  if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
+  const metadata={name:clean,mimeType:type,parents:[folderId]};
+  let response;
+  // Google's multipart upload is for files <= 5 MB. Use a resumable session
+  // for larger resources, sending the bytes in one PUT to avoid chunk overhead.
+  if(buffer.length>5*1024*1024){
+   const init=await request({method:'POST',url:UPLOAD,params:{uploadType:'resumable',fields:'id,name,mimeType,size,modifiedTime'},
+    headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(buffer.length)},
+    data:metadata
+   });
+   const sessionUrl=init.headers?.location;
+   let parsed;
+   try{parsed=new URL(sessionUrl);}
+   catch{throw failure('Google Drive did not start the upload.');}
+   if(parsed.protocol!=='https:'||parsed.hostname!=='www.googleapis.com'||parsed.pathname!=='/upload/drive/v3/files')
+    throw failure('Google Drive returned an invalid upload session.');
+   response=await request({method:'PUT',url:parsed.href,
+    headers:{'Content-Type':type,'Content-Length':String(buffer.length)},
+    data:buffer,timeout:90_000
+   });
+  }else{
+   const boundary='tmc'+crypto.randomBytes(16).toString('hex');
+   const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
+   const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
+   response=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
+    headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
+    data:Buffer.concat([header,buffer,footer])
+   });
+  }
+  const result=safeFile(response.data);
+  if(!result)throw failure('Google Drive did not confirm the upload.');
+  return result;
+ }
+ async function rename(id,name){
+  const clean=safeName(name);
+  if(!clean)throw failure('Enter a valid file name.',400);
+  const original=await lookup(id);
+  const {data}=await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),
+   params:{fields:'id,name,mimeType,size,modifiedTime',supportsAllDrives:true},data:{name:clean}});
+  return {...(safeFile(data)||{id,name:clean}),previousName:original.name};
+ }
+ async function trash(id){
+  const original=await lookup(id);
+  await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
+  return {ok:true,previousName:original.name};
+ }
+ return {enabled,list,lookup,thumbnail,download,upload,rename,trash,folderId};
+}
+module.exports={createResourceDrive,MAX_BYTES,safeName};
