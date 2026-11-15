@@ -109,12 +109,19 @@ async function setSession(res,level,personId=null,version=null,previousId=null,r
 function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
 const attempts=new Map();
+let nextAttemptCleanup=0;
 function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
- for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
  const keys=[`${scope}:ip:${ip}`];
  const personId=safeId(req.body?.person_id);
  if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
+ // Expire the requested counters immediately, without scanning every other
+ // visitor's counters for each sign-in. Sweep the map periodically or at cap.
+ for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
+ if(now>=nextAttemptCleanup||attempts.size+keys.filter(key=>!attempts.has(key)).length>10000){
+  for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
+  nextAttemptCleanup=now+60_000;
+ }
  const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
  const blocked=entries.find(([,value])=>value.count>=10);
  if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
