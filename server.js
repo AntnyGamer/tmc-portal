@@ -692,10 +692,8 @@ async function queueDeadlineReminders(personId){
    due.deadline::text||':'||due.person_id::text
   FROM due JOIN people p ON p.id=due.person_id
   ON CONFLICT DO NOTHING RETURNING id
- ), delivered AS (
-  INSERT INTO notification_recipients(notification_id,person_id)
-  SELECT id,$1::bigint FROM added RETURNING notification_id
- ) SELECT COUNT(*) FROM delivered`,[personId]);
+ ) INSERT INTO notification_recipients(notification_id,person_id)
+ SELECT id,$1::bigint FROM added`,[personId]);
 }
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  await queueDeadlineReminders(req.user.personId);
