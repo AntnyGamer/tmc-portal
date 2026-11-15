@@ -725,13 +725,15 @@ async function loadResourceActivity(more=false,refresh=false){
   const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
   const result=await api('/api/resources/activity'+q);
   if(version!==sessionVersion||historyRevision!==resources.historyRevision||!$('resourcesDialog').open)return;
+  const fragment=document.createDocumentFragment();
   for(const item of result.items||[]){
    const entry=document.createElement('div');entry.className='resources-history-item';
    const text=document.createElement('span');
    text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
    const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
-   entry.append(text,date);$('resourcesHistoryList').append(entry);
+   entry.append(text,date);fragment.append(entry);
   }
+  $('resourcesHistoryList').append(fragment);
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
   moreButton.classList.toggle('hidden',!resources.historyCursor);
   if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
