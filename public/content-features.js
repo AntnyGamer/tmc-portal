@@ -4,7 +4,7 @@
  const alertDialog=$('announcementsDialog');
  const text=v=>String(v??'');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
- const stamp=v=>v?new Date(v).toLocaleString():'';
+ const stamp=v=>dateTimeString(v);
  function renderDashboard(){
   if(!authenticated())return;
   const own=state.tasks.filter(t=>String(t.person_id)===String(state.personId)&&t.status==='current');
@@ -198,7 +198,8 @@
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
   finally{button.disabled=false;}
  });
- window.TMCContent={onRender,onLock,onResources,openReport};
+ function onDisplaySettingsChange(){renderDashboard();renderAnnouncements();}
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});
