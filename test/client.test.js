@@ -262,7 +262,16 @@ test('an unchanged background refresh updates deadlines without replacing the li
 
 test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
- const check=p.$('personRoles').querySelector('input[value="President"]');assert.equal(check.closest('label').textContent,'President (#1)');assert.equal(check.value,'President');
+ const check=p.$('personRoles').querySelector('input[value="President"]');
+ assert.equal(check.value,'President');assert.equal(check.disabled,true);
+ assert.match(check.closest('label').textContent,/President \\(#1\\).*Assigned to Synthetic Admin/);
+ const other=p.$('personRoles').querySelector('input[value="Secretary"]');
+ assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
+ p.$('personDialog').close();
+ p.client.render();p.$('leaders').querySelector('button[data-action="editperson"][data-id="1"]').click();
+ const selfRole=p.$('personRoles').querySelector('input[value="President"]');
+ assert.equal(selfRole.checked,true);assert.equal(selfRole.disabled,false);
+ assert.equal(p.$('personRoles').querySelector('input[value="Secretary"]').disabled,true);
 });
 
 test('clicking dialog padding keeps the form open while a backdrop click closes it',async t=>{
