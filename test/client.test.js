@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -1057,4 +1057,44 @@ test('admin can issue activation code and deactivate member without deleting pro
  p.$('personActiveToggle').click();await turn();await turn();await turn();
  assert.equal(p.client.state.people[1].is_active,false);
  assert.ok(p.$('leaders').textContent.includes('Inactive'));
+});
+
+
+test('resource activity coalesces overlapping pages and refreshes after a mutation',async t=>{
+ const pending=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>pending.push({url,resolve}));
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const entry=(id,subject)=>({id,actor_name:'Test Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ const first=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity();
+ assert.equal(pending.length,1,'Duplicate initial history requests must share the same in-flight read');
+ assert.equal(p.$('resourcesHistoryMore').disabled,true);
+ pending.shift().resolve(json({items:[entry('10','First file')],nextCursor:'10'}));
+ await first;
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+
+ const more=p.client.loadResourceActivity(true);
+ await p.client.loadResourceActivity(true);
+ assert.equal(pending.length,1,'Repeated pagination clicks must not request or append the same page twice');
+ assert.ok(pending[0].url.includes('before=10'));
+ pending.shift().resolve(json({items:[entry('9','Second file')],nextCursor:null}));
+ await more;
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,2);
+
+ const stale=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity(false,true);
+ assert.equal(pending.length,1,'A mutation during an outstanding request should queue a refresh, not overlap requests');
+ pending.shift().resolve(json({items:[entry('10','Stale file')],nextCursor:'10'}));
+ await stale;
+ await turn();
+ assert.equal(pending.length,1,'Exactly one follow-up refresh should run after a mutation');
+ pending.shift().resolve(json({items:[entry('11','Updated file')],nextCursor:null}));
+ await turn();await turn();
+ const entries=[...p.$('resourcesHistoryList').querySelectorAll('.resources-history-item')];
+ assert.equal(entries.length,1,'Queued refresh should replace stale activity rather than duplicate it');
+ assert.ok(entries[0].textContent.includes('Updated file'));
 });
