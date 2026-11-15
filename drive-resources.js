@@ -100,7 +100,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   let url;
   try{url=new URL(meta.thumbnailLink);}
   catch{throw failure('Invalid preview thumbnail.',404);}
-  if(url.protocol!=='https:'||!(/^(?:lh[3456]\\.googleusercontent\\.com|drive\\.google\\.com)$/.test(url.hostname))||
+  if(url.protocol!=='https:'||!(/^(?:lh[3456]\.googleusercontent\.com|drive\.google\.com)$/.test(url.hostname))||
    url.username||url.password||url.port)throw failure('Invalid preview thumbnail.',404);
   const result=await request({method:'GET',url:url.href,responseType:'stream',
    maxRedirects:0,timeout:10_000});
