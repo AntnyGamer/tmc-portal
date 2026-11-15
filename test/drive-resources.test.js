@@ -192,3 +192,43 @@ test('renames and deletions remain soft changes only',async()=>{
  assert.deepEqual(calls.at(-1).data,{trashed:true});
  assert.equal(calls.some(c=>c.method==='DELETE'),false);
 });
+
+test('raster images without Google thumbnails can be displayed through the private thumbnail endpoint',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from(['IMAGE_BINARY'])};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.png',mimeType:'image/png',
+   size:'4194304',hasThumbnail:false,parents:[FOLDER]}};
+  throw Error('Unexpected external request');
+ }});
+ const preview=await drive.thumbnail(FILE);
+ assert.equal(preview.mimeType,'image/png');
+ assert.equal(preview.maxBytes,MAX_BYTES);
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].params.alt,'media');
+ let output='';for await(const chunk of preview.stream)output+=chunk.toString();
+ assert.equal(output,'IMAGE_BINARY');
+});
+
+test('raster images fall back to original bytes when Google rejects its thumbnail URL',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from(['ORIGINAL_IMAGE'])};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.webp',mimeType:'image/webp',
+   size:'150000',parents:[FOLDER],thumbnailLink:'https://lh3.googleusercontent.com/expired'}};
+  if(opts.url==='https://lh3.googleusercontent.com/expired')throw Error('Expired Drive thumbnail');
+  throw Error('Unexpected request');
+ }});
+ const preview=await drive.thumbnail(FILE);
+ assert.equal(preview.mimeType,'image/webp');
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].params.alt,'media');
+ const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
+ assert.equal(Buffer.concat(chunks.map(c=>Buffer.from(c))).toString(),'ORIGINAL_IMAGE');
+ const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
+  data:{id:FILE,name:'Document.pdf',mimeType:'application/pdf',parents:[FOLDER]}
+ })});
+ await assert.rejects(()=>missing.thumbnail(FILE),{status:404});
+});
