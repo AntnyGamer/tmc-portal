@@ -532,3 +532,42 @@ test('Restore cannot be submitted twice while the first restore is pending',asyn
  let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
  button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
 });
+
+test('account header order, skippable email prompt, and default-enabled form',async t=>{
+ let skipped=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+  if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
+ });
+ p.activate();
+ const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
+ assert.deepEqual(ids,['signedInName','notifications-area','account-menu-area']);
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailSave').disabled,false);
+ p.$('emailSkip').click();await turn();await turn();
+ assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
+ await p.client.reload();await turn();
+ assert.equal(p.$('emailDialog').open,false);
+});
+
+test('task responses default to Accepted and update without expanding controls',async t=>{
+ const posts=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[{id:'101',person_id:'1',title:'Private task',status:'current',response_status:'need_help'}],ranks:['President']});
+  if(url==='/api/tasks/101/response'){posts.push(JSON.parse(options.body));return json({ok:true,response_status:'need_help'});}
+ });
+ p.activate();p.client.render();
+ let select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'accepted');
+ p.client.state.tasks[0].response_status='cant_do';p.client.render();
+ assert.ok(p.$('leaders').textContent.includes('Can’t Do'));
+ select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'cant_do');
+ select.value='need_help';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ await turn();await turn();
+ assert.deepEqual(posts,[{status:'need_help'}]);
+});
