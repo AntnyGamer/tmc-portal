@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
-let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0;
+let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
@@ -74,7 +74,7 @@ function clearPrivateData(){
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
- emailStatusRevision++;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
+ emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
 }
@@ -170,8 +170,16 @@ async function reload({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
  if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
  if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
- if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
- const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
+ const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
+ if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
+  refreshDeadlines();return;
+ }
+ // Preserve open history when task ownership is unchanged; no ID sorting.
+ let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
+ if(!archiveChanged){
+  const previousIds=new Set(state.tasks.map(task=>String(task.id)));
+  archiveChanged=d.tasks.some(task=>!previousIds.has(String(task.id)));
+ }
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
@@ -646,15 +654,23 @@ function showPendingEmail(preferences){
   if(authenticated()&&emailPendingState)showPendingEmail(emailPendingState);
  },Math.min(delay+100,60_000));
 }
-async function refreshEmailStatus(){
- if(!authenticated())return null;
+function refreshEmailStatus(){
+ if(!authenticated())return Promise.resolve(null);
+ // Sign-in and the optional email prompt can happen together. Share their
+ // read instead of sending duplicate requests, but discard stale responses.
+ if(emailStatusRequest)return emailStatusRequest;
  const version=sessionVersion,revision=++emailStatusRevision;
- try{
-  const preferences=await api('/api/email-preferences');
-  if(version!==sessionVersion||revision!==emailStatusRevision)return null;
-  showPendingEmail(preferences);
-  return preferences;
- }catch{return null;}
+ const pending=(async()=>{
+  try{
+   const preferences=await api('/api/email-preferences');
+   if(version!==sessionVersion||revision!==emailStatusRevision)return null;
+   showPendingEmail(preferences);
+   return preferences;
+  }catch{return null;}
+ })();
+ emailStatusRequest=pending;
+ void pending.finally(()=>{if(emailStatusRequest===pending)emailStatusRequest=null;});
+ return pending;
 }
 $('emailPendingResend').addEventListener('click',async()=>{
  if(!authenticated()||!emailPendingState?.pending||$('emailPendingResend').disabled)return;
@@ -663,7 +679,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
  try{
   const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:true})});
   if(version!==sessionVersion)return;
-  emailStatusRevision++;
+  emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
   $('emailPendingMessage').textContent=result.pending?'A new verification email was sent. Your old link is no longer valid.':'Email alerts are enabled.';
  }catch(error){
@@ -709,7 +725,7 @@ $('emailForm').addEventListener('submit',async event=>{
   const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
-  emailStatusRevision++;
+  emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
   $('emailDialog').close();
   notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled?'Email alerts enabled.':'Email alerts disabled.');
@@ -849,7 +865,11 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){await reload({background:true});await refreshEmailStatus();}}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+ sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){
+   await reload({background:true});
+   // Poll only while another tab/device could complete pending verification.
+   if(emailPendingState?.pending)await refreshEmailStatus();
+  }}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
