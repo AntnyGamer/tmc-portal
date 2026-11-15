@@ -1,6 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
-const {UserRefreshClient,JWT}=require('google-auth-library');
+const {UserRefreshClient}=require('google-auth-library');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -51,15 +51,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!connected){
     const credentials=JSON.parse(credentialJson);
     const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
-    const service=credentials?.type==='service_account'&&credentials.client_email&&credentials.private_key;
-    if(!owner&&!service)throw Error('Missing Google Drive authorization');
+    // A service account cannot own new files in this regular My Drive folder.
+    // Require user OAuth so administrator uploads really work.
+    if(!owner)throw Error('Google Drive owner OAuth authorization required');
     connected=(async()=>{
-     const client=owner?new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token}):
-      new JWT({email:credentials.client_email,key:credentials.private_key,scopes:['https://www.googleapis.com/auth/drive']});
-     if(owner){
-      const identity=await client.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
-      if(identity.data?.email!=='themoralcoalition@gmail.com'||identity.data?.email_verified!==true)throw Error('Wrong Google account');
-     }
+     const client=new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token});
+     const identity=await client.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+     if(identity.data?.email!=='themoralcoalition@gmail.com'||identity.data?.email_verified!==true)throw Error('Wrong Google account');
      return client;
     })();
    }
