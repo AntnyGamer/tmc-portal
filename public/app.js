@@ -4,6 +4,8 @@ const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
 const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
@@ -33,8 +35,50 @@ const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;}
 const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
-const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
-const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+function formattedDate(s,withTime=false){
+ if(!s)return '';
+ const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
+ if(!Number.isFinite(date.getTime()))return '';
+ const pad=n=>String(n).padStart(2,'0'),m=pad(date.getMonth()+1),d=pad(date.getDate()),y=date.getFullYear();
+ let shown=displaySettings.dateFormat==='short'?date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):
+  displaySettings.dateFormat==='dmy'?d+'/'+m+'/'+y:
+  displaySettings.dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
+ if(withTime)shown+=' · '+date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',hour12:displaySettings.timeFormat!=='24h'});
+ return shown;
+}
+const dateString=s=>formattedDate(s);
+const dateTimeString=s=>formattedDate(s,true);
+function applyDisplaySettings(next,rerender=true){
+ displaySettings={...DEFAULT_DISPLAY,...next};
+ document.documentElement.dataset.theme=displaySettings.appearance;
+ document.documentElement.style.colorScheme=displaySettings.appearance;
+ if(rerender&&authenticated()){
+  render();
+  notifications.rendered=null;renderNotifications();
+  window.TMCContent?.onDisplaySettingsChange?.();
+  for(const el of $('resourcesHistoryList').querySelectorAll('time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  if(emailPendingState)showPendingEmail(emailPendingState);
+ }
+}
+async function loadAccountSettings(){
+ if(!authenticated())return null;
+ const id=String(state.personId),version=sessionVersion;
+ if(settingsPersonId===id)return displaySettings;
+ if(settingsRequest)return settingsRequest;
+ const pending=(async()=>{
+  try{
+   const data=await api('/api/settings');
+   if(version!==sessionVersion||id!==String(state.personId))return null;
+   if(!data.preferences||typeof data.preferences!=='object')throw Error('Invalid settings response.');
+   settingsPersonId=id;
+   applyDisplaySettings(data.preferences);
+   return displaySettings;
+  }catch{return null;}
+ })();
+ settingsRequest=pending;
+ void pending.finally(()=>{if(settingsRequest===pending)settingsRequest=null;});
+ return pending;
+}
 function overdueAt(now=Date.now()){
  const today=localDateParts(new Date(now)).date;
  return t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<now:!!(t.due_date&&String(t.due_date)<today));
@@ -75,6 +119,9 @@ function clearPrivateData(){
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
+ settingsPersonId=null;settingsRequest=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('settingsDialog').close();$('deactivateDialog').close();$('settingsForm').reset();$('deactivateForm').reset();
+ $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
 }
@@ -184,7 +231,7 @@ async function reload({background=false}={}){
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();window.TMCContent?.onRender();if(!background){refreshNotifications();refreshEmailStatus();maybePromptEmail();}
+ render();window.TMCContent?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -558,7 +605,7 @@ async function loadResourceActivity(more=false){
    const entry=document.createElement('div');entry.className='resources-history-item';
    const text=document.createElement('span');
    text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
-   const date=document.createElement('small');date.textContent=new Date(item.created_at).toLocaleString();
+   const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
    entry.append(text,date);$('resourcesHistoryList').append(entry);
   }
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
@@ -624,6 +671,61 @@ $('resourcesList').addEventListener('click',async event=>{
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
+$('openSettings').addEventListener('click',async()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ $('settingsDialog').showModal();
+ $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
+ const version=sessionVersion;
+ const result=await loadAccountSettings();
+ if(version!==sessionVersion||!$('settingsDialog').open)return;
+ $('settingsAppearance').value=displaySettings.appearance;
+ $('settingsTimeFormat').value=displaySettings.timeFormat;
+ $('settingsDateFormat').value=displaySettings.dateFormat;
+ $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
+ $('settingsSave').disabled=!result;
+});
+$('settingsCancel').addEventListener('click',()=>$('settingsDialog').close());
+$('settingsForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('settingsSave').disabled)return;
+ const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value};
+ const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
+ try{
+  const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  if(version!==sessionVersion)return;
+  settingsPersonId=String(state.personId);
+  applyDisplaySettings(result.preferences);
+  $('settingsMessage').textContent='Settings saved.';
+ }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)button.disabled=false;}
+});
+$('deactivateAccount').addEventListener('click',()=>{
+ if(!authenticated())return;
+ $('settingsDialog').close();
+ $('deactivateForm').reset();$('deactivateMessage').textContent='';
+ $('deactivateDialog').showModal();
+ $('deactivatePassword').focus();
+});
+$('deactivateCancel').addEventListener('click',()=>{
+ $('deactivateDialog').close();
+ if(authenticated())$('settingsDialog').showModal();
+});
+$('deactivateForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('deactivateSubmit').disabled)return;
+ const button=$('deactivateSubmit'),version=sessionVersion;
+ button.disabled=true;$('deactivateMessage').textContent='';
+ try{
+  const result=await api('/api/account/deactivate',{method:'POST',
+   body:JSON.stringify({password:$('deactivatePassword').value,confirm:$('deactivateConfirmation').value})});
+  if(version!==sessionVersion||!result.ok)return;
+  screen('locked');
+  sessionChannel?.postMessage({type:'locked'});
+  notice('Your account is deactivated. Ask an administrator to reactivate it.');
+ }catch(error){if(version===sessionVersion)$('deactivateMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
 $('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
 function showPendingEmail(preferences){
  clearTimeout(emailResendTimer);emailResendTimer=null;
@@ -680,6 +782,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
 $('emailSettingsButton').addEventListener('click',async()=>{
+ $('settingsDialog').close();
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
