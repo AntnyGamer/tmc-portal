@@ -576,6 +576,32 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+// Every new task starts Accepted. Only the current assignee can change the response.
+app.post('/api/tasks/:id/response',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),status=req.body?.status;
+ if(!id||!['accepted','need_help','cant_do'].includes(status))return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do.'});
+ const {rows}=await pool.query(`WITH changed AS (
+  UPDATE tasks t SET response_status=$3,response_updated_at=NOW()
+  WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status IN ('current','future')
+    AND t.deleted_at IS NULL AND t.response_status<>$3
+  RETURNING t.id,t.title,t.response_status
+ ), event AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+  SELECT c.id,p.id,p.name,c.title,$3::text FROM changed c JOIN people p ON p.id=$2::bigint
+  WHERE $3<>'accepted' RETURNING id
+ ), delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint RETURNING notification_id
+ ), logged AS (
+  INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
+  SELECT p.id,p.name,'task_response',c.title,
+    CASE c.response_status WHEN 'need_help' THEN 'Need Help' WHEN 'cant_do' THEN 'Can’t Do' ELSE 'Accepted' END
+  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+ ) SELECT id::text,response_status FROM changed`,[id,req.user.personId,status]);
+ if(!rows.length)return res.status(409).json({error:'Task response is already set, or this task cannot be changed.'});
+ res.json({ok:true,...rows[0]});
+}catch(error){next(error);}});
 // Assigned members may flag or resolve a blocked task, but cannot alter others' tasks.
 app.post('/api/tasks/:id/blocked',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
