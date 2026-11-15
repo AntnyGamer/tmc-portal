@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0;
 const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
@@ -73,6 +74,8 @@ function clearPrivateData(){
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
+ emailStatusRevision++;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
+ $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
 }
 function toggleAccountMenu(open=false){
@@ -173,7 +176,7 @@ async function reload({background=false}={}){
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();window.TMCContent?.onRender();if(!background){refreshNotifications();maybePromptEmail();}
+ render();window.TMCContent?.onRender();if(!background){refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -583,7 +586,7 @@ $('resourcesUpload').addEventListener('click',async()=>{
  if(!authenticated()||!state.admin)return;
  const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
  if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
- if(file.size>8*1024*1024){$('resourcesMessage').textContent='Choose a file smaller than 8 MB.';return;}
+ if(file.size>25*1024*1024){$('resourcesMessage').textContent='Choose a file up to 25 MB.';return;}
  const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
   await api(resourcePath(),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
@@ -624,17 +627,63 @@ $('resourcesList').addEventListener('click',async event=>{
  finally{button.disabled=false;}
 });
 $('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
+function showPendingEmail(preferences){
+ clearTimeout(emailResendTimer);emailResendTimer=null;
+ emailPendingState=preferences?.pending?preferences:null;
+ const pending=Boolean(authenticated()&&emailPendingState);
+ $('emailPendingNotice').classList.toggle('hidden',!pending);
+ if(!pending){$('emailPendingMessage').textContent='';return;}
+ $('emailPendingAddress').textContent=emailPendingState.pending;
+ const expiry=Date.parse(emailPendingState.expiresAt||'');
+ $('emailPendingExpiry').textContent=Number.isFinite(expiry)?
+  (expiry<=Date.now()?'The current link has expired.':'Expires '+dateTimeString(emailPendingState.expiresAt)+'.'):'';
+ const deadline=Date.parse(emailPendingState.resendAfter||'');
+ const delay=Number.isFinite(deadline)?Math.max(0,deadline-Date.now()):0;
+ const button=$('emailPendingResend');
+ button.disabled=delay>0;
+ button.textContent=delay>0?'Resend in '+Math.ceil(delay/60000)+' min':'Resend verification email';
+ if(delay>0)emailResendTimer=setTimeout(()=>{
+  if(authenticated()&&emailPendingState)showPendingEmail(emailPendingState);
+ },Math.min(delay+100,60_000));
+}
+async function refreshEmailStatus(){
+ if(!authenticated())return null;
+ const version=sessionVersion,revision=++emailStatusRevision;
+ try{
+  const preferences=await api('/api/email-preferences');
+  if(version!==sessionVersion||revision!==emailStatusRevision)return null;
+  showPendingEmail(preferences);
+  return preferences;
+ }catch{return null;}
+}
+$('emailPendingResend').addEventListener('click',async()=>{
+ if(!authenticated()||!emailPendingState?.pending||$('emailPendingResend').disabled)return;
+ const version=sessionVersion,address=emailPendingState.pending,button=$('emailPendingResend');
+ button.disabled=true;$('emailPendingMessage').textContent='Sending a new link…';
+ try{
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:true})});
+  if(version!==sessionVersion)return;
+  emailStatusRevision++;
+  showPendingEmail(result);
+  $('emailPendingMessage').textContent=result.pending?'A new verification email was sent. Your old link is no longer valid.':'Email alerts are enabled.';
+ }catch(error){
+  if(version!==sessionVersion)return;
+  $('emailPendingMessage').textContent=error.message;
+  await refreshEmailStatus();
+  if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
+ }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
+});
 $('emailSettingsButton').addEventListener('click',async()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
  try{
-  const prefs=await api('/api/email-preferences');
-  if(version!==sessionVersion||!$('emailDialog').open)return;
+  const prefs=await refreshEmailStatus();
+  if(version!==sessionVersion||!$('emailDialog').open||!prefs)return;
   $('emailAddress').value=prefs.pending||prefs.email||'';
   $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
-  $('emailMessage').textContent=prefs.pending?'Confirm the link sent to '+prefs.pending+' to activate email alerts.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
@@ -660,7 +709,10 @@ $('emailForm').addEventListener('submit',async event=>{
   const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
-  $('emailMessage').textContent=result.pending?'Confirmation link sent to '+result.pending+'. Open the link to enable alerts.':result.enabled?'Email alerts enabled.':'Email alerts disabled.';
+  emailStatusRevision++;
+  showPendingEmail(result);
+  $('emailDialog').close();
+  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
@@ -797,7 +849,7 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{try{await refreshSession();if(authenticated())await reload({background:true});}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+ sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){await reload({background:true});await refreshEmailStatus();}}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
