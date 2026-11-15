@@ -31,7 +31,7 @@ app.use((req,res,next)=>{
  res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
- res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'");
  if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
@@ -989,19 +989,32 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const files=await drive.list();
  res.json({configured:true,files,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
-app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{try{
- const {drive}=await resourceContext(req);
- const file=await drive.download(req.params.id);
- res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
- res.type(file.mimeType==='text/html'?'application/octet-stream':file.mimeType);
- let bytes=0;
- const limit=new Transform({transform(chunk,encoding,callback){
-  bytes+=chunk.length;
-  if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
-  callback(null,chunk);
- }});
- await pipeline(file.stream,limit,res);
-}catch(error){if(res.headersSent)res.destroy();else next(error);}});
+async function sendResourceStream(req,res,next,mode){
+ try{
+  const {drive}=await resourceContext(req);
+  const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
+   await drive.download(req.params.id,{preview:mode==='preview'});
+  if(mode==='preview'){
+   res.setHeader('X-Frame-Options','SAMEORIGIN');
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  }
+  if(mode!=='thumbnail')res.setHeader('Content-Disposition',
+   `${mode==='preview'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+  // Text and CSV must not be interpreted as HTML even with misleading content.
+  res.type(mode==='preview'&&['text/plain','text/csv'].includes(file.mimeType)?
+   'text/plain; charset=utf-8':file.mimeType);
+  let bytes=0;
+  const limit=new Transform({transform(chunk,encoding,callback){
+   bytes+=chunk.length;
+   if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
+   callback(null,chunk);
+  }});
+  await pipeline(file.stream,limit,res);
+ }catch(error){if(res.headersSent)res.destroy();else next(error);}
+}
+app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
+app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
+app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
 app.post('/api/resources',session,requireMember,requireAdmin,db,
  express.raw({type:'application/octet-stream',limit:'25mb'}),async(req,res,next)=>{try{
  let name;
