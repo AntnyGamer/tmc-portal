@@ -36,6 +36,7 @@ async function setup(t){
    await db.query('INSERT INTO activity_log(actor_id,actor_name,action,subject,detail) VALUES($1,$2,$3,$4,$5)',
     [user.personId,user.level,action,subject,detail]);
   }});
+ app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
  app.use((err,req,res,next)=>res.status(err.status||500).json({error:err.message}));
  const server=app.listen(0);
  t.after(()=>new Promise(resolve=>server.close(resolve)));
