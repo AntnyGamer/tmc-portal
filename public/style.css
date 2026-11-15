@@ -132,3 +132,12 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .task-response select{min-height:42px}
  .task-actions button{min-height:38px}
 }
+
+/* Verified-email confirmation remains visible without blocking portal use. */
+.email-pending-notice{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px;padding:14px 16px;border:1px solid #e2d8e8;border-radius:10px;background:#faf7fc;color:#36253d}
+.email-pending-copy{min-width:0;overflow-wrap:anywhere}
+.email-pending-copy>strong{font-size:14px}
+.email-pending-copy p{font-size:13px;line-height:1.5;margin:6px 0 0}
+.email-pending-copy p.muted:empty{display:none}
+.email-pending-notice button{flex-shrink:0;white-space:nowrap}
+@media(max-width:560px){.email-pending-notice{align-items:stretch;flex-direction:column}.email-pending-notice button{align-self:flex-start}}
