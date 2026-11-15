@@ -231,7 +231,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal(first.status,200);assert.equal(first.body.items.length,30);assert.ok(first.body.nextCursor);
    assert.equal(first.body.items[0].title,'Old deleted task 33');
    const cursor=JSON.parse(Buffer.from(first.body.nextCursor,'base64url').toString('utf8'));
-   assert.match(cursor.at,/\\.\\d{6}Z$/);
+   assert.match(cursor.at,/\.\d{6}Z$/);
    const second=await request('/api/trash?before='+first.body.nextCursor,'GET',undefined,admin);
    assert.equal(second.status,200);assert.equal(second.body.nextCursor,null);
    assert.equal(second.body.items.length,3);
