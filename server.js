@@ -189,6 +189,12 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_at TIMESTAMPTZ;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_version INTEGER NOT NULL DEFAULT 1;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_notified BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(500);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_from VARCHAR(12) CHECK(completed_from IN ('current','future'));
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
+ CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
  CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
  CREATE TABLE IF NOT EXISTS task_cycle_history (
   id BIGSERIAL PRIMARY KEY,
@@ -214,6 +220,8 @@ async function initializeDatabase(){await pool.query(`
  );
 
  ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'completed';
+ ALTER TABLE task_notifications ADD COLUMN IF NOT EXISTS reminder_key VARCHAR(120);
+ CREATE UNIQUE INDEX IF NOT EXISTS one_reminder_per_deadline ON task_notifications(task_id,kind,reminder_key) WHERE reminder_key IS NOT NULL;
  CREATE TABLE IF NOT EXISTS activity_log (
   id BIGSERIAL PRIMARY KEY,
   actor_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
@@ -334,7 +342,7 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1';
  const [p,t]=await Promise.all([
   pool.query('SELECT id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password FROM people ORDER BY name'),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,EXISTS(SELECT 1 FROM task_cycle_history h WHERE h.task_id=tasks.id) AS has_history FROM tasks"+(activeOnly?" WHERE status IN ('current','future')":'')+" ORDER BY created_at DESC")
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h WHERE h.task_id=tasks.id) AS has_history FROM tasks WHERE deleted_at IS NULL"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC")
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles}),tasks:t.rows});
 }catch(err){next(err);}});
@@ -351,7 +359,7 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
  COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
- WHERE status='completed' AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
+ WHERE status='completed' AND deleted_at IS NULL AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
  ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[beforeDate,beforeId]);
  const page=result.rows.slice(0,50),last=page.at(-1);
  const tasks=page.map(({cursor_at,...task})=>task);
@@ -457,7 +465,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   await advanceTaskCycles(client,id);
-  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE",[id]);
+  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
   const old=before.rows[0],p=parseTask(req.body,old);
   if(p.error)return {status:400,body:{error:p.error}};
@@ -469,7 +477,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
-     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10`,
+     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
   const reassigned=!sameId(old.person_id,p.personId);
   const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
@@ -500,22 +508,23 @@ app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)
  await advanceTaskCycles(pool,id);
  const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
  if(result.rowCount)return res.json({ok:true,...result.rows[0]});
- const current=await pool.query('SELECT person_id::text FROM tasks WHERE id=$1',[id]);
+ const current=await pool.query('SELECT person_id::text,blocked_at FROM tasks WHERE id=$1 AND deleted_at IS NULL',[id]);
  if(!current.rowCount)return res.status(404).json({error:'Task not found.'});
  if(!sameId(current.rows[0].person_id,req.user.personId))return res.status(403).json({error:'Only the assigned person can update progress.'});
+ if(current.rows[0].blocked_at)return res.status(409).json({error:'Unblock the task before updating progress.'});
  res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
 }catch(error){next(error);}});
 app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  await advanceTaskCycles(pool,id);
  const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
-  FROM task_cycle_history h JOIN people p ON p.id=h.person_id WHERE h.task_id=$1 ORDER BY h.ended_at DESC LIMIT 12`,[id]);
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 ORDER BY h.ended_at DESC LIMIT 12`,[id]);
  res.json({cycles:result.rows});
 }catch(error){next(error);}});
 app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const r=await completeTask(pool,id,req.user.personId);
- if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed.'});
+ if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
  res.json({ok:true});
 }catch(err){next(err);}});
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
