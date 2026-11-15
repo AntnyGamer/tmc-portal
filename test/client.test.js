@@ -595,6 +595,32 @@ test('loading unchanged display preferences does not rebuild existing task contr
  assert.equal(p.$('leaders').querySelector('.person'),existingRow);
 });
 
+test('appearance-only changes use CSS without rebuilding task controls',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ const existing=p.$('leaders').querySelector('.person');
+ assert.ok(existing);
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.equal(p.$('leaders').querySelector('.person'),existing,
+  'Switching dark mode must not rebuild the task list');
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'short'});
+ assert.notEqual(p.$('leaders').querySelector('.person'),existing,
+  'Changing time format should refresh displayed task timestamps');
+});
 test('deactivation requires user confirmation and locks the portal on success',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
