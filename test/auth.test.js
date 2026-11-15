@@ -63,8 +63,8 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('SELECT a.role,p.name FROM person_role_assignments a JOIN people p')){
   const [roles,excludeId]=params;
-  const occupied=people.find(person=>person.id!==String(excludeId)&&person.roles.some(role=>roles.includes(role)));
-  const role=occupied?.roles.find(role=>roles.includes(role));
+  const occupied=people.find(person=>person.id!==String(excludeId)&&(person.roles||[]).some(role=>roles.includes(role)));
+  const role=(occupied?.roles||[]).find(role=>roles.includes(role));
   return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
  }
  if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
@@ -200,7 +200,7 @@ test('session cookies are restricted and password changes revoke existing member
 test('a passwordless administrator placeholder cannot replace the last usable administrator',()=>withServer(async base=>{
  const admin=await login(base);const flags=people.map(p=>p.is_admin);
  people.forEach(p=>{p.is_admin=p.id==='1';});
- people.push({id:'99',name:'Pending Administrator',is_admin:true,password_hash:null,credential_version:1});
+ people.push({id:'99',name:'Pending Administrator',rank:'Volunteer Coordinator',roles:['Volunteer Coordinator'],is_admin:true,password_hash:null,credential_version:1});
  try{
   const result=await request(base,'/api/people/1','PATCH',{name:'Person One',roles:['President'],is_admin:false},admin.cookie);
   assert.equal(result.status,400);assert.match(result.json.error,/administrator with a password/);
