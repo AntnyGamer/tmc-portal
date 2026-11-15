@@ -12,7 +12,10 @@ The login screen, compact header, and favicon use the **original TMC flag-and-cr
 
 ## Access model
 
-- Everyone first enters the configured shared entry password, then chooses their name and enters their individual password.
+- There are two login areas: **Leadership** and **Other**. Other combines members and volunteers. Each area has its own shared password, followed by personal account authentication. Shared passwords are deployment secrets, never browser code.
+- Existing production accounts migrate to Leadership. The historical `VIEW_PASSWORD_HASH` remains the Leadership gate; `OTHER_PASSWORD_HASH` is separate. Accounts created by the unfinished member/volunteer version are repaired once: leadership role holders stay in Leadership and role-free member/volunteer accounts become Other.
+- Each ordinary user sees only people, tasks, completed archives, cycle history, and notifications in their area. The server filters every read. Completion notices go to the same area and administrators; cross-area administrators' names are redacted for ordinary recipients. Administrators can manage both areas.
+- Other accounts need no leadership roles. Leadership role uniqueness and all existing personal password hashes and assignments remain intact. Editing a profile without specifying an area preserves its existing area. Area changes invalidate its sessions.
 - A single person can hold multiple ranked leadership roles; all of that person's tasks stay under one profile.
 - To transfer an occupied role, first remove it from the previous person's profile, then assign it to the new person. Concurrent attempts are prevented by a PostgreSQL unique constraint.
 - Each person can complete **only their own assigned tasks**. The server verifies ownership, including for administrators.
@@ -34,6 +37,7 @@ npm install
 export DATABASE_URL='postgresql://...'
 export SESSION_KEY='long-random-secret'
 export VIEW_PASSWORD_HASH='salt:64-byte-scrypt-hash-in-hex'
+export OTHER_PASSWORD_HASH='a-different-salt:64-byte-scrypt-hash-in-hex'
 node server.js
 ```
 
@@ -45,7 +49,7 @@ node scripts/hash-password.js
 
 Set `NODE_ENV=production` when served behind HTTPS, so cookies get the `Secure` attribute. Render supplies `PORT` automatically.
 
-Copy the resulting hash into `VIEW_PASSWORD_HASH` in the deployment's private environment settings. Keep the hash and password out of source control. Updating the environment requires a deployment to take effect.
+Generate separate hashes for Leadership (`VIEW_PASSWORD_HASH`) and Other (`OTHER_PASSWORD_HASH`) in the deployment's private environment settings. Keep hashes and passwords out of source control. Updating the environment requires a deployment to take effect. No fallback allows one gate to use the other's secret.
 
 For development, use Node.js 24.15+ (or 22.22.2+) to run the current DOM test dependency. Run `npm ci` followed by `npm test` for the complete API, DOM, and isolated PostgreSQL-engine suite. Production installs omit development dependencies; `postinstall` runs the server tests and generates the versioned asset files. `npm run build` can also regenerate assets after frontend changes. Commit the resulting hashed files and updated HTML together; the build retains existing hashed files for older pages.
 
@@ -94,6 +98,24 @@ Only administrator-only sections can display audit and trash records. The underl
 ## Security and hosting caveats
 
 Render free web services can idle and need time to wake, even though this site itself has a lightweight frontend. For consistently fast response times choose an always-on service or edge hosting with a compatible API backend. Neon stores the persistent data even if the Render instance restarts. Keep the repository private if future internal material is added to source, even though no passwords or task data should ever be committed.
+
+The hosting investigation and the requirements before moving production are in [docs/hosting-review.md](docs/hosting-review.md). Hosting has not changed as part of this branch.
+
+## Private donation sheet editor
+
+Every personally authenticated portal user can open **Donation log**, read the existing **Donator List Log**, and save individual cells through the server. The public spreadsheet permission must remain **Restricted**. A shared-password gate alone cannot read or edit it. The original Google Sheets link remains administrator-only. Google still enforces the owner's account access for that original link.
+
+The server uses only spreadsheet `1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc`. It does not create spreadsheets or store, cache, or audit donation values in PostgreSQL. Reads are paginated; writes update only the selected cell. Cell revisions reject stale edits and PostgreSQL advisory locks serialize portal writes across processes. Edits made directly in Google Sheets can still race the final provider read/write; refresh before resolving a conflict. Google request failures are sanitized and are not automatically replayed.
+
+The Google connection must be configured and verified before release. The current deployment does not automatically inherit the developer's connected Google Drive account. See [docs/donation-google-connection.md](docs/donation-google-connection.md).
+
+## Release verification
+
+Run `npm ci --ignore-scripts`, `npm test`, and `npm run build`; commit generated assets and HTML together. GitHub Actions runs the same tests and checks asset reproducibility. The suite covers both gates, cross-area reads and writes, administrator permissions, role uniqueness, old and unfinished schema migration, recurring tasks, notifications, personal sessions, and the sheet relay and browser lifecycle.
+
+Test the migration twice on a Neon branch of production first. Compare existing table counts and row fingerprints including personal password hashes, role assignments, task progress, history, and notifications. Existing production rows must acquire only the correct Leadership category. Retain production until these checks and an actual Google read/edit/readback using the runtime credential succeed. Provider fixtures do not prove live Google authorization. Never merge this branch before provisioning both gate hashes and validating Google access; main currently auto-deploys on Render.
+
+Old cookies without an area are deliberately invalidated. Do not roll production back to the old server after Other accounts exist: it lacks group isolation. Prefer a tested forward fix, preserving the database.
 
 ## Endpoints
 

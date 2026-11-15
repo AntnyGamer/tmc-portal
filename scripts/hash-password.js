@@ -20,13 +20,13 @@ async function main(){
  const wasRaw=process.stdin.isRaw;
  readline.emitKeypressEvents(process.stdin);process.stdin.setRawMode(true);process.stdin.resume();
  try{
-  const password=await hiddenPassword('New shared entry password (16–128 characters, hidden): ');
+  const password=await hiddenPassword('New shared entry password (8–128 characters, hidden): ');
   const confirmation=await hiddenPassword('Confirm password (hidden): ');
-  if(password.length<16||password.length>128)throw Error('Use 16–128 characters.');
+  if(password.length<8||password.length>128)throw Error('Use 8–128 characters.');
   if(password!==confirmation)throw Error('Passwords did not match.');
   const salt=crypto.randomBytes(16).toString('hex');
   const hash=await new Promise((resolve,reject)=>crypto.scrypt(password,salt,64,(error,result)=>error?reject(error):resolve(result.toString('hex'))));
-  process.stdout.write('\nCopy this hash to the private VIEW_PASSWORD_HASH setting in Render, then deploy:\n'+salt+':'+hash+'\n');
+  process.stdout.write('\nCopy this hash to the appropriate private setting: VIEW_PASSWORD_HASH (Leadership) or OTHER_PASSWORD_HASH (Other). Deploy only after verification:\n'+salt+':'+hash+'\n');
  }finally{process.stdin.setRawMode(Boolean(wasRaw));process.stdin.pause();}
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

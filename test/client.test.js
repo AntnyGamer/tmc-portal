@@ -39,6 +39,31 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
+ const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
+ assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
+ assert.equal(p.$('identityHeading').textContent,'Other sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
+});
+
+test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
+ const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
+ let finish;
+ const p=await portal(t,(url,options)=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.activate();p.client.screen('member');assert.equal(p.$('donationLog').classList.contains('hidden'),false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
+ p.$('donationLog').click();await turn();await turn();assert.equal(p.$('donationDialog').open,true);assert.equal(p.$('donationGrid').querySelector('img'),null);
+ p.$('donationGrid').querySelector('[data-cell]').click();p.$('donationValue').value='Edited donor';
+ p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ const write=p.requests.find(r=>r.url==='/api/donation-sheet');assert.equal(write.options.method,'PATCH');assert.deepEqual(JSON.parse(write.options.body),{sheetId:0,address:'A1',value:'Edited donor',revision:'a'.repeat(64)});
+ p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(p.requests.filter(r=>r.url==='/api/donation-sheet').length,1);
+ await p.client.lockPortal();finish(json({ok:true}));await turn();await turn();assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationValue').value,'');assert.equal(p.$('donationDialog').open,false);assert.equal(p.$('donationSave').disabled,false);
+});
+
+test('a late sheet read cannot repopulate locked content',async t=>{
+ let finish;const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.activate();p.$('donationLog').click();await turn();await p.client.lockPortal();finish(json({rows:[{number:1,cells:[{display:'Private'}]}],columns:['A'],sheets:[]}));await turn();await turn();
+ assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationMessage').textContent,'');
+});
+
 test('Lock clears private data and forms even when server logout fails, and retry confirms logout',async t=>{
  let offline=true;
  const p=await portal(t,(url,options,w)=>{if(url==='/api/lock'&&offline)throw new w.TypeError('offline');});
