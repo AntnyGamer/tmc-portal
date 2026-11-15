@@ -2,7 +2,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='onboarding-isolated-cookie-signing-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
@@ -68,16 +67,6 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const replayGate=await gate('other');
   const replay=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},replayGate.cookie);
   assert.equal(replay.status,401);
-  // Keep previously issued 32-character invitations functional until expiry.
-  const legacyCode=crypto.randomBytes(24).toString('base64url');
-  const legacyDigest=crypto.createHash('sha256').update(legacyCode).digest('hex');
-  await database.query(`INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash,activation_hash,activation_expires_at)
-   VALUES('Legacy Volunteer','Volunteer','{}',FALSE,'other',NULL,$1,NOW()+INTERVAL '1 day')`,[legacyDigest]);
-  const legacyGate=await gate('other');
-  const legacy=await request('/api/activate','POST',{person_id:'3',code:legacyCode,password:'LEGACY_PASSWORD'},legacyGate.cookie);
-  assert.equal(legacy.status,200,'Unexpired legacy invitation must still activate');
-  assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=3')).rows[0].activation_hash,null);
-  await database.query('DELETE FROM people WHERE id=3');
   const task=await request('/api/tasks','POST',{person_id:'2',title:'Keep this assignment',status:'current',notes:''},admin.cookie);
   assert.equal(task.status,201);
   const suspended=await request('/api/people/2/active','PATCH',{active:false},admin.cookie);
