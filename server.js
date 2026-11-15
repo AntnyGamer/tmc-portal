@@ -843,7 +843,8 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
 app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
- await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
+ // Expired items are filtered below; the existing scheduled maintenance
+ // removes them permanently. A read must not trigger an extra database write.
  const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name,
    to_char(t.deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
   FROM tasks t JOIN people p ON p.id=t.person_id
