@@ -43,3 +43,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .account-menu-item{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;min-height:39px;padding:9px 11px;border:0;border-radius:6px;background:transparent;color:#432b4b;font-size:13px;font-weight:500;text-align:left;text-decoration:none;cursor:pointer}
 .account-menu-item:hover,.account-menu-item:focus-visible{background:#f5f0f7;text-decoration:none}
 .account-menu-lock{color:#6a4b6e}
+
+/* Admin-only area filter stays small alongside task controls. */
+.area-filter{display:inline-flex;align-items:center;gap:7px;margin-left:auto;font-size:12px;color:#6b6072}.area-filter select{width:auto;min-height:29px;padding:4px 28px 4px 8px;border-radius:6px;border-color:#ded4e3;font-size:12px;color:#563164}
