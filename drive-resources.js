@@ -8,6 +8,8 @@ const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
 const MAX_BYTES=25*1024*1024;
+const MAX_THUMBNAIL_BYTES=2*1024*1024;
+const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
 const MIME_BY_EXT=Object.freeze({
  '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
  '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
@@ -38,7 +40,8 @@ function safeFile(file){
  if(file.mimeType==='application/vnd.google-apps.folder'||file.mimeType==='application/vnd.google-apps.shortcut')return null;
  if(file.mimeType?.startsWith('application/vnd.google-apps.')&&!NATIVE_TYPES.has(file.mimeType))return null;
  return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
-  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null};
+  size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
+  hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
 }
 function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest}={}){
  const validFolder=validId(folderId);
@@ -70,22 +73,48 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function list(){
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime)',
+   q:`'${folderId}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
    pageSize:100,orderBy:'name',supportsAllDrives:true
   }});
   if(data.nextPageToken)throw failure('Too many files in the resources folder. Organize it into a smaller collection.');
   return (data.files||[]).map(safeFile).filter(Boolean);
  }
- async function lookup(id){
+ async function checkedMetadata(id,fields=''){
   if(!validId(id))throw failure('Invalid resource ID.',400);
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
-   fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents',supportsAllDrives:true
+   fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
+   supportsAllDrives:true
   }});
-  if(data.trashed||!Array.isArray(data.parents)||!data.parents.includes(folderId)||!safeFile(data))throw failure('Resource not found.',404);
-  return safeFile(data);
+  if(!data||data.trashed||!Array.isArray(data.parents)||!data.parents.includes(folderId)||!safeFile(data))
+   throw failure('Resource not found.',404);
+  return data;
  }
- async function download(id){
+ async function lookup(id){
+  return safeFile(await checkedMetadata(id));
+ }
+ async function thumbnail(id){
+  // Never expose Drive thumbnailLink to the browser. It is short-lived and
+  // may grant access to a private file; proxy only verified Google URLs.
+  const meta=await checkedMetadata(id,',thumbnailLink');
+  if(!meta.thumbnailLink)throw failure('No preview thumbnail is available.',404);
+  let url;
+  try{url=new URL(meta.thumbnailLink);}
+  catch{throw failure('Invalid preview thumbnail.',404);}
+  if(url.protocol!=='https:'||!(/^(?:lh[3456]\\.googleusercontent\\.com|drive\\.google\\.com)$/.test(url.hostname))||
+   url.username||url.password||url.port)throw failure('Invalid preview thumbnail.',404);
+  const result=await request({method:'GET',url:url.href,responseType:'stream',
+   maxRedirects:0,timeout:10_000});
+  const type=String(result.headers?.['content-type']||'').split(';')[0].toLowerCase();
+  if(!['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
+   result.data?.destroy?.();
+   throw failure('Thumbnail is unavailable.',404);
+  }
+  return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
+ }
+ async function download(id,{preview=false}={}){
   const file=await lookup(id);
+  if(preview&&!PREVIEW_TYPES.has(file.mimeType)&&!NATIVE_TYPES.has(file.mimeType))
+   throw failure('A full preview is unavailable for this file type. Download it instead.',415);
   if(!NATIVE_TYPES.has(file.mimeType)&&file.size>MAX_BYTES*2)throw failure('Resource is too large to download through the portal.',413);
   const native=NATIVE_TYPES.has(file.mimeType);
   const response=await request({method:'GET',
@@ -144,6 +173,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true};
  }
- return {enabled,list,lookup,download,upload,rename,trash,folderId};
+ return {enabled,list,lookup,thumbnail,download,upload,rename,trash,folderId};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName,mimeFor,validId};
