@@ -108,6 +108,28 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    for(const due_at of ['2026-02-30T12:00:00Z','2026-12-04T24:00:00Z','2026-12-04T17:30','0001-01-01T00:00:00+14:00','9999-12-31T23:59:00-14:00','invalid',123])assert.equal((await request('/api/tasks','POST',{...values,due_at},admin)).status,400,String(due_at));
    assert.equal((await request(`/api/tasks/${deadlineId}`,'PATCH',{...values,due_at:null,due_date:'2026-12-06'},admin)).status,200);assert.equal((await row(deadlineId)).due_at,null);
   });
+  await t.test('assignment, deadline, reassignment and administrator history alerts',async()=>{
+   const assigned=await request('/api/tasks','POST',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-15'},admin);
+   assert.equal(assigned.status,201);const taskId=assigned.body.id;
+   const notices=async cookie=>(await request('/api/notifications','GET',undefined,cookie)).body.notifications.filter(n=>n.task_title==='Assignment flow');
+   assert.equal((await notices(member))[0].kind,'assigned');
+   assert.equal((await notices(admin)).some(n=>n.kind==='assigned'),false);
+   const changed=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal(changed.status,200);assert.equal((await notices(member))[0].kind,'deadline');
+   await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal((await notices(member)).filter(n=>n.kind==='deadline').length,1);
+   const shifted=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'1',title:'Assignment flow',status:'current',due_date:'2026-12-16'},admin);
+   assert.equal(shifted.status,200);
+   assert.equal((await notices(member))[0].kind,'unassigned');
+   assert.equal((await notices(admin))[0].kind,'reassigned');
+   const history=await request('/api/activity','GET',undefined,admin);
+   assert.equal(history.status,200);
+   assert.ok(history.body.items.some(x=>x.action==='task_added'&&x.subject==='Assignment flow'));
+   assert.ok(history.body.items.some(x=>x.action==='task_edited'&&x.detail.includes('Deadline changed')));
+   assert.ok(history.body.items.some(x=>x.action==='task_reassigned'&&x.subject==='Assignment flow'));
+   assert.equal((await request('/api/activity','GET',undefined,member)).status,403);
+   assert.equal((await request('/api/activity?before=bogus','GET',undefined,admin)).status,400);
+  });
   await t.test('completion reaches every member once and read status is personal',async()=>{
    const before=Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total);
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Notify the team',status:'current'},admin);assert.equal(created.status,201);const notificationTask=created.body.id;
@@ -126,14 +148,14 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Weekly notification target',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id;
    async function countNotices(){return Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications WHERE task_id=$1',[nextId])).rows[0].total);}
    async function progress(count){return request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:(await row(nextId)).progress_version},member);}
-   assert.equal((await progress(18)).status,200);assert.equal(await countNotices(),2);
+   assert.equal((await progress(18)).status,200);assert.equal(await countNotices(),1);
    const version=(await row(nextId)).progress_version;
-   const simultaneous=await Promise.all([35,36].map(count=>request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:version},member)));assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,409]);assert.equal(await countNotices(),1);
-   await progress(18);await progress(35);assert.equal(await countNotices(),1);
+   const simultaneous=await Promise.all([35,36].map(count=>request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:version},member)));assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,409]);assert.equal(await countNotices(),2);
+   await progress(18);await progress(35);assert.equal(await countNotices(),2);
    await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '7 days 1 second',repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[nextId]);
    await request('/api/overview?active=1','GET',undefined,member);assert.equal((await row(nextId)).completion_notified,false);
-   assert.equal((await progress(35)).status,200);assert.equal(await countNotices(),2);
-   const recipients=(await database.query('SELECT COUNT(*) AS total FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id WHERE n.task_id=$1',[nextId])).rows[0].total;assert.equal(Number(recipients),4);
+   assert.equal((await progress(35)).status,200);assert.equal(await countNotices(),3);
+   const recipients=(await database.query('SELECT COUNT(*) AS total FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id WHERE n.task_id=$1',[nextId])).rows[0].total;assert.equal(Number(recipients),5);
   });
   await t.test('revoking an administrator during validation prevents every task-management write',async()=>{
    const original=(await database.query('SELECT credential_version FROM people WHERE id=1')).rows[0];const before=await row(id);
