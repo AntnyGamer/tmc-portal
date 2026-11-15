@@ -1,0 +1,211 @@
+'use strict';
+process.env.NODE_ENV='test';
+process.env.SESSION_KEY='local-only-session-key-for-automated-tests';
+process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
+process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
+const crypto=require('node:crypto');
+const pg=require('pg');
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const pass=p=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(p,salt,64).toString('hex');};
+process.env.VIEW_PASSWORD_HASH=pass('SHARED_TEST');
+const people=[
+ {id:'1',name:'Person One',rank:'President',roles:['President','Treasurer'],is_admin:true,password_hash:pass('USER_ONE_PASSWORD'),credential_version:1},
+ {id:'2',name:'Person Two',rank:'Secretary',roles:['Secretary'],is_admin:false,password_hash:pass('USER_TWO_PASSWORD'),credential_version:1}
+];
+const tasks=[{id:'101',person_id:'1',title:'Own task',status:'current'}, {id:'102',person_id:'2',title:'Other task',status:'current'}];
+const sessions=new Map();
+pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
+pg.Pool.prototype.query=async function(sql,params=[]){
+ const q=String(sql).replace(/\s+/g,' ').trim();
+ if(q.startsWith('CREATE TABLE IF NOT EXISTS people'))return {rowCount:0,rows:[]};
+ if(['BEGIN','COMMIT','ROLLBACK','SELECT pg_advisory_xact_lock(214,1)'].includes(q))return {rowCount:0,rows:[]};
+ if(q==='SELECT is_admin,credential_version FROM people WHERE id=$1'){
+  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,credential_version:p.credential_version}]:[]};
+ }
+ if(q==='SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1'){
+  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,has_password:!!p.password_hash}]:[]};
+ }
+ if(q==='SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL')return {rowCount:1,rows:[{total:people.filter(p=>p.is_admin&&p.password_hash).length}]};
+ if(q.startsWith('WITH previous AS (DELETE FROM portal_sessions')){
+  const [previousId,id,person_id,expires_at,requirePrevious]=params;
+  const previous=previousId?sessions.delete(previousId):false;
+  if(requirePrevious&&!previous)return {rowCount:0,rows:[]};
+  sessions.set(id,{id,person_id,expires_at});return {rowCount:1,rows:[{id}]};
+ }
+ if(q.startsWith('SELECT s.id,p.id::text AS person_id')){
+  const s=sessions.get(params[0]);if(!s||s.expires_at<=new Date())return {rowCount:0,rows:[]};
+  const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin}]};
+ }
+ if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
+ if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin FROM people WHERE id=$1')){
+  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
+ }
+ if(q.includes('SELECT id::text,name,credential_version,is_admin FROM people WHERE id=$1')){
+  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
+ }
+ if(q.includes('SELECT id::text,name FROM people ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
+ if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
+ if(q.includes("WHERE status='completed' AND")){
+  const rows=tasks.filter(x=>x.status==='completed').map(x=>({...x,notes:'',due_date:null,completed_at:x.completed_at||'2026-01-01T00:00:00.000000Z',cursor_at:x.completed_at||'2026-01-01T00:00:00.000000Z'}));
+  rows.sort((a,b)=>b.cursor_at.localeCompare(a.cursor_at)||(BigInt(a.id)<BigInt(b.id)?1:-1));
+  return {rows:rows.filter(x=>!params[0]||x.cursor_at<params[0]||(x.cursor_at===params[0]&&BigInt(x.id)<BigInt(params[1]))).slice(0,51)};
+ }
+ if(q.includes('SELECT id::text,person_id::text,title,notes,status,'))return {rows:tasks.filter(x=>!q.includes("WHERE status IN ('current','future')")||x.status!=='completed').map(x=>({...x,notes:'',due_date:null,completed_at:null}))};
+ if(q.includes("UPDATE tasks SET status='completed'")){
+  const t=tasks.find(x=>x.id===String(params[0])&&x.person_id===String(params[1])&&['current','future'].includes(x.status));
+  if(t){t.status='completed';return {rows:[{id:t.id}],rowCount:1};}
+  return {rows:[],rowCount:0};
+ }
+ if(q.includes('SELECT id FROM people WHERE lower(name)=lower($1)')){
+  const p=people.find(x=>x.name.toLowerCase()===params[0].toLowerCase()&&(!q.includes('AND id<>$2')||x.id!==String(params[1])));return {rows:p?[{id:p.id}]:[],rowCount:p?1:0};
+ }
+ if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
+  const p=people.find(x=>x.id===String(params[0]));
+  return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
+ }
+ if(q.includes('UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE')){
+  const [name,rank,roles,password_hash,id,is_admin]=params;
+  const p=people.find(x=>x.id===String(id));
+  if(!p)return {rows:[],rowCount:0};
+  const changed=p.is_admin!==is_admin||!!password_hash;
+  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;
+  if(password_hash)p.password_hash=password_hash;
+  if(changed)p.credential_version++;
+  return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
+ }
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin)')){
+  const [name,rank,roles,password_hash,is_admin]=params;
+  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
+ }
+ throw Error('Unexpected mock DB query: '+q.slice(0,140));
+};
+const {app,RANKS,encodePassword,verifyPassword,sign,unsign,sortedRoles,validRoles}=require('../server');
+const jsonHeaders={'Content-Type':'application/json'};
+const sleep=()=>{};
+async function request(base,path,method='GET',body=null,cookie='',extraHeaders={}){
+ const headers={...jsonHeaders,...extraHeaders};if(cookie)headers.cookie=cookie;
+ const res=await fetch(base+path,{method,headers,body:body===null?undefined:JSON.stringify(body)});
+ let data={};try{data=await res.json();}catch{}return {status:res.status,json:data,cookie:res.headers.get('set-cookie')?.split(';')[0]||'',cookieHeader:res.headers.get('set-cookie')||'',headers:res.headers};
+}
+async function withServer(work){const server=app.listen(0);try{return await work('http://127.0.0.1:'+server.address().port);}finally{await new Promise(resolve=>server.close(resolve));}}
+async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',extraHeaders);
+ assert.equal(gate.status,200);
+ return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
+}
+test('rank hierarchy, multiple roles and hashing',async()=>{
+ assert.equal(RANKS.length,19);assert.equal(RANKS[0],'President');assert.equal(RANKS.at(-1),'Standards Director');
+ assert.deepEqual(sortedRoles(['Secretary','President']),['President','Secretary']);
+ assert.equal(validRoles(['President','Secretary']),true);
+ assert.equal(validRoles(['President','President']),false);
+ const encoded=await encodePassword('one-time-test-pass');assert.equal(await verifyPassword('one-time-test-pass',encoded),true);assert.equal(await verifyPassword('incorrect',encoded),false);
+});
+test('signed sessions expire and cannot be modified',()=>{
+ const token=sign({level:'gate',exp:Date.now()+360000,sid:crypto.randomBytes(32).toString('hex')});
+ assert.equal(unsign(token).level,'gate');assert.equal(unsign(token+'t'),null);
+ assert.equal(unsign(sign({level:'admin',exp:Date.now()-1000,personId:'1',version:1})),null);
+ assert.equal(unsign(sign({level:'gate',exp:Date.now()+360000})),null);
+});
+test('shared gate, personal sign-in and owner-only completion',async()=>{
+ const server=app.listen(0);
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  assert.equal((await request(base,'/api/overview')).status,401);
+  const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});assert.equal(gate.status,200);
+  const options=await request(base,'/api/people-options','GET',null,gate.cookie);assert.equal(options.status,200);assert.equal(options.json.people.length,2);
+  const unknown=await request(base,'/api/member','POST',{person_id:'2',password:'bad'},gate.cookie);assert.equal(unknown.status,401);
+  const member=await request(base,'/api/member','POST',{person_id:'2',password:'USER_TWO_PASSWORD'},gate.cookie);assert.equal(member.status,200);assert.equal(member.json.admin,false);
+  assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
+  assert.equal((await request(base,'/api/tasks/101/complete','POST',{},member.cookie)).status,403);
+  assert.equal((await request(base,'/api/tasks/102/complete','POST',{},member.cookie)).status,200);
+  const ownerGate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+  const owner=await request(base,'/api/member','POST',{person_id:'1',password:'USER_ONE_PASSWORD'},ownerGate.cookie);assert.equal(owner.status,200);assert.equal(owner.json.admin,true);
+  assert.equal((await request(base,'/api/tasks/101/complete','POST',{},owner.cookie)).status,200);
+  assert.equal((await request(base,'/api/tasks/102/complete','POST',{},owner.cookie)).status,403);
+  assert.equal((await request(base,'/api/admin','POST',{password:'legacy'},owner.cookie)).status,404);
+  const created=await request(base,'/api/people','POST',{name:'Person Three',roles:['Secretary','President'],password:'another-pass-123',is_admin:true},owner.cookie);
+  assert.equal(created.status,201);assert.deepEqual(created.json.roles,['President','Secretary']);assert.equal(created.json.is_admin,true);
+  // Creating a person must never require an immediate password.
+  const pending=await request(base,'/api/people','POST',{name:'Person Four',roles:['Events Director'],is_admin:false},owner.cookie);
+  assert.equal(pending.status,201);assert.equal(pending.json.has_password,false);
+  const pendingGate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+  assert.equal((await request(base,'/api/member','POST',{person_id:pending.json.id,password:'random guess'},pendingGate.cookie)).status,401);
+  const tooShort=await request(base,'/api/people','POST',{name:'Person Five',roles:['Secretary'],password:'short'},owner.cookie);
+  assert.equal(tooShort.status,400);
+  // Password can be set later by editing the same profile.
+  const activated=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Events Director'],password:'PERSON_FOUR_PASSWORD',is_admin:false},owner.cookie);
+  assert.equal(activated.status,200);assert.equal(activated.json.has_password,true);
+  const newLogin=await request(base,'/api/member','POST',{person_id:pending.json.id,password:'PERSON_FOUR_PASSWORD'},pendingGate.cookie);
+  assert.equal(newLogin.status,200);assert.equal(newLogin.json.admin,false);
+  // Both a copied member token and its former gate token must be unusable after logout/rotation.
+  assert.equal((await request(base,'/api/session','GET',null,pendingGate.cookie)).json.stage,'locked');
+  assert.equal((await request(base,'/api/lock','POST',null,newLogin.cookie)).status,200);
+  assert.equal((await request(base,'/api/overview','GET',null,newLogin.cookie)).status,401);
+  assert.equal((await request(base,'/api/lock','POST',null,newLogin.cookie)).status,200);
+  assert.equal((await request(base,'/api/lock','POST')).status,200);
+  const missing=await request(base,'/api/not-a-route');assert.equal(missing.status,404);assert.equal(missing.json.error,'API endpoint not found.');
+  const badDate=await request(base,'/api/tasks','POST',{person_id:'1',title:'Bad date',status:'current',due_date:'2026-02-31'},owner.cookie);assert.equal(badDate.status,400);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
+ const malformed=await fetch(base+'/api/login',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
+ const oversized=await request(base,'/api/login','POST',{password:'x'.repeat(13000)});assert.equal(oversized.status,413);
+ const wrongType=await request(base,'/api/login','POST',{password:'synthetic'},'',{'Content-Type':'text/plain'});assert.equal(wrongType.status,415);
+ const crossOrigin=await request(base,'/api/lock','POST',null,'',{Origin:'https://unrelated.example'});assert.equal(crossOrigin.status,403);
+ const differentScheme=await request(base,'/api/lock','POST',null,'',{Origin:base.replace('http:','https:')});assert.equal(differentScheme.status,403);
+ const missing=await fetch(base+'/.env');assert.equal(missing.status,404);
+}));
+
+test('members cannot call any administrator mutation',()=>withServer(async base=>{
+ const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);
+ for(const [method,url] of [['POST','/api/people'],['PATCH','/api/people/1'],['DELETE','/api/people/1'],['POST','/api/tasks'],['PATCH','/api/tasks/101'],['DELETE','/api/tasks/101']]){
+  assert.equal((await request(base,url,method,{},member.cookie)).status,403,method+' '+url);
+ }
+}));
+
+test('session cookies are restricted and password changes revoke existing member sessions',()=>withServer(async base=>{
+ const admin=await login(base);const member=await login(base,'2','USER_TWO_PASSWORD');
+ assert.match(member.cookieHeader,/HttpOnly/);assert.match(member.cookieHeader,/SameSite=Strict/);assert.match(member.cookieHeader,/Path=\//);
+ const originalHash=people[1].password_hash,originalVersion=people[1].credential_version;
+ try{
+  const updated=await request(base,'/api/people/2','PATCH',{name:'Person Two',roles:['Secretary'],is_admin:false,password:'RESET_TEST_PASSWORD'},admin.cookie);assert.equal(updated.status,200);
+  assert.equal((await request(base,'/api/overview','GET',null,member.cookie)).status,401);
+  assert.equal((await login(base,'2','RESET_TEST_PASSWORD')).status,200);
+ }finally{people[1].password_hash=originalHash;people[1].credential_version=originalVersion;}
+ const environment=process.env.NODE_ENV;process.env.NODE_ENV='production';
+ try{const secured=await request(base,'/api/login','POST',{password:'SHARED_TEST'});assert.match(secured.cookieHeader,/; Secure/);}finally{process.env.NODE_ENV=environment;}
+}));
+
+test('a passwordless administrator placeholder cannot replace the last usable administrator',()=>withServer(async base=>{
+ const admin=await login(base);const flags=people.map(p=>p.is_admin);
+ people.forEach(p=>{p.is_admin=p.id==='1';});
+ people.push({id:'99',name:'Pending Administrator',is_admin:true,password_hash:null,credential_version:1});
+ try{
+  const result=await request(base,'/api/people/1','PATCH',{name:'Person One',roles:['President'],is_admin:false},admin.cookie);
+  assert.equal(result.status,400);assert.match(result.json.error,/administrator with a password/);
+ }finally{people.pop();people.forEach((p,i)=>{p.is_admin=flags[i];});}
+}));
+
+test('completed history is paginated without losing PostgreSQL timestamp precision',()=>withServer(async base=>{
+ const admin=await login(base);const start=tasks.length;
+ for(let i=0;i<53;i++)tasks.push({id:String(1000+i),person_id:'1',title:'Archived '+i,status:'completed',completed_at:`2026-11-14T01:00:00.${String(999999-i).padStart(6,'0')}Z`});
+ try{
+  const active=await request(base,'/api/overview?active=1','GET',null,admin.cookie);assert.equal(active.status,200);assert.equal(active.json.tasks.some(t=>t.status==='completed'),false);
+  const first=await request(base,'/api/archive','GET',null,admin.cookie);assert.equal(first.status,200);assert.equal(first.json.tasks.length,50);
+  const cursor=JSON.parse(Buffer.from(first.json.nextCursor,'base64url').toString('utf8'));assert.equal(cursor.at,'2026-11-14T01:00:00.999950Z');
+  const second=await request(base,'/api/archive?before='+first.json.nextCursor,'GET',null,admin.cookie);assert.equal(second.status,200);assert.equal(second.json.nextCursor,null);
+  const ids=[...first.json.tasks,...second.json.tasks].map(t=>t.id);assert.equal(new Set(ids).size,ids.length);assert.equal(ids.length,tasks.filter(t=>t.status==='completed').length);
+  assert.equal((await request(base,'/api/archive?before=bad-cursor','GET',null,admin.cookie)).status,400);
+  assert.equal((await request(base,'/api/archive')).status,401);
+ }finally{tasks.splice(start);}
+}));
+
+test('re-entering the shared password cannot reset personal-password rate limits',()=>withServer(async base=>{
+ const ip={'X-Forwarded-For':'198.51.100.42'};
+ let gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
+ for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',{person_id:'2',password:'incorrect'},gate.cookie,ip)).status,401);
+ gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
+ const blocked=await request(base,'/api/member','POST',{person_id:'2',password:'incorrect'},gate.cookie,ip);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+}));

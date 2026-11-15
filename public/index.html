@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="theme-color" content="#ffffff">
+ <meta name="description" content="The Moral Coalition private leadership and tasks portal">
+ <title>TMC · Team Tasks</title>
+ <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
+ <link rel="stylesheet" href="/assets/style.5f7be96841b3.css">
+ <script defer src="/assets/app.946e795a7e8b.js"></script>
+</head>
+<body>
+ <div id="loading" class="center-screen"><span class="muted">Loading…</span></div>
+ <main id="login" class="center-screen hidden">
+  <form id="loginForm" class="login-card">
+   <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
+   <h1>TMC Portal</h1><p class="muted">Shared entry password</p>
+   <label for="viewerPassword">Password</label>
+   <input id="viewerPassword" type="password" autocomplete="off" required>
+   <button class="primary full" type="submit">Continue</button><p id="loginError" class="error" role="alert"></p>
+   <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
+  </form>
+ </main>
+ <main id="identity" class="center-screen hidden">
+  <form id="memberForm" class="login-card">
+   <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
+   <h1>Who are you?</h1><p class="muted">Select your name and enter your personal password.</p>
+   <label for="memberSelect">Your name</label><select id="memberSelect" required></select>
+   <label for="memberPassword">Personal password</label>
+   <input id="memberPassword" type="password" autocomplete="current-password" required>
+   <button class="primary full" type="submit">Sign in</button>
+   <button class="text-btn" type="button" id="identityLock">Back</button>
+   <p id="memberError" class="error" role="alert"></p>
+  </form>
+ </main>
+ <div id="app" class="hidden">
+  <header class="header">
+   <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Team Tasks</span></div></div>
+   <nav class="header-actions" aria-label="Account"><span id="signedInName" class="signed-in"></span><button id="exitButton" type="button" class="text-btn">Lock</button></nav>
+  </header>
+  <main class="content">
+   <div class="page-heading"><h1>People &amp; tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>
+   <div class="tabs" role="tablist" aria-label="Task type"><button type="button" class="tab selected" data-view="current" role="tab" aria-selected="true">Current</button><button type="button" class="tab" data-view="future" role="tab" aria-selected="false">Future</button></div>
+   <div id="leaders" class="people-list" aria-live="polite"></div>
+   <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed tasks <span class="arrow">⌄</span></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details></footer>
+  </main>
+ </div>
+ <dialog id="personDialog" class="modal" aria-labelledby="personHeading"><div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="personForm" class="form-fields"><input id="personId" type="hidden"><label for="personName">Name</label><input id="personName" maxlength="100" required><label>Roles (select all that apply)</label><div id="personRoles" class="roles-checkboxes"></div><label class="admin-checkbox"><input id="personAdmin" type="checkbox"> Administrator access</label><div id="passwordGroup"><label for="personPassword">Personal password <span id="passwordOptional" class="muted"></span></label><input id="personPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password"><small class="muted">Set or change their password here (at least 8 characters). Password changes sign that person out.</small></div><p id="newPersonHint" class="muted">Add them now. You can set their password later by editing their profile.</p><p id="personError" class="error" role="alert"></p><div class="form-actions"><button id="deletePerson" type="button" class="danger hidden">Remove</button><button type="submit" class="primary">Save</button></div></form></dialog>
+ <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add task</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Task</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>More options</summary><label for="taskDate">Due date</label><input id="taskDate" type="date"><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
+ <div id="notice" class="notice hidden" role="status"></div>
+</body>
+</html>

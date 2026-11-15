@@ -1,0 +1,17 @@
+The portal hardening pass adds revocable PostgreSQL-backed sessions, atomic session rotation at personal sign-in, immediate client cleanup on Lock, cross-tab cleanup, periodic session checks, stale-response rejection, bounded API requests, and explicit API response validation.
+
+Password hashing now runs asynchronously with a limit on concurrent jobs. Shared and personal login counters are separate, personal attempts are limited by both IP and account, counters are reserved before verification, the counter map is bounded, and 429 responses include Retry-After. Re-entering the shared password cannot reset the personal-password limit.
+
+Administrator changes run under a transaction-level PostgreSQL advisory lock, recheck the acting administrator inside the transaction, and preserve at least one administrator who has a password. This also serializes case-insensitive duplicate-name checks among application writes. Member/admin privileges and assigned-person-only task completion remain enforced by the server.
+
+The API now rejects unexpected content types, malformed/oversized JSON, invalid calendar dates, and unknown API paths with explicit statuses. Origin checks include the URL scheme. Error logs avoid echoing request parse content. Database queries are bounded, idle pool errors are handled, initialization is shared across requests, and shutdown drains HTTP requests and the pool.
+
+The original emblem is served as local, responsive WebP files; the 148-pixel version is 11,826 bytes versus the prior 290,769-byte PNG. Hashed static files receive a one-year immutable cache policy, while HTML revalidates and private API responses remain no-store. The CSP now permits images only from this origin. Completed tasks are loaded on demand in pages of 50 with an index and cursors that preserve database timestamp precision. Rendering groups active tasks in one pass.
+
+Validation includes the complete Node test suite, DOM regression tests, application/API tests using an isolated PostgreSQL engine in WebAssembly, a clean production-only install/build, and dependency advisory checks. Tests cover copied-token revocation, gate rotation, password/role invalidation, every administrator mutation as a member, owner-only completion, last usable administrator protection, rate-limit reset attempts, input failures, archive pagination, logout failures, stale responses, and cross-tab cleanup. Tests use invented credentials and data and do not connect to production.
+
+The session-store upgrade adds `portal_sessions` and indexes and requires existing users to sign in again once. It does not delete people or tasks. Current session lifetimes remain one hour for the shared gate, eight hours for administrators, and 24 hours for members.
+
+The prior README included a shared-entry password. Its value has been removed from the current file, but repository history still contains it. Treat the old value as exposed and rotate `VIEW_PASSWORD_HASH` in the private deployment environment. `node scripts/hash-password.js` creates a hash using hidden terminal input. Do not place a new password in shell arguments, source control, issues, or logs.
+
+Login counters are process-local and reset on restart; use a shared limiter before scaling to multiple instances. Administrator MFA/passkeys and account recovery remain future authentication work. The portal is on a free Render service, so cold starts remain possible independently of the smaller page. No hosting-plan or external-service purchase is included in this change.
