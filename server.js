@@ -192,6 +192,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(500);
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_from VARCHAR(12) CHECK(completed_from IN ('current','future'));
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_before_completion INTEGER CHECK(progress_before_completion>=0);
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
  CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
@@ -477,7 +478,8 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
-     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
+     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,
+     progress_before_completion=NULL,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
   const reassigned=!sameId(old.person_id,p.personId);
   const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
@@ -540,7 +542,8 @@ app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{tr
   UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
     completed_at=NULL,completion_notified=FALSE,progress_version=t.progress_version+1,
     progress_count=CASE WHEN t.goal_count IS NULL THEN t.progress_count
-      ELSE LEAST(t.progress_count,GREATEST(t.goal_count-1,0)) END,updated_at=NOW()
+      ELSE COALESCE(t.progress_before_completion,LEAST(t.progress_count,GREATEST(t.goal_count-1,0))) END,
+    progress_before_completion=NULL,updated_at=NOW()
   WHERE t.id=$1 AND t.person_id=$2::bigint AND t.status='completed'
     AND t.deleted_at IS NULL AND t.completed_at>=NOW()-INTERVAL '5 minutes'
   RETURNING t.id,t.title,t.status
