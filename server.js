@@ -128,16 +128,20 @@ function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete
 function restrictOrigin(req,res,next){
  if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
   const origin=req.headers.origin;
-  if(origin){try{
-   const received=new URL(origin).origin;
-   const direct=`${req.protocol}://${req.headers.host}`;
-   // Render terminates HTTPS before Node. Compare against the configured public
-   // HTTPS origin only when the request also targets that exact public host.
-   const publicOrigin=publicPortalOrigin();
-   const proxyHttps=req.headers.host===new URL(publicOrigin).host&&received===publicOrigin;
-   if(received!==direct&&!proxyHttps)return res.status(403).json({error:'Invalid request origin.'});
-  }catch{return res.status(403).json({error:'Invalid request origin.'});}}
-  else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
+  if(origin){
+   try{
+    const received=new URL(origin).origin;
+    const host=String(req.headers.host||'').toLowerCase();
+    const direct=`${req.protocol}://${host}`;
+    // Render may forward an HTTPS browser request to Node over HTTP.
+    // Accept HTTPS only for this service's known public hosts, even when
+    // PUBLIC_BASE_URL selects a different custom domain.
+    const publicHost=new URL(publicPortalOrigin()).host.toLowerCase();
+    const platformHost='tmc-leadership-portal.onrender.com';
+    const proxiedHttps=(host===publicHost||host===platformHost)&&received===`https://${host}`;
+    if(received!==direct&&!proxiedHttps)return res.status(403).json({error:'Invalid request origin.'});
+   }catch{return res.status(403).json({error:'Invalid request origin.'});}
+  }else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
  }next();
 }
 let databaseInitialization=null;
@@ -954,22 +958,44 @@ This request expires in 24 hours. If you did not request this, ignore this messa
  res.json({ok:true,pending:address,verified:false,
   resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
-// GET only displays a confirmation form; link-preview crawlers cannot activate emails.
+// GET never activates email alerts: link-preview crawlers cannot use the token.
+function emailVerifyPage({kind='confirm',token=null}={}){
+ const valid=kind==='confirm';
+ const success=kind==='success';
+ const title=valid?'Confirm email alerts':success?'Email confirmed':'Confirmation link unavailable';
+ const message=valid?'Confirm that you want The Moral Coalition Portal to email you task notifications. You can change this preference in Settings at any time.':
+  success?'Your email address is verified and task notification emails are now enabled. You can return to your portal.':
+  'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
+ const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
+  '<a class="button" href="/">Return to portal</a>';
+ return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>${title} · The Moral Coalition</title>
+<link rel="stylesheet" href="/verify-email.css"></head>
+<body><main>
+<div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>
+<p class="eyebrow">${success?'Verification complete':valid?'Email verification':'Verification issue'}</p>
+<h1>${title}</h1><p>${message}</p>
+${valid?'<div class="note">This confirmation link expires 24 hours after it was sent. If you did not request email alerts, you can safely close this page.</div>':''}
+${action}
+${valid?'<a class="return-link" href="/">Back to portal</a>':''}
+</main></body></html>`;
+}
 app.get('/email/verify',(req,res)=>{
  const token=typeof req.query.token==='string'&&/^[a-f0-9]{64}$/.test(req.query.token)?req.query.token:null;
  res.setHeader('Cache-Control','no-store');
- if(!token)return res.status(400).type('text/plain').send('Invalid confirmation link.');
- res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm TMC email alerts</title><main style="font:16px system-ui;max-width:440px;margin:10vh auto;padding:24px"><h1>Confirm email alerts</h1><p>Allow The Moral Coalition Portal to email you task notifications?</p><form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button style="padding:12px 18px" type="submit">Confirm email alerts</button></form></main></html>`);
+ res.status(token?200:400).type('html').send(emailVerifyPage({kind:token?'confirm':'invalid',token}));
 });
 app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
  const token=req.body?.token;
- if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return res.status(400).type('text/plain').send('Invalid confirmation link.');
+ res.setHeader('Cache-Control','no-store');
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
+  return res.status(400).type('html').send(emailVerifyPage({kind:'invalid'}));
  await initDb();
  const updated=await pool.query(`UPDATE people SET email_address=email_pending,email_enabled=TRUE,email_enabled_at=NOW(),
   email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
   WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
- res.setHeader('Cache-Control','no-store');
- res.status(updated.rowCount?200:400).type('text/plain').send(updated.rowCount?'Email alerts enabled. You can close this page and return to the portal.':'This link is expired or has already been used.');
+ res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
 // The Drive folder is private. All reads require a named portal member; writes require admin.
 const resourceFeatures=registerPortalFeatures(app,{
