@@ -11,6 +11,7 @@ const notifications={items:[],unread:0,latestId:null,initialized:false,loading:f
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
+const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>state.ranks.indexOf(firstRank(a))-state.ranks.indexOf(firstRank(b))||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
@@ -153,7 +154,7 @@ function render(){
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const people=state.people.slice().sort(byRank);
  $('leaders').innerHTML=people.length?people.map(p=>{
-  const roles=(p.roles||[p.rank]).map(role=>`<span class="role">#${state.ranks.indexOf(role)+1} ${escapeHtml(role)}</span>`).join('');
+  const roles=(p.roles||[p.rank]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
   const tasks=tasksFor(p,state.view);
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
@@ -188,7 +189,7 @@ function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.
 function openPerson(p=null){
  $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
  $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.toggle('hidden',!p);$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);
- $('personRoles').innerHTML=state.ranks.map((role,i)=>`<label class="role-check"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${(p?.roles||[p?.rank]).includes(role)?'checked':''}><span><small>#${i+1}</small> ${escapeHtml(role)}</span></label>`).join('');
+ $('personRoles').innerHTML=state.ranks.map(role=>`<label class="role-check"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${(p?.roles||[p?.rank]).includes(role)?'checked':''}><span>${escapeHtml(roleLabel(role))}</span></label>`).join('');
  $('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
 }
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}

@@ -10,11 +10,13 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const salt=crypto.randomBytes(16).toString('hex');
 process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TASK_TEST_GATE',salt,64).toString('hex');
-let database,expireBeforeUpdate=null;
+let database,expireBeforeUpdate=null,revokeAfterValidation=false;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
  if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
- const result=await database.query(sql,params);return {...result,rowCount:result.affectedRows||result.rows.length};
+ const result=await database.query(sql,params);
+ if(revokeAfterValidation&&String(sql).startsWith('SELECT s.id,p.id::text')){revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=FALSE,credential_version=credential_version+1 WHERE id=1');}
+ return {...result,rowCount:result.affectedRows||result.rows.length};
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword}=require('../server');
@@ -131,6 +133,15 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    await request('/api/overview?active=1','GET',undefined,member);assert.equal((await row(nextId)).completion_notified,false);
    assert.equal((await progress(35)).status,200);assert.equal(await countNotices(),2);
    const recipients=(await database.query('SELECT COUNT(*) AS total FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id WHERE n.task_id=$1',[nextId])).rows[0].total;assert.equal(Number(recipients),4);
+  });
+  await t.test('revoking an administrator during validation prevents every task-management write',async()=>{
+   const original=(await database.query('SELECT credential_version FROM people WHERE id=1')).rows[0];const before=await row(id);
+   for(const [method,url,body] of [['POST','/api/tasks',{person_id:'2',title:'Revoked admin assignment',status:'current'}],['PATCH',`/api/tasks/${id}`,{person_id:'2',title:'Revoked admin edit',status:'current'}],['DELETE',`/api/tasks/${id}`,undefined]]){
+    revokeAfterValidation=true;
+    try{assert.equal((await request(url,method,body,admin)).status,403,method);}
+    finally{revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=TRUE,credential_version=$1 WHERE id=1',[original.credential_version]);}
+   }
+   assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

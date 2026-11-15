@@ -5,10 +5,9 @@ const root=path.join(__dirname,'..');
 const data=JSON.parse(fs.readFileSync(path.join(root,'content/roles.json'),'utf8'));
 const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const logo='/assets/tmc-logo-74.3e213b97ea2f.webp';
-const navigation=data.roles.map((role,i)=>`<li><a href="#${escape(role.slug)}"><span>${String(i+1).padStart(2,'0')}</span>${escape(role.name)}</a></li>`).join('\n');
+const navigation=data.roles.map((role,i)=>`<li><a href="#${escape(role.slug)}">${escape(role.name)} <span>(#${i+1})</span></a></li>`).join('\n');
 const profiles=data.roles.map((role,i)=>`<article class="role-profile" id="${escape(role.slug)}" aria-labelledby="${escape(role.slug)}-title">
- <p class="role-number">Position ${i+1}</p>
- <h2 id="${escape(role.slug)}-title">${escape(role.name)}</h2>
+ <h2 id="${escape(role.slug)}-title">${escape(role.name)} <span class="role-position">(#${i+1})</span></h2>
  ${role.description.split('\n\n').map(paragraph=>`<p>${escape(paragraph)}</p>`).join('\n')}
  <h3>Example duties</h3>
  <ul>${role.duties.map(duty=>`<li>${escape(duty)}</li>`).join('')}</ul>

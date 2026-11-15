@@ -138,8 +138,9 @@ test('the public page preserves all source role descriptions and duties',()=>{
  try{
   assert.equal(document.querySelectorAll('.role-profile').length,19);
   assert.equal(document.querySelector('.authority-note p').textContent,data.authority);
-  for(const role of data.roles){
-   const card=document.getElementById(role.slug);assert.ok(card,role.name);assert.equal(card.querySelector('h2').textContent,role.name);assert.equal(card.querySelectorAll('p')[1].textContent,role.description);
+  for(const [index,role] of data.roles.entries()){
+   const card=document.getElementById(role.slug);assert.ok(card,role.name);assert.equal(card.querySelector('h2').textContent,`${role.name} (#${index+1})`);assert.equal([...card.querySelectorAll(':scope > p')].map(p=>p.textContent).join('\n\n'),role.description);
+   assert.equal(document.querySelector(`.role-index a[href="#${role.slug}"]`).textContent,`${role.name} (#${index+1})`);
    assert.deepEqual([...card.querySelectorAll('li')].map(li=>li.textContent),role.duties);
   }
   assert.equal(document.querySelector('script'),null);
@@ -257,4 +258,9 @@ test('closing notifications returns keyboard focus to the bell',async t=>{
 test('an unchanged background refresh updates deadlines without replacing the list',async t=>{
  let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);p.activate();p.client.state.tasks[0].due_at='2026-11-01T12:00:00Z';p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
  const deadline=p.$('leaders').querySelector('time.due');deadline.classList.remove('overdue');await p.client.reload({background:true});assert.equal(p.$('leaders').querySelector('time.due'),deadline);assert.equal(deadline.classList.contains('overdue'),true);
+});
+
+test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
+ const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
+ const check=p.$('personRoles').querySelector('input[value="President"]');assert.equal(check.closest('label').textContent,'President (#1)');assert.equal(check.value,'President');
 });

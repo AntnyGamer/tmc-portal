@@ -221,7 +221,7 @@ function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
-async function peopleWrite(user,work){
+async function adminWrite(user,work){
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -295,7 +295,7 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
  if(!name||!validRoles(roles)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name and one or more roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await peopleWrite(req.user,async client=>{
+ const result=await adminWrite(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
   const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES($1,$2,$3,$4,$5) RETURNING id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password',[name,ranks[0],ranks,passwordHash,isAdmin]);
@@ -309,7 +309,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await peopleWrite(req.user,async client=>{
+ const result=await adminWrite(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
   if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
   if(!isAdmin){
@@ -328,7 +328,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
 app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
- const result=await peopleWrite(req.user,async client=>{
+ const result=await adminWrite(req.user,async client=>{
   const check=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
   if(check.rows[0]?.is_admin&&check.rows[0].has_password){
    const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
@@ -359,37 +359,33 @@ function parseTask(b,existing={}){
 app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
  if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
- const r=await pool.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
- VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
- CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);res.status(201).json(r.rows[0]);
+ const result=await adminWrite(req.user,async client=>{
+  const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
+  VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
+  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  return {status:201,body:r.rows[0]};
+ });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
 app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const client=await pool.connect();
- let result;
- try{
-  await client.query('BEGIN');await advanceTaskCycles(client,id);
+ const result=await adminWrite(req.user,async client=>{
+  await advanceTaskCycles(client,id);
   const before=await client.query('SELECT person_id::text,status,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE',[id]);
-  if(!before.rowCount)result={status:404,body:{error:'Task not found.'}};
-  else{
-   const old=before.rows[0],p=parseTask(req.body,old);
-   if(p.error)result={status:400,body:{error:p.error}};
-   else if(p.status==='completed'&&old.status!=='completed')result={status:403,body:{error:'Only the assigned person can complete a task.'}};
-   else{
-    const reset=!sameId(old.person_id,p.personId)||(old.status==='completed'&&p.status!=='completed')||(p.repeatDays!==null&&(p.repeatDays!==old.repeat_days||(old.status==='future'&&p.status==='current')));
-    const count=reset||p.goalCount===null?0:old.progress_count;
-    const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
-    await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
+  if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
+  const old=before.rows[0],p=parseTask(req.body,old);
+  if(p.error)return {status:400,body:{error:p.error}};
+  if(p.status==='completed'&&old.status!=='completed')return {status:403,body:{error:'Only the assigned person can complete a task.'}};
+  const reset=!sameId(old.person_id,p.personId)||(old.status==='completed'&&p.status!=='completed')||(p.repeatDays!==null&&(p.repeatDays!==old.repeat_days||(old.status==='future'&&p.status==='current')));
+  const count=reset||p.goalCount===null?0:old.progress_count;
+  const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
+  await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
-    result={status:200,body:{ok:true}};
-   }
-  }
-  await client.query('COMMIT');
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  return {status:200,body:{ok:true}};
+ });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
 app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
@@ -418,7 +414,9 @@ app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=
 }catch(err){next(err);}});
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const r=await pool.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);if(!r.rowCount)return res.status(404).json({error:'Task not found.'});res.json({ok:true});
+ const result=await adminWrite(req.user,async client=>{
+  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
+ });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  const [items,count]=await Promise.all([
