@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {Readable}=require('node:stream');
 const {UserRefreshClient}=require('google-auth-library');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
@@ -104,12 +105,30 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
-   const type=String(response.headers?.['content-type']||'').split(';')[0].toLowerCase();
-   if(type!==meta.mimeType){
-    response.data?.destroy?.();
-    throw failure('Thumbnail is unavailable.',404);
-   }
-   return {stream:response.data,mimeType:type,maxBytes:MAX_BYTES};
+   // Google Drive sometimes responds with application/octet-stream (or omits
+   // Content-Type) for image bytes. Verify the actual PNG/JPEG/WebP magic
+   // instead of rejecting a genuine picture based on the HTTP header.
+   const stream=response.data;
+   const iter=stream?.[Symbol.asyncIterator]?.();
+   if(!iter)throw failure('Thumbnail is unavailable.',404);
+   const head=[];let length=0;
+   try{
+    while(length<12){
+     const part=await iter.next();
+     if(part.done)break;
+     const bytes=Buffer.from(part.value);head.push(bytes);length+=bytes.length;
+    }
+    const prefix=Buffer.concat(head);
+    const format=prefix.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
+     prefix[0]===0xff&&prefix[1]===0xd8&&prefix[2]===0xff?'image/jpeg':
+     prefix.toString('ascii',0,4)==='RIFF'&&prefix.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+    if(format!==meta.mimeType)throw failure('Thumbnail is unavailable.',404);
+    const verified=Readable.from((async function*(){
+     for(const bytes of head)yield bytes;
+     while(true){const part=await iter.next();if(part.done)break;yield part.value;}
+    })());
+    return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
+   }catch(error){stream.destroy?.();throw error;}
   };
   if(!meta.thumbnailLink)return original();
   let url;
