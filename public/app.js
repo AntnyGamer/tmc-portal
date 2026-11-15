@@ -419,7 +419,7 @@ $('donationEdit').addEventListener('submit',async event=>{
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
- if(!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
+ if(bytes==null||!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
  const size=Number(bytes);
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
@@ -432,6 +432,7 @@ async function loadResources(){
  try{
   const result=await api('/api/resources');
   if(version!==sessionVersion||revision!==resources.revision||!$('resourcesDialog').open)return;
+  $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.files=Array.isArray(result.files)?result.files:[];
   $('resourcesMessage').textContent=resources.files.length?'':'No resources have been added yet.';
