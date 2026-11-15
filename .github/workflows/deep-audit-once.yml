@@ -1,0 +1,40 @@
+name: One-time deep verification and asset rebuild
+on:
+  push:
+    branches:
+      - feature/email-verification-resend-and-25mb
+permissions:
+  contents: write
+jobs:
+  audit:
+    if: ${{ !contains(github.event.head_commit.message, '[deep-audit-generated]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: feature/email-verification-resend-and-25mb
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Reproducible install
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Check full JavaScript syntax
+        run: |
+          find . -path './node_modules' -prune -o -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+      - name: Run complete test suite
+        run: npm test
+      - name: Rebuild hashed assets
+        run: npm run build
+      - name: Commit rebuilt assets
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/index.html public/roles.html public/assets
+          if ! git diff --cached --quiet; then
+            git commit -m "build: regenerated assets [deep-audit-generated]"
+            git push origin HEAD:refs/heads/feature/email-verification-resend-and-25mb
+          fi
+      - name: Audit production dependencies for high and critical advisories
+        run: npm audit --omit=dev --audit-level=high
