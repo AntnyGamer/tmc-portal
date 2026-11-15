@@ -4,7 +4,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='database-integration-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
@@ -23,7 +22,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword}=require('../server');
 
-test('database migration, session rotation, admin transactions and archive cursors execute in PostgreSQL',async()=>{
+test('database initialization, session rotation, admin transactions and archive cursors execute in PostgreSQL',async()=>{
  database=await PGlite.create();const server=app.listen(0);
  const base='http://127.0.0.1:'+server.address().port;
  async function request(url,{method='GET',body,cookie}={}){
