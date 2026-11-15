@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
-let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
+let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
@@ -65,7 +65,8 @@ function clearPrivateData(){
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
- $('adminTools').classList.add('hidden');$('notice').classList.add('hidden');
+ $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
+ $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  clearTimeout(notice.timer);
 }
 function toggleAccountMenu(open=false){
@@ -134,7 +135,7 @@ async function api(path,options={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;if(!unchanged)screen(r.stage);state.gateType=r.gateType||'leadership';if(r.stage==='gate')await loadNames();return r;}
+async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);state.gateType=r.gateType||'leadership';if(r.stage==='gate')await loadNames();return r;}
 async function loadNames(){$('identityHeading').textContent=(state.gateType==='other'?'Other':'Leadership')+' sign-in';const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
 function refreshDeadlines(){
  if(!authenticated())return;
@@ -164,7 +165,7 @@ async function reload({background=false}={}){
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();if(!background)refreshNotifications();
+ render();if(!background){refreshNotifications();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -178,6 +179,8 @@ function notificationMessage(item){
   case 'reminder':return 'Reminder: '+title+' is due within 24 hours.';
   case 'blocked':return who+' reported '+title+' as blocked.';
   case 'unblocked':return who+' unblocked '+title+'.';
+  case 'need_help':return who+' needs help with '+title+'.';
+  case 'cant_do':return who+' cannot do '+title+'.';
   default:return who+' completed '+title+'.';
  }
 }
@@ -215,12 +218,16 @@ function taskRow(t,p,isOverdue){
  const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
  const blockAction=owns?`<button class="inline-button" type="button" data-action="${t.blocked_at?'unblock':'block'}" data-id="${escapeHtml(t.id)}">${t.blocked_at?'Unblock':'Report blocked'}</button>`:'';
  const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
+ const response=t.response_status||'accepted';
+ const responseText=response==='need_help'?'Need Help':response==='cant_do'?'Can’t Do':null;
+ const responseLabel=responseText?`<span class="response-label">${responseText}</span>`:'';
+ const responseSelect=owns?`<label class="task-response"><span class="sr-only">Response to ${escapeHtml(t.title)}</span><select data-response-for="${escapeHtml(t.id)}" aria-label="Response to ${escapeHtml(t.title)}"><option value="accepted"${response==='accepted'?' selected':''}>Accepted</option><option value="need_help"${response==='need_help'?' selected':''}>Need Help</option><option value="cant_do"${response==='cant_do'?' selected':''}>Can’t Do</option></select></label>`:'';
  const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${escapeHtml(t.id)}">Edit</button>`:'';
  const history=t.has_history?`<details class="cycle-history" data-task-id="${escapeHtml(t.id)}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${responseLabel}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
  if(!['member','admin'].includes(state.stage))return;
@@ -250,6 +257,7 @@ function render(){
  $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
+ $('downloadBackup').classList.toggle('hidden',!state.admin);
  $('areaFilterGroup').classList.toggle('hidden',!state.admin);
  $('areaFilter').value=state.admin?state.peopleFilter:'all';
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
@@ -405,6 +413,47 @@ $('donationEdit').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';}
  finally{if(version===sessionVersion){donations.saving=false;$('donationSave').disabled=false;}}
 });
+$('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
+$('emailSettingsButton').addEventListener('click',async()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ const version=sessionVersion;
+ $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
+ try{
+  const prefs=await api('/api/email-preferences');
+  if(version!==sessionVersion||!$('emailDialog').open)return;
+  $('emailAddress').value=prefs.pending||prefs.email||'';
+  $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
+  $('emailMessage').textContent=prefs.pending?'Confirm the link sent to '+prefs.pending+' to activate email alerts.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+ }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)$('emailSave').disabled=false;}
+});
+// A skippable one-time setup prompt only when delivery is configured.
+async function maybePromptEmail(){
+ if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
+ emailPromptShownFor=state.personId;
+ $('emailSettingsButton').click();
+}
+$('emailSkip').addEventListener('click',async()=>{
+ if(!authenticated())return;
+ const version=sessionVersion;const button=$('emailSkip');button.disabled=true;
+ try{await api('/api/email-preferences/skip',{method:'POST'});if(version!==sessionVersion)return;state.needsEmailPrompt=false;$('emailDialog').close();}
+ catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('emailForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('emailSave').disabled)return;
+ const version=sessionVersion;
+ $('emailSave').disabled=true;$('emailMessage').textContent='Saving…';
+ try{
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
+  if(version!==sessionVersion)return;
+  state.needsEmailPrompt=false;
+  $('emailMessage').textContent=result.pending?'Confirmation link sent to '+result.pending+'. Open the link to enable alerts.':result.enabled?'Email alerts enabled.':'Email alerts disabled.';
+ }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)$('emailSave').disabled=false;}
+});
 $('accountMenuButton').addEventListener('click',()=>{
  const open=$('accountMenu').classList.contains('hidden');
  toggleNotifications(false);
@@ -430,6 +479,17 @@ $('progressForm').addEventListener('submit',async e=>{
  }finally{button.disabled=false;}
 });
 $('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('leaders').addEventListener('change',async event=>{
+ const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
+ const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));
+ if(!t||!same(t.person_id,state.personId)||taskActions.has(String(id)))return;
+ const version=sessionVersion;taskActions.add(String(id));select.disabled=true;
+ try{
+  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status:select.value})});
+  await reload();notice('Task response updated.');
+ }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
+ finally{finishTaskAction(id,version);}
+});
 $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='block'||action==='unblock'){
