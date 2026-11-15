@@ -264,7 +264,7 @@ test('rank numbers follow their role names in parentheses in the directory and e
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
  const check=p.$('personRoles').querySelector('input[value="President"]');
  assert.equal(check.value,'President');assert.equal(check.disabled,true);
- assert.match(check.closest('label').textContent,/President \\(#1\\).*Assigned to Synthetic Admin/);
+ assert.match(check.closest('label').textContent,/President \(#1\).*Assigned to Synthetic Admin/);
  const other=p.$('personRoles').querySelector('input[value="Secretary"]');
  assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
  p.$('personDialog').close();
