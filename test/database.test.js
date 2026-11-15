@@ -47,7 +47,7 @@ test('database migration, session rotation, admin transactions and archive curso
   assert.equal(changedSettings.status,200);
   assert.deepEqual(changedSettings.body.preferences,chosen);
   assert.deepEqual((await request('/api/settings',{cookie:owner.cookie})).body.preferences,chosen);
-  assert.equal((await request('/api/account/deactivate',{method:'POST',body:{password:'bad',confirm:'DEACTIVATE'},cookie:owner.cookie})).status,403);
+  assert.equal((await request('/api/account/deactivate',{method:'POST',body:{password:'INCORRECT_PASSWORD',confirm:'DEACTIVATE'},cookie:owner.cookie})).status,403);
   assert.equal((await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'no'},cookie:owner.cookie})).status,400);
   const lastAdmin=await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'DEACTIVATE'},cookie:owner.cookie});
   assert.equal(lastAdmin.status,409,'Last active administrator must remain');
