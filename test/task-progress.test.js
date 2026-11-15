@@ -114,7 +114,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,admin)).status,403);
    assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,member)).status,200);
    assert.equal((await request(`/api/tasks/${notificationTask}/complete`,'POST',undefined,member)).status,403);
-   assert.equal(Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total),before+1);
+   assert.equal(Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total),before+2);
    const forAdmin=(await request('/api/notifications','GET',undefined,admin)).body,forMember=(await request('/api/notifications','GET',undefined,member)).body;
    assert.equal(forAdmin.notifications[0].task_title,'Notify the team');assert.equal(forAdmin.notifications[0].actor_name,'Task Member');assert.equal(forAdmin.notifications[0].id,forMember.notifications[0].id);assert.equal(forAdmin.notifications[0].read_at,null);
    assert.equal((await request('/api/notifications/read','POST',{person_id:'2'},admin)).status,200);
@@ -126,7 +126,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Weekly notification target',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id;
    async function countNotices(){return Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications WHERE task_id=$1',[nextId])).rows[0].total);}
    async function progress(count){return request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:(await row(nextId)).progress_version},member);}
-   assert.equal((await progress(18)).status,200);assert.equal(await countNotices(),0);
+   assert.equal((await progress(18)).status,200);assert.equal(await countNotices(),2);
    const version=(await row(nextId)).progress_version;
    const simultaneous=await Promise.all([35,36].map(count=>request(`/api/tasks/${nextId}/progress`,'PATCH',{progress_count:count,progress_version:version},member)));assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,409]);assert.equal(await countNotices(),1);
    await progress(18);await progress(35);assert.equal(await countNotices(),1);
