@@ -7,7 +7,7 @@ const {UserRefreshClient}=require('google-auth-library');
 const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
-const MAX_BYTES=8*1024*1024;
+const MAX_BYTES=25*1024*1024;
 const MIME_BY_EXT=Object.freeze({
  '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
  '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
@@ -61,7 +61,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      return client;
     })();
    }
-   return await (await connected).request({...options,timeout:15000,retry:false});
+   return await (await connected).request({...options,timeout:options.timeout??15000,retry:false});
   }catch(error){
    connected=null;
    // Google errors can contain bearer tokens, addresses and document content.
@@ -98,13 +98,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function upload({name,buffer}){
   const clean=safeName(name),type=mimeFor(clean);
-  if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 8 MB.',400);
+  if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
   const boundary='tmc'+crypto.randomBytes(16).toString('hex');
   const metadata={name:clean,mimeType:type,parents:[folderId]};
   const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
   const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
   const {data}=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
    headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
+   timeout:90_000,
    data:Buffer.concat([header,buffer,footer])
   });
   const result=safeFile(data);
