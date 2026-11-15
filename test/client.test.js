@@ -570,7 +570,7 @@ test('task responses default to Accepted and update without expanding controls',
  assert.equal(select.value,'cant_do');
  select.value='need_help';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  await turn();await turn();
- assert.deepEqual(posts,[{status:'need_help'}]);
+ assert.deepEqual(posts,[{status:'need_help',note:''}]);
 });
 
 test('Member resources only show readable files to regular members and clear on Lock',async t=>{
