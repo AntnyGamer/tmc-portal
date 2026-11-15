@@ -355,7 +355,14 @@ async function loadTrash(){
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
 function openPerson(p=null){
- $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
+ $('personForm').reset();
+ $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
+ $('personAccountControls').classList.toggle('hidden',!p);
+ $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
+ $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
+ $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
+ $('personStatus').textContent=p?.is_active===false?'Inactive — cannot sign in; history and tasks retained.':p?.has_password===false?'Not activated — issue a one-time code after saving.':'Active account';
+$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
  $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.remove('hidden');$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);$('personPortalType').value=p?.portal_type||state.gateType||'leadership';$('personOtherLabel').value=p?.other_label||'member';
  const ownedRoles=new Map();
  for(const other of state.people){
@@ -371,6 +378,35 @@ function openPerson(p=null){
 }
 function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);$('otherLabelFields').classList.toggle('hidden',!other);}
 $('personPortalType').addEventListener('change',personAreaFields);
+$('issueActivation').addEventListener('click',async()=>{
+ if(!state.admin||!$('personId').value)return;
+ const button=$('issueActivation');button.disabled=true;
+ try{
+  const result=await api('/api/people/'+encodeURIComponent($('personId').value)+'/activation',{method:'POST'});
+  $('activationIssuedCode').textContent=result.code;
+  $('activationIssued').classList.remove('hidden');
+  $('personError').textContent='';
+ }catch(error){showError('personError',error);}
+ finally{button.disabled=false;}
+});
+$('copyActivation').addEventListener('click',async()=>{
+ const code=$('activationIssuedCode').textContent;if(!code)return;
+ try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);notice('Activation code copied. Share it privately.');}
+ catch{window.prompt('Copy this one-time activation code',code);}
+});
+$('personActiveToggle').addEventListener('click',async()=>{
+ const id=$('personId').value,profile=state.people.find(p=>same(p.id,id));
+ if(!state.admin||!profile||same(id,state.personId))return;
+ const active=profile.is_active===false;
+ if(!window.confirm(active?'Reactivate this account?':'Deactivate this account? They will be signed out, but their tasks and history will remain.'))return;
+ const button=$('personActiveToggle');button.disabled=true;
+ try{
+  await api('/api/people/'+encodeURIComponent(id)+'/active',{method:'PATCH',body:JSON.stringify({active})});
+  $('personDialog').close();await reload();
+  notice(active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
+ }catch(error){showError('personError',error);}
+ finally{button.disabled=false;}
+});
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
 function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit task':'Add task';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
 function openProgress(t){
@@ -385,6 +421,35 @@ document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d)return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
+$('showActivation').addEventListener('click',()=>{
+ const selected=$('memberSelect').selectedOptions?.[0];
+ if(!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
+ $('activationName').textContent=selected?.textContent||'';
+ $('activationError').textContent='';$('activationForm').reset();
+ screen('activation');$('activationCode').focus();
+});
+$('activationBack').addEventListener('click',()=>{
+ $('activationForm').reset();$('activationError').textContent='';
+ screen('gate');
+});
+$('activationForm').addEventListener('submit',async event=>{
+ event.preventDefault();if(!state.personId&&state.stage!=='activation')return;
+ const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
+ if(button.disabled)return;
+ const password=$('activationPassword').value;
+ if(password!==$('activationConfirm').value){showError('activationError',Error('Passwords do not match.'));return;}
+ button.disabled=true;$('activationError').textContent='';
+ try{
+  const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
+   person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
+  })});
+  $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
+  state.gateType=user.gateType||state.gateType;
+  screen(user.admin?'admin':'member');await reload();
+  notice('Account activated. Your personal password is now set.');
+ }catch(error){showError('activationError',error);}
+ finally{button.disabled=false;}
+});
 $('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';state.personId=d.personId;state.personName=d.personName;state.gateType=d.gateType||state.gateType;screen(d.admin?'admin':'member');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
 $('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);$('donationDialog').showModal();loadDonations();});
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
@@ -715,6 +780,11 @@ $('archivedTasks').addEventListener('click',async e=>{
  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
 $('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
+$('shortcutTasks').addEventListener('click',()=>{
+ if(!authenticated())return;
+ state.mineOnly=true;state.view='current';state.overdueOnly=false;
+ render();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
