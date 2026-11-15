@@ -117,15 +117,25 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
 test('HTTPS verification forms behind Render proxy accept same-origin posts and reject cross-origin posts',()=>withServer(async base=>{
- const endpoint=base+'/email/verify';
- const headers={'Host':'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
- const post=async origin=>fetch(endpoint,{method:'POST',headers:{...headers,Origin:origin},body:'token=not-a-real-token'});
+ const http=require('node:http');
+ const endpoint=new URL(base+'/email/verify');
+ // Node's fetch() overrides Host with the destination's address, so use the
+ // core HTTP client to simulate Render forwarding the original public host.
+ const post=origin=>new Promise((resolve,reject)=>{
+  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',
+   headers:{Host:'tmc-leadership-portal.onrender.com',Origin:origin,
+    'Content-Type':'application/x-www-form-urlencoded'}},response=>{
+   let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);
+   response.on('end',()=>resolve({status:response.statusCode,body}));
+  });
+  req.on('error',reject);req.end('token=not-a-real-token');
+ });
  const allowed=await post('https://tmc-leadership-portal.onrender.com');
  assert.equal(allowed.status,400);
- assert.match(await allowed.text(),/Invalid confirmation link/);
+ assert.match(allowed.body,/Invalid confirmation link/);
  const denied=await post('https://attacker.example');
  assert.equal(denied.status,403);
- assert.equal((await denied.json()).error,'Invalid request origin.');
+ assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
 }));
 
 test('rank hierarchy, multiple roles and hashing',async()=>{
