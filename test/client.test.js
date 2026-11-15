@@ -555,6 +555,58 @@ test('account header order, skippable email prompt, and default-enabled form',as
  assert.equal(p.$('emailDialog').open,false);
 });
 
+test('email confirmation closes the prompt and shows a 24-hour reminder instead',async t=>{
+ const prefs={configured:true,email:'',enabled:false,pending:'',resendAfter:null,expiresAt:null};
+ let calls=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   calls++;
+   const email=JSON.parse(options.body).email;
+   Object.assign(prefs,{pending:email,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*60*60_000).toISOString()});
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ p.$('emailAddress').value='user@example.org';
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(calls,1);
+ assert.equal(p.$('emailDialog').open,false,'saving should close the modal');
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.match(p.$('emailPendingNotice').textContent,/Check your email/);
+ assert.match(p.$('emailPendingNotice').textContent,/24 hours/);
+ assert.match(p.$('emailPendingNotice').textContent,/user@example.org/);
+ assert.equal(p.$('emailPendingResend').disabled,true,'cooldown should prevent immediate resend');
+});
+
+test('pending email confirmation can be resent after cooldown and cleared on verification',async t=>{
+ let resends=0;
+ let prefs={configured:true,email:'',enabled:false,pending:'pending@example.org',resendAfter:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+3600_000).toISOString()};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   resends++;
+   prefs={...prefs,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*3600_000).toISOString()};
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.equal(p.$('emailPendingResend').disabled,false);
+ p.$('emailPendingResend').click();await turn();await turn();
+ assert.equal(resends,1);
+ assert.equal(p.$('emailPendingResend').disabled,true);
+ assert.match(p.$('emailPendingMessage').textContent,/new verification email was sent/);
+ prefs={...prefs,pending:'',enabled:true,email:'pending@example.org',resendAfter:null,expiresAt:null};
+ await p.w.eval('refreshEmailStatus()');
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
+});
+
 test('task responses default to Accepted and update without expanding controls',async t=>{
  const posts=[];
  const p=await portal(t,(url,options)=>{
