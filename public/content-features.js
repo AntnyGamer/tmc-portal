@@ -200,5 +200,9 @@
   finally{button.disabled=false;}
  });
  window.TMCContent={onRender,onLock,onResources,openReport};
+ // Home-screen mode is deliberately network-only: no offline copies of private data.
+ if('serviceWorker' in navigator&&window.location.protocol==='https:'){
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+ }
  onRender();
 })();
