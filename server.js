@@ -9,6 +9,7 @@ const {advanceTaskCycles}=require('./task-cycles');
 const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
+const {emailAvailable,emailAddress,tokenHash,sendEmail,sendPendingEmails}=require('./email-delivery');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -142,6 +143,14 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership';
  ALTER TABLE people ADD COLUMN IF NOT EXISTS other_label VARCHAR(9);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_address VARCHAR(254);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_enabled_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending VARCHAR(254);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_hash VARCHAR(64);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_expires TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
  ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
  -- Repair role holders classified by the unfinished two-area migration, once.
  CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -224,6 +233,8 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_before_completion INTEGER CHECK(progress_before_completion>=0);
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_status VARCHAR(16) NOT NULL DEFAULT 'accepted' CHECK(response_status IN ('accepted','need_help','cant_do'));
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_updated_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
  CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
  CREATE TABLE IF NOT EXISTS task_cycle_history (
@@ -268,6 +279,10 @@ async function initializeDatabase(){await pool.query(`
   read_at TIMESTAMPTZ,
   PRIMARY KEY(notification_id,person_id)
  );
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_sent_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_claimed_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_next_retry_at TIMESTAMPTZ;
+ ALTER TABLE notification_recipients ADD COLUMN IF NOT EXISTS email_attempts INTEGER NOT NULL DEFAULT 0;
  CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
  CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
@@ -288,12 +303,12 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
   if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
-  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name};return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
@@ -356,7 +371,7 @@ async function adminWrite(user,work){
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
-app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null}));
+app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt&&emailAvailable())}));
 app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
  const gateType=req.body?.entry_type||'leadership';
  if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});
@@ -393,7 +408,7 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
   pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label}),tasks:t.rows});
 }catch(err){next(err);}});
@@ -530,6 +545,8 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
   const count=reset||p.goalCount===null?0:old.progress_count;
   const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
   await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
+     response_status=CASE WHEN person_id<>$1::bigint THEN 'accepted' ELSE response_status END,
+     response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
@@ -751,11 +768,14 @@ app.use((err,req,res,next)=>{
 });
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
+ const emailTimer=emailAvailable()?setInterval(()=>sendPendingEmails(pool),60_000):null;
+ emailTimer?.unref();
+ if(emailAvailable())setTimeout(()=>sendPendingEmails(pool),2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{clearInterval(cleanup);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
