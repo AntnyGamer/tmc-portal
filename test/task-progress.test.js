@@ -225,6 +225,20 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal((await request('/api/trash','GET',undefined,admin)).status,200);
    assert.equal((await database.query('SELECT id FROM tasks WHERE id=$1',[id])).rows.length,0);
   });
+  await t.test('trash pages preserve deletion order and microsecond cursor precision',async()=>{
+   await database.exec("INSERT INTO tasks(person_id,title,status,deleted_at) SELECT 2,'Old deleted task '||i,'current',NOW()-INTERVAL '1 hour'+i*INTERVAL '1 microsecond' FROM generate_series(1,33) AS i");
+   const first=await request('/api/trash','GET',undefined,admin);
+   assert.equal(first.status,200);assert.equal(first.body.items.length,30);assert.ok(first.body.nextCursor);
+   assert.equal(first.body.items[0].title,'Old deleted task 33');
+   const cursor=JSON.parse(Buffer.from(first.body.nextCursor,'base64url').toString('utf8'));
+   assert.match(cursor.at,/\\.\\d{6}Z$/);
+   const second=await request('/api/trash?before='+first.body.nextCursor,'GET',undefined,admin);
+   assert.equal(second.status,200);assert.equal(second.body.nextCursor,null);
+   assert.equal(second.body.items.length,3);
+   const all=[...first.body.items,...second.body.items];
+   assert.equal(new Set(all.map(x=>x.id)).size,33);
+   for(let i=1;i<all.length;i++)assert.ok(new Date(all[i-1].deleted_at)>=new Date(all[i].deleted_at));
+  });
   await t.test('revoking an administrator during validation prevents every task-management write',async()=>{
    const original=(await database.query('SELECT credential_version FROM people WHERE id=1')).rows[0];const before=await row(id);
    for(const [method,url,body] of [['POST','/api/tasks',{person_id:'2',title:'Revoked admin assignment',status:'current'}],['PATCH',`/api/tasks/${id}`,{person_id:'2',title:'Revoked admin edit',status:'current'}],['DELETE',`/api/tasks/${id}`,undefined]]){
