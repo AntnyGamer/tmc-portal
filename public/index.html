@@ -49,7 +49,7 @@
    <h1>Activate your account</h1>
    <p class="muted">Ask an administrator for your one-time activation code. Set your own personal password here.</p>
    <p id="activationName" class="activation-person"></p>
-   <label for="activationCode">One-time code</label><input id="activationCode" type="text" autocomplete="off" spellcheck="false" maxlength="64" required>
+   <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="32" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <button class="primary full" type="submit">Activate and sign in</button>
