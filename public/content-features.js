@@ -1,6 +1,7 @@
 'use strict';
 (() => {
- const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0};
+ const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0};
  const alertDialog=$('announcementsDialog');
  const text=v=>String(v??'');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
@@ -37,31 +38,51 @@
   f.unread=unread;f.pending=pending;
   renderDashboard();
  }
- async function refreshAnnouncementList(){
+ async function refreshAnnouncementList(force=false){
   if(!authenticated())return;
-  const version=sessionVersion,serial=f.serial;
+  if(f.announcementRequest&&!force)return f.announcementRequest;
+  const version=sessionVersion,serial=f.serial,revision=++f.announcementRevision;
   $('announcementsMessage').textContent='Loading announcements…';
-  try{
-   const result=await api('/api/announcements');
-   if(version!==sessionVersion||serial!==f.serial)return;
-   f.items=Array.isArray(result.items)?result.items:[];
-   recalc();
-   renderAnnouncements();
-   $('announcementsMessage').textContent=f.items.length?'':'There are no announcements yet.';
-  }catch(error){if(version===sessionVersion&&serial===f.serial)$('announcementsMessage').textContent=error.message;}
+  const pending=(async()=>{
+   try{
+    const result=await api('/api/announcements');
+    if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
+    f.items=Array.isArray(result.items)?result.items:[];
+    recalc();
+    renderAnnouncements();
+    $('announcementsMessage').textContent=f.items.length?'':'There are no announcements yet.';
+   }catch(error){
+    if(version===sessionVersion&&serial===f.serial&&revision===f.announcementRevision)
+     $('announcementsMessage').textContent=error.message;
+   }
+  })();
+  f.announcementRequest=pending;
+  const clear=()=>{if(f.announcementRequest===pending)f.announcementRequest=null;};
+  void pending.then(clear,clear);
+  return pending;
  }
- async function refreshRules(){
+ async function refreshRules(force=false){
   if(!authenticated())return;
-  const version=sessionVersion,serial=f.serial;
-  try{
-   const r=await api('/api/rules');
-   if(version!==sessionVersion||serial!==f.serial)return;
-   f.rules=r;
-   $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
-   $('rulesAcknowledge').disabled=!!r.acknowledged;
-   $('rulesReview').classList.toggle('hidden',!state.admin);
-   recalc();
-  }catch(error){if(version===sessionVersion&&serial===f.serial)$('rulesStatus').textContent=error.message;}
+  if(f.rulesRequest&&!force)return f.rulesRequest;
+  const version=sessionVersion,serial=f.serial,revision=++f.rulesRevision;
+  const pending=(async()=>{
+   try{
+    const r=await api('/api/rules');
+    if(version!==sessionVersion||serial!==f.serial||revision!==f.rulesRevision)return;
+    f.rules=r;
+    $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
+    $('rulesAcknowledge').disabled=!!r.acknowledged;
+    $('rulesReview').classList.toggle('hidden',!state.admin);
+    recalc();
+   }catch(error){
+    if(version===sessionVersion&&serial===f.serial&&revision===f.rulesRevision)
+     $('rulesStatus').textContent=error.message;
+   }
+  })();
+  f.rulesRequest=pending;
+  const clear=()=>{if(f.rulesRequest===pending)f.rulesRequest=null;};
+  void pending.then(clear,clear);
+  return pending;
  }
  async function updateNewResourceCount(){
   if(!authenticated())return;
@@ -144,6 +165,7 @@
  }
  function onLock(){
   f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
+  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
   $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
@@ -161,7 +183,7 @@
  }
  $('shortcutUpdates').addEventListener('click',openAnnouncements);
  $('dashboardAnnouncements').addEventListener('click',openAnnouncements);
- $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList();refreshRules();});
+ $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
  $('acknowledgmentsClose').addEventListener('click',()=>$('acknowledgmentsReport').classList.add('hidden'));
@@ -169,7 +191,7 @@
  $('rulesAcknowledge').addEventListener('click',async()=>{
   if(!authenticated())return;
   const button=$('rulesAcknowledge');button.disabled=true;
-  try{await api('/api/rules/acknowledge',{method:'POST'});await refreshRules();}
+  try{await api('/api/rules/acknowledge',{method:'POST'});await refreshRules(true);}
   catch(error){$('rulesStatus').textContent=error.message;button.disabled=false;}
  });
  $('announcementsList').addEventListener('click',async event=>{
@@ -185,7 +207,7 @@
    else if(action==='ack')await api('/api/announcements/'+id+'/acknowledge',{method:'POST'});
    else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
    else return;
-   if(version===sessionVersion)await refreshAnnouncementList();
+   if(version===sessionVersion)await refreshAnnouncementList(true);
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
   finally{button.disabled=false;}
  });
@@ -200,7 +222,7 @@
    await api(id?'/api/announcements/'+encodeURIComponent(id):'/api/announcements',
     {method:id?'PATCH':'POST',body:JSON.stringify(body)});
    if(version!==sessionVersion)return;
-   resetEditor();await refreshAnnouncementList();
+   resetEditor();await refreshAnnouncementList(true);
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
   finally{button.disabled=false;}
  });
