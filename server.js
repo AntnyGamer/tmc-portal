@@ -447,8 +447,8 @@ app.patch('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
-app.post('/api/account/deactivate',session,requireMember,db,async(req,res,next)=>{try{
- if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||!req.body.password)
+app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),db,async(req,res,next)=>{try{
+ if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
  const client=await pool.connect();
  let response;
@@ -477,6 +477,7 @@ app.post('/api/account/deactivate',session,requireMember,db,async(req,res,next)=
   await client.query('COMMIT');
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  if(response)return res.status(response.status).json({error:response.error});
+ correctLogin(req);
  clearSession(res);
  res.json({ok:true});
 }catch(error){next(error);}});
