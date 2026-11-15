@@ -218,3 +218,24 @@ test('re-entering the shared password cannot reset personal-password rate limits
  gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
  const blocked=await request(base,'/api/member','POST',{person_id:'2',password:'incorrect'},gate.cookie,ip);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
 }));
+
+test('alternate spellings of an account ID share one sign-in attempt limit',()=>withServer(async base=>{
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',{'X-Forwarded-For':'203.0.113.100'});assert.equal(gate.status,200);
+ for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',{person_id:'0'.repeat(i)+'1',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.'+(101+i)})).status,401);
+ const blocked=await request(base,'/api/member','POST',{person_id:'000000000000000001',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.120'});assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+}));
+
+test('legacy database TLS modes explicitly retain certificate and hostname verification',()=>{
+ const {databaseUrl}=require('../database-url'),{parse}=require('pg-connection-string');
+ for(const mode of ['require','prefer','verify-ca']){
+  const result=databaseUrl('postgres://test:p%40ss@example.invalid/db?sslmode='+mode+'&channel_binding=require');const url=new URL(result);assert.equal(url.searchParams.get('sslmode'),'verify-full');assert.equal(url.searchParams.get('channel_binding'),'require');assert.equal(url.password,'p%40ss');
+  const ssl=parse(result).ssl;assert.ok(ssl);assert.notEqual(ssl.rejectUnauthorized,false);assert.equal(ssl.checkServerIdentity,undefined);
+ }
+ for(const suffix of ['', '?sslmode=verify-full','?sslmode=disable','?sslmode=require&uselibpqcompat=true']){const raw='postgres://test:unused@localhost/db'+suffix;assert.equal(databaseUrl(raw),raw);}
+ assert.equal(databaseUrl(''),'');assert.throws(()=>databaseUrl('bad secret connection value'),error=>error.message==='Invalid database connection URL');
+});
+
+test('member IDs reject ambiguous non-scalar and unsafe numeric input',()=>withServer(async base=>{
+ const ip={'X-Forwarded-For':'192.0.2.150'};const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
+ for(const person_id of [[1],{id:'1'},1.5,9007199254740992])assert.equal((await request(base,'/api/member','POST',{person_id,password:'incorrect'},gate.cookie,ip)).status,400);
+}));

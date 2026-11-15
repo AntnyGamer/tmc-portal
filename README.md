@@ -21,6 +21,7 @@ The login screen, compact header, and favicon use the **original TMC flag-and-cr
 - There is no separate administrator password or administrator unlock screen. Administrator access comes from the member's account setting.
 - Login sessions use signed HttpOnly, SameSite=Strict cookies backed by the PostgreSQL `portal_sessions` table. Personal sign-in atomically rotates the gate session; logout revokes the server-side session. Password resets and permission changes invalidate previous member sessions. Production cookies are Secure.
 - Lock clears private state, forms, dialogs, and rendered content. It coordinates across tabs, rejects stale responses, and provides a retry if server logout cannot be confirmed.
+- Leaving the page clears private content from the browser's page cache. Returning with Back or Forward validates the session and loads fresh data before showing member content.
 - Keep passwords and password hashes out of the Git repository. An earlier README exposed the shared entry password; rotate it in the deployment secrets because removing it from the current file does not erase repository history.
 
 ## Install and run
@@ -60,6 +61,8 @@ Changes to the repeat interval or assignee start a new cycle at zero. Changes to
 One-time tasks can have a due date and an optional time under More options. Dates without a time remain date-only. Timed deadlines are entered in the administrator's local time, stored as an absolute timestamp, and shown in each viewer's local time.
 
 The header bell contains completion notifications for all members. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
+
+Assignments refresh every minute while the page is visible, when returning to the tab, and after new completion notices. Unchanged background reads preserve expanded cycle history. Older responses cannot replace a newer progress count or unread state.
 
 ## Data structure
 

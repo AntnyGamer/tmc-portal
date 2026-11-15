@@ -7,6 +7,7 @@ const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {advanceTaskCycles}=require('./task-cycles');
 const {completeTask,saveTaskProgress}=require('./task-notifications');
+const {databaseUrl}=require('./database-url');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -41,7 +42,7 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
 const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
-const DATABASE_URL=process.env.DATABASE_URL||'';
+const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
 if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!DATABASE_URL)){
  console.error('Missing a required secret or DATABASE_URL');process.exit(1);
@@ -95,7 +96,8 @@ function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
  for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
  const keys=[`${scope}:ip:${ip}`];
- if(scope==='member'&&safeId(req.body?.person_id))keys.push(`${scope}:person:${req.body.person_id}`);
+ const personId=safeId(req.body?.person_id);
+ if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
  const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
  const blocked=entries.find(([,value])=>value.count>=10);
  if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
@@ -217,7 +219,7 @@ function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles){return Array.isArray(roles)&&roles.length>=1&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&RANKS.includes(r))&&new Set(roles).size===roles.length;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS.indexOf(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
-function safeId(v){const s=String(v||'');return /^[0-9]{1,18}$/.test(s)?s:null;}
+function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
 async function peopleWrite(user,work){
  const client=await pool.connect();

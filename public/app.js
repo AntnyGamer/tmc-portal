@@ -2,12 +2,12 @@
 const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,view:'current',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
-let sessionVersion=0,lockPending=false,lockRequest=null,sessionCheck=null;
+let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0};
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
@@ -23,7 +23,7 @@ function clearPrivateData(){
  Object.assign(state,{admin:false,personId:null,personName:null,view:'current',ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});
- Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false});
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1});
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
@@ -95,10 +95,18 @@ async function api(path,options={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;screen(r.stage);if(r.stage==='gate')await loadNames();return r;}
+async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;if(!unchanged)screen(r.stage);if(r.stage==='gate')await loadNames();return r;}
 async function loadNames(){const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
-async function reload(){const version=sessionVersion,d=await api('/api/overview?active=1');if(version!==sessionVersion||!authenticated())return;if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});render();refreshNotifications();}
-function toggleNotifications(open){$('notificationsPanel').classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
+function refreshDeadlines(){document.querySelectorAll('time.due[datetime]').forEach(time=>time.classList.toggle('overdue',time.dateTime.includes('T')&&new Date(time.dateTime).getTime()<Date.now()));}
+async function reload({background=false}={}){
+ const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
+ if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
+ if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
+ state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
+ Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});render();if(!background)refreshNotifications();
+}
+function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){const who=same(item.actor_id,state.personId)?'You':item.actor_name;return `${who} completed “${item.task_title}”.`;}
 function renderNotifications(){
  const badge=$('notificationBadge');badge.textContent=notifications.unread>99?'99+':String(notifications.unread);badge.classList.toggle('hidden',!notifications.unread);
@@ -106,17 +114,19 @@ function renderNotifications(){
  $('markNotificationsRead').disabled=!notifications.unread;
  $('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';
 }
-async function refreshNotifications(){
- if(!authenticated()||notifications.loading||document.visibilityState==='hidden')return;
- const version=sessionVersion;notifications.loading=true;
+async function refreshNotifications({force=false}={}){
+ if(!authenticated()||(notifications.loading&&!force)||document.visibilityState==='hidden')return;
+ const version=sessionVersion,revision=++notifications.revision;notifications.loading=true;
  try{
-  const data=await api('/api/notifications');if(version!==sessionVersion||!authenticated())return;
+  const data=await api('/api/notifications');if(version!==sessionVersion||revision!==notifications.revision||!authenticated())return;
   if(!Array.isArray(data.notifications)||!Number.isSafeInteger(data.unread_count)||data.unread_count<0)throw Error('Couldn’t load notifications.');
   const newest=data.notifications[0];
-  if(notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId))&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
+  const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
+  if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   notifications.items=data.notifications;notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
- }catch{if(version===sessionVersion&&!$('notificationsPanel').classList.contains('hidden'))$('notificationsList').textContent='Couldn’t load notifications. Try again.';}
- finally{if(version===sessionVersion)notifications.loading=false;}
+  if(hasNew)reload({background:true}).catch(()=>{});
+ }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden'))$('notificationsList').textContent='Couldn’t load notifications. Try again.';}
+ finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
 }
 function taskProgress(t){
  const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
@@ -229,7 +239,7 @@ $('archivedTasks').addEventListener('click',async e=>{const b=e.target.closest('
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;render();}));
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
-$('markNotificationsRead').addEventListener('click',async()=>{try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications();}catch(error){notice(error.message);}});
+$('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});
 document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape')toggleNotifications(false);});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')refreshNotifications();});
@@ -241,10 +251,13 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 };
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
- sessionCheck=(async()=>{const previousId=state.personId,previousStage=state.stage;try{await refreshSession();if(authenticated()&&(!same(previousId,state.personId)||previousStage!==state.stage||state.tasks.some(t=>t.repeat_at&&new Date(t.repeat_at).getTime()<=Date.now())))await reload();}catch{screen('locked');notice('Your session couldn’t be checked. Sign in again.');}finally{sessionCheck=null;}})();
+ const version=sessionVersion;
+ sessionCheck=(async()=>{try{await refreshSession();if(authenticated())await reload({background:true});}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
-window.addEventListener('pageshow',event=>{if(event.persisted)checkVisibleSession();});
+window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
+window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
-(async()=>{try{const r=await refreshSession();if(r.stage==='member'||r.stage==='admin')await reload();}catch{screen('locked');notice('Unable to load portal. Try again.');}})();
+async function restorePortal(){const version=sessionVersion;try{const r=await refreshSession();if(version===sessionVersion&&(r.stage==='member'||r.stage==='admin'))await reload();}catch{if(version===sessionVersion){screen('locked');notice('Unable to load portal. Try again.');}}}
+restorePortal();

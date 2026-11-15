@@ -216,3 +216,45 @@ test('a notification response arriving after Lock cannot restore private text',a
  const pending=p.client.refreshNotifications();await turn();await p.client.lockPortal();finish(json({notifications:[{id:'1',actor_id:'2',actor_name:'Private member',task_title:'Private task',created_at:'2026-11-14T17:00:00Z'}],unread_count:1}));await pending;
  assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationBadge').textContent,'');
 });
+
+test('browser navigation clears private content before caching and Back restores fresh data',async t=>{
+ let active=false;const fresh={id:'102',person_id:'1',title:'Fresh assignment',status:'current'};
+ const p=await portal(t,url=>url==='/api/session'&&active?json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[fresh]}):undefined);
+ p.activate();p.client.openProgress({id:'101',person_id:'1',title:'Private progress',goal_count:35,progress_count:18,progress_version:2});active=true;
+ p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));assert.equal(p.$('leaders').textContent,'');assert.equal(p.client.state.tasks.length,0);assert.equal(p.$('progressDialog').open,false);assert.equal(p.$('app').classList.contains('hidden'),true);
+ p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await turn();await turn();assert.equal(p.client.state.stage,'admin');assert.match(p.$('leaders').textContent,/Fresh assignment/);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('returning to an open portal refreshes assignments while unchanged reads preserve expanded history',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/session'&&data?json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);
+ p.activate();p.client.state.tasks[0].has_history=true;p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.open=true;await p.client.checkVisibleSession();assert.equal(p.$('leaders').querySelector('.cycle-history'),details);assert.equal(details.open,true);
+ data.tasks=[{id:'103',person_id:'1',title:'Newly assigned task',status:'current'}];await p.client.checkVisibleSession();assert.match(p.$('leaders').textContent,/Newly assigned task/);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('a slower overview response cannot overwrite a newer count',async t=>{
+ const answers=[];const p=await portal(t,url=>url==='/api/overview?active=1'?new Promise(resolve=>answers.push(resolve)):undefined);p.activate();const first=p.client.reload({background:true}),second=p.client.reload({background:true});await turn();
+ const data=count=>({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{id:'101',person_id:'1',title:'Count',status:'current',goal_count:35,progress_count:count}]});
+ answers[1](json(data(18)));await second;answers[0](json(data(4)));await first;assert.equal(p.client.state.tasks[0].progress_count,18);assert.equal(p.$('leaders').querySelector('progress').value,18);
+});
+
+test('completion notices refresh the task list without another page load',async t=>{
+ let items=[];const p=await portal(t,url=>url==='/api/notifications'?json({notifications:items,unread_count:items.length}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();await p.client.refreshNotifications();
+ items=[{id:'1',actor_id:'2',actor_name:'Synthetic Member',task_title:'Finished assignment',created_at:'2026-11-14T17:00:00Z',read_at:null}];await p.client.refreshNotifications();await turn();await turn();assert.equal(p.client.state.tasks.length,0);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
+});
+
+test('marking notifications read wins over an older unread response',async t=>{
+ let slow=false,finish,read=false;const item={id:'1',actor_id:'2',actor_name:'Member',task_title:'Task',created_at:'2026-11-14T17:00:00Z',read_at:null};
+ const p=await portal(t,url=>{if(url==='/api/notifications/read'){read=true;slow=false;return json({ok:true});}if(url==='/api/notifications'){if(slow)return new Promise(resolve=>{finish=resolve;});return json({notifications:[{...item,read_at:read?'2026-11-14T18:00:00Z':null}],unread_count:read?0:1});}});p.activate();await p.client.refreshNotifications();slow=true;
+ const stale=p.client.refreshNotifications();await turn();p.$('markNotificationsRead').click();await turn();await turn();assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+ finish(json({notifications:[item],unread_count:1}));await stale;assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
+});
+
+test('closing notifications returns keyboard focus to the bell',async t=>{
+ const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
+});
+
+test('an unchanged background refresh updates deadlines without replacing the list',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);p.activate();p.client.state.tasks[0].due_at='2026-11-01T12:00:00Z';p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const deadline=p.$('leaders').querySelector('time.due');deadline.classList.remove('overdue');await p.client.reload({background:true});assert.equal(p.$('leaders').querySelector('time.due'),deadline);assert.equal(deadline.classList.contains('overdue'),true);
+});
