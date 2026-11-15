@@ -1,7 +1,7 @@
 'use strict';
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
-  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0};
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null};
  const alertDialog=$('announcementsDialog');
  const text=v=>String(v??'');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
@@ -102,7 +102,9 @@
   f.newFiles=recent;
   renderDashboard();
  }
- function renderAnnouncements(){
+ function renderAnnouncements(force=false){
+  const signature=JSON.stringify([state.admin,f.items]);
+  if(!force&&signature===f.renderedAnnouncements)return;
   $('announcementsList').innerHTML=f.items.map(a=>{
    const id=encodeURIComponent(a.id);
    const mark=a.is_read?'':`<button class="small-btn" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
@@ -120,6 +122,7 @@
     <div class="announcement-actions">${mark}${ack}${admin}</div>
    </article>`;
   }).join('');
+  f.renderedAnnouncements=signature;
  }
  function resetEditor(){
   $('announcementsEditor').classList.add('hidden');
@@ -165,7 +168,7 @@
  }
  function onLock(){
   f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
-  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;
+  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
   $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
@@ -226,7 +229,7 @@
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
   finally{button.disabled=false;}
  });
- function onDisplaySettingsChange(){renderDashboard();renderAnnouncements();}
+ function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
  window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
