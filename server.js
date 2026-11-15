@@ -581,11 +581,36 @@ app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
-  const r=await client.query('DELETE FROM tasks WHERE id=$1 RETURNING id,title',[id]);
-  if(r.rowCount)await recordActivity(client,req.user,'task_deleted',r.rows[0].title,'Task permanently deleted');
+  const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING id,title',[id,req.user.personId]);
+  if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
+// Deletions are recoverable by admins for 30 days; after that they are purged.
+app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const before=req.query.before;
+ if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid trash cursor.'});
+ await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
+ const {rows}=await pool.query(`SELECT t.id::text,t.title,t.status,t.deleted_at,p.name AS person_name
+  FROM tasks t JOIN people p ON p.id=t.person_id
+  WHERE t.deleted_at IS NOT NULL AND t.deleted_at>=NOW()-INTERVAL '30 days'
+    AND ($1::bigint IS NULL OR t.id<$1::bigint)
+  ORDER BY t.id DESC LIMIT 31`,[before||null]);
+ res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+}catch(err){next(err);}});
+app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const result=await adminWrite(req.user,async client=>{
+  const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
+   WHERE id=$1 AND deleted_at IS NOT NULL AND deleted_at>=NOW()-INTERVAL '30 days'
+   RETURNING id::text,title,status`,[id]);
+  if(!rows.length)return {status:404,body:{error:'Task not found in recoverable trash.'}};
+  await recordActivity(client,req.user,'task_recovered',rows[0].title,'Recovered from trash');
+  return {status:200,body:{ok:true,...rows[0]}};
+ });
+ res.status(result.status).json(result.body);
+}catch(err){next(err);}});
+
 async function queueDeadlineReminders(personId){
  // Lazy server-side delivery: one notice for each assignee and exact deadline,
  // created during their ordinary notification polling (no external scheduler).
@@ -642,7 +667,10 @@ app.use((err,req,res,next)=>{
 });
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
- const cleanup=setInterval(()=>pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name)),15*60_000);cleanup.unref();
+ const cleanup=setInterval(()=>{
+   pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
+   pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
+  },15*60_000);cleanup.unref();
  const stop=()=>{clearInterval(cleanup);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
