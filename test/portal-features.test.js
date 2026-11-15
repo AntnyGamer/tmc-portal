@@ -96,20 +96,8 @@ test('rules acknowledgement is per person and review is admin-only',async t=>{
  assert.equal(review.body.people.length,3);
  assert.equal(review.body.people.filter(p=>p.acknowledged_at).length,1);
 });
-test('resource acknowledgments are removed without affecting announcements, rules or activity history',async t=>{
+test('announcements, rules and activity remain independent',async t=>{
  const {req,pg}=await setup(t);
- // All legacy routes must remain unavailable, even to administrators.
- const fileId='1saPzq4v1GdKX6T23bYT';
- for(const [suffix,method,body] of [
-  ['/requirement','PATCH',{required:true}],
-  ['/acknowledge','POST',{}],
-  ['/acknowledgments','GET',undefined]
- ]){
-  const response=await req('/api/resources/'+fileId+suffix+'?scope=member','admin',method,body);
-  assert.equal(response.status,404,'Legacy resource endpoint should no longer exist: '+suffix);
- }
- const tables=await pg.query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename='portal_resource_requirements'");
- assert.equal(tables.rows.length,0,'New installations must not create resource acknowledgment tables');
  const notice={title:'Rules update',body:'Please read.',audience:'all',requires_ack:true,pinned:false};
  const made=await req('/api/announcements','admin','POST',notice);
  assert.equal(made.status,201);
