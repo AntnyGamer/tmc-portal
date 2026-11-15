@@ -160,6 +160,9 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verify_expires TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_hash VARCHAR(64);
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_expires_at TIMESTAMPTZ;
  ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
  -- Repair role holders classified by the unfinished two-area migration, once.
  CREATE TABLE IF NOT EXISTS portal_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -244,6 +247,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deleted_by_id BIGINT REFERENCES people(id) ON DELETE SET NULL;
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_status VARCHAR(16) NOT NULL DEFAULT 'accepted' CHECK(response_status IN ('accepted','need_help','cant_do'));
  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_updated_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS response_note VARCHAR(500);
  CREATE INDEX IF NOT EXISTS tasks_deleted_order ON tasks(deleted_at DESC,id DESC) WHERE deleted_at IS NOT NULL;
  CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
  CREATE TABLE IF NOT EXISTS task_cycle_history (
@@ -313,12 +317,12 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
   if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
-  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
@@ -392,15 +396,15 @@ app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
  }catch(error){next(error);}
 });
 app.get('/api/people-options',session,requireGate,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 ORDER BY name',[req.user.gateType]);res.json({people:rows});
+ const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[req.user.gateType]);res.json({people:rows});
 }catch(err){next(err);}});
 app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
  if(req.user.level!=='gate')return res.status(403).json({error:'Enter the shared password again to switch accounts.'});
  const personId=safeId(req.body?.person_id),password=req.body?.password;
  if(!personId||typeof password!=='string')return res.status(400).json({error:'Select your name and enter your personal password.'});
- const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type FROM people WHERE id=$1',[personId]);
+ const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1',[personId]);
  const p=rows[0];
- if(!p||p.portal_type!==req.user.gateType)return res.status(403).json({error:'Use the correct login area for this person.'});
+ if(!p||p.portal_type!==req.user.gateType||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
   return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
  }
@@ -417,8 +421,8 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
+  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label}),tasks:t.rows});
 }catch(err){next(err);}});
@@ -496,6 +500,56 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
+// Administrator-managed inactivity: retain assignments/history but immediately revoke sessions.
+app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),active=req.body?.active;
+ if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
+ if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
+ const result=await adminWrite(req.user,async client=>{
+  const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
+  if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
+  if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
+  await client.query('UPDATE people SET is_active=$2,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
+  await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
+  return {status:200,body:{ok:true,active}};
+ });
+ res.status(result.status).json(result.body);
+}catch(error){next(error);}});
+
+// One-time activation codes are shown only to admins and stored only as SHA-256 hashes.
+app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
+ const code=crypto.randomBytes(24).toString('base64url');
+ const digest=crypto.createHash('sha256').update(code).digest('hex');
+ const expires=new Date(Date.now()+7*24*60*60_000);
+ const result=await adminWrite(req.user,async client=>{
+  const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
+   WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
+   RETURNING name,portal_type`,[id,digest,expires]);
+  if(!rows.length)return {status:409,body:{error:'Only active accounts without a personal password can be activated this way.'}};
+  await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for seven days');
+  return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
+ });
+ res.status(result.status).json(result.body);
+}catch(error){next(error);}});
+
+app.post('/api/activate',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
+ if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
+ const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
+ if(!id||typeof code!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
+ const digest=crypto.createHash('sha256').update(code).digest('hex');
+ const hash=await encodePassword(password);
+ const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
+   activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2
+   AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
+   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,req.user.gateType,hash,digest]);
+ if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
+ const person=rows[0];
+ await setSession(res,person.is_admin?'admin':'member',person.id,person.credential_version,req.user.sid,true,person.portal_type);
+ correctLogin(req);
+ res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
+}catch(error){next(error);}});
 app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
