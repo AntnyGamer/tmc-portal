@@ -26,6 +26,20 @@ test('private sheet reads are bounded to the existing file and include editable 
  await assert.rejects(sheet.read({sheetId:'outside-file'}),e=>e.status===400);
  assert.equal(columnName(25),'Y');assert.equal(columnName(26),'Z');assert.equal(columnName(27),'AA');
 });
+test('wide donation tabs retain the correct column headers and cell addresses',async()=>{
+ let requestedRange;
+ const sheet=createDonationSheet({signingKey:'test-sheet-revision-secret',request:async options=>{
+  if(!options.params?.ranges)return {data:{properties:{title:'Synthetic log'},sheets:[{properties:{sheetId:9,title:'Wide tab',gridProperties:{rowCount:2,columnCount:28}}}]}};
+  requestedRange=options.params.ranges;
+  return {data:{sheets:[{data:[{rowData:[]}]}]}};
+ }});
+ const page=await sheet.read({sheetId:9});
+ assert.equal(requestedRange,"'Wide tab'!A1:AB2");
+ assert.equal(page.columns.length,28);
+ assert.deepEqual(page.columns.slice(25),['Z','AA','AB']);
+ assert.equal(page.rows[0].cells[26].address,'AA1');
+ assert.equal(page.rows[1].cells[27].address,'AB2');
+});
 test('cell edits preserve the original file, reject stale data and touch only one cell',async()=>{
  const {sheet,values,calls}=fixture();const page=await sheet.read();const cell=page.rows[1].cells[0];
  const result=await sheet.update({sheetId:0,address:'A2',value:'Corrected donor',revision:cell.revision});assert.equal(result.ok,true);assert.equal(result.cell.value,'Corrected donor');
