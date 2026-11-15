@@ -922,21 +922,41 @@ test('Resources use a file tile when Drive has no generated thumbnail',async t=>
  assert.match(p.$('resourcePreviewMessage').textContent,/not available/);
 });
 
-test('resource filename search does not make more Drive requests',async t=>{
+test('resource search preserves thumbnail elements and makes no new Drive requests',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
-  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
-  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf'}
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf',hasThumbnail:true},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf',hasThumbnail:true}
  ]}):undefined);
  p.activate();p.$('shortcutResources').click();
  await turn();await turn();
- assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
- assert.ok(p.$('resourcesList').textContent.includes('Meeting'));
+ const cards=[...p.$('resourcesList').querySelectorAll('article.resource-row')];
+ const images=cards.map(card=>card.querySelector('img.resource-thumbnail'));
+ assert.equal(cards.length,2);
+ assert.equal(images.length,2);
  const count=p.requests.filter(x=>x.url==='/api/resources?scope=member').length;
- p.$('resourcesSearch').value='hand';
- p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
- assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
- assert.equal(p.$('resourcesList').textContent.includes('Meeting'),false);
+ const search=term=>{
+  p.$('resourcesSearch').value=term;
+  p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ };
+ search('hand');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,true);
+ search('unmatched');
+ assert.equal(cards[0].hidden,true);
+ assert.equal(cards[1].hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,false);
+ search('');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,false);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(cards[0].querySelector('img'),images[0],'thumbnail must not be recreated');
+ assert.equal(cards[1].querySelector('img'),images[1],'thumbnail must not be recreated');
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
+ // Reopening the folder triggers a fresh request and replaces the old cards.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.notEqual(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count+1);
 });
 
 
