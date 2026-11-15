@@ -205,6 +205,30 @@ test('members cannot call any administrator mutation',()=>withServer(async base=
  }
 }));
 
+test('Drive resource library enforces portal login and admin-only writes',()=>withServer(async base=>{
+ assert.equal((await request(base,'/api/resources')).status,401);
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+ assert.equal(gate.status,200);
+ assert.equal((await request(base,'/api/resources','GET',null,gate.cookie)).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD');
+ assert.equal(member.status,200);
+ const listing=await request(base,'/api/resources','GET',null,member.cookie);
+ assert.equal(listing.status,200);
+ assert.deepEqual(listing.json,{configured:false,files:[]});
+ for(const [method,url] of [['PATCH','/api/resources/1saPzq4v1GdKX6T23bYT'],['DELETE','/api/resources/1saPzq4v1GdKX6T23bYT']]){
+  assert.equal((await request(base,url,method,{name:'Changed.pdf'},member.cookie)).status,403);
+ }
+ const upload=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:member.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent('Guide.pdf')},body:Buffer.from('file data')});
+ assert.equal(upload.status,403);
+ const admin=await login(base);
+ assert.equal(admin.status,200);
+ const adminList=await request(base,'/api/resources','GET',null,admin.cookie);
+ assert.equal(adminList.status,200);
+ assert.equal(adminList.json.configured,false);
+ const adminUpload=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:admin.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent('Guide.pdf')},body:Buffer.from('file data')});
+ assert.equal(adminUpload.status,503);
+}));
+
 test('session cookies are restricted and password changes revoke existing member sessions',()=>withServer(async base=>{
  const admin=await login(base);const member=await login(base,'2','USER_TWO_PASSWORD');
  assert.match(member.cookieHeader,/HttpOnly/);assert.match(member.cookieHeader,/SameSite=Strict/);assert.match(member.cookieHeader,/Path=\//);
