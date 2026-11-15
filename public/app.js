@@ -107,10 +107,19 @@ async function loadNames(){const d=await api('/api/people-options');$('memberSel
 function refreshDeadlines(){
  if(!authenticated())return;
  const today=localDateParts(new Date()).date;
- if([...document.querySelectorAll('time.due[datetime]')].some(time=>{
+ let filterChanged=false;
+ for(const time of document.querySelectorAll('time.due[datetime]')){
   const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<Date.now():time.dateTime<today);
-  return time.classList.contains('overdue')!==late;
- }))render();
+  const wasLate=time.classList.contains('overdue');
+  time.classList.toggle('overdue',late);
+  if(wasLate!==late){
+   filterChanged=true;
+   const label=time.closest('.task')?.querySelector('.overdue-label');
+   if(late&&!label)time.closest('.task')?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
+   else if(!late)label?.remove();
+  }
+ }
+ if(filterChanged&&state.overdueOnly)render();
 }
 async function reload({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
