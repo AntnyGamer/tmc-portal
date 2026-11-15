@@ -1,0 +1,24 @@
+{
+  "name": "The Moral Coalition Portal",
+  "short_name": "TMC Portal",
+  "description": "Private tasks and resources for The Moral Coalition",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#59346c",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/tmc-logo-222.e0b7ce65176a.webp",
+      "sizes": "222x222",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}

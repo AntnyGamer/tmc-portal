@@ -39,13 +39,13 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin,portal_type:p?.portal_type}]};
  }
  if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
- if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type FROM people WHERE id=$1')){
+ if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
  if(q.includes('SELECT id::text,name,credential_version,is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
+ if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
  if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
  if(q.includes("WHERE status='completed' AND")){
   const rows=tasks.filter(x=>x.status==='completed').map(x=>({...x,notes:'',due_date:null,completed_at:x.completed_at||'2026-01-01T00:00:00.000000Z',cursor_at:x.completed_at||'2026-01-01T00:00:00.000000Z'}));
@@ -133,6 +133,14 @@ test('the role descriptions page is public without unlocking private API data',(
  assert.ok(html.includes('Leadership Hierarchy and Authority'));
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
+test('portal links to the verified Wix Terms page without inventing a separate rules URL',()=>withServer(async base=>{
+ const response=await fetch(base+'/');assert.equal(response.status,200);
+ const html=await response.text();
+ assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/terms-conditions"/g)||[]).length,3);
+ assert.match(html,/Terms &amp; Conditions/);
+ assert.equal((await fetch(base+'/member-rules')).status,404);
+}));
+
 test('shared gate, personal sign-in and owner-only completion',async()=>{
  const server=app.listen(0);
  try{
@@ -195,6 +203,30 @@ test('members cannot call any administrator mutation',()=>withServer(async base=
  for(const [method,url] of [['POST','/api/people'],['PATCH','/api/people/1'],['DELETE','/api/people/1'],['POST','/api/tasks'],['PATCH','/api/tasks/101'],['DELETE','/api/tasks/101']]){
   assert.equal((await request(base,url,method,{},member.cookie)).status,403,method+' '+url);
  }
+}));
+
+test('Drive resource library enforces portal login and admin-only writes',()=>withServer(async base=>{
+ assert.equal((await request(base,'/api/resources')).status,401);
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+ assert.equal(gate.status,200);
+ assert.equal((await request(base,'/api/resources','GET',null,gate.cookie)).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD');
+ assert.equal(member.status,200);
+ const listing=await request(base,'/api/resources','GET',null,member.cookie);
+ assert.equal(listing.status,200);
+ assert.deepEqual(listing.json,{configured:false,files:[],canManage:false,scope:'member'});
+ for(const [method,url] of [['PATCH','/api/resources/1saPzq4v1GdKX6T23bYT'],['DELETE','/api/resources/1saPzq4v1GdKX6T23bYT']]){
+  assert.equal((await request(base,url,method,{name:'Changed.pdf'},member.cookie)).status,403);
+ }
+ const upload=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:member.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent('Guide.pdf')},body:Buffer.from('file data')});
+ assert.equal(upload.status,403);
+ const admin=await login(base);
+ assert.equal(admin.status,200);
+ const adminList=await request(base,'/api/resources','GET',null,admin.cookie);
+ assert.equal(adminList.status,200);
+ assert.equal(adminList.json.configured,false);
+ const adminUpload=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:admin.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent('Guide.pdf')},body:Buffer.from('file data')});
+ assert.equal(adminUpload.status,503);
 }));
 
 test('session cookies are restricted and password changes revoke existing member sessions',()=>withServer(async base=>{

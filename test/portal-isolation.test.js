@@ -35,7 +35,7 @@ test('Leadership and Other gates, migration preservation and server isolation',a
   await t.test('legacy accounts, hashes and roles stay in Leadership; migration is repeatable',async()=>{
    assert.equal((await gate('leadership','LEADERSHIP_TEST')).status,200);
    const after=(await database.query('SELECT * FROM people ORDER BY id')).rows;
-   assert.deepEqual(after.map(({portal_type,other_label,...row})=>row),before);
+   assert.deepEqual(after.map(({portal_type,other_label,email_address,email_enabled,email_enabled_at,email_pending,email_verify_hash,email_verify_expires,email_verification_sent_at,email_prompt_dismissed_at,is_active,activation_hash,activation_expires_at,...row})=>row),before);
    assert.ok(after.every(p=>p.portal_type==='leadership'&&p.other_label===null));
    await initializeDatabase();assert.deepEqual((await database.query('SELECT * FROM people ORDER BY id')).rows,after);
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM person_role_assignments')).rows[0].n,3);

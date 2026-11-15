@@ -101,6 +101,53 @@ Render free web services can idle and need time to wake, even though this site i
 
 The hosting investigation and the requirements before moving production are in [docs/hosting-review.md](docs/hosting-review.md). Hosting has not changed as part of this branch.
 
+## Private Google Drive member resources
+
+The **Member resources** item in the signed-in account menu opens an on-demand file directory backed by the organization's dedicated [TMC Member Resources folder](https://drive.google.com/drive/folders/1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39). It is an initially empty subfolder of TMC Files, separate from the internal donation log, bylaws drafts and other documents. No existing Drive files were moved, and the folder's sharing permissions remain restricted.
+
+- **Every personally signed-in portal user** (Leadership or Other) can list and download files in this exact folder. A shared gate password alone is insufficient. The server streams non-native files and exports Google Docs, Sheets, Slides or Drawings as downloadable PDFs, so users do not need access to the owner's Google account.
+- **Only portal administrators** can upload supported files (PDF, PNG, JPEG, WebP, text, CSV, DOCX, XLSX and PPTX up to 8 MB each), rename files or move them to Google Drive's trash. The server validates the user's session on each action, and validates that any requested file has this folder as its direct parent. It never allows arbitrary Google Drive IDs, shortcuts, nested folders or another account's Drive contents.
+- Files are fetched only when the member opens the dialog, not during every portal refresh. The site cannot change the underlying Google Drive owner/sharing settings. A portal role grants access through the portal, not direct editing permission in Google Drive.
+- The server requires owner OAuth with Google Drive read/write scopes for **themoralcoalition@gmail.com**: set `GOOGLE_DRIVE_CREDENTIALS_JSON` to an `authorized_user` credential with access to Google Drive and verified email identity. **Standalone service-account keys do not work for uploads in ordinary My Drive folders** because service accounts have no personal Drive storage quota. Enable Drive API for that Google Cloud OAuth client. An existing `GOOGLE_SHEETS_CREDENTIALS_JSON` credential is tried as a fallback, but its token may lack Drive scopes; if so, configure separate Google Drive OAuth authorization. Never commit secrets to GitHub.
+- `GOOGLE_DRIVE_FOLDER_ID` can override the default folder ID if you intentionally create a new resources folder. Do **not** set it to the parent TMC Files folder or to a folder containing donor or internal records. The default is the dedicated folder created on November 15, 2026.
+- On a missing or failing credential, the portal does not expose documents; it shows an unavailable message. The rest of the portal, including its donation log, works independently. The existing Google Drive folder remains under Google's separate permissions.
+
+## Simpler member workflow and account activation
+
+The responsive header now provides only **My Tasks**, **Updates** (organization-wide announcements) and **Resources** as primary actions. Personal task alerts stay in the separate **Task notifications** bell; admin settings, donations and backups remain in the compact account menu. Ordinary members start with **My Tasks** selected, and can switch to **Team tasks** using the nearby filter. Administrators continue to start with the full team view, but can jump to My Tasks instantly.
+
+Newly approved, active members **without a personal password** can activate their own accounts through a short, one-time invitation code:
+
+1. An administrator creates the person's Leadership or Other account with no personal password.
+2. From **Edit person → Generate activation code**, the admin receives a code that is displayed only once. Send it privately to the intended member; do not post it in a group chat.
+3. The member signs in with the correct **shared entry password**, selects their own name, then chooses **First time? Activate your account**.
+4. They enter the invitation code and choose a personal password (8–128 characters). Once redeemed, the code is invalidated, their account is active, and they enter their normal task dashboard.
+5. The invitation code expires after **seven days**. Generating another code replaces any earlier code for that account. The database stores only its SHA-256 hash, never the usable plaintext code.
+
+Administrators can mark an account **Inactive** from the profile editor without deleting the person, assignments, task history or contributions. Deactivation revokes existing sessions, prevents new logins, cancels pending invitations and disables email alerts. Reactivation restores sign-in with the existing personal password; members may reenable email notifications themselves. An administrator cannot deactivate their own account. Existing database identities and task history are retained.
+
+Task assignees still have **Accepted**, **Need Help** and **Can't Do** responses. Status changes remain one tap; after choosing Need Help or Can't Do, users can select **Add explanation** and leave an optional 500-character note. They may edit it later, and reverting to Accepted clears the note. Administrators see explanations inside the existing tasks screen and activity log.
+
+The portal supports **Add to Home Screen** using an app manifest and the official embedded TMC emblem. Its service worker is network-only: private tasks, sessions, donations, and resource data are **never cached for offline use**. An internet connection is still required; no weekly email summaries were added.
+
+## Announcements, acknowledgments, dashboard and admin resources
+
+The account menu provides **Announcements & acknowledgments**. Admins may publish, edit and archive announcements, pin them, target everyone/Leadership/Other, and require explicit acknowledgment. Readers mark announcements as read and can confirm each required notice. Editing an announcement increments its revision and resets prior read/ack status. Administrators may inspect the acknowledgment report per notice. All data is stored in Neon/Postgres and user access is enforced server-side.
+
+The same dialog links to Wix's verified **Terms & Conditions** page; members may confirm they have read it. `MEMBER_RULES_VERSION` (default `1`) is a version token administrators can change to reset old acknowledgments **after** the Wix document has changed. The site does not automatically detect Wix edits or prove that a person read every word.
+
+The compact dashboard displays the signed-in person's current tasks, deadlines in the coming seven days, unread announcements and newly added shared resources. The resources counter shows a dash if Google Drive isn't connected. Resource search is client-side and adds **zero additional Drive scans**; the library still loads only when opened, except for one summary query after login.
+
+Administrators can use the separate **Admin-only resources** selection, which is secured by a second dedicated private Google Drive folder; users of any other role receive an HTTP 403 even if they guess its URL. Administrators may mark selected shared files as requiring acknowledgment and review individual confirmations. The **Resource activity history** shows upload/rename/trash/requirement changes with the actor and timestamp from PostgreSQL. No file descriptions were added.
+
+The two Drive folders were created under the organization account without moving other files:
+- Shared: [TMC Member Resources](https://drive.google.com/drive/folders/1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39).
+- Admin-only: [TMC Leadership Resources](https://drive.google.com/drive/folders/1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV).
+
+`GOOGLE_DRIVE_ADMIN_FOLDER_ID` may override the admin folder only if the replacement is known to be private. No changes to Google sharing permissions were made.
+
+Oracle Cloud deployment instructions (not yet executed) are in [docs/oracle-always-free.md](docs/oracle-always-free.md). Keep Render active until a fully tested replacement is ready.
+
 ## Private donation sheet editor
 
 Every personally authenticated portal user can open **Donation log**, read the existing **Donator List Log**, and save individual cells through the server. The public spreadsheet permission must remain **Restricted**. A shared-password gate alone cannot read or edit it. The original Google Sheets link remains administrator-only. Google still enforces the owner's account access for that original link.
@@ -130,3 +177,11 @@ Administrators can filter the main people/tasks list to All, Leadership, or Othe
 In **+ Person** or **Edit**, setting Login type to Other reveals a **Member / Volunteer** label selector. Labels are visible in that person's card but do not grant permissions. New Other accounts default to Member. Existing accounts are not backfilled; an unset label displays as Member until an administrator sets it. Moving a person to Leadership removes their Other label. Switching the form selection to Other and back before saving does not erase previously selected leadership roles. The API validates the label, preserves it on legacy edits that omit it, and records label changes in administrator activity history.
 
 The client now caches its task grouping between display-only filter changes, rebuilding it when the task collection changes.
+
+## Task responses, email alerts and administrator backups
+
+- All newly assigned tasks default to **Accepted**. An assigned person can switch a current or future task to **Need Help** or **Can't Do**. The administrator receives an in-portal alert for either exception. Changing an assignment resets the response to Accepted. Responses do not change the existing task-completion or blocking rules. Response changes are recorded in administrator activity history.
+- The account header displays **name → notification bell → three-dot menu**, including on narrow screens. Email settings and the administrator-only data download are inside the existing three-dot menu.
+- **Download data backup** produces a JSON attachment containing people (including confirmed emails), leadership role assignments, all tasks including deleted and completed records, completion-cycle history, and administrator activity history. The download deliberately excludes password hashes, session tokens, email verification secrets, and donation-sheet data. Store it privately. This feature downloads a backup; it does **not** implement restore/import.
+- **Email alerts** are optional and available only after an address is submitted and confirmed. On first authenticated sign-in, the portal offers email setup with alerts **selected by default** and an obvious **Skip for now** button. Skipping is saved in the person's profile and never blocks access. When email delivery is not configured, the portal does not show a prompt that could not send verification. Members can open **Email alerts** later to enroll, change their address or turn notifications off. They must verify a new address before mail is sent. Notification delivery uses existing events and does not transmit donation-sheet data.
+- To turn on email delivery, add the secrets `RESEND_API_KEY` and `EMAIL_FROM` to the Render service environment. `EMAIL_FROM` must be an allowed sender on a verified domain in Resend, for example `TMC Portal <notifications@your-verified-domain.example>`. Redeploy after configuring secrets. Neither secret belongs in the repository. The email queue retries transient failures and only emails notices created after verification; in-app notifications remain independent.

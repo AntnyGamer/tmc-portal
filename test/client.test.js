@@ -7,9 +7,10 @@ const {JSDOM}=require('jsdom');
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
 const source=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
+const contentSource=fs.readFileSync(path.join(root,'public/content-features.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false}={}){
  const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -29,7 +30,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
   if(url==='/api/notifications')return json({notifications:[],unread_count:0});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -531,4 +532,193 @@ test('notifications show at most 15 and unchanged polls keep the existing feed n
 test('Restore cannot be submitted twice while the first restore is pending',async t=>{
  let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
  button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
+});
+
+test('account header order, skippable email prompt, and default-enabled form',async t=>{
+ let skipped=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+  if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
+ });
+ p.activate();
+ const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
+ assert.deepEqual(ids,['signedInName','notifications-area','account-menu-area']);
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailSave').disabled,false);
+ p.$('emailSkip').click();await turn();await turn();
+ assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
+ await p.client.reload();await turn();
+ assert.equal(p.$('emailDialog').open,false);
+});
+
+test('task responses default to Accepted and update without expanding controls',async t=>{
+ const posts=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[{id:'101',person_id:'1',title:'Private task',status:'current',response_status:'need_help'}],ranks:['President']});
+  if(url==='/api/tasks/101/response'){posts.push(JSON.parse(options.body));return json({ok:true,response_status:'need_help'});}
+ });
+ p.activate();p.client.render();
+ let select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'accepted');
+ p.client.state.tasks[0].response_status='cant_do';p.client.render();
+ assert.ok(p.$('leaders').textContent.includes('Can’t Do'));
+ select=p.$('leaders').querySelector('select[data-response-for="101"]');
+ assert.equal(select.value,'cant_do');
+ select.value='need_help';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ await turn();await turn();
+ assert.deepEqual(posts,[{status:'need_help',note:''}]);
+});
+
+test('Member resources only show readable files to regular members and clear on Lock',async t=>{
+ const fileId='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[{id:fileId,name:'Handbook.pdf',mimeType:'application/pdf',size:15360}],canManage:false}):undefined);
+ p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.render();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
+ assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file\?scope=member$/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesDialog').open,false);
+ assert.equal(p.$('resourcesList').textContent,'');
+});
+
+test('Drive administrator controls are visible only when a connection is available',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
+ p.activate();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+});
+
+
+test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
+ const id='11';
+ const state={read:false,ack:false};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return json({items:[{id,title:'Important update',body:'Attend the next meeting.',audience:'all',
+   pinned:true,requires_ack:true,revision:1,is_read:state.read,is_acknowledged:state.ack,created_at:new Date().toISOString()}]});
+  if(url==='/api/rules')return json({acknowledged:false,version:'1'});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
+  if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
+  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;return json({ok:true});}
+  return undefined;
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.$('dashboardCurrent').textContent,'1');
+ assert.equal(p.$('dashboardUnread').textContent,'1');
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ p.$('shortcutUpdates').click();
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Important update'));
+ const ack=p.$('announcementsList').querySelector('button[data-ann-action="ack"]');
+ assert.ok(ack);
+ ack.click();
+ await turn();await turn();await turn();
+ assert.equal(state.ack,true);
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+ p.client.screen('locked');
+ assert.equal(p.$('announcementsDialog').open,false);
+ assert.equal(p.$('announcementsList').textContent,'');
+});
+
+test('resource filename search does not make more Drive requests',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf'}
+ ]}):undefined);
+ p.activate();p.$('shortcutResources').click();
+ await turn();await turn();
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
+ assert.ok(p.$('resourcesList').textContent.includes('Meeting'));
+ const count=p.requests.filter(x=>x.url==='/api/resources?scope=member').length;
+ p.$('resourcesSearch').value='hand';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
+ assert.equal(p.$('resourcesList').textContent.includes('Meeting'),false);
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
+});
+
+
+test('ordinary members start on only their own tasks with easy navigation to team tasks',async t=>{
+ const p=await portal(t);
+ p.activate();
+ p.client.screen('locked');
+ Object.assign(p.client.state,{personId:'2',personName:'Synthetic Member',gateType:'other',
+  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',roles:[]}],
+  tasks:[{id:'101',person_id:'1',title:'Other person task',status:'current'},
+   {id:'102',person_id:'2',title:'My own task',status:'current'}]});
+ p.client.screen('member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('taskPageTitle').textContent,'My tasks');
+ assert.ok(p.$('leaders').textContent.includes('My own task'));
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+ p.$('mineFilter').click();
+ assert.equal(p.client.state.mineOnly,false);
+ assert.equal(p.$('taskPageTitle').textContent,'Team tasks');
+ assert.ok(p.$('leaders').textContent.includes('Other person task'));
+ p.$('shortcutTasks').click();
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+});
+
+test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/activate')return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
+  return undefined;
+ });
+ p.client.state.gateType='other';
+ p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.client.screen('gate');p.$('showActivation').click();
+ assert.equal(p.client.state.stage,'activation');
+ assert.ok(p.$('activationName').textContent.includes('New Member'));
+ p.$('activationCode').value='A'.repeat(32);
+ p.$('activationPassword').value='PASSWORD_ONE';
+ p.$('activationConfirm').value='PASSWORD_DIFFERENT';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ assert.ok(p.$('activationError').textContent.includes('do not match'));
+ assert.equal(p.requests.some(x=>x.url==='/api/activate'),false);
+ p.$('activationConfirm').value='PASSWORD_ONE';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,1);
+ assert.equal(p.$('activationPassword').value,'');
+});
+
+test('admin can issue activation code and deactivate member without deleting profile',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/people/2/activation')return json({code:'A'.repeat(32),expiresAt:new Date().toISOString()});
+  if(url==='/api/people/2/active')return json({ok:true,active:false});
+  if(url==='/api/overview?active=1')return json({ranks:['President'],people:[
+   {id:'1',name:'Synthetic Admin',roles:['President'],has_password:true,is_active:true},
+   {id:'2',name:'New Member',roles:[],has_password:false,is_active:false}],
+   tasks:[]});
+  return undefined;
+ });
+ p.activate();p.client.state.people[1].has_password=false;p.client.state.people[1].is_active=true;
+ p.client.render();
+ const edit=p.$('leaders').querySelector('button[data-action="editperson"][data-id="2"]');
+ assert.ok(edit);edit.click();
+ assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+ p.$('issueActivation').click();await turn();await turn();
+ assert.equal(p.$('activationIssuedCode').textContent,'A'.repeat(32));
+ p.w.confirm=()=>true;
+ p.$('personActiveToggle').click();await turn();await turn();await turn();
+ assert.equal(p.client.state.people[1].is_active,false);
+ assert.ok(p.$('leaders').textContent.includes('Inactive'));
 });
