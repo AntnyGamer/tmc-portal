@@ -60,9 +60,11 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const {meta,sheet}=await tab(sheetId);
   if(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount)throw failure('Invalid donation log page.',400);
   const end=Math.min(start+PAGE_SIZE-1,sheet.gridProperties.rowCount),columns=sheet.gridProperties.columnCount;
-  const rows=await cells(sheet,`A${start}:${columnName(columns)}${end}`);
+  // Compute each spreadsheet column label once, then reuse it for all 25 rows.
+  const headers=Array.from({length:columns},(_,i)=>columnName(i+1));
+  const rows=await cells(sheet,`A${start}:${headers.at(-1)}${end}`);
   return {title:meta.title,sheets:meta.sheets.map(s=>({id:s.sheetId,title:s.title})),sheetId:sheet.sheetId,start,end,totalRows:sheet.gridProperties.rowCount,
-   columns:Array.from({length:columns},(_,i)=>columnName(i+1)),rows:Array.from({length:end-start+1},(_,r)=>({number:start+r,cells:Array.from({length:columns},(_,c)=>cell(rows[r]?.values?.[c],columnName(c+1)+(start+r)))}))};
+   columns:headers,rows:Array.from({length:end-start+1},(_,r)=>({number:start+r,cells:headers.map((name,c)=>cell(rows[r]?.values?.[c],name+(start+r)))}))};
  }
  async function update({sheetId,address,value,revision:expected}={}){
   if(typeof address!=='string'||!/^([A-Z]{1,2})([1-9][0-9]{0,6})$/.test(address)||typeof value!=='string'||value.length>5000||typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))throw failure('Select a cell and enter up to 5,000 characters.',400);

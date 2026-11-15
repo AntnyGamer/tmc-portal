@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {Readable}=require('node:stream');
 const {UserRefreshClient}=require('google-auth-library');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
@@ -104,12 +105,43 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
-   const type=String(response.headers?.['content-type']||'').split(';')[0].toLowerCase();
-   if(type!==meta.mimeType){
-    response.data?.destroy?.();
-    throw failure('Thumbnail is unavailable.',404);
-   }
-   return {stream:response.data,mimeType:type,maxBytes:MAX_BYTES};
+   // Google Drive sometimes responds with application/octet-stream (or omits
+   // Content-Type) for image bytes. Verify the actual PNG/JPEG/WebP magic
+   // instead of rejecting a genuine picture based on the HTTP header.
+   const stream=response.data;
+   const iter=stream?.[Symbol.asyncIterator]?.();
+   if(!iter)throw failure('Thumbnail is unavailable.',404);
+   const head=[],signature=Buffer.alloc(12);
+   let length=0;
+   try{
+    while(length<signature.length){
+     const part=await iter.next();
+     if(part.done)break;
+     // A provider chunk can be much larger than 12 bytes. Inspect only
+     // the signature without copying the entire chunk into a new buffer.
+     const bytes=Buffer.isBuffer(part.value)?part.value:Buffer.from(part.value);
+     head.push(bytes);
+     const count=Math.min(bytes.length,signature.length-length);
+     bytes.copy(signature,length,0,count);length+=count;
+    }
+    const format=signature.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':
+     signature[0]===0xff&&signature[1]===0xd8&&signature[2]===0xff?'image/jpeg':
+     signature.toString('ascii',0,4)==='RIFF'&&signature.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+    if(format!==meta.mimeType)throw failure('Thumbnail is unavailable.',404);
+    const verified=Readable.from((async function*(){
+     try{
+      for(const bytes of head)yield bytes;
+      while(true){const part=await iter.next();if(part.done)break;yield part.value;}
+     }finally{
+      // Closing an active consumer also releases the upstream Drive response.
+      await iter.return?.();
+     }
+    })());
+    // A disconnect before the generator's first read skips its finally block.
+    // Always release the upstream response when this wrapper closes.
+    verified.once('close',()=>stream.destroy?.());
+    return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
+   }catch(error){stream.destroy?.();throw error;}
   };
   if(!meta.thumbnailLink)return original();
   let url;

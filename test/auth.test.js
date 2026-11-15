@@ -67,15 +67,16 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('SELECT a.role,p.name FROM person_role_assignments a JOIN people p')){
   const [roles,excludeId]=params;
+  assert.ok(roles.length>0,'Empty leadership role lists should not trigger a conflict query');
   const occupied=people.find(person=>person.id!==String(excludeId)&&(person.roles||[]).some(role=>roles.includes(role)));
   const role=(occupied?.roles||[]).find(role=>roles.includes(role));
   return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
@@ -100,6 +101,13 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const [name,rank,roles,password_hash,is_admin,portal_type,other_label]=params;
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
+ if(q.startsWith('UPDATE people SET email_address=email_pending,email_enabled=TRUE')){
+  const p=people.find(x=>x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
+  if(!p)return {rowCount:0,rows:[]};
+  p.email_address=p.email_pending;p.email_enabled=true;p.email_enabled_at=new Date();
+  p.email_pending=null;p.email_verify_hash=null;p.email_verify_expires=null;p.email_prompt_dismissed_at=new Date();
+  return {rowCount:1,rows:[{id:p.id}]};
+ }
  throw Error('Unexpected mock DB query: '+q.slice(0,140));
 };
 const {app,RANKS,encodePassword,verifyPassword,sign,unsign,sortedRoles,validRoles}=require('../server');
@@ -116,33 +124,52 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  assert.equal(gate.status,200);
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
-test('HTTPS verification forms behind Render proxy accept same-origin posts and reject cross-origin posts',()=>withServer(async base=>{
+test('email confirmation accepts valid tokens behind proxies without weakening API origin checks',()=>withServer(async base=>{
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');
- // Node's fetch() overrides Host with the destination's address, so use the
- // core HTTP client to simulate Render forwarding the original public host.
- const post=origin=>new Promise((resolve,reject)=>{
-  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',
-   headers:{Host:'tmc-leadership-portal.onrender.com',Origin:origin,
-    'Content-Type':'application/x-www-form-urlencoded'}},response=>{
+ // Simulate Render forwarding a request with a public Host and a different Origin.
+ const post=(origin,token)=>new Promise((resolve,reject)=>{
+  const headers={Host:'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
+  if(origin)headers.Origin=origin;
+  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',headers},response=>{
    let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);
    response.on('end',()=>resolve({status:response.statusCode,body}));
   });
-  req.on('error',reject);req.end('token=not-a-real-token');
+  req.on('error',reject);req.end(new URLSearchParams({token}).toString());
  });
  const previousBase=process.env.PUBLIC_BASE_URL;
- // Production can use a custom email-link domain while a user opens the Render
- // address itself. Both are first-party HTTPS hosts.
+ const person=people[1],fields=['email_address','email_enabled','email_enabled_at','email_pending','email_verify_hash','email_verify_expires','email_prompt_dismissed_at'];
+ const before=Object.fromEntries(fields.map(k=>[k,person[k]]));
+ const token=crypto.randomBytes(32).toString('hex');
  process.env.PUBLIC_BASE_URL='https://portal.example.org';
  try{
-  const allowed=await post('https://tmc-leadership-portal.onrender.com');
-  assert.equal(allowed.status,400,'Trusted Render-host submission should reach token validation');
-  assert.match(allowed.body,/Confirmation link unavailable/);
-  assert.match(allowed.body,/verify-email\.css/);
-  const denied=await post('https://attacker.example');
-  assert.equal(denied.status,403);
-  assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
+  person.email_pending='person@example.org';
+  person.email_verify_hash=crypto.createHash('sha256').update(token).digest('hex');
+  person.email_verify_expires=new Date(Date.now()+60_000);
+  const landing=await fetch(base+'/email/verify?token='+token);
+  assert.equal(landing.status,200);
+  assert.match(await landing.text(),/Confirm my email/);
+  assert.equal(person.email_pending,'person@example.org','GET must never consume the token');
+  const confirmed=await post('https://different-proxy.example',token);
+  assert.equal(confirmed.status,200,'A valid token must not be blocked by an Origin mismatch');
+  assert.match(confirmed.body,/Email confirmed/);
+  assert.equal(person.email_address,'person@example.org');
+  assert.equal(person.email_enabled,true);
+  assert.equal(person.email_pending,null);
+  const replay=await post('https://tmc-leadership-portal.onrender.com',token);
+  assert.equal(replay.status,400,'A used verification token must not be accepted twice');
+  assert.match(replay.body,/Confirmation link unavailable/);
+  const malformed=await post('https://another.example','not-a-real-token');
+  assert.equal(malformed.status,400);
+  assert.match(malformed.body,/Confirmation link unavailable/);
+  assert.match(malformed.body,/verify-email[.]css/);
+  // Unlike this bearer-token-only form, session-backed API mutations still
+  // reject unrelated origins, even if the caller is already authenticated.
+  const apiResponse=await request(base,'/api/lock','POST',null,'',{Origin:'https://another.example'});
+  assert.equal(apiResponse.status,403);
+  assert.equal(apiResponse.json.error,'Invalid request origin.');
  }finally{
+  Object.assign(person,before);
   if(previousBase===undefined)delete process.env.PUBLIC_BASE_URL;
   else process.env.PUBLIC_BASE_URL=previousBase;
  }
@@ -224,6 +251,23 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   const badDate=await request(base,'/api/tasks','POST',{person_id:'1',title:'Bad date',status:'current',due_date:'2026-02-31'},owner.cookie);assert.equal(badDate.status,400);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('role-free member and volunteer accounts skip unnecessary role-conflict reads',()=>withServer(async base=>{
+ const admin=await login(base);
+ const originalLength=people.length;
+ try{
+  const created=await request(base,'/api/people','POST',{
+   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'volunteer'
+  },admin.cookie);
+  assert.equal(created.status,201);
+  assert.deepEqual(created.json.roles,[]);
+  const edited=await request(base,'/api/people/'+created.json.id,'PATCH',{
+   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'member'
+  },admin.cookie);
+  assert.equal(edited.status,200);
+  assert.deepEqual(edited.json.roles,[]);
+ }finally{people.length=originalLength;}
+}));
 
 test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
  const malformed=await fetch(base+'/api/login',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
@@ -324,6 +368,27 @@ test('alternate spellings of an account ID share one sign-in attempt limit',()=>
  const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',{'X-Forwarded-For':'203.0.113.100'});assert.equal(gate.status,200);
  for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',{person_id:'0'.repeat(i)+'1',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.'+(101+i)})).status,401);
  const blocked=await request(base,'/api/member','POST',{person_id:'000000000000000001',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.120'});assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+}));
+
+test('expired login counters are reusable without waiting for a full map sweep',()=>withServer(async base=>{
+ const ip={'X-Forwarded-For':'198.51.100.253'};
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
+ assert.equal(gate.status,200);
+ const body={person_id:'9876543210',password:'incorrect'};
+ for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403);
+ assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,429);
+ const clock=Date.now;
+ let now=clock();
+ Date.now=()=>now;
+ try{
+  // At 14:59 the counter is still live. Sweep it then, so the next scheduled
+  // full sweep is at 15:59, after this counter's 15:00 expiry.
+  now+=14*60_000+59_000;
+  assert.equal((await request(base,'/api/login','POST',{password:'wrong'},'',{'X-Forwarded-For':'198.51.100.252'})).status,401);
+  now+=2_000;
+  assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403,
+   'Expired IP and account counters should reset before the next map-wide sweep');
+ }finally{Date.now=clock;}
 }));
 
 test('legacy database TLS modes explicitly retain certificate and hostname verification',()=>{

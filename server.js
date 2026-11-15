@@ -109,12 +109,19 @@ async function setSession(res,level,personId=null,version=null,previousId=null,r
 function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
 const attempts=new Map();
+let nextAttemptCleanup=0;
 function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
- for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
  const keys=[`${scope}:ip:${ip}`];
  const personId=safeId(req.body?.person_id);
  if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
+ // Expire the requested counters immediately, without scanning every other
+ // visitor's counters for each sign-in. Sweep the map periodically or at cap.
+ for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
+ if(now>=nextAttemptCleanup||attempts.size+keys.filter(key=>!attempts.has(key)).length>10000){
+  for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
+  nextAttemptCleanup=now+60_000;
+ }
  const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
  const blocked=entries.find(([,value])=>value.count>=10);
  if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
@@ -366,6 +373,8 @@ function makeTimestampCursor(last){
 
 
 async function findRoleConflict(client,roles,ignoreId=null){
+ // Member and volunteer profiles have no leadership roles to reserve.
+ if(roles.length===0)return null;
  const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
   JOIN people p ON p.id=a.person_id
   WHERE a.role=ANY($1::text[]) AND ($2::bigint IS NULL OR a.person_id<>$2::bigint)
@@ -547,17 +556,15 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
   const roleConflict=await findRoleConflict(client,ranks,id);
   if(roleConflict)return roleConflict;
-  if(!isAdmin){
-   const current=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
-   if(!current.rowCount)return {status:404,body:{error:'Person not found.'}};
-   if(current.rows[0].is_admin&&current.rows[0].has_password){
-    const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
-    if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
-   }
-  }
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE',[id]);
+  // The row lock doubles as the authorization snapshot. Avoid a separate
+  // unlocked lookup when checking whether this edit demotes the last admin.
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
+  if(!isAdmin&&previous.is_admin&&previous.has_password){
+   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
+   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
+  }
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
@@ -986,7 +993,11 @@ app.get('/email/verify',(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.status(token?200:400).type('html').send(emailVerifyPage({kind:token?'confirm':'invalid',token}));
 });
-app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
+// Email verification requires possession of a random, single-use token and does not
+// consume or modify the requester's portal session. Browser Origin headers are
+// inconsistent behind forwarded mail-link/proxy domains, so this token-only
+// confirmation form is deliberately exempt from the session API's origin guard.
+app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
  const token=req.body?.token;
  res.setHeader('Cache-Control','no-store');
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
