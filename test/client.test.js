@@ -579,7 +579,7 @@ test('Member resources only show readable files to regular members and clear on 
  p.activate();
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
  p.client.render();
- p.$('resourcesButton').click();
+ p.$('shortcutResources').click();
  await turn();await turn();
  assert.equal(p.$('resourcesDialog').open,true);
  assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
@@ -594,7 +594,7 @@ test('Member resources only show readable files to regular members and clear on 
 test('Drive administrator controls are visible only when a connection is available',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
  p.activate();
- p.$('resourcesButton').click();
+ p.$('shortcutResources').click();
  await turn();await turn();
  assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
  assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
@@ -618,7 +618,7 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('dashboardCurrent').textContent,'1');
  assert.equal(p.$('dashboardUnread').textContent,'1');
  assert.equal(p.$('dashboardNewFiles').textContent,'1');
- p.$('announcementsButton').click();
+ p.$('shortcutUpdates').click();
  await turn();await turn();
  assert.ok(p.$('announcementsList').textContent.includes('Important update'));
  const ack=p.$('announcementsList').querySelector('button[data-ann-action="ack"]');
@@ -637,7 +637,7 @@ test('resource filename search does not make more Drive requests',async t=>{
   {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
   {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf'}
  ]}):undefined);
- p.activate();p.$('resourcesButton').click();
+ p.activate();p.$('shortcutResources').click();
  await turn();await turn();
  assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
  assert.ok(p.$('resourcesList').textContent.includes('Meeting'));
