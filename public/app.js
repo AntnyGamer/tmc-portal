@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
-const resources={files:[],revision:0};
+const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
@@ -48,9 +48,11 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];
+ resources.revision++;resources.files=[];resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
+ $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
+ window.TMCContent?.onLock();
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
@@ -83,7 +85,7 @@ function screen(stage){
  state.stage=stage;
  for(const name of ['loading','login','identity','app'])$(name).classList.add('hidden');
  $(stage==='locked'?'login':stage==='gate'?'identity':['member','admin'].includes(stage)?'app':'loading').classList.remove('hidden');
- if(authenticated())render();
+ if(authenticated()){render();window.TMCContent?.onRender();}
 }
 function lockStatus(message,retry=false){
  $('loginError').textContent=message;
@@ -169,7 +171,7 @@ async function reload({background=false}={}){
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();if(!background){refreshNotifications();maybePromptEmail();}
+ render();window.TMCContent?.onRender();if(!background){refreshNotifications();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -423,35 +425,89 @@ function resourceSize(bytes){
  const size=Number(bytes);
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
+function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
+function renderResourceFiles(){
+ const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
+ const matches=resources.files.filter(file=>file.name.toLocaleLowerCase().includes(query));
+ $('resourcesList').innerHTML=matches.map(file=>{
+  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),ack=file.requires_ack?
+   (file.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
+    `<button class="small-btn" data-resource-action="ack" data-id="${id}" type="button">Acknowledge</button>`):'';
+  const manage=state.admin?`<div class="resource-actions">
+   <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
+   <button class="inline-button" type="button" data-resource-action="require" data-id="${id}">${file.requires_ack?'Stop requiring acknowledgment':'Require acknowledgment'}</button>
+   ${file.requires_ack?`<button class="inline-button" type="button" data-resource-action="report" data-id="${id}">Responses</button>`:''}
+  </div>`:'';
+  return `<div class="resource-row"><div class="resource-info">
+   <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
+   <span class="muted">${resourceSize(file.size)||'Google document'}</span>
+   ${ack}</div>${manage}</div>`;
+ }).join('');
+ if(!matches.length&&resources.files.length)$('resourcesList').textContent='No matching resources.';
+}
 async function loadResources(){
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
+ const scope=resources.scope;
  $('resourcesMessage').textContent='Loading resources…';
  $('resourcesList').replaceChildren();
- $('resourcesAdmin').classList.toggle('hidden',!state.admin);
+ $('resourcesAdmin').classList.add('hidden');
+ $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
-  const result=await api('/api/resources');
-  if(version!==sessionVersion||revision!==resources.revision||!$('resourcesDialog').open)return;
+  const result=await api(resourcePath());
+  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||!$('resourcesDialog').open)return;
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.files=Array.isArray(result.files)?result.files:[];
   $('resourcesMessage').textContent=resources.files.length?'':'No resources have been added yet.';
-  $('resourcesList').innerHTML=resources.files.map(file=>{
-   const id=encodeURIComponent(file.id),name=escapeHtml(file.name);
-   const manage=state.admin?`<div class="resource-actions"><button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button><button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button></div>`:'';
-   return `<div class="resource-row"><div class="resource-info"><a href="/api/resources/${id}/file" download>${name}</a><span class="muted">${resourceSize(file.size)||'Google document'}</span></div>${manage}</div>`;
-  }).join('');
+  renderResourceFiles();
+  if(scope==='member')window.TMCContent?.onResources(resources.files,true);
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
 }
+async function loadResourceActivity(more=false){
+ if(!state.admin||!authenticated())return;
+ if(!more){resources.historyCursor=null;resources.historyLoaded=false;$('resourcesHistoryList').replaceChildren();}
+ if(more&&!resources.historyCursor)return;
+ const version=sessionVersion;
+ try{
+  const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
+  const result=await api('/api/resources/activity'+q);
+  if(version!==sessionVersion||!$('resourcesDialog').open)return;
+  for(const item of result.items||[]){
+   const entry=document.createElement('div');entry.className='resources-history-item';
+   const text=document.createElement('span');
+   text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
+   const date=document.createElement('small');date.textContent=new Date(item.created_at).toLocaleString();
+   entry.append(text,date);$('resourcesHistoryList').append(entry);
+  }
+  resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
+  $('resourcesHistoryMore').classList.toggle('hidden',!resources.historyCursor);
+  if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
+ }catch(error){$('resourcesMessage').textContent=error.message;}
+}
 $('resourcesButton').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
+ resources.scope='member';$('resourcesScope').value='member';$('resourcesSearch').value='';
+ $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
  $('resourcesDialog').showModal();
+ $('resourcesHistory').classList.toggle('hidden',!state.admin);
  loadResources();
 });
+$('resourcesScope').addEventListener('change',()=>{
+ if(!state.admin&&$('resourcesScope').value==='admin'){$('resourcesScope').value='member';return;}
+ resources.scope=$('resourcesScope').value;
+ $('resourcesSearch').value='';loadResources();
+});
+$('resourcesSearch').addEventListener('input',renderResourceFiles);
 $('resourcesRefresh').addEventListener('click',loadResources);
+$('resourcesHistoryPanel').addEventListener('toggle',()=>{
+ if($('resourcesHistoryPanel').open&&!resources.historyLoaded)loadResourceActivity();
+});
+$('resourcesHistoryMore').addEventListener('click',()=>loadResourceActivity(true));
 $('resourcesUpload').addEventListener('click',async()=>{
  if(!authenticated()||!state.admin)return;
  const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
@@ -459,29 +515,40 @@ $('resourcesUpload').addEventListener('click',async()=>{
  if(file.size>8*1024*1024){$('resourcesMessage').textContent='Choose a file smaller than 8 MB.';return;}
  const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
-  await api('/api/resources',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
+  await api(resourcePath(),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
   if(version!==sessionVersion)return;
   $('resourcesFile').value='';await loadResources();
+  if(resources.historyLoaded)loadResourceActivity();
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
- if(!button||!authenticated()||!state.admin)return;
+ if(!button||!authenticated())return;
  const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
  if(!record)return;
+ const action=button.dataset.resourceAction;
+ if(action==='report'){
+  if(state.admin)window.TMCContent?.openReport('resource',record.id,resources.scope);
+  return;
+ }
+ if(action!=='ack'&&!state.admin)return;
  let name;
- if(button.dataset.resourceAction==='rename'){
+ if(action==='rename'){
   name=window.prompt('New file name',record.name);
   if(!name||name===record.name)return;
- }else if(button.dataset.resourceAction==='remove'){
+ }else if(action==='remove'){
   if(!window.confirm('Move "'+record.name+'" to Google Drive trash?'))return;
- }else return;
+ }
  const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Saving…';
  try{
-  if(button.dataset.resourceAction==='rename')await api('/api/resources/'+id,{method:'PATCH',body:JSON.stringify({name})});
-  else await api('/api/resources/'+id,{method:'DELETE'});
+  if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
+  else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
+  else if(action==='require')await api(resourcePath('/'+id+'/requirement'),{method:'PATCH',body:JSON.stringify({required:!record.requires_ack})});
+  else if(action==='ack')await api(resourcePath('/'+id+'/acknowledge'),{method:'POST'});
+  else return;
   if(version===sessionVersion)await loadResources();
+  if(state.admin&&resources.historyLoaded)loadResourceActivity();
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
