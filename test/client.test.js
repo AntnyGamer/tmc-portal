@@ -595,7 +595,9 @@ test('Save settings is left aligned while other dialogs keep their button alignm
  style.textContent=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  p.w.document.head.append(style);
  assert.equal(p.w.getComputedStyle(p.$('settingsSave')).marginLeft,'0px');
+ assert.equal(p.w.getComputedStyle(p.$('settingsSave').parentElement).marginTop,'6px');
  assert.equal(p.w.getComputedStyle(p.$('emailSave')).marginLeft,'auto');
+ assert.equal(p.w.getComputedStyle(p.$('emailSave').parentElement).marginTop,'12px');
 });
 
 test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{

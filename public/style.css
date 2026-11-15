@@ -146,6 +146,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 /* Personal settings — accessible, minimal account controls. */
 .settings-modal{width:min(92vw,460px)}
 .settings-modal .form-actions .primary{margin-left:0}
+.settings-modal .form-actions{margin-top:6px}
 .settings-account-section{border-top:1px solid #e8e2e9;margin-top:20px;padding-top:16px}
 .settings-account-section h3{font-size:14px;margin:0 0 8px}
 .settings-link{display:block;width:100%;text-align:left;padding:12px 14px;font-size:13px;font-weight:600;line-height:1.5;color:#51315b;background:#f9f6fa;border:1px solid #dcd2e0;border-radius:9px;text-decoration:none;cursor:pointer;min-height:44px;margin:8px 0;transition:background-color .15s,border-color .15s}
