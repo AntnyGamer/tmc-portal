@@ -3,7 +3,28 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
-const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
+let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+// Reuse the formatters when a page contains dozens of task deadlines.
+const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
+const timeFormatters=Object.freeze({
+ '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
+ '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
+});
+let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
+const resources={files:[],renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+let memberResourcesRequest=null;
+// A dashboard summary and a just-opened Resources dialog may request the
+// same folder simultaneously. Share only the in-flight read; never retain
+// private folder contents after it completes or after the portal is locked.
+function getMemberResources(){
+ if(memberResourcesRequest)return memberResourcesRequest;
+ const pending=api('/api/resources?scope=member');
+ memberResourcesRequest=pending;
+ const clear=()=>{if(memberResourcesRequest===pending)memberResourcesRequest=null;};
+ void pending.then(clear,clear);
+ return pending;
+}
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
@@ -32,8 +53,54 @@ const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;}
 const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
-const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
-const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+function formattedDate(s,withTime=false){
+ if(!s)return '';
+ const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
+ if(!Number.isFinite(date.getTime()))return '';
+ const pad=n=>String(n).padStart(2,'0'),m=pad(date.getMonth()+1),d=pad(date.getDate()),y=date.getFullYear();
+ let shown=displaySettings.dateFormat==='short'?shortDateFormatter.format(date):
+  displaySettings.dateFormat==='dmy'?d+'/'+m+'/'+y:
+  displaySettings.dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
+ if(withTime)shown+=' · '+timeFormatters[displaySettings.timeFormat].format(date);
+ return shown;
+}
+const dateString=s=>formattedDate(s);
+const dateTimeString=s=>formattedDate(s,true);
+function applyDisplaySettings(next,rerender=true){
+ const updated={...DEFAULT_DISPLAY,...next};
+ // Theme-only changes are handled entirely by CSS, with no DOM rebuild.
+ const changedFormats=updated.timeFormat!==displaySettings.timeFormat||
+  updated.dateFormat!==displaySettings.dateFormat;
+ displaySettings=updated;
+ document.documentElement.dataset.theme=updated.appearance;
+ document.documentElement.style.colorScheme=updated.appearance;
+ if(changedFormats&&rerender&&authenticated()){
+  render();
+  notifications.rendered=null;renderNotifications();
+  window.TMCContent?.onDisplaySettingsChange?.();
+  for(const el of $('resourcesHistoryList').querySelectorAll('time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  if(emailPendingState)showPendingEmail(emailPendingState);
+ }
+}
+async function loadAccountSettings(){
+ if(!authenticated())return null;
+ const id=String(state.personId),version=sessionVersion;
+ if(settingsPersonId===id)return displaySettings;
+ if(settingsRequest)return settingsRequest;
+ const pending=(async()=>{
+  try{
+   const data=await api('/api/settings');
+   if(version!==sessionVersion||id!==String(state.personId))return null;
+   if(!data.preferences||typeof data.preferences!=='object')throw Error('Invalid settings response.');
+   settingsPersonId=id;
+   applyDisplaySettings(data.preferences);
+   return displaySettings;
+  }catch{return null;}
+ })();
+ settingsRequest=pending;
+ void pending.finally(()=>{if(settingsRequest===pending)settingsRequest=null;});
+ return pending;
+}
 function overdueAt(now=Date.now()){
  const today=localDateParts(new Date(now)).date;
  return t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<now:!!(t.due_date&&String(t.due_date)<today));
@@ -48,8 +115,11 @@ function notice(msg,undoId=null){
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
  sessionVersion++;
- resources.revision++;resources.files=[];resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
+ resources.revision++;resources.files=[];resources.renderedFiles=null;resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
+ $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
  window.TMCContent?.onLock();
@@ -73,6 +143,11 @@ function clearPrivateData(){
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
+ emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
+ settingsPersonId=null;settingsRequest=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('settingsDialog').close();$('deactivateDialog').close();$('settingsForm').reset();$('deactivateForm').reset();
+ $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
+ $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
 }
 function toggleAccountMenu(open=false){
@@ -167,13 +242,21 @@ async function reload({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
  if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
  if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
- if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
- const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
+ const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
+ if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
+  refreshDeadlines();return;
+ }
+ // Preserve open history when task ownership is unchanged; no ID sorting.
+ let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
+ if(!archiveChanged){
+  const previousIds=new Set(state.tasks.map(task=>String(task.id)));
+  archiveChanged=d.tasks.some(task=>!previousIds.has(String(task.id)));
+ }
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();window.TMCContent?.onRender();if(!background){refreshNotifications();maybePromptEmail();}
+ render();window.TMCContent?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -497,36 +580,115 @@ function resourceSize(bytes){
  return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 }
 function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
+const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
+function resourceVisual(file){
+ const mime=file.mimeType||'';
+ if(RESOURCE_IMAGE_TYPES.has(mime))return {icon:'🖼️',label:'Image',preview:'image'};
+ if(mime==='application/pdf')return {icon:'📕',label:'PDF',preview:'document'};
+ if(mime.startsWith('application/vnd.google-apps.'))return {icon:'📄',label:'Google file',preview:'document'};
+ if(mime.includes('presentation'))return {icon:'📽️',label:'Presentation',preview:'thumbnail'};
+ if(mime.includes('spreadsheet')||mime.includes('excel')||mime==='text/csv')
+  return {icon:'📊',label:'Spreadsheet',preview:mime==='text/csv'?'document':'thumbnail'};
+ if(mime.includes('wordprocessing')||mime==='text/plain')
+  return {icon:'📝',label:'Document',preview:mime==='text/plain'?'document':'thumbnail'};
+ return {icon:'📎',label:'File',preview:'thumbnail'};
+}
 function renderResourceFiles(){
  const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
- const matches=resources.files.filter(file=>file.name.toLocaleLowerCase().includes(query));
- $('resourcesList').innerHTML=matches.map(file=>{
-  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),ack=file.requires_ack?
-   (file.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
-    `<button class="small-btn" data-resource-action="ack" data-id="${id}" type="button">Acknowledge</button>`):'';
-  const manage=state.admin?`<div class="resource-actions">
-   <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
-   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
-   <button class="inline-button" type="button" data-resource-action="require" data-id="${id}">${file.requires_ack?'Stop requiring acknowledgment':'Require acknowledgment'}</button>
-   ${file.requires_ack?`<button class="inline-button" type="button" data-resource-action="report" data-id="${id}">Responses</button>`:''}
-  </div>`:'';
-  return `<div class="resource-row"><div class="resource-info">
-   <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
-   <span class="muted">${resourceSize(file.size)||'Google document'}</span>
-   ${ack}</div>${manage}</div>`;
+ const list=$('resourcesList');
+ // A search should only hide cards, not destroy and reload their images.
+ // Rebuild once whenever the server returns a new resource collection.
+ if(resources.renderedFiles!==resources.files){
+ list.innerHTML=resources.files.map(file=>{
+  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
+  const thumbnail=file.hasThumbnail?`<img class="resource-thumbnail" src="${resourcePath('/'+id+'/thumbnail')}"
+   alt="" loading="lazy" decoding="async">`:'';
+  const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+  return `<article class="resource-row">
+   <button class="resource-thumbnail-button" type="button" data-resource-preview="${id}" aria-label="Preview ${name}">
+    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
+    ${thumbnail}
+   </button>
+   <div class="resource-info">
+    <button class="resource-title" type="button" data-resource-preview="${id}">${name}</button>
+    <span class="muted">${visual.label} · ${resourceSize(file.size)||'Google document'}</span>
+   </div>
+   <div class="resource-actions">
+    <a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>
+    ${manage}
+   </div>
+  </article>`;
  }).join('');
- if(!matches.length&&resources.files.length)$('resourcesList').textContent='No matching resources.';
+ const noMatches=document.createElement('p');
+ noMatches.className='resource-search-empty';
+ noMatches.textContent='No matching resources.';
+ list.append(noMatches);
+ resources.renderedFiles=resources.files;
+ }
+ let matched=0;
+ const cards=list.querySelectorAll('article.resource-row');
+ for(let i=0;i<cards.length;i++){
+  const visible=resources.files[i].name.toLocaleLowerCase().includes(query);
+  cards[i].hidden=!visible;
+  if(visible)matched++;
+ }
+ list.querySelector('.resource-search-empty').hidden=matched>0||resources.files.length===0;
+}
+function openResourcePreview(file){
+ if(!authenticated()||!file||!$('resourcesDialog').open)return;
+ const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
+ const stage=$('resourcePreviewStage');
+ stage.replaceChildren();
+ $('resourcePreviewHeading').textContent=file.name;
+ $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+ $('resourcePreviewMessage').textContent='';
+ if(visual.preview==='image'){
+  const img=document.createElement('img');
+  img.src=resourcePath('/'+id+'/preview');
+  img.alt=file.name;
+  img.className='resource-preview-image';
+  img.addEventListener('error',()=>{
+   if(dialog.open){stage.textContent='Image preview unavailable. Download the file to view it.';}
+  },{once:true});
+  stage.append(img);
+ }else if(visual.preview==='document'){
+  const frame=document.createElement('iframe');
+  frame.title='Preview of '+file.name;
+  frame.className='resource-preview-frame';
+  frame.referrerPolicy='no-referrer';
+  frame.src=resourcePath('/'+id+'/preview');
+  stage.append(frame);
+  $('resourcePreviewMessage').textContent='If the preview does not display, use Download file.';
+ }else if(file.hasThumbnail){
+  const img=document.createElement('img');
+  img.className='resource-preview-image';
+  img.alt='Google Drive preview of '+file.name;
+  img.src=resourcePath('/'+id+'/thumbnail');
+  img.addEventListener('error',()=>{
+   if(dialog.open)stage.textContent='No preview is available for this file. Download it to open it.';
+  },{once:true});
+  stage.append(img);
+  $('resourcePreviewMessage').textContent='Thumbnail preview only. Download the file to view its full contents.';
+ }else{
+  const icon=document.createElement('span');
+  icon.className='resource-file-glyph resource-preview-glyph';icon.textContent=visual.icon;
+  stage.append(icon);
+  $('resourcePreviewMessage').textContent='A preview is not available for this file type. Download it to open it.';
+ }
+ dialog.showModal();
 }
 async function loadResources(){
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope;
  $('resourcesMessage').textContent='Loading resources…';
+ resources.files=[];resources.renderedFiles=null;
  $('resourcesList').replaceChildren();
  $('resourcesAdmin').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
-  const result=await api(resourcePath());
+  const result=await (scope==='member'?getMemberResources():api(resourcePath()));
   if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||!$('resourcesDialog').open)return;
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
@@ -538,26 +700,42 @@ async function loadResources(){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
 }
-async function loadResourceActivity(more=false){
+async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
+ // A repeated click/toggle should not download the same page twice. A file
+ // mutation during a pending read instead schedules one subsequent refresh.
+ if(resources.historyLoading){
+  if(refresh)resources.historyRefreshPending=true;
+  return;
+ }
  if(!more){resources.historyCursor=null;resources.historyLoaded=false;$('resourcesHistoryList').replaceChildren();}
  if(more&&!resources.historyCursor)return;
- const version=sessionVersion;
+ const version=sessionVersion,historyRevision=resources.historyRevision,moreButton=$('resourcesHistoryMore');
+ resources.historyLoading=true;moreButton.disabled=true;
  try{
   const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
   const result=await api('/api/resources/activity'+q);
-  if(version!==sessionVersion||!$('resourcesDialog').open)return;
+  if(version!==sessionVersion||historyRevision!==resources.historyRevision||!$('resourcesDialog').open)return;
   for(const item of result.items||[]){
    const entry=document.createElement('div');entry.className='resources-history-item';
    const text=document.createElement('span');
    text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
-   const date=document.createElement('small');date.textContent=new Date(item.created_at).toLocaleString();
+   const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
    entry.append(text,date);$('resourcesHistoryList').append(entry);
   }
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
-  $('resourcesHistoryMore').classList.toggle('hidden',!resources.historyCursor);
+  moreButton.classList.toggle('hidden',!resources.historyCursor);
   if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
- }catch(error){$('resourcesMessage').textContent=error.message;}
+ }catch(error){if(version===sessionVersion&&historyRevision===resources.historyRevision&&$('resourcesDialog').open)$('resourcesMessage').textContent=error.message;}
+ finally{
+  if(version===sessionVersion&&historyRevision===resources.historyRevision){
+   resources.historyLoading=false;moreButton.disabled=false;
+   if(resources.historyRefreshPending){
+    resources.historyRefreshPending=false;
+    if(state.admin&&authenticated()&&$('resourcesDialog').open)void loadResourceActivity();
+   }
+  }
+ }
 }
 $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
@@ -567,6 +745,7 @@ $('shortcutResources').addEventListener('click',()=>{
  $('resourcesDialog').showModal();
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  loadResources();
+ if(state.admin&&$('resourcesHistoryPanel').open)void loadResourceActivity();
 });
 $('resourcesScope').addEventListener('change',()=>{
  if(!state.admin&&$('resourcesScope').value==='admin'){$('resourcesScope').value='member';return;}
@@ -583,15 +762,39 @@ $('resourcesUpload').addEventListener('click',async()=>{
  if(!authenticated()||!state.admin)return;
  const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
  if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
- if(file.size>8*1024*1024){$('resourcesMessage').textContent='Choose a file smaller than 8 MB.';return;}
+ if(file.size>25*1024*1024){$('resourcesMessage').textContent='Choose a file up to 25 MB.';return;}
  const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
   await api(resourcePath(),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
   if(version!==sessionVersion)return;
   $('resourcesFile').value='';await loadResources();
-  if(resources.historyLoaded)loadResourceActivity();
+  if(resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
+});
+$('resourcesList').addEventListener('click',event=>{
+ const button=event.target.closest('button[data-resource-preview]');
+ if(!button||!authenticated())return;
+ const file=resources.files.find(item=>item.id===decodeURIComponent(button.dataset.resourcePreview));
+ openResourcePreview(file);
+});
+$('resourcesList').addEventListener('error',event=>{
+ if(event.target.matches?.('img.resource-thumbnail'))event.target.remove();
+},true);
+$('resourcesDialog').addEventListener('close',()=>{
+ // A response started in an earlier dialog session must not populate a newly
+ // opened activity list or block its next page request.
+ resources.historyRevision++;
+ resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;
+ resources.historyCursor=null;
+ $('resourcesHistoryList').replaceChildren();
+ $('resourcesHistoryMore').disabled=false;
+ $('resourcesHistoryMore').classList.add('hidden');
+ $('resourcePreviewDialog').close();
+});
+$('resourcePreviewDialog').addEventListener('close',()=>{
+ $('resourcePreviewStage').replaceChildren();
+ $('resourcePreviewDownload').removeAttribute('href');
 });
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
@@ -599,11 +802,7 @@ $('resourcesList').addEventListener('click',async event=>{
  const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
  if(!record)return;
  const action=button.dataset.resourceAction;
- if(action==='report'){
-  if(state.admin)window.TMCContent?.openReport('resource',record.id,resources.scope);
-  return;
- }
- if(action!=='ack'&&!state.admin)return;
+ if(!state.admin)return;
  let name;
  if(action==='rename'){
   name=window.prompt('New file name',record.name);
@@ -615,26 +814,134 @@ $('resourcesList').addEventListener('click',async event=>{
  try{
   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
-  else if(action==='require')await api(resourcePath('/'+id+'/requirement'),{method:'PATCH',body:JSON.stringify({required:!record.requires_ack})});
-  else if(action==='ack')await api(resourcePath('/'+id+'/acknowledge'),{method:'POST'});
   else return;
   if(version===sessionVersion)await loadResources();
-  if(state.admin&&resources.historyLoaded)loadResourceActivity();
+  if(state.admin&&resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
+$('openSettings').addEventListener('click',async()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ $('settingsDialog').showModal();
+ $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
+ const version=sessionVersion;
+ const result=await loadAccountSettings();
+ if(version!==sessionVersion||!$('settingsDialog').open)return;
+ $('settingsAppearance').value=displaySettings.appearance;
+ $('settingsTimeFormat').value=displaySettings.timeFormat;
+ $('settingsDateFormat').value=displaySettings.dateFormat;
+ $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
+ $('settingsSave').disabled=!result;
+});
+$('settingsCancel').addEventListener('click',()=>$('settingsDialog').close());
+$('settingsForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('settingsSave').disabled)return;
+ const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value};
+ const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
+ try{
+  const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  if(version!==sessionVersion)return;
+  settingsPersonId=String(state.personId);
+  applyDisplaySettings(result.preferences);
+  $('settingsMessage').textContent='Settings saved.';
+ }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)button.disabled=false;}
+});
+$('deactivateAccount').addEventListener('click',()=>{
+ if(!authenticated())return;
+ $('settingsDialog').close();
+ $('deactivateForm').reset();$('deactivateMessage').textContent='';
+ $('deactivateDialog').showModal();
+ $('deactivatePassword').focus();
+});
+$('deactivateCancel').addEventListener('click',()=>{
+ $('deactivateDialog').close();
+ if(authenticated())$('settingsDialog').showModal();
+});
+$('deactivateForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('deactivateSubmit').disabled)return;
+ const button=$('deactivateSubmit'),version=sessionVersion;
+ button.disabled=true;$('deactivateMessage').textContent='';
+ try{
+  const result=await api('/api/account/deactivate',{method:'POST',
+   body:JSON.stringify({password:$('deactivatePassword').value,confirm:$('deactivateConfirmation').value})});
+  if(version!==sessionVersion||!result.ok)return;
+  screen('locked');
+  sessionChannel?.postMessage({type:'locked'});
+  notice('Your account is deactivated. Ask an administrator to reactivate it.');
+ }catch(error){if(version===sessionVersion)$('deactivateMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
 $('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
+function showPendingEmail(preferences){
+ clearTimeout(emailResendTimer);emailResendTimer=null;
+ emailPendingState=preferences?.pending?preferences:null;
+ const pending=Boolean(authenticated()&&emailPendingState);
+ $('emailPendingNotice').classList.toggle('hidden',!pending);
+ if(!pending){$('emailPendingMessage').textContent='';return;}
+ $('emailPendingAddress').textContent=emailPendingState.pending;
+ const expiry=Date.parse(emailPendingState.expiresAt||'');
+ $('emailPendingExpiry').textContent=Number.isFinite(expiry)?
+  (expiry<=Date.now()?'The current link has expired.':'Expires '+dateTimeString(emailPendingState.expiresAt)+'.'):'';
+ const deadline=Date.parse(emailPendingState.resendAfter||'');
+ const delay=Number.isFinite(deadline)?Math.max(0,deadline-Date.now()):0;
+ const button=$('emailPendingResend');
+ button.disabled=delay>0;
+ button.textContent=delay>0?'Resend in '+Math.ceil(delay/60000)+' min':'Resend verification email';
+ if(delay>0)emailResendTimer=setTimeout(()=>{
+  if(authenticated()&&emailPendingState)showPendingEmail(emailPendingState);
+ },Math.min(delay+100,60_000));
+}
+function refreshEmailStatus(){
+ if(!authenticated())return Promise.resolve(null);
+ // Sign-in and the optional email prompt can happen together. Share their
+ // read instead of sending duplicate requests, but discard stale responses.
+ if(emailStatusRequest)return emailStatusRequest;
+ const version=sessionVersion,revision=++emailStatusRevision;
+ const pending=(async()=>{
+  try{
+   const preferences=await api('/api/email-preferences');
+   if(version!==sessionVersion||revision!==emailStatusRevision)return null;
+   showPendingEmail(preferences);
+   return preferences;
+  }catch{return null;}
+ })();
+ emailStatusRequest=pending;
+ void pending.finally(()=>{if(emailStatusRequest===pending)emailStatusRequest=null;});
+ return pending;
+}
+$('emailPendingResend').addEventListener('click',async()=>{
+ if(!authenticated()||!emailPendingState?.pending||$('emailPendingResend').disabled)return;
+ const version=sessionVersion,address=emailPendingState.pending,button=$('emailPendingResend');
+ button.disabled=true;$('emailPendingMessage').textContent='Sending a new link…';
+ try{
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:true})});
+  if(version!==sessionVersion)return;
+  emailStatusRevision++;emailStatusRequest=null;
+  showPendingEmail(result);
+  $('emailPendingMessage').textContent=result.pending?'A new verification email was sent. Your old link is no longer valid.':'Email alerts are enabled.';
+ }catch(error){
+  if(version!==sessionVersion)return;
+  $('emailPendingMessage').textContent=error.message;
+  await refreshEmailStatus();
+  if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
+ }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
+});
 $('emailSettingsButton').addEventListener('click',async()=>{
+ $('settingsDialog').close();
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
  try{
-  const prefs=await api('/api/email-preferences');
-  if(version!==sessionVersion||!$('emailDialog').open)return;
+  const prefs=await refreshEmailStatus();
+  if(version!==sessionVersion||!$('emailDialog').open||!prefs)return;
   $('emailAddress').value=prefs.pending||prefs.email||'';
   $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
-  $('emailMessage').textContent=prefs.pending?'Confirm the link sent to '+prefs.pending+' to activate email alerts.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
@@ -660,7 +967,10 @@ $('emailForm').addEventListener('submit',async event=>{
   const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
-  $('emailMessage').textContent=result.pending?'Confirmation link sent to '+result.pending+'. Open the link to enable alerts.':result.enabled?'Email alerts enabled.':'Email alerts disabled.';
+  emailStatusRevision++;emailStatusRequest=null;
+  showPendingEmail(result);
+  $('emailDialog').close();
+  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
@@ -797,7 +1107,11 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{try{await refreshSession();if(authenticated())await reload({background:true});}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+ sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){
+   await reload({background:true});
+   // Poll only while another tab/device could complete pending verification.
+   if(emailPendingState?.pending)await refreshEmailStatus();
+  }}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);

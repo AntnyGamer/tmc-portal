@@ -116,6 +116,28 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  assert.equal(gate.status,200);
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
+test('HTTPS verification forms behind Render proxy accept same-origin posts and reject cross-origin posts',()=>withServer(async base=>{
+ const http=require('node:http');
+ const endpoint=new URL(base+'/email/verify');
+ // Node's fetch() overrides Host with the destination's address, so use the
+ // core HTTP client to simulate Render forwarding the original public host.
+ const post=origin=>new Promise((resolve,reject)=>{
+  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',
+   headers:{Host:'tmc-leadership-portal.onrender.com',Origin:origin,
+    'Content-Type':'application/x-www-form-urlencoded'}},response=>{
+   let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);
+   response.on('end',()=>resolve({status:response.statusCode,body}));
+  });
+  req.on('error',reject);req.end('token=not-a-real-token');
+ });
+ const allowed=await post('https://tmc-leadership-portal.onrender.com');
+ assert.equal(allowed.status,400);
+ assert.match(allowed.body,/Invalid confirmation link/);
+ const denied=await post('https://attacker.example');
+ assert.equal(denied.status,403);
+ assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
+}));
+
 test('rank hierarchy, multiple roles and hashing',async()=>{
  assert.equal(RANKS.length,19);assert.equal(RANKS[0],'President');assert.equal(RANKS.at(-1),'Standards Director');
  assert.deepEqual(sortedRoles(['Secretary','President']),['President','Secretary']);
@@ -218,6 +240,16 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
  assert.equal(member.status,200);
  const listing=await request(base,'/api/resources','GET',null,member.cookie);
  assert.equal(listing.status,200);
+ const id='1saPzq4v1GdKX6T23bYT';
+ for(const suffix of ['/thumbnail','/preview']){
+  assert.equal((await request(base,'/api/resources/'+id+suffix)).status,401,
+   'Preview bytes must not be available without a personal sign-in');
+  assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,gate.cookie)).status,401);
+  assert.equal((await request(base,'/api/resources/'+id+suffix+'?scope=admin','GET',null,member.cookie)).status,403,
+   'Members must not preview the administrator folder');
+  assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,member.cookie)).status,503,
+   'Unconfigured Drive credentials must not expose previews');
+ }
  assert.deepEqual(listing.json,{configured:false,files:[],canManage:false,scope:'member'});
  for(const [method,url] of [['PATCH','/api/resources/1saPzq4v1GdKX6T23bYT'],['DELETE','/api/resources/1saPzq4v1GdKX6T23bYT']]){
   assert.equal((await request(base,url,method,{name:'Changed.pdf'},member.cookie)).status,403);

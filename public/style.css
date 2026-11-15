@@ -132,3 +132,97 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .task-response select{min-height:42px}
  .task-actions button{min-height:38px}
 }
+
+/* Verified-email confirmation remains visible without blocking portal use. */
+.email-pending-notice{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px;padding:14px 16px;border:1px solid #e2d8e8;border-radius:10px;background:#faf7fc;color:#36253d}
+.email-pending-copy{min-width:0;overflow-wrap:anywhere}
+.email-pending-copy>strong{font-size:14px}
+.email-pending-copy p{font-size:13px;line-height:1.5;margin:6px 0 0}
+.email-pending-copy p.muted:empty{display:none}
+.email-pending-notice button{flex-shrink:0;white-space:nowrap}
+@media(max-width:560px){.email-pending-notice{align-items:stretch;flex-direction:column}.email-pending-notice button{align-self:flex-start}}
+
+
+/* Personal settings — accessible, minimal account controls. */
+.settings-modal{width:min(92vw,460px)}
+.settings-account-section{border-top:1px solid #e8e2e9;margin-top:20px;padding-top:16px}
+.settings-account-section h3{font-size:14px;margin:0 0 8px}
+.settings-link{display:block;width:100%;text-align:left;padding:11px 6px;font-size:13px;line-height:1.4;color:#51315b;background:transparent;border:0;border-radius:7px;text-decoration:none;cursor:pointer}
+.settings-link:hover,.settings-link:focus-visible{background:#f6f1f8}
+.settings-link.settings-danger,.settings-danger{color:#ab3949}
+.settings-disclaimer{font-size:11px;line-height:1.5;margin:8px 0 0}
+.settings-modal .form-fields label{margin-top:10px}
+.settings-modal .form-fields select{max-width:100%}
+
+/* Dark mode is applied only to the signed-in account. Public pages keep
+   their light theme, and the initial login never inherits another user's settings. */
+:root[data-theme="dark"]{color-scheme:dark;background:#16121c;color:#eee8f1}
+:root[data-theme="dark"] body{background:#16121c;color:#eee8f1}
+:root[data-theme="dark"] :is(.modal,.account-menu,.notifications-panel,.notice){background:#24202b;color:#f1eaf4;border-color:#494051}
+:root[data-theme="dark"] :is(input,select,textarea,.task-response select,.sheet-cell){background:#211c28;color:#f0eaf2;border-color:#574b60}
+:root[data-theme="dark"] :is(input,textarea)::placeholder{color:#a69baa}
+:root[data-theme="dark"] :is(.small-btn,.portal-shortcut){background:#2b2333;color:#d9b8e6;border-color:#57495f}
+:root[data-theme="dark"] :is(.small-btn,.portal-shortcut):hover{background:#3b2d45}
+:root[data-theme="dark"] :is(.primary){background:#7c4a8e;border-color:#9562a6;color:#fff}
+:root[data-theme="dark"] :is(.primary):hover{background:#945caa}
+:root[data-theme="dark"] :is(.header,.person,.archived,.task-extras,.resource-row,.resources-list,.resources-admin,.announcement-row,.settings-account-section,.dashboard-metric,.resources-history,.resources-history-item,.archive-toggle,.cycle-record,.acknowledgment-row,.notification-item,.rules-acknowledgment,.announcements-editor,.acknowledgments-report){border-color:#3f3548}
+:root[data-theme="dark"] :is(.header,.dashboard-metric,.account-menu-area){color:#eee8f1}
+:root[data-theme="dark"] :is(.modal,.content-modal,.donation-modal){box-shadow:0 22px 65px #08060b99}
+:root[data-theme="dark"] :is(.account-menu-item,.account-menu-button,.inline-button,.text-btn,.resource-info a,.settings-link,.rules-acknowledgment>a,.public-roles-link,.notification-button,.dashboard-heading h2,.dashboard-metric strong,.tab.selected,.cycle-history summary,.resources-history summary){color:#d5addf}
+:root[data-theme="dark"] :is(.account-menu-item,.settings-link,.account-menu-button):hover{background:#382b41}
+:root[data-theme="dark"] .portal-shortcut[aria-current="page"]{background:#493351;border-color:#84618f;color:#fff}
+:root[data-theme="dark"] :is(.notification-item.unread,.activation-issued,.email-pending-notice,.you,.sheet-cell:hover,.sheet-cell:focus-visible,.overdue-filter.selected){background:#302438;border-color:#56415f;color:#eee8f1}
+:root[data-theme="dark"] :is(.muted,.rank,.due,.empty,.archived,.archive-meta,.task-copy p,.role,.signed-in,.brand span,.announcement-body,.announcement-meta,.dashboard-metric span,.settings-disclaimer,.task-settings-help,.resources-history-item small,.archive-toggle,.form-fields p,.progress-count,.cycle-history,.resources-history summary){color:#b7adbd}
+:root[data-theme="dark"] :is(.announcement-pill,.inactive-badge){background:#42324a;color:#e5c6ed}
+:root[data-theme="dark"] .announcement-pill.pending{background:#534126;color:#f4dcac}
+:root[data-theme="dark"] :is(.overdue-label,.overdue-filter.selected){background:#492b37;color:#ffd0d8}
+:root[data-theme="dark"] :is(.danger,.settings-link.settings-danger,.settings-danger){color:#ff9aa9}
+:root[data-theme="dark"] .task{border-left-color:#574060}
+:root[data-theme="dark"] .task-progress progress,
+:root[data-theme="dark"] .task-progress progress::-webkit-progress-bar{background:#44344d}
+:root[data-theme="dark"] .tab{border-bottom-color:#44394b}
+:root[data-theme="dark"] .tab.selected{border-bottom-color:#c59bd4}
+:root[data-theme="dark"] .form-fields .error{color:#ffa9b5}
+
+
+/* Resource gallery: real thumbnails when Drive provides them, file tiles otherwise. */
+.resources-modal{width:min(95vw,820px)}
+.resources-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;max-height:55vh;overflow:auto;border:0;padding:3px 2px 6px}
+.resource-row[hidden],.resource-search-empty[hidden]{display:none!important}
+.resource-search-empty{grid-column:1/-1;padding:14px 5px;color:#76697d;font-size:13px}
+.resource-row{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:9px;min-width:0;padding:0 0 12px;border:1px solid #e7e0e9;border-radius:10px;overflow:hidden}
+.resource-thumbnail-button{position:relative;display:block;width:100%;height:145px;padding:0;border:0;border-bottom:1px solid #eee8f0;border-radius:0;background:#f6f2f8;overflow:hidden;cursor:pointer}
+.resource-thumbnail-fallback{display:flex;height:100%;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#6a5674;font-size:11px}
+.resource-file-glyph{font-size:37px;line-height:1}
+.resource-thumbnail{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#f7f5f8}
+.resource-thumbnail-button:hover,.resource-thumbnail-button:focus-visible{outline:2px solid #9364a3;outline-offset:-2px}
+.resource-info{padding:0 11px;gap:5px}
+.resource-title{display:block;border:0;background:transparent;text-align:left;padding:0;color:#603469;font:inherit;font-size:13px;font-weight:650;cursor:pointer;overflow-wrap:anywhere}
+.resource-title:hover,.resource-title:focus-visible{text-decoration:underline}
+.resource-info span{line-height:1.45}
+.resource-actions{display:flex;flex-wrap:wrap;gap:9px;padding:0 11px;margin-top:auto;align-items:center}
+.resource-actions .inline-button{font-size:11px}
+.resource-preview-dialog{width:min(95vw,910px);max-height:94vh}
+.resource-preview-dialog .dialog-heading h2{overflow-wrap:anywhere;min-width:0}
+.resource-preview-stage{display:flex;justify-content:center;align-items:center;height:min(64vh,660px);min-height:220px;overflow:auto;background:#f6f3f8;border:1px solid #e6e0ea;border-radius:9px}
+.resource-preview-image{display:block;max-width:100%;max-height:100%;object-fit:contain}
+.resource-preview-frame{border:0;display:block;width:100%;height:100%;background:white}
+.resource-preview-glyph{font-size:84px}
+.resource-preview-message{font-size:12px;line-height:1.5;margin:10px 0 14px}
+.resource-preview-download{display:inline-block;text-decoration:none}
+:root[data-theme="dark"] .resource-row,
+:root[data-theme="dark"] .resource-thumbnail-button,
+:root[data-theme="dark"] .resource-preview-stage{border-color:#4a3b51}
+:root[data-theme="dark"] .resource-thumbnail-button,
+:root[data-theme="dark"] .resource-preview-stage{background:#302637}
+:root[data-theme="dark"] .resource-thumbnail{background:#292331}
+:root[data-theme="dark"] .resource-thumbnail-fallback{color:#bba8c4}
+:root[data-theme="dark"] .resource-title{color:#d5addf}
+@media(max-width:480px){
+ .resources-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .resource-row{flex-direction:column;align-items:stretch;gap:8px}
+ .resource-thumbnail-button{height:120px}
+ .resource-actions{gap:8px}
+ .resource-preview-stage{height:min(60vh,530px)}
+}
+@media(max-width:350px){.resources-list{grid-template-columns:1fr}}

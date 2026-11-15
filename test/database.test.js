@@ -36,6 +36,21 @@ test('database migration, session rotation, admin transactions and archive curso
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);
   const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
   assert.equal((await request('/api/session',{cookie:gate.cookie})).body.stage,'locked');
+  assert.equal((await request('/api/settings',{cookie:gate.cookie})).status,401);
+  const firstSettings=await request('/api/settings',{cookie:owner.cookie});
+  assert.deepEqual(firstSettings.body.preferences,{appearance:'light',timeFormat:'12h',dateFormat:'short'});
+  for(const invalid of [{appearance:'neon',timeFormat:'24h',dateFormat:'iso'}, {appearance:'dark',timeFormat:'24h',dateFormat:'iso',is_admin:true}]){
+   assert.equal((await request('/api/settings',{method:'PATCH',body:invalid,cookie:owner.cookie})).status,400);
+  }
+  const chosen={appearance:'dark',timeFormat:'24h',dateFormat:'dmy'};
+  const changedSettings=await request('/api/settings',{method:'PATCH',body:chosen,cookie:owner.cookie});
+  assert.equal(changedSettings.status,200);
+  assert.deepEqual(changedSettings.body.preferences,chosen);
+  assert.deepEqual((await request('/api/settings',{cookie:owner.cookie})).body.preferences,chosen);
+  assert.equal((await request('/api/account/deactivate',{method:'POST',body:{password:'INCORRECT_PASSWORD',confirm:'DEACTIVATE'},cookie:owner.cookie})).status,403);
+  assert.equal((await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'no'},cookie:owner.cookie})).status,400);
+  const lastAdmin=await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'DEACTIVATE'},cookie:owner.cookie});
+  assert.equal(lastAdmin.status,409,'Last active administrator must remain');
   const placeholder=await request('/api/people',{method:'POST',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true},cookie:owner.cookie});assert.equal(placeholder.status,201);
   const occupied=await request('/api/people',{method:'POST',body:{name:'Not Allowed',roles:['Secretary','Treasurer'],is_admin:false},cookie:owner.cookie});
   assert.equal(occupied.status,409);assert.match(occupied.body.error,/Secretary.*Pending Admin/);
@@ -66,7 +81,19 @@ test('database migration, session rotation, admin transactions and archive curso
   assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
   const nextGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
   const member=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextGate.cookie});assert.equal(member.status,200);assert.equal(member.body.admin,false);
-  assert.equal((await request('/api/lock',{method:'POST',cookie:member.cookie})).status,200);
+  assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,
+   {appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},'preferences survive account permission changes');
+  const selfDeactivate=await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'DEACTIVATE'},cookie:member.cookie});
+  assert.equal(selfDeactivate.status,200);
+  assert.equal(selfDeactivate.body.ok,true);
   assert.equal((await request('/api/overview',{cookie:member.cookie})).status,401);
+  const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=1');
+  assert.equal(disabled.rows[0].is_active,false);
+  assert.deepEqual(disabled.rows[0].ui_preferences,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+  const nextLogin=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
+  const denied=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextLogin.cookie});
+  assert.equal(denied.status,403,'deactivated users cannot sign back in');
+  const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=1');
+  assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

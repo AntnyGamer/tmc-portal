@@ -31,7 +31,7 @@ app.use((req,res,next)=>{
  res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
- res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'");
  if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
@@ -128,7 +128,15 @@ function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete
 function restrictOrigin(req,res,next){
  if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
   const origin=req.headers.origin;
-  if(origin){try{if(new URL(origin).origin!==`${req.protocol}://${req.headers.host}`)return res.status(403).json({error:'Invalid request origin.'});}catch{return res.status(403).json({error:'Invalid request origin.'});}}
+  if(origin){try{
+   const received=new URL(origin).origin;
+   const direct=`${req.protocol}://${req.headers.host}`;
+   // Render terminates HTTPS before Node. Compare against the configured public
+   // HTTPS origin only when the request also targets that exact public host.
+   const publicOrigin=publicPortalOrigin();
+   const proxyHttps=req.headers.host===new URL(publicOrigin).host&&received===publicOrigin;
+   if(received!==direct&&!proxyHttps)return res.status(403).json({error:'Invalid request origin.'});
+  }catch{return res.status(403).json({error:'Invalid request origin.'});}}
   else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
  }next();
 }
@@ -161,6 +169,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_hash VARCHAR(64);
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_expires_at TIMESTAMPTZ;
  ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
@@ -411,6 +420,68 @@ app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,n
  await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
+// Display preferences belong to the individual account and are shared across devices.
+const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const VALID_UI_PREFERENCES=Object.freeze({
+ appearance:['light','dark'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+});
+function normalizedPreferences(value){
+ const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+ return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
+  [key,VALID_UI_PREFERENCES[key].includes(raw[key])?raw[key]:fallback]));
+}
+function validPreferencePatch(value){
+ return value&&typeof value==='object'&&!Array.isArray(value)&&
+  Object.keys(value).length===3&&
+  Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.prototype.hasOwnProperty.call(value,key)&&VALID_UI_PREFERENCES[key].includes(value[key]));
+}
+app.get('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.patch('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, and date format.'});
+ const {rows}=await pool.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1 AND is_active=TRUE RETURNING ui_preferences',
+  [req.user.personId,JSON.stringify(req.body)]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),db,async(req,res,next)=>{try{
+ if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
+  return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
+ const client=await pool.connect();
+ let response;
+ try{
+  await client.query('BEGIN');
+  // Match administrator changes, preventing two admins from retiring together.
+  await client.query('SELECT pg_advisory_xact_lock(214,1)');
+  const {rows}=await client.query('SELECT name,is_admin,is_active,password_hash FROM people WHERE id=$1 FOR UPDATE',[req.user.personId]);
+  const account=rows[0];
+  if(!account?.is_active)response={status:401,error:'Account is no longer active.'};
+  else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
+  else{
+   if(account.is_admin){
+    const admins=await client.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1',[req.user.personId]);
+    if(admins.rows[0].count<1)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+   }
+   if(!response){
+    await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
+      email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+      activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
+      WHERE id=$1`,[req.user.personId]);
+    await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+    await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
+   }
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ if(response)return res.status(response.status).json({error:response.error});
+ correctLogin(req);
+ clearSession(res);
+ res.json({ok:true});
+}catch(error){next(error);}});
+
 app.post('/api/lock',async(req,res,next)=>{try{
  const user=currentUser(req);
  if(user){await initDb();await pool.query('DELETE FROM portal_sessions WHERE id=$1',[user.sid]);}
@@ -842,8 +913,13 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,
 });
 // Members choose their own verified email address. Administrators cannot opt in other users.
 app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at FROM people WHERE id=$1',[req.user.personId]);
- res.json({configured:emailAvailable(),email:rows[0]?.email_address||'',enabled:rows[0]?.email_enabled||false,pending:rows[0]?.email_pending||'',prompt:!rows[0]?.email_prompt_dismissed_at&&!rows[0]?.email_address&&!rows[0]?.email_pending});
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
+ const preference=rows[0]||{};
+ const pending=preference.email_pending||'';
+ const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
+ res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),pending,
+  resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
+  prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
 }catch(error){next(error);}});
 app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
@@ -864,7 +940,7 @@ app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>
  const token=crypto.randomBytes(32).toString('hex');
  const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
   email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
-  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING id`,
+  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING email_verification_sent_at,email_verify_expires`,
   [req.user.personId,address,tokenHash(token)]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
@@ -874,7 +950,9 @@ ${publicPortalOrigin()}/email/verify?token=${token}
 This request expires in 24 hours. If you did not request this, ignore this message.`,
   idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
- res.json({ok:true,pending:address,verified:false});
+ const sentAt=changed.rows[0].email_verification_sent_at;
+ res.json({ok:true,pending:address,verified:false,
+  resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET only displays a confirmation form; link-preview crawlers cannot activate emails.
 app.get('/email/verify',(req,res)=>{
@@ -909,24 +987,36 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
  const files=await drive.list();
- res.json({configured:true,files:await resourceFeatures.requirements(scope,files,req.user.personId),
-  canManage:req.user.level==='admin',scope});
+ res.json({configured:true,files,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
-app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{try{
- const {drive}=await resourceContext(req);
- const file=await drive.download(req.params.id);
- res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
- res.type(file.mimeType==='text/html'?'application/octet-stream':file.mimeType);
- let bytes=0;
- const limit=new Transform({transform(chunk,encoding,callback){
-  bytes+=chunk.length;
-  if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
-  callback(null,chunk);
- }});
- await pipeline(file.stream,limit,res);
-}catch(error){if(res.headersSent)res.destroy();else next(error);}});
+async function sendResourceStream(req,res,next,mode){
+ try{
+  const {drive}=await resourceContext(req);
+  const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
+   await drive.download(req.params.id,{preview:mode==='preview'});
+  if(mode==='preview'){
+   res.setHeader('X-Frame-Options','SAMEORIGIN');
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  }
+  if(mode!=='thumbnail')res.setHeader('Content-Disposition',
+   `${mode==='preview'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+  // Text and CSV must not be interpreted as HTML even with misleading content.
+  res.type(mode==='preview'&&['text/plain','text/csv'].includes(file.mimeType)?
+   'text/plain; charset=utf-8':file.mimeType);
+  let bytes=0;
+  const limit=new Transform({transform(chunk,encoding,callback){
+   bytes+=chunk.length;
+   if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
+   callback(null,chunk);
+  }});
+  await pipeline(file.stream,limit,res);
+ }catch(error){if(res.headersSent)res.destroy();else next(error);}
+}
+app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
+app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
+app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
 app.post('/api/resources',session,requireMember,requireAdmin,db,
- express.raw({type:'application/octet-stream',limit:'8mb'}),async(req,res,next)=>{try{
+ express.raw({type:'application/octet-stream',limit:'25mb'}),async(req,res,next)=>{try{
  let name;
  try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
  catch{return res.status(400).json({error:'Invalid file name.'});}
@@ -938,17 +1028,15 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
 }catch(error){next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
- const original=await drive.lookup(req.params.id);
- const file=await drive.rename(req.params.id,req.body?.name);
+ const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
- res.json({file,previousName:original.name});
+ res.json({file,previousName});
 }catch(error){next(error);}});
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=await resourceContext(req);
- const file=await drive.lookup(req.params.id);
  const result=await drive.trash(req.params.id);
- await logResourceEvent(req.user,'resource_trashed',file.name,scope);
- res.json(result);
+ await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
+ res.json({ok:true});
 }catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{

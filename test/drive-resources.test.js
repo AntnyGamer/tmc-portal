@@ -64,6 +64,34 @@ test('upload enforces a small file allowlist and pins the parent folder server-s
  assert.match(operation.headers['Content-Type'],/^multipart\/related; boundary=/);
 });
 
+test('25 MB uploads use a Google Drive resumable session and stay inside the resources folder',async()=>{
+ assert.equal(MAX_BYTES,25*1024*1024);
+ const calls=[];
+ const session='https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=opaque-test-id';
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='POST')return {headers:{location:session},data:null};
+  if(opts.method==='PUT')return {data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(MAX_BYTES)}};
+  throw Error('Unexpected upload operation');
+ }});
+ const result=await drive.upload({name:'Large.pdf',buffer:Buffer.alloc(MAX_BYTES)});
+ assert.equal(result.name,'Large.pdf');
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].method,'POST');
+ assert.equal(calls[0].params.uploadType,'resumable');
+ assert.deepEqual(calls[0].data.parents,[FOLDER]);
+ assert.equal(calls[0].headers['X-Upload-Content-Length'],String(MAX_BYTES));
+ assert.equal(calls[1].method,'PUT');
+ assert.equal(calls[1].url,session);
+ assert.equal(calls[1].data.length,MAX_BYTES);
+ assert.equal(calls[1].timeout,90_000);
+});
+
+test('Drive upload refuses a resumable session outside the Google API host',async()=>{
+ const drive=createResourceDrive({request:async()=>({headers:{location:'https://elsewhere.example/collect'},data:null})});
+ await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+});
+
 test('native Docs can be downloaded as PDF but cannot access files outside the folder',async()=>{
  const drive=createResourceDrive({request:async opts=>{
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Welcome',parents:[FOLDER],mimeType:'application/vnd.google-apps.document'}};
@@ -77,6 +105,74 @@ test('native Docs can be downloaded as PDF but cannot access files outside the f
  assert.equal(Buffer.concat(chunks.map(x=>Buffer.from(x))).toString(),'PDF_CONTENT');
 });
 
+test('Drive lists thumbnails without revealing their private short-lived URLs',async()=>{
+ const drive=createResourceDrive({request:async opts=>{
+  assert.ok(opts.params.fields.includes('hasThumbnail'));
+  return {data:{files:[{id:FILE,name:'Flyer.png',mimeType:'image/png',
+   hasThumbnail:true,thumbnailLink:'https://lh3.googleusercontent.com/private-thumbnail'}]}};
+ }});
+ const files=await drive.list();
+ assert.equal(files[0].hasThumbnail,true);
+ assert.equal(files[0].thumbnailLink,undefined);
+ assert.equal(JSON.stringify(files).includes('googleusercontent'),false);
+});
+
+test('private previews verify folder membership and MIME type before sending file bytes',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('IMAGE_DATA')])};
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',
+   size:'1234',parents:[FOLDER]}};
+  throw Error('Unexpected request');
+ }});
+ const file=await drive.download(FILE,{preview:true});
+ assert.equal(file.mimeType,'image/png');
+ assert.equal(file.name,'Flyer.png');
+ let bytes='';for await(const chunk of file.stream)bytes+=chunk.toString();
+ assert.equal(bytes,'IMAGE_DATA');
+ assert.equal(calls.length,2);
+ const office=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url.endsWith('/'+FILE),true,'Office previews must not download original bytes');
+  return {data:{id:FILE,name:'Flyer.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',parents:[FOLDER]}};
+ }});
+ await assert.rejects(()=>office.download(FILE,{preview:true}),{status:415});
+ const outside=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url.endsWith('/'+FILE),true);
+  return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:['private-other-folder']}};
+ }});
+ await assert.rejects(()=>outside.download(FILE,{preview:true}),{status:404});
+});
+
+test('private thumbnail proxy validates parents, Google host and image responses',async()=>{
+ const calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:[FOLDER],
+   thumbnailLink:'https://lh3.googleusercontent.com/a/thumbnail?sz=w240'}};
+  assert.equal(opts.url,'https://lh3.googleusercontent.com/a/thumbnail?sz=w240');
+  assert.equal(opts.responseType,'stream');
+  assert.equal(opts.maxRedirects,0);
+  return {data:Readable.from([Buffer.from('JPEG_BYTES')]),headers:{'content-type':'image/jpeg'}};
+ }});
+ const image=await drive.thumbnail(FILE);
+ assert.equal(image.mimeType,'image/jpeg');
+ assert.equal(image.maxBytes,2*1024*1024);
+ assert.equal(calls.length,2);
+ const payload=[];for await(const chunk of image.stream)payload.push(chunk);
+ assert.equal(Buffer.concat(payload).toString(),'JPEG_BYTES');
+ const invalid=createResourceDrive({request:async opts=>({data:{id:FILE,name:'Safe.png',
+  mimeType:'image/png',parents:[FOLDER],thumbnailLink:'https://evil.example/private'}})});
+ await assert.rejects(()=>invalid.thumbnail(FILE),{status:404});
+ const spoof=createResourceDrive({request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Safe.png',mimeType:'image/png',parents:[FOLDER],
+   thumbnailLink:'https://lh3.googleusercontent.com/something'}};
+  return {data:Readable.from(['not an image']),headers:{'content-type':'text/html'}};
+ }});
+ await assert.rejects(()=>spoof.thumbnail(FILE),{status:404});
+});
+
 test('renames and deletions remain soft changes only',async()=>{
  const calls=[];
  const drive=createResourceDrive({request:async opts=>{
@@ -87,7 +183,11 @@ test('renames and deletions remain soft changes only',async()=>{
  }});
  const renamed=await drive.rename(FILE,'Guide updated.pdf');
  assert.equal(renamed.name,'Guide updated.pdf');
- await drive.trash(FILE);
+ assert.equal(renamed.previousName,'Guide.pdf');
+ const trashed=await drive.trash(FILE);
+ assert.deepEqual(trashed,{ok:true,previousName:'Guide.pdf'});
+ assert.equal(calls.filter(c=>c.method==='GET').length,2,
+  'Rename and trash each verify folder membership once, not twice');
  assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
  assert.deepEqual(calls.at(-1).data,{trashed:true});
  assert.equal(calls.some(c=>c.method==='DELETE'),false);

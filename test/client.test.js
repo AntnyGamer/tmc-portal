@@ -28,9 +28,10 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/session')return json({stage:'locked',admin:false,personId:null,personName:null});
   if(url==='/api/lock')return json({ok:true});
   if(url==='/api/notifications')return json({notifications:[],unread_count:0});
+  if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -534,6 +535,112 @@ test('Restore cannot be submitted twice while the first restore is pending',asyn
  button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
 });
 
+test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
+ const p=await portal(t);
+ p.activate();p.client.render();
+ assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
+ assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
+ p.$('accountMenuButton').click();p.$('openSettings').click();
+ await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,true);
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('emailDialog').open,true);
+});
+
+test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsDateFormat').value='dmy';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.match(p.client.dateTimeString('2026-11-15T13:30:00'),/15\/11\/2026.*13:30/);
+ assert.equal(p.client.dateString('2026-11-15'),'15/11/2026');
+ p.client.screen('locked');
+ assert.equal(p.w.document.documentElement.dataset.theme,'light');
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.client.getDisplaySettings().dateFormat,'short');
+});
+
+test('loading unchanged display preferences does not rebuild existing task controls',async t=>{
+ const p=await portal(t,url=>url==='/api/settings'?json({
+  preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}
+ }):undefined);
+ p.activate();
+ const existingRow=p.$('leaders').querySelector('.person');
+ assert.ok(existingRow);
+ p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+ assert.equal(p.$('settingsMessage').textContent,'');
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ // The mock has no PATCH handler, so the server-side refusal leaves the DOM untouched.
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+});
+
+test('appearance-only changes use CSS without rebuilding task controls',async t=>{
+ let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'&&options?.method==='PATCH'){
+   saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+  if(url==='/api/settings')return json({preferences:saved});
+ });
+ p.activate();
+ const existing=p.$('leaders').querySelector('.person');
+ assert.ok(existing);
+ p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.equal(p.$('leaders').querySelector('.person'),existing,
+  'Switching dark mode must not rebuild the task list');
+ p.$('settingsTimeFormat').value='24h';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'short'});
+ assert.notEqual(p.$('leaders').querySelector('.person'),existing,
+  'Changing time format should refresh displayed task timestamps');
+});
+test('deactivation requires user confirmation and locks the portal on success',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
+  if(url==='/api/account/deactivate'){requests.push(JSON.parse(options.body));return json({ok:true});}
+ });
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('deactivateAccount').click();
+ assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('deactivateDialog').open,true);
+ p.$('deactivatePassword').value='test-password';
+ p.$('deactivateConfirmation').value='DEACTIVATE';
+ p.$('deactivateForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(requests,[{password:'test-password',confirm:'DEACTIVATE'}]);
+ assert.equal(p.client.state.stage,'locked');
+ assert.equal(p.$('deactivateDialog').open,false);
+ assert.equal(p.$('deactivatePassword').value,'');
+});
+
 test('account header order, skippable email prompt, and default-enabled form',async t=>{
  let skipped=0;
  const p=await portal(t,(url,options)=>{
@@ -555,6 +662,108 @@ test('account header order, skippable email prompt, and default-enabled form',as
  assert.equal(p.$('emailDialog').open,false);
 });
 
+test('email confirmation closes the prompt and shows a 24-hour reminder instead',async t=>{
+ const prefs={configured:true,email:'',enabled:false,pending:'',resendAfter:null,expiresAt:null};
+ let calls=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   calls++;
+   const email=JSON.parse(options.body).email;
+   Object.assign(prefs,{pending:email,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*60*60_000).toISOString()});
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ p.$('emailAddress').value='user@example.org';
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(calls,1);
+ assert.equal(p.$('emailDialog').open,false,'saving should close the modal');
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.match(p.$('emailPendingNotice').textContent,/Check your email/);
+ assert.match(p.$('emailPendingNotice').textContent,/24 hours/);
+ assert.match(p.$('emailPendingNotice').textContent,/user@example.org/);
+ assert.equal(p.$('emailPendingResend').disabled,true,'cooldown should prevent immediate resend');
+});
+
+test('pending email confirmation can be resent after cooldown and cleared on verification',async t=>{
+ let resends=0;
+ let prefs={configured:true,email:'',enabled:false,pending:'pending@example.org',resendAfter:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+3600_000).toISOString()};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))return json(prefs);
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   resends++;
+   prefs={...prefs,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*3600_000).toISOString()};
+   return json({ok:true,verified:false,...prefs});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+ assert.equal(p.$('emailPendingResend').disabled,false);
+ p.$('emailPendingResend').click();await turn();await turn();
+ assert.equal(resends,1);
+ assert.equal(p.$('emailPendingResend').disabled,true);
+ assert.match(p.$('emailPendingMessage').textContent,/new verification email was sent/);
+ prefs={...prefs,pending:'',enabled:true,email:'pending@example.org',resendAfter:null,expiresAt:null};
+ await p.client.refreshEmailStatus();
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
+});
+
+test('sign-in shares its email status request with the optional popup',async t=>{
+ let statusReads=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'',enabled:false,pending:'',prompt:true});
+  }
+ });
+ p.activate();
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(statusReads,1,'sign-in and popup should reuse the same request');
+});
+
+test('session checks skip email preference polling when no verification is pending',async t=>{
+ let statusReads=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/session')return json({stage:'admin',personId:'1',personName:'Synthetic Admin',admin:true,gateType:'leadership',emailPrompt:false});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'person@example.org',enabled:true,pending:''});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ const initialReads=statusReads;
+ assert.ok(initialReads>=1);
+ await p.client.checkVisibleSession();await turn();await turn();
+ assert.equal(statusReads,initialReads,'no extra status request without an outstanding confirmation');
+});
+
+test('reordering tasks does not discard already-loaded archive history',async t=>{
+ const tasks=[
+  {id:'101',person_id:'1',title:'Task A',status:'current'},
+  {id:'102',person_id:'1',title:'Task B',status:'current'}
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[...tasks],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ const before=p.client.archive.revision;
+ tasks.reverse();
+ await p.client.reload({background:true});
+ assert.equal(p.client.archive.revision,before);
+});
 test('task responses default to Accepted and update without expanding controls',async t=>{
  const posts=[];
  const p=await portal(t,(url,options)=>{
@@ -591,6 +800,22 @@ test('Member resources only show readable files to regular members and clear on 
  assert.equal(p.$('resourcesList').textContent,'');
 });
 
+test('resource library has no acknowledgment, requirement, or response controls',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',mimeType:'image/png',size:1024,requires_ack:true,is_acknowledged:false}
+ ],canManage:true}):undefined);
+ p.activate();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ const actions=[...p.$('resourcesList').querySelectorAll('button[data-resource-action]')].map(b=>b.dataset.resourceAction);
+ assert.deepEqual(actions,['rename','remove']);
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.doesNotMatch(p.$('resourcesList').textContent,/acknowledge|responses|require/i);
+ const count=p.requests.length;
+ await turn();
+ assert.equal(p.requests.length,count,'rendering resources must not send acknowledgment requests');
+});
+
 test('Drive administrator controls are visible only when a connection is available',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
  p.activate();
@@ -610,7 +835,7 @@ test('dashboard, announcements, rules and recently added Drive files stay person
   if(url==='/api/rules')return json({acknowledged:false,version:'1'});
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
   if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
-  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;return json({ok:true});}
+  if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;state.read=true;return json({ok:true});}
   return undefined;
  },{withContent:true});
  p.activate();
@@ -626,27 +851,138 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  ack.click();
  await turn();await turn();await turn();
  assert.equal(state.ack,true);
+ assert.equal(state.read,true);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/acknowledge').length,1);
+ assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/read').length,0);
  assert.equal(p.$('dashboardUnread').textContent,'0');
  p.client.screen('locked');
  assert.equal(p.$('announcementsDialog').open,false);
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
-test('resource filename search does not make more Drive requests',async t=>{
+test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'1',person_id:'1',title:'Late',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'2',person_id:'1',title:'Soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'3',person_id:'1',title:'Later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
+  {id:'4',person_id:'1',title:'Complete',status:'completed',due_at:new Date(now-3600_000).toISOString()},
+  {id:'5',person_id:'2',title:'Someone else',status:'current',due_at:new Date(now-3600_000).toISOString()}
+ ];
+ p.client.render();
+ p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardCurrent').textContent,'3');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
+});
+
+test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
+ let finishResources;
+ const pending=new Promise(resolve=>{finishResources=resolve;});
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return pending;
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true,version:'1'});
+ },{withContent:true});
+ p.activate();await turn();
+ p.$('shortcutResources').click();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,1);
+ finishResources(json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',
+  mimeType:'image/png',createdTime:new Date().toISOString()}],canManage:true}));
+ await turn();await turn();await turn();
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ // Once the in-flight request finishes, a later explicit refresh is fresh.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
+});
+
+test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
+ const items=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Fundraising Flyer.png',mimeType:'image/png',hasThumbnail:true,size:1048},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Newsletter.pdf',mimeType:'application/pdf',hasThumbnail:true,size:2056},
+  {id:'18cf67M28ph2QdkJ99L',name:'Recruitment Plan.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:true}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:items,canManage:true}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('article.resource-row').length,3);
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail[loading="lazy"]').length,3);
+ assert.match(p.$('resourcesList').querySelector('img').getAttribute('src'),
+  /^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/thumbnail\?scope=member$/);
+ assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,3);
+ const thumb=p.$('resourcesList').querySelector('[data-resource-preview="1saPzq4v1GdKX6T23bYT"]');
+ thumb.click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.match(p.$('resourcePreviewHeading').textContent,/Fundraising Flyer/);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/preview?scope=member');
+ assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),
+  '/api/resources/1saPzq4v1GdKX6T23bYT/file?scope=member');
+ p.$('resourcePreviewDialog').close();
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+ p.$('resourcesList').querySelector('[data-resource-preview="1TnC38wNAd8PPkn9eXYz"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('iframe').getAttribute('src'),
+  '/api/resources/1TnC38wNAd8PPkn9eXYz/preview?scope=member');
+ p.$('resourcePreviewDialog').close();
+ p.$('resourcesList').querySelector('[data-resource-preview="18cf67M28ph2QdkJ99L"]').click();
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/18cf67M28ph2QdkJ99L/thumbnail?scope=member');
+ assert.match(p.$('resourcePreviewMessage').textContent,/Thumbnail preview only/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcePreviewDialog').open,false);
+ assert.equal(p.$('resourcePreviewStage').children.length,0);
+});
+
+test('Resources use a file tile when Drive has no generated thumbnail',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Poster.docx',
+   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:false}]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,0);
+ assert.match(p.$('resourcesList').textContent,/Document/);
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ assert.match(p.$('resourcePreviewMessage').textContent,/not available/);
+});
+
+test('resource search preserves thumbnail elements and makes no new Drive requests',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
-  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf'},
-  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf'}
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Handbook.pdf',mimeType:'application/pdf',hasThumbnail:true},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Meeting.pdf',mimeType:'application/pdf',hasThumbnail:true}
  ]}):undefined);
  p.activate();p.$('shortcutResources').click();
  await turn();await turn();
- assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
- assert.ok(p.$('resourcesList').textContent.includes('Meeting'));
+ const cards=[...p.$('resourcesList').querySelectorAll('article.resource-row')];
+ const images=cards.map(card=>card.querySelector('img.resource-thumbnail'));
+ assert.equal(cards.length,2);
+ assert.equal(images.length,2);
  const count=p.requests.filter(x=>x.url==='/api/resources?scope=member').length;
- p.$('resourcesSearch').value='hand';
- p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
- assert.ok(p.$('resourcesList').textContent.includes('Handbook'));
- assert.equal(p.$('resourcesList').textContent.includes('Meeting'),false);
+ const search=term=>{
+  p.$('resourcesSearch').value=term;
+  p.$('resourcesSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ };
+ search('hand');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,true);
+ search('unmatched');
+ assert.equal(cards[0].hidden,true);
+ assert.equal(cards[1].hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,false);
+ search('');
+ assert.equal(cards[0].hidden,false);
+ assert.equal(cards[1].hidden,false);
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,true);
+ assert.equal(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(cards[0].querySelector('img'),images[0],'thumbnail must not be recreated');
+ assert.equal(cards[1].querySelector('img'),images[1],'thumbnail must not be recreated');
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
+ // Reopening the folder triggers a fresh request and replaces the old cards.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.notEqual(p.$('resourcesList').querySelector('article'),cards[0]);
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count+1);
 });
 
 
@@ -721,4 +1057,180 @@ test('admin can issue activation code and deactivate member without deleting pro
  p.$('personActiveToggle').click();await turn();await turn();await turn();
  assert.equal(p.client.state.people[1].is_active,false);
  assert.ok(p.$('leaders').textContent.includes('Inactive'));
+});
+
+
+test('resource activity coalesces overlapping pages and refreshes after a mutation',async t=>{
+ const pending=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>pending.push({url,resolve}));
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const entry=(id,subject)=>({id,actor_name:'Test Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ const first=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity();
+ assert.equal(pending.length,1,'Duplicate initial history requests must share the same in-flight read');
+ assert.equal(p.$('resourcesHistoryMore').disabled,true);
+ pending.shift().resolve(json({items:[entry('10','First file')],nextCursor:'10'}));
+ await first;
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+
+ const more=p.client.loadResourceActivity(true);
+ await p.client.loadResourceActivity(true);
+ assert.equal(pending.length,1,'Repeated pagination clicks must not request or append the same page twice');
+ assert.ok(pending[0].url.includes('before=10'));
+ pending.shift().resolve(json({items:[entry('9','Second file')],nextCursor:null}));
+ await more;
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,2);
+
+ const stale=p.client.loadResourceActivity();
+ await p.client.loadResourceActivity(false,true);
+ assert.equal(pending.length,1,'A mutation during an outstanding request should queue a refresh, not overlap requests');
+ pending.shift().resolve(json({items:[entry('10','Stale file')],nextCursor:'10'}));
+ await stale;
+ await turn();
+ assert.equal(pending.length,1,'Exactly one follow-up refresh should run after a mutation');
+ pending.shift().resolve(json({items:[entry('11','Updated file')],nextCursor:null}));
+ await turn();await turn();
+ const entries=[...p.$('resourcesHistoryList').querySelectorAll('.resources-history-item')];
+ assert.equal(entries.length,1,'Queued refresh should replace stale activity rather than duplicate it');
+ assert.ok(entries[0].textContent.includes('Updated file'));
+});
+
+
+test('announcement refreshes share in-flight reads and discard stale results',async t=>{
+ const announcementReplies=[],rulesReplies=[];
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return new Promise(resolve=>announcementReplies.push(resolve));
+  if(url==='/api/rules')return new Promise(resolve=>rulesReplies.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ assert.equal(announcementReplies.length,1);
+ assert.equal(rulesReplies.length,1);
+ p.$('shortcutUpdates').click();
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
+ assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
+
+ // A user-requested refresh should get fresh results even if older reads are pending.
+ p.$('announcementsRefresh').click();
+ assert.equal(announcementReplies.length,2);
+ assert.equal(rulesReplies.length,2);
+ const item=(title)=>({
+  id:'15',title,body:'Text',audience:'all',requires_ack:false,pinned:false,
+  is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'
+ });
+ announcementReplies[1](json({items:[item('Newest announcement')]}));
+ rulesReplies[1](json({acknowledged:true}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version');
+ announcementReplies[0](json({items:[item('Outdated announcement')]}));
+ rulesReplies[0](json({acknowledged:false}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'),
+  'An older response must not replace the manually refreshed announcement');
+ assert.ok(!p.$('announcementsList').textContent.includes('Outdated announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version',
+  'An older rules response must not undo a fresh acknowledgment status');
+
+ // Coalescing is only in-flight; subsequent openings must still check the server.
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,3);
+ assert.equal(rulesReplies.length,3);
+ announcementReplies[2](json({items:[item('Newest announcement')]}));
+ rulesReplies[2](json({acknowledged:true}));
+ await turn();await turn();
+});
+
+
+test('unchanged announcements preserve DOM nodes until a display-format change',async t=>{
+ const announcement={id:'21',title:'Same announcement',body:'Message',audience:'all',
+  requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
+  created_at:'2026-11-15T12:00:00Z'};
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[announcement]});
+  if(url==='/api/rules')return json({acknowledged:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ await turn();await turn();
+ p.$('shortcutUpdates').click();
+ await turn();await turn();
+ const original=p.$('announcementsList').querySelector('article.announcement-row');
+ assert.ok(original);
+ const action=original.querySelector('button[data-ann-action="read"]');
+ assert.ok(action);
+ action.focus();
+ p.$('announcementsRefresh').click();
+ await turn();await turn();
+ assert.equal(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Identical data should preserve announcement nodes');
+ assert.equal(p.$('announcementsList').querySelector('button[data-ann-action="read"]'),action);
+ p.w.TMCContent.onDisplaySettingsChange();
+ assert.notEqual(p.$('announcementsList').querySelector('article.announcement-row'),original,
+  'Display-format changes must reformat the announcement dates');
+});
+
+
+test('switching acknowledgment reports cannot display a stale response',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.includes('/acknowledgments'))return new Promise(resolve=>responses.push({url,resolve}));
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ const first=p.w.TMCContent.openReport('announcement','10');
+ const second=p.w.TMCContent.openReport('announcement','11');
+ assert.equal(responses.length,2);
+ responses[1].resolve(json({title:'Current report',people:[{name:'Current member',portal_type:'leadership',acknowledged_at:null}]}));
+ await second;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ responses[0].resolve(json({title:'Outdated report',people:[{name:'Old member',portal_type:'leadership',acknowledged_at:null}]}));
+ await first;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ assert.ok(p.$('acknowledgmentsReportContent').textContent.includes('Current member'));
+ assert.ok(!p.$('acknowledgmentsReportContent').textContent.includes('Old member'));
+
+ const third=p.w.TMCContent.openReport('rules');
+ p.$('acknowledgmentsClose').click();
+ responses[2].resolve(json({title:'Closed report',people:[{name:'Hidden member',portal_type:'other',acknowledged_at:null}]}));
+ await third;
+ assert.equal(p.$('acknowledgmentsReport').classList.contains('hidden'),true);
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+ const fourth=p.w.TMCContent.openReport('announcement','12');
+ p.$('announcementsDialog').close();
+ responses[3].resolve(json({title:'Dialog closed',people:[{name:'Another member',portal_type:'other',acknowledged_at:null}]}));
+ await fourth;
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+});
+
+test('reopened resource history discards stale responses from the closed dialog',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>responses.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const oldRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,1);
+ p.$('resourcesDialog').close();
+ p.$('resourcesDialog').showModal();
+ const newRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,2,'Reopening must not reuse the in-flight history request from a closed dialog');
+ const entry=(id,subject)=>({id,actor_name:'Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ responses[1](json({items:[entry('12','New activity')],nextCursor:null}));
+ await newRequest;
+ responses[0](json({items:[entry('11','Old activity')],nextCursor:null}));
+ await oldRequest;
+ assert.ok(p.$('resourcesHistoryList').textContent.includes('New activity'));
+ assert.ok(!p.$('resourcesHistoryList').textContent.includes('Old activity'));
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
 });
