@@ -1040,6 +1040,9 @@ test('resource search preserves thumbnail elements and makes no new Drive reques
  search('hand');
  assert.equal(cards[0].hidden,false);
  assert.equal(cards[1].hidden,true);
+ search('MEET');
+ assert.equal(cards[0].hidden,true);
+ assert.equal(cards[1].hidden,false,'case-insensitive resource search remains correct');
  search('unmatched');
  assert.equal(cards[0].hidden,true);
  assert.equal(cards[1].hidden,true);
