@@ -584,7 +584,7 @@ test('Member resources only show readable files to regular members and clear on 
  assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
  assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
  assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
- assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file$/);
+ assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file\?scope=member$/);
  p.client.screen('locked');
  assert.equal(p.$('resourcesDialog').open,false);
  assert.equal(p.$('resourcesList').textContent,'');
