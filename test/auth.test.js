@@ -240,6 +240,16 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
  assert.equal(member.status,200);
  const listing=await request(base,'/api/resources','GET',null,member.cookie);
  assert.equal(listing.status,200);
+ const id='1saPzq4v1GdKX6T23bYT';
+ for(const suffix of ['/thumbnail','/preview']){
+  assert.equal((await request(base,'/api/resources/'+id+suffix)).status,401,
+   'Preview bytes must not be available without a personal sign-in');
+  assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,gate.cookie)).status,401);
+  assert.equal((await request(base,'/api/resources/'+id+suffix+'?scope=admin','GET',null,member.cookie)).status,403,
+   'Members must not preview the administrator folder');
+  assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,member.cookie)).status,503,
+   'Unconfigured Drive credentials must not expose previews');
+ }
  assert.deepEqual(listing.json,{configured:false,files:[],canManage:false,scope:'member'});
  for(const [method,url] of [['PATCH','/api/resources/1saPzq4v1GdKX6T23bYT'],['DELETE','/api/resources/1saPzq4v1GdKX6T23bYT']]){
   assert.equal((await request(base,url,method,{name:'Changed.pdf'},member.cookie)).status,403);
