@@ -195,10 +195,13 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,409);
    const goal=await request('/api/tasks','POST',{person_id:'2',title:'Undo goal completion',status:'current',goal_count:10},admin);assert.equal(goal.status,201);
    const goalId=goal.body.id;
+   assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:7,progress_version:(await row(goalId)).progress_version},member)).status,200);
    assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:10,progress_version:(await row(goalId)).progress_version},member)).status,200);
    assert.equal((await row(goalId)).status,'completed');
+   assert.equal((await row(goalId)).progress_before_completion,7);
    assert.equal((await request(`/api/tasks/${goalId}/undo`,'POST',undefined,member)).status,200);
-   assert.equal((await row(goalId)).status,'current');assert.equal((await row(goalId)).progress_count,9);
+   assert.equal((await row(goalId)).status,'current');assert.equal((await row(goalId)).progress_count,7);
+   assert.equal((await row(goalId)).progress_before_completion,null);
    await request(`/api/tasks/${id}/complete`,'POST',undefined,member);
    await database.query("UPDATE tasks SET completed_at=NOW()-INTERVAL '6 minutes' WHERE id=$1",[id]);
    assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,409);
