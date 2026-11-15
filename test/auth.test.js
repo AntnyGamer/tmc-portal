@@ -52,7 +52,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   rows.sort((a,b)=>b.cursor_at.localeCompare(a.cursor_at)||(BigInt(a.id)<BigInt(b.id)?1:-1));
   return {rows:rows.filter(x=>!params[0]||x.cursor_at<params[0]||(x.cursor_at===params[0]&&BigInt(x.id)<BigInt(params[1]))).slice(0,51)};
  }
- if(q.includes('SELECT id::text,person_id::text,title,notes,status,'))return {rows:tasks.filter(x=>!q.includes("WHERE status IN ('current','future')")||x.status!=='completed').map(x=>({...x,notes:'',due_date:null,completed_at:null}))};
+ if(q.includes('SELECT id::text,person_id::text,title,notes,status,'))return {rows:tasks.filter(x=>!q.includes("status IN ('current','future')")||x.status!=='completed').map(x=>({...x,notes:'',due_date:null,completed_at:null}))};
  if(q.includes("UPDATE tasks SET status='completed'")){
   const t=tasks.find(x=>x.id===String(params[0])&&x.person_id===String(params[1])&&['current','future'].includes(x.status));
   if(t){t.status='completed';return {rows:[{id:t.id}],rowCount:1};}
