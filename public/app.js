@@ -581,7 +581,6 @@ function resourceSize(bytes){
 }
 function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
 const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
-const RESOURCE_INLINE_TYPES=new Set(['application/pdf','text/plain','text/csv']);
 function resourceVisual(file){
  const mime=file.mimeType||'';
  if(RESOURCE_IMAGE_TYPES.has(mime))return {icon:'🖼️',label:'Image',preview:'image'};
