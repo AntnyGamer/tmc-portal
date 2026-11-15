@@ -1,0 +1,204 @@
+'use strict';
+(() => {
+ const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0};
+ const alertDialog=$('announcementsDialog');
+ const text=v=>String(v??'');
+ const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
+ const stamp=v=>v?new Date(v).toLocaleString():'';
+ function renderDashboard(){
+  if(!authenticated())return;
+  const own=state.tasks.filter(t=>String(t.person_id)===String(state.personId)&&t.status==='current');
+  const deadline=t=>{
+   if(t.due_at){const d=new Date(t.due_at);return Number.isFinite(d.getTime())?d.getTime():null;}
+   if(t.due_date){const d=new Date(t.due_date+'T23:59:59');return Number.isFinite(d.getTime())?d.getTime():null;}
+   return null;
+  };
+  const now=Date.now(),week=now+7*86400000;
+  const due=own.map(deadline).filter(d=>d!==null);
+  const overdue=due.filter(d=>d<now).length;
+  const upcoming=due.filter(d=>d>=now&&d<=week).length;
+  $('dashboardCurrent').textContent=String(own.length);
+  $('dashboardUpcoming').textContent=String(upcoming);
+  $('dashboardUnread').textContent=f.unread==null?'—':String(f.unread);
+  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles);
+  const bits=[];
+  if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
+  if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
+  $('dashboardNotice').textContent=bits.join(' · ')||'Your assigned tasks and important updates at a glance.';
+ }
+ function recalc(){
+  f.unread=f.items.filter(a=>!a.is_read).length;
+  f.pending=f.items.filter(a=>a.requires_ack&&!a.is_acknowledged).length+(f.rules&&!f.rules.acknowledged?1:0);
+  renderDashboard();
+ }
+ async function refreshAnnouncementList(){
+  if(!authenticated())return;
+  const version=sessionVersion,serial=f.serial;
+  $('announcementsMessage').textContent='Loading announcements…';
+  try{
+   const result=await api('/api/announcements');
+   if(version!==sessionVersion||serial!==f.serial)return;
+   f.items=Array.isArray(result.items)?result.items:[];
+   recalc();
+   renderAnnouncements();
+   $('announcementsMessage').textContent=f.items.length?'':'There are no announcements yet.';
+  }catch(error){if(version===sessionVersion&&serial===f.serial)$('announcementsMessage').textContent=error.message;}
+ }
+ async function refreshRules(){
+  if(!authenticated())return;
+  const version=sessionVersion,serial=f.serial;
+  try{
+   const r=await api('/api/rules');
+   if(version!==sessionVersion||serial!==f.serial)return;
+   f.rules=r;
+   $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
+   $('rulesAcknowledge').disabled=!!r.acknowledged;
+   $('rulesReview').classList.toggle('hidden',!state.admin);
+   recalc();
+  }catch(error){if(version===sessionVersion&&serial===f.serial)$('rulesStatus').textContent=error.message;}
+ }
+ async function updateNewResourceCount(){
+  if(!authenticated())return;
+  const version=sessionVersion,serial=f.serial;
+  try{
+   const resources=await api('/api/resources?scope=member');
+   if(version!==sessionVersion||serial!==f.serial)return;
+   if(!resources.configured){f.newFiles=null;renderDashboard();return;}
+   onResources(resources.files||[],true);
+  }catch{if(version===sessionVersion&&serial===f.serial){f.newFiles=null;renderDashboard();}}
+ }
+ function onResources(files,configured){
+  if(!configured)return;
+  const cutoff=Date.now()-7*86400000;
+  f.newFiles=files.filter(file=>file.createdTime&&new Date(file.createdTime).getTime()>=cutoff).length;
+  renderDashboard();
+ }
+ function renderAnnouncements(){
+  $('announcementsList').innerHTML=f.items.map(a=>{
+   const id=encodeURIComponent(a.id);
+   const mark=a.is_read?'':`<button class="small-btn" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
+   const ack=a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
+    `<button class="small-btn" type="button" data-ann-action="ack" data-id="${id}">I have read this</button>`):'';
+   const admin=state.admin?`<button class="inline-button" type="button" data-ann-action="edit" data-id="${id}">Edit</button>
+    <button class="inline-button" type="button" data-ann-action="archive" data-id="${id}">Archive</button>
+    ${a.requires_ack?`<button class="inline-button" type="button" data-ann-action="report" data-id="${id}">Responses</button>`:''}`:'';
+   const badges=[a.pinned?'<span class="announcement-pill">Pinned</span>':'',
+    !a.is_read?'<span class="announcement-pill pending">Unread</span>':''].join(' ');
+   return `<article class="announcement-row">
+    <h3 class="announcement-title">${escapeHtml(a.title)} ${badges}</h3>
+    <p class="announcement-meta">${escapeHtml(scopeLabel(a))} · ${escapeHtml(stamp(a.created_at))}</p>
+    <p class="announcement-body">${escapeHtml(a.body)}</p>
+    <div class="announcement-actions">${mark}${ack}${admin}</div>
+   </article>`;
+  }).join('');
+ }
+ function resetEditor(){
+  $('announcementsEditor').classList.add('hidden');
+  $('announcementsForm').reset();$('announcementId').value='';
+ }
+ function editAnnouncement(a){
+  $('announcementsEditor').classList.remove('hidden');
+  $('announcementsEditorHeading').textContent=a?'Edit announcement':'New announcement';
+  $('announcementId').value=a?.id||'';
+  $('announcementTitle').value=a?.title||'';
+  $('announcementBody').value=a?.body||'';
+  $('announcementAudience').value=a?.audience||'all';
+  $('announcementPinned').checked=!!a?.pinned;
+  $('announcementRequiresAck').checked=!!a?.requires_ack;
+  $('announcementTitle').focus();
+ }
+ function openAnnouncements(){
+  if(!authenticated())return;
+  toggleAccountMenu(false);
+  if(!alertDialog.open)alertDialog.showModal();
+  $('announcementsNew').classList.toggle('hidden',!state.admin);
+  $('rulesReview').classList.toggle('hidden',!state.admin);
+  refreshAnnouncementList();refreshRules();
+ }
+ async function openReport(kind,id,scope='member'){
+  if(!authenticated()||!state.admin)return;
+  if(!alertDialog.open)alertDialog.showModal();
+  $('acknowledgmentsReport').classList.remove('hidden');
+  $('acknowledgmentsReportContent').textContent='Loading responses…';
+  const url=kind==='rules'?'/api/rules/acknowledgments':
+   kind==='resource'?'/api/resources/'+encodeURIComponent(id)+'/acknowledgments?scope='+encodeURIComponent(scope):
+   '/api/announcements/'+encodeURIComponent(id)+'/acknowledgments';
+  const version=sessionVersion,serial=f.serial;
+  try{
+   const data=await api(url);
+   if(version!==sessionVersion||serial!==f.serial)return;
+   $('acknowledgmentsReportHeading').textContent=data.title||'Terms acknowledgment';
+   const persons=Array.isArray(data.people)?data.people:[];
+   const done=persons.filter(p=>p.acknowledged_at).length;
+   $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
+    persons.map(p=>`<div class="acknowledgment-row"><span>${escapeHtml(p.name)} <small>${escapeHtml(p.portal_type)}</small></span>
+     <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(stamp(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
+  }catch(error){if(version===sessionVersion&&serial===f.serial)$('acknowledgmentsReportContent').textContent=error.message;}
+ }
+ function onLock(){
+  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
+  $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
+  $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
+  $('acknowledgmentsReport').classList.add('hidden');resetEditor();
+  alertDialog.close();
+ }
+ function onRender(){
+  if(!authenticated()||!state.personId)return;
+  renderDashboard();
+  if(f.personId!==String(state.personId)){
+   f.personId=String(state.personId);
+   refreshAnnouncementList();
+   refreshRules();
+   updateNewResourceCount();
+  }
+ }
+ $('announcementsButton').addEventListener('click',openAnnouncements);
+ $('dashboardAnnouncements').addEventListener('click',openAnnouncements);
+ $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList();refreshRules();});
+ $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
+ $('announcementCancel').addEventListener('click',resetEditor);
+ $('acknowledgmentsClose').addEventListener('click',()=>$('acknowledgmentsReport').classList.add('hidden'));
+ $('rulesReview').addEventListener('click',()=>openReport('rules'));
+ $('rulesAcknowledge').addEventListener('click',async()=>{
+  if(!authenticated())return;
+  const button=$('rulesAcknowledge');button.disabled=true;
+  try{await api('/api/rules/acknowledge',{method:'POST'});await refreshRules();}
+  catch(error){$('rulesStatus').textContent=error.message;button.disabled=false;}
+ });
+ $('announcementsList').addEventListener('click',async event=>{
+  const button=event.target.closest('button[data-ann-action]');if(!button||!authenticated())return;
+  const id=button.dataset.id,action=button.dataset.annAction,item=f.items.find(x=>x.id===decodeURIComponent(id));
+  if(!item)return;
+  if(action==='edit'){if(state.admin)editAnnouncement(item);return;}
+  if(action==='report'){if(state.admin)openReport('announcement',item.id);return;}
+  if(action==='archive'&&(!state.admin||!window.confirm('Archive this announcement?')))return;
+  const version=sessionVersion;button.disabled=true;
+  try{
+   if(action==='read')await api('/api/announcements/'+id+'/read',{method:'POST'});
+   else if(action==='ack'){
+    await api('/api/announcements/'+id+'/acknowledge',{method:'POST'});
+    await api('/api/announcements/'+id+'/read',{method:'POST'});
+   }else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
+   else return;
+   if(version===sessionVersion)await refreshAnnouncementList();
+  }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
+ $('announcementsForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(!state.admin||!authenticated())return;
+  const id=$('announcementId').value,button=$('announcementSave');
+  const body={title:$('announcementTitle').value,body:$('announcementBody').value,
+   audience:$('announcementAudience').value,pinned:$('announcementPinned').checked,
+   requires_ack:$('announcementRequiresAck').checked};
+  const version=sessionVersion;button.disabled=true;
+  try{
+   await api(id?'/api/announcements/'+encodeURIComponent(id):'/api/announcements',
+    {method:id?'PATCH':'POST',body:JSON.stringify(body)});
+   if(version!==sessionVersion)return;
+   resetEditor();await refreshAnnouncementList();
+  }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
+  finally{button.disabled=false;}
+ });
+ window.TMCContent={onRender,onLock,onResources,openReport};
+ onRender();
+})();
