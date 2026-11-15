@@ -130,12 +130,22 @@ test('HTTPS verification forms behind Render proxy accept same-origin posts and 
   });
   req.on('error',reject);req.end('token=not-a-real-token');
  });
- const allowed=await post('https://tmc-leadership-portal.onrender.com');
- assert.equal(allowed.status,400);
- assert.match(allowed.body,/Invalid confirmation link/);
- const denied=await post('https://attacker.example');
- assert.equal(denied.status,403);
- assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
+ const previousBase=process.env.PUBLIC_BASE_URL;
+ // Production can use a custom email-link domain while a user opens the Render
+ // address itself. Both are first-party HTTPS hosts.
+ process.env.PUBLIC_BASE_URL='https://portal.example.org';
+ try{
+  const allowed=await post('https://tmc-leadership-portal.onrender.com');
+  assert.equal(allowed.status,400,'Trusted Render-host submission should reach token validation');
+  assert.match(allowed.body,/Confirmation link unavailable/);
+  assert.match(allowed.body,/verify-email\.css/);
+  const denied=await post('https://attacker.example');
+  assert.equal(denied.status,403);
+  assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
+ }finally{
+  if(previousBase===undefined)delete process.env.PUBLIC_BASE_URL;
+  else process.env.PUBLIC_BASE_URL=previousBase;
+ }
 }));
 
 test('rank hierarchy, multiple roles and hashing',async()=>{
