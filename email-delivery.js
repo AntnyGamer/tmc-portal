@@ -10,6 +10,11 @@ const emailAddress=value=>{
  return address;
 };
 const tokenHash=token=>crypto.createHash('sha256').update(token).digest('hex');
+function publicPortalOrigin(){
+ const url=new URL(process.env.PUBLIC_BASE_URL||'https://tmc-leadership-portal.onrender.com');
+ if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('PUBLIC_BASE_URL must be an HTTPS origin');
+ return url.origin;
+}
 async function sendEmail({to,subject,text,idempotencyKey}){
  if(!emailAvailable())throw Error('Email delivery is not configured.');
  const response=await fetch('https://api.resend.com/emails',{
@@ -49,7 +54,7 @@ async function sendPendingEmails(pool){
    const item=claim.rows[0];
    try{
     const verb={assigned:'New task assigned',reassigned:'Task reassigned to you',unassigned:'Task reassigned away',deadline:'Task deadline changed',reminder:'Task deadline approaching',completed:'Task completed',blocked:'Task reported blocked',unblocked:'Task unblocked',need_help:'Member needs help',cant_do:'Member cannot complete task'}[item.kind]||'Task update';
-    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: https://tmc-leadership-portal.onrender.com/\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
+    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${publicPortalOrigin()}/\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
     await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2',[item.notification_id,item.person_id]);
    }catch(error){
     console.error('Email delivery attempt failed:',error.name||'Error');
@@ -61,4 +66,4 @@ async function sendPendingEmails(pool){
  }catch(error){console.error('Email queue processing failed:',error.code||error.name||'Error');}
  finally{processing=false;}
 }
-module.exports={emailAvailable,emailAddress,tokenHash,sendEmail,sendPendingEmails};
+module.exports={emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails};
