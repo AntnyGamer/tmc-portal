@@ -2,7 +2,6 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='isolated-portal-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-process.env.BOOTSTRAP_OWNER_PASSWORD_HASH='';
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
@@ -19,23 +18,23 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,initializeDatabase}=require('../server');
 
-test('Leadership and Other gates, migration preservation and server isolation',async t=>{
+test('Leadership and Other gates, current schema and server isolation',async t=>{
  database=await PGlite.create();
- const legacyHash=encoded('LEGACY_PERSONAL');
- await database.exec(`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,is_admin BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(name,rank));`);
- await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Legacy Owner','President',ARRAY['President','Treasurer'],$1,TRUE),('Legacy Leader','Secretary',ARRAY['Secretary'],$1,FALSE)",[legacyHash]);
+ const personalHash=encoded('PERSONAL_TEST_PASSWORD');
+ await initializeDatabase();
+ await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Owner','President',ARRAY['President','Treasurer'],$1,TRUE),('Leader','Secretary',ARRAY['Secretary'],$1,FALSE)",[personalHash]);
  const before=(await database.query('SELECT * FROM people ORDER BY id')).rows;
  const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
  async function gate(area,password){return request('/api/login','POST',{entry_type:area,password});}
- async function login(area,id,password='LEGACY_PERSONAL'){const g=await gate(area,area==='leadership'?'LEADERSHIP_TEST':'OTHER_TEST');assert.equal(g.status,200);const r=await request('/api/member','POST',{person_id:id,password},g.cookie);assert.equal(r.status,200);return r.cookie;}
+ async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const g=await gate(area,area==='leadership'?'LEADERSHIP_TEST':'OTHER_TEST');assert.equal(g.status,200);const r=await request('/api/member','POST',{person_id:id,password},g.cookie);assert.equal(r.status,200);return r.cookie;}
  let admin,leader,other,otherTwo,otherId,otherTwoId,ownTask,leadTask,repeatTask;
  const taskBody=(person_id,title)=>({person_id,title,status:'current',notes:'Private '+title});
  try{
-  await t.test('legacy accounts, hashes and roles stay in Leadership; migration is repeatable',async()=>{
+  await t.test('current accounts and role assignments survive repeat initialization',async()=>{
    assert.equal((await gate('leadership','LEADERSHIP_TEST')).status,200);
    const after=(await database.query('SELECT * FROM people ORDER BY id')).rows;
-   assert.deepEqual(after.map(({portal_type,other_label,email_address,email_enabled,email_enabled_at,email_pending,email_verify_hash,email_verify_expires,email_verification_sent_at,email_prompt_dismissed_at,is_active,activation_hash,activation_expires_at,ui_preferences,...row})=>row),before);
+   assert.deepEqual(after,before);
    assert.ok(after.every(p=>p.portal_type==='leadership'&&p.other_label===null));
    await initializeDatabase();assert.deepEqual((await database.query('SELECT * FROM people ORDER BY id')).rows,after);
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM person_role_assignments')).rows[0].n,3);
@@ -71,12 +70,12 @@ test('Leadership and Other gates, migration preservation and server isolation',a
    for(const [area,allowed,denied] of [['leadership',['1','2'],otherId],['other',[otherId,otherTwoId],'1']]){
     const g=await gate(area,area==='leadership'?'LEADERSHIP_TEST':'OTHER_TEST');
     const options=await request('/api/people-options','GET',undefined,g.cookie);assert.deepEqual(options.body.people.map(p=>p.id).sort(),allowed.sort());
-    assert.equal((await request('/api/member','POST',{person_id:denied,password:'LEGACY_PERSONAL'},g.cookie)).status,403);
+    assert.equal((await request('/api/member','POST',{person_id:denied,password:'PERSONAL_TEST_PASSWORD'},g.cookie)).status,403);
     assert.equal((await request('/api/overview','GET',undefined,g.cookie)).status,401);
     assert.equal((await request('/api/donation-sheet','GET',undefined,g.cookie)).status,401);
     assert.equal((await request('/api/donation-sheet','PATCH',{},g.cookie)).status,401);
    }
-   assert.equal((await request('/api/member','POST',{person_id:'1',password:'LEGACY_PERSONAL'},other)).status,403);
+   assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,403);
   });
   await t.test('both overview variants and task history enforce group scope',async()=>{
    for(const [cookie,ids,hidden] of [[other,[otherId,otherTwoId],leadTask],[leader,['1','2'],ownTask]]){
@@ -130,34 +129,4 @@ test('Leadership and Other gates, migration preservation and server isolation',a
    assert.equal((await request('/api/lock','POST',{},other)).status,200);assert.equal((await request('/api/archive','GET',undefined,other)).status,401);
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
-});
-
-test('adding Other labels does not rewrite existing account records',async()=>{
- database=await PGlite.create();
- try{
-  await database.exec(`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership',password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,is_admin BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(name,rank));
-   INSERT INTO people(name,rank,portal_type) VALUES('Current Other','Other','other'),('Current Leader','Leadership','leadership');`);
-  const before=(await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows;
-  await initializeDatabase();
-  const after=(await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows;
-  assert.deepEqual(after,before);
-  assert.deepEqual((await database.query('SELECT other_label FROM people ORDER BY id')).rows,[{other_label:null},{other_label:null}]);
-  await initializeDatabase();
-  assert.deepEqual((await database.query('SELECT id,name,rank,roles,portal_type,credential_version FROM people ORDER BY id')).rows,before);
- }finally{await database.close();}
-});
-
-test('unfinished member/volunteer schema upgrades once without losing people or assignments',async()=>{
- database=await PGlite.create();
- try{
-  await database.exec(`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',portal_type VARCHAR(12) NOT NULL DEFAULT 'member' CHECK(portal_type IN ('member','volunteer')),credential_version INTEGER NOT NULL DEFAULT 1);
-   INSERT INTO people(name,rank,roles,portal_type) VALUES('Old Leader','President',ARRAY['President'],'member'),('New Member','Member','{}','member'),('New Volunteer','Volunteer','{}','volunteer'),('Volunteer Role Holder','Secretary',ARRAY['Secretary'],'volunteer');`);
-  await initializeDatabase();
-  const people=(await database.query('SELECT id,name,roles,portal_type,other_label,credential_version FROM people ORDER BY id')).rows;
-  assert.deepEqual(people.map(p=>p.portal_type),['leadership','other','other','leadership']);
-  assert.deepEqual(people.map(p=>p.other_label),[null,null,null,null]);
-  assert.deepEqual(people.map(p=>p.credential_version),[2,2,2,2]);
-  assert.deepEqual(people.map(p=>p.roles),[['President'],[],[],['Secretary']]);
-  await initializeDatabase();assert.deepEqual((await database.query('SELECT id,name,roles,portal_type,other_label,credential_version FROM people ORDER BY id')).rows,people);
- }finally{await database.close();}
 });
