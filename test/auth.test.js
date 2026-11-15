@@ -116,6 +116,18 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  assert.equal(gate.status,200);
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
+test('HTTPS verification forms behind Render proxy accept same-origin posts and reject cross-origin posts',()=>withServer(async base=>{
+ const endpoint=base+'/email/verify';
+ const headers={'Host':'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
+ const post=async origin=>fetch(endpoint,{method:'POST',headers:{...headers,Origin:origin},body:'token=not-a-real-token'});
+ const allowed=await post('https://tmc-leadership-portal.onrender.com');
+ assert.equal(allowed.status,400);
+ assert.match(await allowed.text(),/Invalid confirmation link/);
+ const denied=await post('https://attacker.example');
+ assert.equal(denied.status,403);
+ assert.equal((await denied.json()).error,'Invalid request origin.');
+}));
+
 test('rank hierarchy, multiple roles and hashing',async()=>{
  assert.equal(RANKS.length,19);assert.equal(RANKS[0],'President');assert.equal(RANKS.at(-1),'Standards Director');
  assert.deepEqual(sortedRoles(['Secretary','President']),['President','Secretary']);
