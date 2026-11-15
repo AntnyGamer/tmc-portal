@@ -112,9 +112,10 @@ const attempts=new Map();
 let nextAttemptCleanup=0;
 function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
- const keys=[`${scope}:ip:${ip}`];
+ const keys=[`${scope}:ip:${ip}`],activation=scope==='activation';
+ const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
  const personId=safeId(req.body?.person_id);
- if(scope==='member'&&personId)keys.push(`${scope}:person:${personId}`);
+ if((scope==='member'||activation)&&personId)keys.push(`${scope}:person:${personId}`);
  // Expire the requested counters immediately, without scanning every other
  // visitor's counters for each sign-in. Sweep the map periodically or at cap.
  for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
@@ -122,8 +123,8 @@ function throttle(scope){return(req,res,next)=>{
   for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
   nextAttemptCleanup=now+60_000;
  }
- const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+15*60_000}]);
- const blocked=entries.find(([,value])=>value.count>=10);
+ const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+period}]);
+ const blocked=entries.find(([,value])=>value.count>=maxAttempts);
  if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
   res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((blocked[1].until-now)/1000)):60));
   return res.status(429).json({error:'Too many attempts. Try again later.'});
