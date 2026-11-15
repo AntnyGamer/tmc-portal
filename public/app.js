@@ -68,12 +68,13 @@ const dateString=s=>formattedDate(s);
 const dateTimeString=s=>formattedDate(s,true);
 function applyDisplaySettings(next,rerender=true){
  const updated={...DEFAULT_DISPLAY,...next};
- const changed=Object.keys(DEFAULT_DISPLAY).some(key=>updated[key]!==displaySettings[key]);
+ // Theme-only changes are handled entirely by CSS, with no DOM rebuild.
+ const changedFormats=updated.timeFormat!==displaySettings.timeFormat||
+  updated.dateFormat!==displaySettings.dateFormat;
  displaySettings=updated;
  document.documentElement.dataset.theme=updated.appearance;
  document.documentElement.style.colorScheme=updated.appearance;
- // Initial sign-in often loads defaults: avoid rebuilding all task elements.
- if(changed&&rerender&&authenticated()){
+ if(changedFormats&&rerender&&authenticated()){
   render();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
