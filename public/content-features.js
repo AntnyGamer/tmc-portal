@@ -174,10 +174,8 @@
   const version=sessionVersion;button.disabled=true;
   try{
    if(action==='read')await api('/api/announcements/'+id+'/read',{method:'POST'});
-   else if(action==='ack'){
-    await api('/api/announcements/'+id+'/acknowledge',{method:'POST'});
-    await api('/api/announcements/'+id+'/read',{method:'POST'});
-   }else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
+   else if(action==='ack')await api('/api/announcements/'+id+'/acknowledge',{method:'POST'});
+   else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
    else return;
    if(version===sessionVersion)await refreshAnnouncementList();
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
