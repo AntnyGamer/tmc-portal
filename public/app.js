@@ -245,12 +245,48 @@ function renderArchive(){
  if(!authenticated())return;
  const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  const completed=archive.tasks;
- const content=JSON.stringify([state.admin,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
+ const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
  if(content!==archive.rendered){
- $('archivedTasks').innerHTML=completed.length?completed.map(t=>{const p=peopleById.get(String(t.person_id));return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span>${state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Restore</button>`:''}</div></div>`;}).join(''):'<p class="archive-empty">No completed tasks.</p>';
+ $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
+  const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
+  const age=Date.now()-new Date(t.completed_at).getTime();
+  const canUndo=same(t.person_id,state.personId)&&Number.isFinite(age)&&age>=0&&age<=5*60_000;
+  const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
+  const undo=canUndo?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+  return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+ }).join(''):'<p class="archive-empty">No completed tasks.</p>';
  archive.rendered=content;
  }
  $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
+}
+async function undoCompletion(id){
+ if(taskActions.has(String(id)))return;
+ const version=sessionVersion;taskActions.add(String(id));
+ try{
+  await api(`/api/tasks/${id}/undo`,{method:'POST'});
+  await reload();
+  notice('Completion undone.');
+ }catch(error){notice(error.message);}
+ finally{finishTaskAction(id,version);}
+}
+function renderTrash(){
+ if(!state.admin||!authenticated())return;
+ $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
+ $('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
+}
+async function loadTrash(){
+ if(!state.admin||!authenticated()||trash.loading||(trash.loaded&&!trash.nextCursor))return;
+ const version=sessionVersion,revision=trash.revision;trash.loading=true;$('loadTrashMore').disabled=true;
+ if(!trash.loaded)$('trashEntries').textContent='Loading deleted tasks…';
+ try{
+  const data=await api('/api/trash'+(trash.nextCursor?'?before='+encodeURIComponent(trash.nextCursor):''));
+  if(version!==sessionVersion||revision!==trash.revision||!state.admin)return;
+  if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid trash response.');
+  const seen=new Set(trash.items.map(item=>String(item.id)));
+  trash.items.push(...data.items.filter(item=>!seen.has(String(item.id))));
+  trash.nextCursor=data.nextCursor;trash.loaded=true;renderTrash();
+ }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){$('trashEntries').textContent=error.message;$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
+ finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
 function openPerson(p=null){
