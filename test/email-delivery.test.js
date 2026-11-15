@@ -1,0 +1,61 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {PGlite}=require('@electric-sql/pglite');
+const {sendPendingEmails}=require('../email-delivery');
+
+test('email queue joins numeric IDs and delivers one notification',async t=>{
+ const pg=await PGlite.create();
+ t.after(()=>pg.close());
+ const priorKey=process.env.RESEND_API_KEY;
+ const priorSender=process.env.EMAIL_FROM;
+ const originalFetch=global.fetch;
+ process.env.RESEND_API_KEY='fake-test-key';
+ process.env.EMAIL_FROM='TMC Portal <notifications@example.org>';
+ const calls=[];
+ global.fetch=async(url,options)=>{
+  calls.push({url,body:JSON.parse(options.body)});
+  return {ok:true};
+ };
+ t.after(()=>{
+  global.fetch=originalFetch;
+  if(priorKey===undefined)delete process.env.RESEND_API_KEY;
+  else process.env.RESEND_API_KEY=priorKey;
+  if(priorSender===undefined)delete process.env.EMAIL_FROM;
+  else process.env.EMAIL_FROM=priorSender;
+ });
+ await pg.exec(`
+  CREATE TABLE people(
+   id BIGSERIAL PRIMARY KEY,portal_type TEXT NOT NULL,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_address TEXT,email_enabled_at TIMESTAMPTZ
+  );
+  CREATE TABLE tasks(id BIGSERIAL PRIMARY KEY,person_id BIGINT NOT NULL);
+  CREATE TABLE task_notifications(
+   id BIGSERIAL PRIMARY KEY,task_id BIGINT NOT NULL,actor_id BIGINT NOT NULL,
+   actor_name TEXT NOT NULL,task_title TEXT NOT NULL,kind TEXT NOT NULL,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+  CREATE TABLE notification_recipients(
+   notification_id BIGINT NOT NULL,person_id BIGINT NOT NULL,
+   email_sent_at TIMESTAMPTZ,email_claimed_at TIMESTAMPTZ,email_next_retry_at TIMESTAMPTZ,
+   email_attempts INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO people(id,portal_type,is_admin,email_enabled,email_address,email_enabled_at)
+   VALUES (1,'leadership',TRUE,FALSE,NULL,NULL),
+          (2,'leadership',FALSE,FALSE,NULL,NULL),
+          (3,'leadership',FALSE,TRUE,'recipient@example.org',NOW()-INTERVAL '1 day');
+  INSERT INTO tasks(id,person_id) VALUES (1,2);
+  INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
+   VALUES (1,1,1,'Admin','Review documents','assigned');
+  INSERT INTO notification_recipients(notification_id,person_id) VALUES (1,3);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'https://api.resend.com/emails');
+ assert.deepEqual(calls[0].body.to,['recipient@example.org']);
+ assert.match(calls[0].body.subject,/New task assigned/);
+ const {rows}=await pg.query('SELECT email_attempts,email_sent_at,email_claimed_at FROM notification_recipients');
+ assert.equal(rows[0].email_attempts,1);
+ assert.ok(rows[0].email_sent_at);
+ assert.equal(rows[0].email_claimed_at,null);
+});
