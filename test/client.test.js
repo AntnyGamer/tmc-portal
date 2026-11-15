@@ -346,12 +346,36 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
 });
 
-test('Lock control is icon-only with an accessible name and still logs out',async t=>{
- const p=await portal(t);p.activate();const button=p.$('exitButton');
- assert.equal(button.textContent.trim(),'');assert.equal(button.getAttribute('aria-label'),'Lock portal');
- assert.ok(button.querySelector('svg[aria-hidden="true"]'));
- button.click();await turn();await turn();
+test('account menu contains Roles, donation log, and Lock without extra header controls',async t=>{
+ const p=await portal(t);p.activate();
+ const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
+ assert.equal(button.getAttribute('aria-label'),'Account menu');
+ assert.equal(button.getAttribute('aria-expanded'),'false');
+ assert.ok(menu.classList.contains('hidden'));
+ assert.equal(p.w.document.querySelectorAll('.header-actions > .header-roles-link, .header-actions > #donationLog, .header-actions > #exitButton').length,0);
+ button.click();
+ assert.equal(button.getAttribute('aria-expanded'),'true');
+ assert.equal(menu.classList.contains('hidden'),false);
+ assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Roles');
+ assert.equal(p.$('donationLog').textContent,'Donation log');
+ assert.equal(p.$('exitButton').textContent.trim(),'Lock');
+ p.w.document.body.click();
+ assert.equal(menu.classList.contains('hidden'),true);
+ button.click();
+ p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert.equal(menu.classList.contains('hidden'),true);
+ assert.equal(button.getAttribute('aria-expanded'),'false');
+ button.click();p.$('exitButton').click();await turn();await turn();
  assert.equal(p.client.state.stage,'locked');
+ assert.equal(menu.classList.contains('hidden'),true);
+});
+
+test('donation log selection closes the account menu but opens the sheet',async t=>{
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json({title:'Log',sheets:[],sheetId:0,start:1,end:0,totalRows:0,columns:[],rows:[]}):undefined);
+ p.activate();p.$('accountMenuButton').click();p.$('donationLog').click();await turn();
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ assert.equal(p.$('accountMenuButton').getAttribute('aria-expanded'),'false');
+ assert.equal(p.$('donationDialog').open,true);
 });
 
 test('the administrator trash remains collapsed, lazy and unavailable to ordinary members',async t=>{
