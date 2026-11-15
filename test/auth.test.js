@@ -116,7 +116,7 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  assert.equal(gate.status,200);
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
-test('HTTPS verification forms behind Render proxy accept same-origin posts and reject cross-origin posts',()=>withServer(async base=>{
+test('token-only HTTPS confirmation works behind proxies while authenticated API remains origin restricted',()=>withServer(async base=>{
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');
  // Node's fetch() overrides Host with the destination's address, so use the
@@ -139,9 +139,12 @@ test('HTTPS verification forms behind Render proxy accept same-origin posts and 
   assert.equal(allowed.status,400,'Trusted Render-host submission should reach token validation');
   assert.match(allowed.body,/Confirmation link unavailable/);
   assert.match(allowed.body,/verify-email\.css/);
-  const denied=await post('https://attacker.example');
-  assert.equal(denied.status,403);
-  assert.equal(JSON.parse(denied.body).error,'Invalid request origin.');
+  // The link contains a random, single-use token, and its confirmation POST
+  // does not use the viewer's session. A proxy-induced Origin mismatch cannot
+  // block confirmation, but an invalid token still fails without updating data.
+  const mismatchedOrigin=await post('https://another.example');
+  assert.equal(mismatchedOrigin.status,400);
+  assert.match(mismatchedOrigin.body,/Confirmation link unavailable/);
  }finally{
   if(previousBase===undefined)delete process.env.PUBLIC_BASE_URL;
   else process.env.PUBLIC_BASE_URL=previousBase;
