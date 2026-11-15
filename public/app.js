@@ -332,14 +332,27 @@ $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.s
  await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
 $('progressForm').addEventListener('submit',async e=>{
  e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';
- try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.');}
+ try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);}
  catch(error){
   if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
   showError('progressError',error);
  }finally{button.disabled=false;}
 });
-$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Permanently delete this task?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}});
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);if(action==='progress')return openProgress(t);if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.');}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
+$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+ if(action==='progress')return openProgress(t);
+ if(action==='block'||action==='unblock'){
+  if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
+  const blocked=action==='block';
+  const reason=blocked?window.prompt('What is blocking this task? (optional)',''):'';
+  if(blocked&&reason===null)return;
+  if(blocked&&reason.length>500){notice('Use a reason under 500 characters.');return;}
+  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+  try{await api(`/api/tasks/${t.id}/blocked`,{method:'POST',body:JSON.stringify({blocked,reason})});await reload();notice(blocked?'Task marked blocked.':'Task unblocked.');}
+  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+  return;
+ }
+ if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.',t.id);}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
@@ -367,8 +380,29 @@ async function loadActivity(){
 $('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});
 $('loadActivityMore').addEventListener('click',loadActivity);
 
+$('trashToggle').addEventListener('toggle',()=>{if($('trashToggle').open&&!trash.loaded)loadTrash();});
+$('loadTrashMore').addEventListener('click',loadTrash);
+$('trashEntries').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-recover-id]');if(!b||!state.admin||b.disabled)return;
+ const id=b.dataset.recoverId;b.disabled=true;
+ try{await api(`/api/tasks/${id}/recover`,{method:'POST'});await reload();notice('Task recovered.');}
+ catch(err){notice(err.message);}finally{b.disabled=false;}
+});
+$('notice').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-undo-id]');if(!b||b.disabled)return;
+ b.disabled=true;await undoCompletion(b.dataset.undoId);
+});
 $('loadArchiveMore').addEventListener('click',loadArchive);
-$('archivedTasks').addEventListener('click',async e=>{const b=e.target.closest('button[data-action="restore"]');if(!b||!state.admin||taskActions.has(String(b.dataset.id)))return;const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}});
+$('archivedTasks').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-action]');if(!b)return;
+ const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;
+ if(b.dataset.action==='undo'){if(same(t.person_id,state.personId))await undoCompletion(t.id);return;}
+ if(b.dataset.action!=='restore'||!state.admin||taskActions.has(String(t.id)))return;
+ const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+ try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
+ catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+});
+$('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});
