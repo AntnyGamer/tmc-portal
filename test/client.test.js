@@ -596,6 +596,13 @@ test('Save settings is left aligned while other dialogs keep their button alignm
  p.w.document.head.append(style);
  assert.equal(p.w.getComputedStyle(p.$('settingsSave')).marginLeft,'0px');
  assert.equal(p.w.getComputedStyle(p.$('settingsSave').parentElement).marginTop,'6px');
+ assert.equal(p.w.getComputedStyle(p.$('settingsMessage')).display,'none','Empty Settings status must not leave a blank row above Save');
+ p.$('settingsMessage').textContent='Settings saved.';
+ assert.notEqual(p.w.getComputedStyle(p.$('settingsMessage')).display,'none','Status messages must remain visible when populated');
+ assert.equal(p.w.getComputedStyle(p.$('settingsMessage')).marginTop,'0px');
+ assert.equal(p.w.getComputedStyle(p.$('settingsMessage')).marginBottom,'0px');
+ p.$('settingsMessage').textContent='';
+ assert.equal(p.w.getComputedStyle(p.$('settingsMessage')).display,'none');
  assert.equal(p.w.getComputedStyle(p.$('emailSave')).marginLeft,'auto');
  assert.equal(p.w.getComputedStyle(p.$('emailSave').parentElement).marginTop,'12px');
 });
