@@ -1174,3 +1174,63 @@ test('unchanged announcements preserve DOM nodes until a display-format change',
  assert.notEqual(p.$('announcementsList').querySelector('article.announcement-row'),original,
   'Display-format changes must reformat the announcement dates');
 });
+
+
+test('switching acknowledgment reports cannot display a stale response',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.includes('/acknowledgments'))return new Promise(resolve=>responses.push({url,resolve}));
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ const first=p.w.TMCContent.openReport('announcement','10');
+ const second=p.w.TMCContent.openReport('announcement','11');
+ assert.equal(responses.length,2);
+ responses[1].resolve(json({title:'Current report',people:[{name:'Current member',portal_type:'leadership',acknowledged_at:null}]}));
+ await second;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ responses[0].resolve(json({title:'Outdated report',people:[{name:'Old member',portal_type:'leadership',acknowledged_at:null}]}));
+ await first;
+ assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
+ assert.ok(p.$('acknowledgmentsReportContent').textContent.includes('Current member'));
+ assert.ok(!p.$('acknowledgmentsReportContent').textContent.includes('Old member'));
+
+ const third=p.w.TMCContent.openReport('rules');
+ p.$('acknowledgmentsClose').click();
+ responses[2].resolve(json({title:'Closed report',people:[{name:'Hidden member',portal_type:'other',acknowledged_at:null}]}));
+ await third;
+ assert.equal(p.$('acknowledgmentsReport').classList.contains('hidden'),true);
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+ const fourth=p.w.TMCContent.openReport('announcement','12');
+ p.$('announcementsDialog').close();
+ responses[3].resolve(json({title:'Dialog closed',people:[{name:'Another member',portal_type:'other',acknowledged_at:null}]}));
+ await fourth;
+ assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
+});
+
+test('reopened resource history discards stale responses from the closed dialog',async t=>{
+ const responses=[];
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/resources/activity'))return new Promise(resolve=>responses.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ });
+ p.activate();
+ p.$('resourcesDialog').showModal();
+ const oldRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,1);
+ p.$('resourcesDialog').close();
+ p.$('resourcesDialog').showModal();
+ const newRequest=p.client.loadResourceActivity();
+ assert.equal(responses.length,2,'Reopening must not reuse the in-flight history request from a closed dialog');
+ const entry=(id,subject)=>({id,actor_name:'Admin',action:'resource_added',subject,created_at:'2026-11-15T12:00:00Z'});
+ responses[1](json({items:[entry('12','New activity')],nextCursor:null}));
+ await newRequest;
+ responses[0](json({items:[entry('11','Old activity')],nextCursor:null}));
+ await oldRequest;
+ assert.ok(p.$('resourcesHistoryList').textContent.includes('New activity'));
+ assert.ok(!p.$('resourcesHistoryList').textContent.includes('Old activity'));
+ assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
+ assert.equal(p.$('resourcesHistoryMore').disabled,false);
+});
