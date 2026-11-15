@@ -4,7 +4,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const publicDir=path.join(__dirname,'..','public');
 fs.mkdirSync(path.join(publicDir,'assets'),{recursive:true});
-const pages=['index.html','roles.html'].filter(name=>fs.existsSync(path.join(publicDir,name)));
+const pages=['index.html','roles.html','member-rules.html'].filter(name=>fs.existsSync(path.join(publicDir,name)));
 const markup=new Map(pages.map(name=>[name,fs.readFileSync(path.join(publicDir,name),'utf8')]));
 for(const [name,extension] of [['app','js'],['style','css']]){
  const bytes=fs.readFileSync(path.join(publicDir,`${name}.${extension}`));
