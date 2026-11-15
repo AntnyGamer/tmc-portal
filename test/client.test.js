@@ -607,6 +607,55 @@ test('pending email confirmation can be resent after cooldown and cleared on ver
  assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
 });
 
+test('sign-in shares its email status request with the optional popup',async t=>{
+ let statusReads=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'',enabled:false,pending:'',prompt:true});
+  }
+ });
+ p.activate();
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.equal(statusReads,1,'sign-in and popup should reuse the same request');
+});
+
+test('session checks skip email preference polling when no verification is pending',async t=>{
+ let statusReads=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
+  if(url==='/api/session')return json({stage:'admin',personId:'1',personName:'Synthetic Admin',admin:true,gateType:'leadership',emailPrompt:false});
+  if(url==='/api/email-preferences'){
+   statusReads++;
+   return json({configured:true,email:'person@example.org',enabled:true,pending:''});
+  }
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ assert.equal(statusReads,1);
+ await p.client.checkVisibleSession();await turn();await turn();
+ assert.equal(statusReads,1,'no extra status request without an outstanding confirmation');
+});
+
+test('reordering tasks does not discard already-loaded archive history',async t=>{
+ const tasks=[
+  {id:'101',person_id:'1',title:'Task A',status:'current'},
+  {id:'102',person_id:'1',title:'Task B',status:'current'}
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[...tasks],ranks:['President']});
+  if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
+ });
+ p.activate();
+ await p.client.reload();await turn();await turn();
+ const before=p.client.archive.revision;
+ tasks.reverse();
+ await p.client.reload({background:true});
+ assert.equal(p.client.archive.revision,before);
+});
 test('task responses default to Accepted and update without expanding controls',async t=>{
  const posts=[];
  const p=await portal(t,(url,options)=>{
