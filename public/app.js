@@ -23,7 +23,8 @@ function resetPagedCollection(cache,key='items'){
  if(key==='tasks')cache.rendered=null;
 }
 
-const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
+const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;};
@@ -139,14 +140,15 @@ function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now(),today=localDateParts(new Date(now)).date;
  let filterChanged=false;
- for(const time of document.querySelectorAll('time.due[datetime]')){
+ for(const time of $('leaders').querySelectorAll('time.due[datetime]')){
   const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<now:time.dateTime<today);
   const wasLate=time.classList.contains('overdue');
   time.classList.toggle('overdue',late);
   if(wasLate!==late){
    filterChanged=true;
-   const label=time.closest('.task')?.querySelector('.overdue-label');
-   if(late&&!label)time.closest('.task')?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
+   const task=time.closest('.task');
+   const label=task?.querySelector('.overdue-label');
+   if(late&&!label)task?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
    else if(!late)label?.remove();
   }
  }
@@ -222,9 +224,10 @@ function taskRow(t,p,isOverdue){
 }
 function render(){
  if(!['member','admin'].includes(state.stage))return;
- const active=document.activeElement,focusedButton=$('leaders').contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
- const focusedHistory=$('leaders').contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
- const histories=new Map([...$('leaders').querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
+ const leaders=$('leaders'),active=document.activeElement;
+ const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
+ const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
  const isOverdue=overdueAt();
  // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
  // Length also detects locally appended task fixtures without a new array reference.
@@ -254,14 +257,14 @@ function render(){
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const people=state.people.filter(p=>(!state.admin||state.peopleFilter==='all'||p.portal_type===state.peopleFilter)&&(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue))).sort(byRank);
- $('leaders').innerHTML=people.length?people.map(p=>{
+ leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
   const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
- for(const details of $('leaders').querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
- if(focusedButton||focusedHistory){const target=focusedButton?[...$('leaders').querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...$('leaders').querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
+ if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
  if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
@@ -285,10 +288,10 @@ async function loadArchive(){
 }
 function renderArchive(){
  if(!authenticated())return;
- const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  const completed=archive.tasks;
  const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
  if(content!==archive.rendered){
+ const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
   const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
   const age=Date.now()-new Date(t.completed_at).getTime();
