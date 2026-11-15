@@ -1,7 +1,7 @@
 {
   "name": "The Moral Coalition Portal",
   "short_name": "TMC Portal",
-  "description": "Private tasks and resources for The Moral Coalition",
+  "description": "Private tasks, announcements, and resources for The Moral Coalition",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
