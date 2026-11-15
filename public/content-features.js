@@ -152,7 +152,7 @@
    updateNewResourceCount();
   }
  }
- $('announcementsButton').addEventListener('click',openAnnouncements);
+ $('shortcutUpdates').addEventListener('click',openAnnouncements);
  $('dashboardAnnouncements').addEventListener('click',openAnnouncements);
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList();refreshRules();});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
