@@ -866,7 +866,6 @@ $('openSettings').addEventListener('click',async()=>{
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
  $('settingsSave').disabled=!result;
 });
-$('settingsCancel').addEventListener('click',()=>$('settingsDialog').close());
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;
