@@ -88,5 +88,12 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal(restored.status,200);
   assert.equal((await request('/api/overview','GET',undefined,restored.cookie)).status,200);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
+  const rateGate=await gate('other');
+  for(let n=0;n<4;n++){
+   const denied=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+   assert.equal(denied.status,401);
+  }
+  const limited=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+  assert.equal(limited.status,429,'The sixth activation guess is blocked after five attempts');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
