@@ -539,6 +539,7 @@ test('Settings is in the account menu and contains email and administrator backu
  const p=await portal(t);
  p.activate();p.client.render();
  assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
+ assert.equal(p.$('accountMenu').firstElementChild,p.$('openSettings'),'Settings should be the first three-dot menu option');
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
@@ -1233,4 +1234,19 @@ test('reopened resource history discards stale responses from the closed dialog'
  assert.ok(!p.$('resourcesHistoryList').textContent.includes('Old activity'));
  assert.equal(p.$('resourcesHistoryList').querySelectorAll('.resources-history-item').length,1);
  assert.equal(p.$('resourcesHistoryMore').disabled,false);
+});
+
+test('image resources load a private preview even when Drive lists no thumbnail',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:[{id,name:'Coalition graphic.png',mimeType:'image/png',
+   size:1250000,hasThumbnail:false}]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const thumbnail=p.$('resourcesList').querySelector('img.resource-thumbnail');
+ assert.ok(thumbnail,'Image files should request a preview regardless of Drive hasThumbnail flag');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewDialog').open,true);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/'+id+'/preview?scope=member');
 });

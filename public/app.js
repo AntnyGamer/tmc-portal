@@ -601,7 +601,7 @@ function renderResourceFiles(){
  if(resources.renderedFiles!==resources.files){
  list.innerHTML=resources.files.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
-  const thumbnail=file.hasThumbnail?`<img class="resource-thumbnail" src="${resourcePath('/'+id+'/thumbnail')}"
+  const thumbnail=(file.hasThumbnail||visual.preview==='image')?`<img class="resource-thumbnail" src="${resourcePath('/'+id+'/thumbnail')}"
    alt="" loading="lazy" decoding="async">`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';

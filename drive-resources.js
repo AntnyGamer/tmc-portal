@@ -96,17 +96,39 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   // Never expose Drive thumbnailLink to the browser. It is short-lived and
   // may grant access to a private file; proxy only verified Google URLs.
   const meta=await checkedMetadata(id,',thumbnailLink');
-  if(!meta.thumbnailLink)throw failure('No preview thumbnail is available.',404);
+  // Drive can report hasThumbnail without exposing a usable thumbnailLink.
+  // For raster images, serve the verified file itself as a last resort,
+  // without exposing private Google URLs to the browser.
+  const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
+  const original=async()=>{
+   if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
+   const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
+    params:{alt:'media'},responseType:'stream'});
+   const type=String(response.headers?.['content-type']||'').split(';')[0].toLowerCase();
+   if(type!==meta.mimeType){
+    response.data?.destroy?.();
+    throw failure('Thumbnail is unavailable.',404);
+   }
+   return {stream:response.data,mimeType:type,maxBytes:MAX_BYTES};
+  };
+  if(!meta.thumbnailLink)return original();
   let url;
   try{url=new URL(meta.thumbnailLink);}
   catch{throw failure('Invalid preview thumbnail.',404);}
   if(url.protocol!=='https:'||!(/^(?:lh[3456]\.googleusercontent\.com|drive\.google\.com)$/.test(url.hostname))||
    url.username||url.password||url.port)throw failure('Invalid preview thumbnail.',404);
-  const result=await request({method:'GET',url:url.href,responseType:'stream',
-   maxRedirects:0,timeout:10_000});
+  let result;
+  try{
+   result=await request({method:'GET',url:url.href,responseType:'stream',
+    maxRedirects:0,timeout:10_000});
+  }catch(error){
+   if(image)return original();
+   throw error;
+  }
   const type=String(result.headers?.['content-type']||'').split(';')[0].toLowerCase();
   if(!['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
    result.data?.destroy?.();
+   if(image)return original();
    throw failure('Thumbnail is unavailable.',404);
   }
   return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
