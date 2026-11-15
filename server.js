@@ -751,6 +751,82 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
    COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
  res.json(result.rows[0]);
 }catch(error){next(error);}});
+// A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
+app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const auth=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[req.user.personId]);
+  if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version){await client.query('ROLLBACK');return res.status(403).json({error:'Administrator access required.'});}
+  const sets={
+   people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled FROM people ORDER BY id',
+   role_assignments:'SELECT role,person_id::text FROM person_role_assignments ORDER BY role',
+   tasks:'SELECT id::text,person_id::text,title,notes,status,due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,completed_at,created_at,updated_at,blocked_at,blocked_reason,deleted_at,deleted_by_id::text,completed_from,progress_before_completion,response_status,response_updated_at FROM tasks ORDER BY id',
+   completion_history:'SELECT id::text,task_id::text,person_id::text,title,notes,goal_count,progress_count,cycle_started_at,ended_at FROM task_cycle_history ORDER BY id',
+   activity_history:'SELECT id::text,actor_id::text,actor_name,action,subject,detail,created_at FROM activity_log ORDER BY id'
+  };
+  const snapshot={format:'tmc-portal-backup',version:1,exported_at:new Date().toISOString(),data:{}};
+  for(const [name,sql] of Object.entries(sets))snapshot.data[name]=(await client.query(sql)).rows;
+  await client.query('COMMIT');
+  res.setHeader('Cache-Control','private, no-store');
+  res.setHeader('Content-Disposition',`attachment; filename="tmc-portal-backup-${snapshot.exported_at.slice(0,10)}.json"`);
+  res.type('application/json').send(JSON.stringify(snapshot,null,2));
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}
+ finally{client.release();}
+});
+// Members choose their own verified email address. Administrators cannot opt in other users.
+app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at FROM people WHERE id=$1',[req.user.personId]);
+ res.json({configured:emailAvailable(),email:rows[0]?.email_address||'',enabled:rows[0]?.email_enabled||false,pending:rows[0]?.email_pending||'',prompt:!rows[0]?.email_prompt_dismissed_at&&!rows[0]?.email_address&&!rows[0]?.email_pending});
+}catch(error){next(error);}});
+app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,next)=>{try{
+ await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+ res.json({ok:true});
+}catch(error){next(error);}});
+app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+ const enabled=req.body?.enabled;
+ if(typeof enabled!=='boolean')return res.status(400).json({error:'Specify whether you want email alerts.'});
+ if(!enabled){await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);return res.json({ok:true,enabled:false});}
+ if(!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
+ const address=emailAddress(req.body?.email);
+ if(!address)return res.status(400).json({error:'Enter a valid email address.'});
+ const current=await pool.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[req.user.personId]);
+ if(current.rows[0]?.email_address===address){
+  await pool.query('UPDATE people SET email_enabled=TRUE,email_enabled_at=NOW(),email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+  return res.json({ok:true,enabled:true,verified:true});
+ }
+ const token=crypto.randomBytes(32).toString('hex');
+ const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
+  email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
+  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING id`,
+  [req.user.personId,address,tokenHash(token)]);
+ if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
+ try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
+  text:`Confirm that you want optional task notifications by opening this link:
+https://tmc-leadership-portal.onrender.com/email/verify?token=${token}
+
+This request expires in 24 hours. If you did not request this, ignore this message.`,
+  idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
+ catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
+ res.json({ok:true,pending:address,verified:false});
+}catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
+// GET only displays a confirmation form; link-preview crawlers cannot activate emails.
+app.get('/email/verify',(req,res)=>{
+ const token=typeof req.query.token==='string'&&/^[a-f0-9]{64}$/.test(req.query.token)?req.query.token:null;
+ res.setHeader('Cache-Control','no-store');
+ if(!token)return res.status(400).type('text/plain').send('Invalid confirmation link.');
+ res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm TMC email alerts</title><main style="font:16px system-ui;max-width:440px;margin:10vh auto;padding:24px"><h1>Confirm email alerts</h1><p>Allow The Moral Coalition Portal to email you task notifications?</p><form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button style="padding:12px 18px" type="submit">Confirm email alerts</button></form></main></html>`);
+});
+app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
+ const token=req.body?.token;
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return res.status(400).type('text/plain').send('Invalid confirmation link.');
+ await initDb();
+ const updated=await pool.query(`UPDATE people SET email_address=email_pending,email_enabled=TRUE,email_enabled_at=NOW(),
+  email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
+  WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
+ res.setHeader('Cache-Control','no-store');
+ res.status(updated.rowCount?200:400).type('text/plain').send(updated.rowCount?'Email alerts enabled. You can close this page and return to the portal.':'This link is expired or has already been used.');
+}catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
  const start=req.query.start===undefined?1:Number(req.query.start);
