@@ -554,17 +554,15 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
   const roleConflict=await findRoleConflict(client,ranks,id);
   if(roleConflict)return roleConflict;
-  if(!isAdmin){
-   const current=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
-   if(!current.rowCount)return {status:404,body:{error:'Person not found.'}};
-   if(current.rows[0].is_admin&&current.rows[0].has_password){
-    const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
-    if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
-   }
-  }
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE',[id]);
+  // The row lock doubles as the authorization snapshot. Avoid a separate
+  // unlocked lookup when checking whether this edit demotes the last admin.
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
+  if(!isAdmin&&previous.is_admin&&previous.has_password){
+   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
+   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
+  }
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
