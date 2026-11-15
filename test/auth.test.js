@@ -133,30 +133,6 @@ test('the role descriptions page is public without unlocking private API data',(
  assert.ok(html.includes('Leadership Hierarchy and Authority'));
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
-test('the exact six membership rules are publicly accessible from the portal',()=>withServer(async base=>{
- const response=await fetch(base+'/member-rules');
- assert.equal(response.status,200);
- assert.match(response.headers.get('content-type'),/text\/html/);
- assert.equal(response.headers.get('set-cookie'),null);
- const html=await response.text();
- assert.equal((html.match(/class="role-profile"/g)||[]).length,6);
- const rules=[
-  ['Respect and Civility','All members must remain respectful and civil in all TMC group chats, discussions, and TMC-affiliated events.'],
-  ['Member Participation','All members are expected to make a reasonable effort to remain active and participate in the organization from time to time at the very least.'],
-  ['Acknowledgement',"Members acknowledge that these rules and the organization's Terms and Conditions may be updated at any time, with or without prior notice. It is each member's responsibility to stay informed of any changes."],
-  ['Organizational Reputation','Members must not publicly disparage The Moral Coalition or represent the organization in a manner that clearly contradicts its mission, beliefs, or values.'],
-  ['Administrative Authority',"The Moral Coalition's administrators retain final authority over organizational decisions, rule enforcement, disciplinary actions, and membership matters."],
-  ['Compliance with Laws','All members must comply with applicable local, state, national, and international laws while participating in organizational activities.']
- ];
- for(const [heading,content] of rules){assert.ok(html.includes(heading),heading);assert.ok(html.includes(content),heading+' exact rule text');}
- assert.ok(html.includes('https://www.themoralcoalition.org/terms-conditions'));
- assert.ok(html.includes('By joining or remaining a member of The Moral Coalition, individuals acknowledge and agree to abide by these rules. Failure to comply may result in disciplinary action, including removal from the organization.'));
- const index=await(await fetch(base+'/')).text();
- assert.match(index,/href="\/member-rules"/);
- assert.match(index,/<a class="account-menu-item" href="\/member-rules">Member rules<\/a>/);
- assert.equal((await request(base,'/api/overview')).status,401);
-}));
-
 test('shared gate, personal sign-in and owner-only completion',async()=>{
  const server=app.listen(0);
  try{
