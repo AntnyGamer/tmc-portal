@@ -141,3 +141,45 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .email-pending-copy p.muted:empty{display:none}
 .email-pending-notice button{flex-shrink:0;white-space:nowrap}
 @media(max-width:560px){.email-pending-notice{align-items:stretch;flex-direction:column}.email-pending-notice button{align-self:flex-start}}
+
+
+/* Personal settings — accessible, minimal account controls. */
+.settings-modal{width:min(92vw,460px)}
+.settings-account-section{border-top:1px solid #e8e2e9;margin-top:20px;padding-top:16px}
+.settings-account-section h3{font-size:14px;margin:0 0 8px}
+.settings-link{display:block;width:100%;text-align:left;padding:11px 6px;font-size:13px;line-height:1.4;color:#51315b;background:transparent;border:0;border-radius:7px;text-decoration:none;cursor:pointer}
+.settings-link:hover,.settings-link:focus-visible{background:#f6f1f8}
+.settings-link.settings-danger,.settings-danger{color:#ab3949}
+.settings-disclaimer{font-size:11px;line-height:1.5;margin:8px 0 0}
+.settings-modal .form-fields label{margin-top:10px}
+.settings-modal .form-fields select{max-width:100%}
+
+/* Dark mode is applied only to the signed-in account. Public pages keep
+   their light theme, and the initial login never inherits another user's settings. */
+:root[data-theme="dark"]{color-scheme:dark;background:#16121c;color:#eee8f1}
+:root[data-theme="dark"] body{background:#16121c;color:#eee8f1}
+:root[data-theme="dark"] :is(.modal,.account-menu,.notifications-panel,.notice){background:#24202b;color:#f1eaf4;border-color:#494051}
+:root[data-theme="dark"] :is(input,select,textarea,.task-response select,.sheet-cell){background:#211c28;color:#f0eaf2;border-color:#574b60}
+:root[data-theme="dark"] :is(input,textarea)::placeholder{color:#a69baa}
+:root[data-theme="dark"] :is(.small-btn,.portal-shortcut){background:#2b2333;color:#d9b8e6;border-color:#57495f}
+:root[data-theme="dark"] :is(.small-btn,.portal-shortcut):hover{background:#3b2d45}
+:root[data-theme="dark"] :is(.primary){background:#7c4a8e;border-color:#9562a6;color:#fff}
+:root[data-theme="dark"] :is(.primary):hover{background:#945caa}
+:root[data-theme="dark"] :is(.header,.person,.archived,.task-extras,.resource-row,.resources-list,.resources-admin,.announcement-row,.settings-account-section,.dashboard-metric,.resources-history,.resources-history-item,.archive-toggle,.cycle-record,.acknowledgment-row,.notification-item,.rules-acknowledgment,.announcements-editor,.acknowledgments-report){border-color:#3f3548}
+:root[data-theme="dark"] :is(.header,.dashboard-metric,.account-menu-area){color:#eee8f1}
+:root[data-theme="dark"] :is(.modal,.content-modal,.donation-modal){box-shadow:0 22px 65px #08060b99}
+:root[data-theme="dark"] :is(.account-menu-item,.account-menu-button,.inline-button,.text-btn,.resource-info a,.settings-link,.rules-acknowledgment>a,.public-roles-link,.notification-button,.dashboard-heading h2,.dashboard-metric strong,.tab.selected,.cycle-history summary,.resources-history summary){color:#d5addf}
+:root[data-theme="dark"] :is(.account-menu-item,.settings-link,.account-menu-button):hover{background:#382b41}
+:root[data-theme="dark"] .portal-shortcut[aria-current="page"]{background:#493351;border-color:#84618f;color:#fff}
+:root[data-theme="dark"] :is(.notification-item.unread,.activation-issued,.email-pending-notice,.you,.sheet-cell:hover,.sheet-cell:focus-visible,.overdue-filter.selected){background:#302438;border-color:#56415f;color:#eee8f1}
+:root[data-theme="dark"] :is(.muted,.rank,.due,.empty,.archived,.archive-meta,.task-copy p,.role,.signed-in,.brand span,.announcement-body,.announcement-meta,.dashboard-metric span,.settings-disclaimer,.task-settings-help,.resources-history-item small,.archive-toggle,.form-fields p,.progress-count,.cycle-history,.resources-history summary){color:#b7adbd}
+:root[data-theme="dark"] :is(.announcement-pill,.inactive-badge){background:#42324a;color:#e5c6ed}
+:root[data-theme="dark"] .announcement-pill.pending{background:#534126;color:#f4dcac}
+:root[data-theme="dark"] :is(.overdue-label,.overdue-filter.selected){background:#492b37;color:#ffd0d8}
+:root[data-theme="dark"] :is(.danger,.settings-link.settings-danger,.settings-danger){color:#ff9aa9}
+:root[data-theme="dark"] .task{border-left-color:#574060}
+:root[data-theme="dark"] .task-progress progress,
+:root[data-theme="dark"] .task-progress progress::-webkit-progress-bar{background:#44344d}
+:root[data-theme="dark"] .tab{border-bottom-color:#44394b}
+:root[data-theme="dark"] .tab.selected{border-bottom-color:#c59bd4}
+:root[data-theme="dark"] .form-fields .error{color:#ffa9b5}
