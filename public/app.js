@@ -1,11 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const authenticated=()=>['member','admin'].includes(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null;
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
+let indexedTasks=null,indexedTaskCount=0;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
@@ -22,7 +23,8 @@ function resetPagedCollection(cache,key='items'){
  if(key==='tasks')cache.rendered=null;
 }
 
-const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
+const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;};
@@ -31,7 +33,10 @@ const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
 const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
-const isOverdue=t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<Date.now():!!(t.due_date&&String(t.due_date)<localDateParts(new Date()).date));
+function overdueAt(now=Date.now()){
+ const today=localDateParts(new Date(now)).date;
+ return t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<now:!!(t.due_date&&String(t.due_date)<today));
+}
 function localDateParts(value){const date=new Date(value),pad=n=>String(n).padStart(2,'0');return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};}
 function notice(msg,undoId=null){
  const el=$('notice');el.textContent=msg;
@@ -45,8 +50,8 @@ function clearPrivateData(){
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,ranks:[],people:[],tasks:[]});
- tasksByPerson.clear();
+ Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
  resetPagedCollection(trash);
@@ -133,16 +138,17 @@ async function refreshSession(){const r=await api('/api/session');if(!['locked',
 async function loadNames(){$('identityHeading').textContent=(state.gateType==='other'?'Other':'Leadership')+' sign-in';const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
 function refreshDeadlines(){
  if(!authenticated())return;
- const today=localDateParts(new Date()).date;
+ const now=Date.now(),today=localDateParts(new Date(now)).date;
  let filterChanged=false;
- for(const time of document.querySelectorAll('time.due[datetime]')){
-  const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<Date.now():time.dateTime<today);
+ for(const time of $('leaders').querySelectorAll('time.due[datetime]')){
+  const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<now:time.dateTime<today);
   const wasLate=time.classList.contains('overdue');
   time.classList.toggle('overdue',late);
   if(wasLate!==late){
    filterChanged=true;
-   const label=time.closest('.task')?.querySelector('.overdue-label');
-   if(late&&!label)time.closest('.task')?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
+   const task=time.closest('.task');
+   const label=task?.querySelector('.overdue-label');
+   if(late&&!label)task?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
    else if(!late)label?.remove();
   }
  }
@@ -202,7 +208,7 @@ function taskProgress(t){
  const percent=Math.min(100,Math.round(count/goal*100));
  return `<div class="task-progress"><div class="progress-count"><span>${count.toLocaleString()} of ${goal.toLocaleString()}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
 }
-function taskRow(t,p){
+function taskRow(t,p,isOverdue){
  const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
  const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
  const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${escapeHtml(t.id)}">Update progress</button>`:'';
@@ -218,11 +224,24 @@ function taskRow(t,p){
 }
 function render(){
  if(!['member','admin'].includes(state.stage))return;
- const active=document.activeElement,focusedButton=$('leaders').contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
- const focusedHistory=$('leaders').contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
- const histories=new Map([...$('leaders').querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
- tasksByPerson.clear();
- for(const task of state.tasks){const key=String(task.person_id);if(!tasksByPerson.has(key))tasksByPerson.set(key,new Map());const statuses=tasksByPerson.get(key);if(!statuses.has(task.status))statuses.set(task.status,[]);statuses.get(task.status).push(task);}
+ const leaders=$('leaders'),active=document.activeElement;
+ const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
+ const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
+ const isOverdue=overdueAt();
+ // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
+ // Length also detects locally appended task fixtures without a new array reference.
+ if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
+  tasksByPerson.clear();
+  for(const task of state.tasks){
+   const key=String(task.person_id);
+   let statuses=tasksByPerson.get(key);
+   if(!statuses){statuses=new Map();tasksByPerson.set(key,statuses);}
+   if(!statuses.has(task.status))statuses.set(task.status,[]);
+   statuses.get(task.status).push(task);
+  }
+  indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
+ }
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
  $('trashToggle').classList.toggle('hidden',!state.admin);
@@ -231,19 +250,21 @@ function render(){
  $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
+ $('areaFilterGroup').classList.toggle('hidden',!state.admin);
+ $('areaFilter').value=state.admin?state.peopleFilter:'all';
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
- const people=state.people.slice().sort(byRank).filter(p=>(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue)));
- $('leaders').innerHTML=people.length?people.map(p=>{
-  const roles=(p.roles?.length?p.roles:[p.portal_type==='leadership'?'Leadership':'Other']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
+ const people=state.people.filter(p=>(!state.admin||state.peopleFilter==='all'||p.portal_type===state.peopleFilter)&&(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue))).sort(byRank);
+ leaders.innerHTML=people.length?people.map(p=>{
+  const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
   const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
- ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
- }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':'No people added yet.'}</p>`;
- for(const details of $('leaders').querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
- if(focusedButton||focusedHistory){const target=focusedButton?[...$('leaders').querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...$('leaders').querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
+ }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
+ for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
+ if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
  if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
@@ -267,10 +288,10 @@ async function loadArchive(){
 }
 function renderArchive(){
  if(!authenticated())return;
- const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  const completed=archive.tasks;
  const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
  if(content!==archive.rendered){
+ const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
   const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
   const age=Date.now()-new Date(t.completed_at).getTime();
@@ -315,7 +336,7 @@ async function loadTrash(){
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
 function openPerson(p=null){
  $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
- $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.remove('hidden');$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);$('personPortalType').value=p?.portal_type||state.gateType||'leadership';
+ $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.remove('hidden');$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);$('personPortalType').value=p?.portal_type||state.gateType||'leadership';$('personOtherLabel').value=p?.other_label||'member';
  const ownedRoles=new Map();
  for(const other of state.people){
   if(p&&same(other.id,p.id))continue;
@@ -328,7 +349,7 @@ function openPerson(p=null){
  }).join('');
  personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
 }
-function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);if(other)for(const input of $('personRoles').querySelectorAll('input'))input.checked=false;}
+function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);$('otherLabelFields').classList.toggle('hidden',!other);}
 $('personPortalType').addEventListener('change',personAreaFields);
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
 function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit task':'Add task';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
@@ -393,7 +414,7 @@ $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
@@ -475,6 +496,7 @@ $('archivedTasks').addEventListener('click',async e=>{
 $('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
+$('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
 $('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});

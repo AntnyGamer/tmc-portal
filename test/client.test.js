@@ -45,6 +45,92 @@ test('Leadership and Other entry choices and category-restored personal sign-in'
  assert.equal(p.$('identityHeading').textContent,'Other sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
 });
 
+test('administrators can filter people by area and reset the filter on Lock',async t=>{
+ const p=await portal(t);p.activate();
+ const admin=p.client.state;
+ admin.people=[{id:'1',name:'A Leader',portal_type:'leadership',roles:['President']},{id:'2',name:'A Member',portal_type:'other',other_label:'member',roles:[]},{id:'3',name:'A Volunteer',portal_type:'other',other_label:'volunteer',roles:[]}];
+ admin.tasks=[{id:'101',person_id:'1',title:'Leadership task',status:'current'},{id:'102',person_id:'2',title:'Member task',status:'current'},{id:'103',person_id:'3',title:'Volunteer task',status:'current'}];
+ p.client.render();assert.equal(p.$('leaders').querySelectorAll('section.person').length,3);
+ assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),false);
+ p.$('areaFilter').value='other';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Member','A Volunteer']);
+ assert.ok(p.$('leaders').textContent.includes('Volunteer'));assert.ok(p.$('leaders').textContent.includes('Member'));
+ p.$('areaFilter').value='leadership';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Leader You']);
+ await p.client.lockPortal();assert.equal(admin.peopleFilter,'all');
+ p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
+});
+
+test('switching a person to Other and back does not silently erase selected leadership roles',async t=>{
+ const p=await portal(t);p.activate();
+ p.$('addPerson').click();
+ const president=p.$('personRoles').querySelector('input[value="President"]');
+ assert.ok(president);president.checked=true;
+ p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
+ assert.equal(president.checked,true);
+});
+
+test('admin filter preserves leadership ordering and shares one deadline clock across tasks',async t=>{
+ const p=await portal(t);p.activate();
+ const state=p.client.state;
+ state.ranks=['President','Vice President','Secretary'];
+ state.people=[
+  {id:'9',name:'Volunteer',portal_type:'other',other_label:'volunteer',roles:[]},
+  {id:'2',name:'Secretary',portal_type:'leadership',roles:['Secretary']},
+  {id:'1',name:'President',portal_type:'leadership',roles:['President']},
+  {id:'8',name:'Member',portal_type:'other',other_label:'member',roles:[]}
+ ];
+ const yesterday=new Date(Date.now()-48*60*60*1000).toISOString();
+ state.tasks=Array.from({length:45},(_,i)=>({id:String(200+i),person_id:i%2?'2':'1',title:'Overdue '+i,status:'current',due_at:yesterday}));
+ state.overdueOnly=true;state.peopleFilter='leadership';
+ const dateNow=p.w.Date.now;let checks=0;
+ p.w.Date.now=()=>{checks++;return dateNow();};
+ try{p.client.render();}finally{p.w.Date.now=dateNow;}
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(h=>h.textContent.trim()),['President You','Secretary']);
+ assert.equal(p.$('leaders').querySelectorAll('li.task').length,45);
+ assert.equal(p.$('leaders').querySelectorAll('.overdue-label').length,45);
+ assert.ok(checks<=2,'Deadline evaluation should snapshot the clock once rather than once per task');
+});
+
+test('escaping special characters preserves exact text without creating HTML nodes',async t=>{
+ const p=await portal(t);p.activate();
+ const title=`Review <img src=x onerror=alert(1)> & "special" 'text'`;
+ const notes=`A & B < C > D "quoted" 'single'`;
+ const displayName=`A <b>Person</b> & "Co" 'Ops'`;
+ p.client.state.people[0].name=displayName;
+ Object.assign(p.client.state.tasks[0],{title,notes});
+ p.client.render();
+ const person=p.$('leaders').querySelector('section.person');
+ assert.equal(person.querySelector('h2').textContent.trim(),displayName+' You');
+ assert.equal(person.querySelector('li.task strong').textContent,title);
+ assert.equal(person.querySelector('li.task p').textContent,notes);
+ assert.equal(person.querySelector('img,b,script'),null);
+});
+
+test('Other account labels appear only in Other edit form and survive saving',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people'||url==='/api/people/2'){requests.push({url,body:JSON.parse(options.body)});return json({ok:true});}
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},{id:'2',name:'Helper',portal_type:'other',other_label:'volunteer',roles:[]}],tasks:[],ranks:['President']});
+ });
+ p.activate();p.$('addPerson').click();
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),true);
+ p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ p.$('personName').value='New helper';p.$('personOtherLabel').value='volunteer';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(requests[0].body.portal_type,'other');assert.equal(requests[0].body.other_label,'volunteer');assert.deepEqual(requests[0].body.roles,[]);
+ p.$('addPerson').click();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ p.$('personName').value='New leader';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(requests[1].body.other_label,null);
+});
+
 test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
  const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
  let finish;

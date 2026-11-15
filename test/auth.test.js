@@ -69,9 +69,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,portal_type,other_label FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
@@ -83,18 +83,18 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
  }
  if(q.includes('UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE')){
-  const [name,rank,roles,password_hash,id,is_admin,portal_type]=params;
+  const [name,rank,roles,password_hash,id,is_admin,portal_type,other_label]=params;
   const p=people.find(x=>x.id===String(id));
   if(!p)return {rows:[],rowCount:0};
   const changed=p.is_admin!==is_admin||!!password_hash;
-  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;p.portal_type=portal_type;
+  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;p.portal_type=portal_type;p.other_label=other_label;
   if(password_hash)p.password_hash=password_hash;
   if(changed)p.credential_version++;
   return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type)')){
-  const [name,rank,roles,password_hash,is_admin,portal_type]=params;
-  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label)')){
+  const [name,rank,roles,password_hash,is_admin,portal_type,other_label]=params;
+  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
  throw Error('Unexpected mock DB query: '+q.slice(0,140));
 };
