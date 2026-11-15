@@ -3,9 +3,7 @@
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
   announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0};
  const alertDialog=$('announcementsDialog');
- const text=v=>String(v??'');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
- const stamp=v=>dateTimeString(v);
  function renderDashboard(){
   if(!authenticated())return;
   const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
@@ -98,7 +96,7 @@
   if(!configured)return;
   const cutoff=Date.now()-7*86400000;
   let recent=0;
-  for(const file of files)if(file.createdTime&&new Date(file.createdTime).getTime()>=cutoff)recent++;
+  for(const file of files)if(file.createdTime&&Date.parse(file.createdTime)>=cutoff)recent++;
   f.newFiles=recent;
   renderDashboard();
  }
@@ -117,7 +115,7 @@
     !a.is_read?'<span class="announcement-pill pending">Unread</span>':''].join(' ');
    return `<article class="announcement-row">
     <h3 class="announcement-title">${escapeHtml(a.title)} ${badges}</h3>
-    <p class="announcement-meta">${escapeHtml(scopeLabel(a))} · ${escapeHtml(stamp(a.created_at))}</p>
+    <p class="announcement-meta">${escapeHtml(scopeLabel(a))} · ${escapeHtml(dateTimeString(a.created_at))}</p>
     <p class="announcement-body">${escapeHtml(a.body)}</p>
     <div class="announcement-actions">${mark}${ack}${admin}</div>
    </article>`;
@@ -164,7 +162,7 @@
    const done=persons.filter(p=>p.acknowledged_at).length;
    $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
     persons.map(p=>`<div class="acknowledgment-row"><span>${escapeHtml(p.name)} <small>${escapeHtml(p.portal_type)}</small></span>
-     <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(stamp(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
+     <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(dateTimeString(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
   }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
  function onLock(){
