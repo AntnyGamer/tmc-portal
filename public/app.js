@@ -7,12 +7,15 @@ const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false};
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 const byRank=(a,b)=>state.ranks.indexOf(firstRank(a))-state.ranks.indexOf(firstRank(b))||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
-const dateString=s=>s?new Date(String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
+const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
+const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+function localDateParts(value){const date=new Date(value),pad=n=>String(n).padStart(2,'0');return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};}
 function notice(msg){const el=$('notice');el.textContent=msg;el.classList.remove('hidden');clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.classList.add('hidden'),3500);}
 function clearPrivateData(){
  sessionVersion++;
@@ -20,11 +23,13 @@ function clearPrivateData(){
  Object.assign(state,{admin:false,personId:null,personName:null,view:'current',ranks:[],people:[],tasks:[]});
  tasksByPerson.clear();
  Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false});
+ $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
- for(const id of ['loginForm','memberForm','personForm','taskForm'])$(id).reset();
- document.querySelectorAll('input[type="password"]').forEach(input=>{input.value='';});
- for(const id of ['signedInName','loginError','memberError','personError','taskError','notice'])$(id).textContent='';
- $('personDialog').close();$('taskDialog').close();$('archiveToggle').open=false;
+ for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
+ document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
+ for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
+ $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('notice').classList.add('hidden');
  clearTimeout(notice.timer);
@@ -51,7 +56,7 @@ async function lockPortal(){
    await api('/api/lock',{method:'POST'});
    lockPending=false;lockStatus('');broadcastSession('locked');
   }catch{
-   lockStatus('Private content is hidden. Sign-out could not be confirmed. Retry sign out before signing in.',true);
+   lockStatus('Couldn’t finish signing out. Try again when you’re connected.',true);
    broadcastSession('lock-failed');
   }finally{lockRequest=null;}
  })();
@@ -81,7 +86,7 @@ async function api(path,options={}){
    }
    throw Error(data.error||'Your session has ended. Please sign in again.');
   }
-  if(!r.ok)throw Error(data.error||'Unable to save.');
+  if(!r.ok){const error=Error(data.error||'Couldn’t save. Try again.');error.status=r.status;throw error;}
   return data;
  }catch(error){
   if(timedOut)throw Error('Request timed out. Check your connection before trying again.');
@@ -92,7 +97,43 @@ async function api(path,options={}){
 }
 async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;screen(r.stage);if(r.stage==='gate')await loadNames();return r;}
 async function loadNames(){const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
-async function reload(){const version=sessionVersion,d=await api('/api/overview?active=1');if(version!==sessionVersion||!authenticated())return;if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});render();}
+async function reload(){const version=sessionVersion,d=await api('/api/overview?active=1');if(version!==sessionVersion||!authenticated())return;if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1});render();refreshNotifications();}
+function toggleNotifications(open){$('notificationsPanel').classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
+function notificationMessage(item){const who=same(item.actor_id,state.personId)?'You':item.actor_name;return `${who} completed “${item.task_title}”.`;}
+function renderNotifications(){
+ const badge=$('notificationBadge');badge.textContent=notifications.unread>99?'99+':String(notifications.unread);badge.classList.toggle('hidden',!notifications.unread);
+ $('notificationsButton').setAttribute('aria-label',notifications.unread?`Notifications, ${notifications.unread} unread`:'Notifications');
+ $('markNotificationsRead').disabled=!notifications.unread;
+ $('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';
+}
+async function refreshNotifications(){
+ if(!authenticated()||notifications.loading||document.visibilityState==='hidden')return;
+ const version=sessionVersion;notifications.loading=true;
+ try{
+  const data=await api('/api/notifications');if(version!==sessionVersion||!authenticated())return;
+  if(!Array.isArray(data.notifications)||!Number.isSafeInteger(data.unread_count)||data.unread_count<0)throw Error('Couldn’t load notifications.');
+  const newest=data.notifications[0];
+  if(notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId))&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
+  notifications.items=data.notifications;notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+ }catch{if(version===sessionVersion&&!$('notificationsPanel').classList.contains('hidden'))$('notificationsList').textContent='Couldn’t load notifications. Try again.';}
+ finally{if(version===sessionVersion)notifications.loading=false;}
+}
+function taskProgress(t){
+ const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
+ if(!(goal>0))return '';
+ const percent=Math.min(100,Math.round(count/goal*100));
+ return `<div class="task-progress"><div class="progress-count"><span>${count.toLocaleString()} of ${goal.toLocaleString()}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
+}
+function taskRow(t,p){
+ const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
+ const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
+ const progressAction=owns&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${escapeHtml(t.id)}">Update progress</button>`:'';
+ const doneAction=owns&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}">Done</button>`:'';
+ const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${escapeHtml(t.id)}">Edit</button>`:'';
+ const history=t.has_history?`<details class="cycle-history" data-task-id="${escapeHtml(t.id)}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
+ const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${t.due_at&&new Date(t.due_at).getTime()<Date.now()?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
+ return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${edit}${progressAction}${doneAction}</div></li>`;
+}
 function render(){
  if(!['member','admin'].includes(state.stage))return;
  tasksByPerson.clear();
@@ -105,7 +146,7 @@ function render(){
   const roles=(p.roles||[p.rank]).map(role=>`<span class="role">#${state.ranks.indexOf(role)+1} ${escapeHtml(role)}</span>`).join('');
   const tasks=tasksFor(p,state.view);
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
- ${tasks.length?`<ul class="task-list">${tasks.map(t=>`<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.due_date?`<span class="due">Due ${dateString(t.due_date)}</span>`:''}</div>${state.admin?`<div class="task-actions"><button class="inline-button" type="button" data-action="edit" data-id="${t.id}">Edit</button>${same(p.id,state.personId)?`<button class="inline-button" type="button" data-action="complete" data-id="${t.id}">Done</button>`:''}</div>`:same(p.id,state.personId)?`<button class="inline-button" type="button" data-action="complete" data-id="${t.id}">Done</button>`:''}</li>`).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
+ ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):'<p class="no-people">No people added yet.</p>';
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
 }
@@ -130,7 +171,7 @@ function renderArchive(){
  if(!authenticated())return;
  const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
  const completed=archive.tasks;
- $('archivedTasks').innerHTML=completed.length?completed.map(t=>{const p=peopleById.get(String(t.person_id));return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span>${state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}">Restore</button>`:''}</div></div>`;}).join(''):'<p class="archive-empty">No completed tasks.</p>';
+ $('archivedTasks').innerHTML=completed.length?completed.map(t=>{const p=peopleById.get(String(t.person_id));return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span>${state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}">Restore</button>`:''}</div></div>`;}).join(''):'<p class="archive-empty">No completed tasks.</p>';
  $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
@@ -140,7 +181,15 @@ function openPerson(p=null){
  $('personRoles').innerHTML=state.ranks.map((role,i)=>`<label class="role-check"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${(p?.roles||[p?.rank]).includes(role)?'checked':''}><span><small>#${i+1}</small> ${escapeHtml(role)}</span></label>`).join('');
  $('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
 }
-function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit task':'Add task';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;$('taskDate').value=t?.due_date||'';$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
+function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit task':'Add task';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+function openProgress(t){
+ if(!same(t.person_id,state.personId)||!t.goal_count)return;
+ $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
+ $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+Number(t.goal_count).toLocaleString();
+ $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
+ if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
+}
 function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d)d.close();}));
@@ -153,21 +202,46 @@ $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
 $('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles,is_admin:$('personAdmin').checked};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Remove this person and all their tasks, including completed tasks?'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
-$('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskDate').value||null,notes:$('taskNotes').value})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
+$('taskRepeat').addEventListener('input',repeatOptions);
+$('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
+ let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
+ if(!$('taskRepeat').value&&time){if(!date)throw Error('Choose a date for the deadline.');const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time)throw Error('Choose a valid local date and time.');dueAt=local.toISOString();}
+ await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
+$('progressForm').addEventListener('submit',async e=>{
+ e.preventDefault();const button=e.submitter,id=$('progressTaskId').value;button.disabled=true;$('progressError').textContent='';
+ try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.');}
+ catch(error){
+  if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
+  showError('progressError',error);
+ }finally{button.disabled=false;}
+});
 $('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Permanently delete this task?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}});
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);if(action==='complete'){if(!same(t.person_id,state.personId))return;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.');}catch(err){notice(err.message);}}});
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);if(action==='progress')return openProgress(t);if(action==='complete'){if(!same(t.person_id,state.personId))return;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.');}catch(err){notice(err.message);}}});
+$('leaders').addEventListener('toggle',async e=>{
+ const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
+ const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${Number(c.progress_count).toLocaleString()} of ${Number(c.goal_count).toLocaleString()}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
+},true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}});
 $('loadArchiveMore').addEventListener('click',loadArchive);
 $('archivedTasks').addEventListener('click',async e=>{const b=e.target.closest('button[data-action="restore"]');if(!b||!state.admin)return;const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}catch(err){notice(err.message);}});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;render();}));
+$('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleNotifications(open);if(open)refreshNotifications();});
+$('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
+$('markNotificationsRead').addEventListener('click',async()=>{try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications();}catch(error){notice(error.message);}});
+document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')toggleNotifications(false);});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')refreshNotifications();});
+setInterval(refreshNotifications,15000);
 if(sessionChannel)sessionChannel.onmessage=({data})=>{
  if(!['locking','locked','lock-failed'].includes(data?.type))return;
  lockPending=data.type!=='locked';screen('locked');
- lockStatus(data.type==='locking'?'Signing out in another tab…':data.type==='lock-failed'?'Sign-out could not be confirmed. Retry sign out before signing in.':'',data.type==='lock-failed');
+ lockStatus(data.type==='locking'?'Signing out in another tab…':data.type==='lock-failed'?'Couldn’t finish signing out. Try again when you’re connected.':'',data.type==='lock-failed');
 };
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
- sessionCheck=(async()=>{const previousId=state.personId,previousStage=state.stage;try{await refreshSession();if(authenticated()&&(!same(previousId,state.personId)||previousStage!==state.stage))await reload();}catch{screen('locked');notice('Unable to verify your session. Private content has been hidden.');}finally{sessionCheck=null;}})();
+ sessionCheck=(async()=>{const previousId=state.personId,previousStage=state.stage;try{await refreshSession();if(authenticated()&&(!same(previousId,state.personId)||previousStage!==state.stage||state.tasks.some(t=>t.repeat_at&&new Date(t.repeat_at).getTime()<=Date.now())))await reload();}catch{screen('locked');notice('Your session couldn’t be checked. Sign in again.');}finally{sessionCheck=null;}})();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);

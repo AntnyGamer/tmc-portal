@@ -49,11 +49,23 @@ For development, use Node.js 24.15+ (or 22.22.2+) to run the current DOM test de
 
 Completed history is fetched on demand from `/api/archive` in pages of 50, using timestamp-and-ID cursors that preserve PostgreSQL microsecond precision. The current client requests `/api/overview?active=1`; the unfiltered overview remains available for existing clients during rollout.
 
+## Repeating tasks and progress
+
+Administrators can set a numeric Goal and a Repeat every interval in days when adding or editing a task. For example, use Goal `35` and Repeat every `7` for a weekly comment target. The assigned person enters their completed total using Update progress; everyone who can view tasks sees the count and progress bar. Only the assignee can change that total, including when another viewer is an administrator.
+
+Repeats use a fixed schedule starting when a task becomes Current. Finishing early does not move the next reset. At the next scheduled cycle, progress resets to zero and the previous total is saved under Past cycles. A repeating task without an explicit goal defaults to one completion per cycle. Future tasks begin their schedule when moved to Current. One-time goals move to Completed tasks when the assignee reaches the goal; ordinary tasks without a goal keep the Done button.
+
+Changes to the repeat interval or assignee start a new cycle at zero. Changes to a goal preserve the existing count. Stale or concurrent progress submissions are rejected instead of silently overwriting a newer count. Cycle advancement happens when the portal is read or updated, including after an idle service wakes; long idle gaps advance directly to the current cycle without adding invented empty cycles. The last 12 recorded cycles are available on the task. No external scheduler is required.
+
+One-time tasks can have a due date and an optional time under More options. Dates without a time remain date-only. Timed deadlines are entered in the administrator's local time, stored as an absolute timestamp, and shown in each viewer's local time.
+
+The header bell contains completion notifications for all members. Completing an ordinary task or reaching a numeric goal creates one notification per recipient in the same database write as completion. Repeating tasks notify once per cycle, even if someone later corrects their count. Each member has their own unread state and Mark all read control. Open, visible portal pages check for new notices every 15 seconds; these are in-portal notifications, not email or device push messages.
+
 ## Data structure
 
 - Ranks are seeded from the official TMC Leadership Position Descriptions document (November 12–13, 2026 revision), with the exact 19-rank order.
 - People are editable under their ranks; there can be multiple people in a rank.
-- Tasks belong to people with a title, notes, due date, and status (`current`, `future`, `completed`). Completion time is retained.
+- Tasks belong to people with a title, notes, optional deadline, goal, repeat interval, and status (`current`, `future`, `completed`). Completion time and recorded repeat cycles are retained.
 - The schema is automatically created at service startup; no real assignments are invented.
 
 ## Security and hosting caveats
@@ -62,6 +74,6 @@ Render free web services can idle and need time to wake, even though this site i
 
 ## Endpoints
 
-`GET /health`, `GET /api/session`, `POST /api/login`, `GET /api/people-options`, `POST /api/member`, `POST /api/lock`, `GET /api/overview`, `GET /api/archive`, `POST/PATCH/DELETE /api/people`, `POST/PATCH/DELETE /api/tasks`, and `POST /api/tasks/:id/complete`. Unknown API routes return JSON 404 responses.
+`GET /health`, `GET /api/session`, `POST /api/login`, `GET /api/people-options`, `POST /api/member`, `POST /api/lock`, `GET /api/overview`, `GET /api/archive`, `POST/PATCH/DELETE /api/people`, `POST/PATCH/DELETE /api/tasks`, `POST /api/tasks/:id/complete`, `PATCH /api/tasks/:id/progress`, `GET /api/tasks/:id/history`, `GET /api/notifications`, and `POST /api/notifications/read`. Unknown API routes return JSON 404 responses.
 
 The session-store upgrade requires existing users to sign in again once. It adds a session table and archive index; it does not delete people or tasks.

@@ -26,9 +26,10 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000}={}){
   if(result!==undefined)return result;
   if(url==='/api/session')return json({stage:'locked',admin:false,personId:null,personName:null});
   if(url==='/api/lock')return json({ok:true});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:0});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+'\nwindow.portalTest={state,archive,screen,api,lockPortal,reload,render,loadArchive,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
+ w.eval(source+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -50,7 +51,7 @@ test('Lock clears private data and forms even when server logout fails, and retr
  assert.equal(p.$('personPassword').value,'');assert.equal(p.$('memberPassword').value,'');
  assert.equal(p.$('personDialog').open,false);assert.equal(p.$('viewerPassword').disabled,true);
  assert.equal(p.$('retryLock').classList.contains('hidden'),false);
- assert.match(p.$('loginError').textContent,/could not be confirmed/);
+ assert.match(p.$('loginError').textContent,/Couldn’t finish signing out/);
  await assert.rejects(p.client.api('/api/login',{method:'POST',body:'{}'}),/retry sign out/);
  offline=false;await p.client.lockPortal();
  assert.equal(p.client.getLockPending(),false);assert.equal(p.$('viewerPassword').disabled,false);
@@ -143,4 +144,75 @@ test('the public page preserves all source role descriptions and duties',()=>{
   }
   assert.equal(document.querySelector('script'),null);
  }finally{dom.window.close();}
+});
+
+test('numeric progress uses a native bar and only the assignee gets an update button',async t=>{
+ const p=await portal(t);p.activate();
+ Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:18,repeat_days:7,repeat_at:'2026-12-01T12:00:00Z',progress_version:2});
+ p.client.state.tasks.push({id:'102',person_id:'2',title:'Other person’s goal',status:'current',goal_count:10,progress_count:3,progress_version:1});p.client.render();
+ const own=p.$('leaders').querySelector('[data-person-id="1"]'),other=p.$('leaders').querySelector('[data-person-id="2"]');
+ assert.equal(own.querySelector('progress').value,18);assert.equal(own.querySelector('progress').max,35);assert.match(own.textContent,/18 of 35/);assert.match(own.textContent,/51%/);
+ assert.ok(own.querySelector('[data-action="progress"]'));assert.equal(other.querySelector('[data-action="progress"]'),null);
+ assert.equal(own.querySelector('[data-action="complete"]'),null);
+});
+
+test('task settings fill the goal and interval and keep date controls out of repeating tasks',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});
+ assert.equal(p.$('taskGoal').value,'35');assert.equal(p.$('taskRepeat').value,'7');assert.equal(p.$('taskDate').disabled,true);
+ p.$('taskRepeat').value='';p.$('taskRepeat').dispatchEvent(new p.w.Event('input'));assert.equal(p.$('taskDate').disabled,false);
+});
+
+test('saving progress sends only the count and revision and updates the visible bar',async t=>{
+ const task={id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,progress_count:4,repeat_days:7,repeat_at:'2026-12-01T12:00:00Z',progress_version:2};
+ const p=await portal(t,url=>url==='/api/tasks/101/progress'?json({ok:true,status:'current',progress_count:18,goal_count:35,progress_version:3}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{...task,progress_count:18,progress_version:3}]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.render();p.client.openProgress(task);p.$('progressCount').value='18';
+ const button=p.$('progressForm').querySelector('button[type="submit"]');p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();
+ const sent=p.requests.find(r=>r.url==='/api/tasks/101/progress');assert.ok(sent);assert.deepEqual(JSON.parse(sent.options.body),{progress_count:18,progress_version:2});assert.equal(p.$('leaders').querySelector('progress').value,18);assert.equal(p.$('progressDialog').open,false);
+});
+
+test('stale cycle submissions reopen the dialog with the current count and revision',async t=>{
+ const task={id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,progress_count:18,repeat_days:7,progress_version:2};
+ const p=await portal(t,url=>url==='/api/tasks/101/progress'?json({error:'This task has changed. Check its current progress and try again.'},409):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{...task,progress_count:0,progress_version:3}]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.openProgress(task);
+ const button=p.$('progressForm').querySelector('button[type="submit"]');p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();await turn();
+ assert.equal(p.$('progressCount').value,'0');assert.equal(p.$('progressVersion').value,'3');assert.match(p.$('progressError').textContent,/task has changed/);
+});
+
+test('locking clears the progress dialog and its values',async t=>{
+ const p=await portal(t);p.activate();p.client.openProgress({id:'101',person_id:'1',title:'Private progress title',goal_count:35,progress_count:18,progress_version:2});await p.client.lockPortal();
+ assert.equal(p.$('progressDialog').open,false);assert.equal(p.$('progressCount').value,'');assert.equal(p.$('progressTaskTitle').textContent,'');assert.equal(p.$('progressTaskId').value,'');
+});
+
+test('one-time task date and time round-trip through local controls to an absolute deadline',async t=>{
+ const instant='2026-12-04T22:30:00.000Z',local=new Date(instant),pad=n=>String(n).padStart(2,'0');
+ const task={id:'101',person_id:'1',title:'Send notes',status:'current',due_at:instant};
+ const p=await portal(t,url=>url==='/api/tasks/101'?json({ok:true}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[task]}):undefined);
+ p.activate();p.client.state.tasks=[task];p.client.render();p.client.openTask(task);
+ assert.equal(p.$('taskDate').value,`${local.getFullYear()}-${pad(local.getMonth()+1)}-${pad(local.getDate())}`);assert.equal(p.$('taskTime').value,`${pad(local.getHours())}:${pad(local.getMinutes())}`);assert.equal(p.$('taskExtras').open,true);
+ assert.equal(p.$('leaders').querySelector('time.due').dateTime,instant);
+ const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();
+ const saved=JSON.parse(p.requests.find(r=>r.url==='/api/tasks/101').options.body);assert.equal(saved.due_at,instant);assert.equal(saved.due_date,null);assert.equal(saved.repeat_days,null);
+});
+
+test('a time without a date is rejected before sending a task',async t=>{
+ const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
+ const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();
+ assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
+});
+
+test('notification text is escaped, new completions are announced, and read status is refreshed',async t=>{
+ let items=[],unread=0;
+ const p=await portal(t,url=>url==='/api/notifications'?json({notifications:items,unread_count:unread}):url==='/api/notifications/read'?(unread=0,items=items.map(item=>({...item,read_at:'2026-11-14T18:00:00Z'})),json({ok:true})):undefined);
+ p.activate();await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/No notifications/);
+ items=[{id:'1',actor_id:'2',actor_name:'<img src=x>',task_title:'<script>bad</script>',created_at:'2026-11-14T17:00:00Z',read_at:null}];unread=1;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationBadge').textContent,'1');assert.equal(p.$('notificationBadge').classList.contains('hidden'),false);assert.equal(p.$('notificationsList').querySelector('img,script'),null);assert.match(p.$('notificationsList').textContent,/<img src=x> completed/);assert.match(p.$('notice').textContent,/<script>bad/);
+ p.client.toggleNotifications(true);p.$('markNotificationsRead').click();await turn();await turn();assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
+ await p.client.lockPortal();assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationsPanel').classList.contains('hidden'),true);assert.equal(p.$('notificationsButton').getAttribute('aria-label'),'Notifications');
+});
+
+test('a notification response arriving after Lock cannot restore private text',async t=>{
+ let finish;
+ const p=await portal(t,url=>url==='/api/notifications'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();
+ const pending=p.client.refreshNotifications();await turn();await p.client.lockPortal();finish(json({notifications:[{id:'1',actor_id:'2',actor_name:'Private member',task_title:'Private task',created_at:'2026-11-14T17:00:00Z'}],unread_count:1}));await pending;
+ assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationBadge').textContent,'');
 });

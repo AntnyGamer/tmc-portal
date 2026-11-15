@@ -5,6 +5,8 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
+const {advanceTaskCycles}=require('./task-cycles');
+const {completeTask,saveTaskProgress}=require('./task-notifications');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -142,6 +144,45 @@ async function initializeDatabase(){await pool.query(`
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS tasks_person_status ON tasks(person_id,status);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS goal_count INTEGER CHECK(goal_count BETWEEN 1 AND 1000000);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_count INTEGER NOT NULL DEFAULT 0 CHECK(progress_count BETWEEN 0 AND 1000000);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_days INTEGER CHECK(repeat_days BETWEEN 1 AND 3650);
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cycle_started_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_at TIMESTAMPTZ;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS progress_version INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_notified BOOLEAN NOT NULL DEFAULT FALSE;
+ CREATE INDEX IF NOT EXISTS tasks_repeat_due ON tasks(repeat_at) WHERE repeat_days IS NOT NULL AND status='current';
+ CREATE TABLE IF NOT EXISTS task_cycle_history (
+  id BIGSERIAL PRIMARY KEY,
+  task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  title VARCHAR(180) NOT NULL,
+  notes VARCHAR(1200) NOT NULL DEFAULT '',
+  goal_count INTEGER NOT NULL,
+  progress_count INTEGER NOT NULL,
+  cycle_started_at TIMESTAMPTZ NOT NULL,
+  ended_at TIMESTAMPTZ NOT NULL,
+  UNIQUE(task_id,cycle_started_at)
+ );
+ CREATE TABLE IF NOT EXISTS task_notifications (
+  id BIGSERIAL PRIMARY KEY,
+  task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  actor_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  actor_name VARCHAR(100) NOT NULL,
+  task_title VARCHAR(180) NOT NULL,
+  goal_count INTEGER,
+  progress_count INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+ CREATE TABLE IF NOT EXISTS notification_recipients (
+  notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  read_at TIMESTAMPTZ,
+  PRIMARY KEY(notification_id,person_id)
+ );
+ CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
+ CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
@@ -219,10 +260,11 @@ app.post('/api/lock',async(req,res,next)=>{try{
  }catch(error){next(error);}
 });
 app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
+ await advanceTaskCycles(pool);
  const activeOnly=req.query.active==='1';
  const [p,t]=await Promise.all([
   pool.query('SELECT id::text,name,rank,roles,is_admin,(password_hash IS NOT NULL) AS has_password FROM people ORDER BY name'),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at FROM tasks"+(activeOnly?" WHERE status IN ('current','future')":'')+" ORDER BY created_at DESC")
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,EXISTS(SELECT 1 FROM task_cycle_history h WHERE h.task_id=tasks.id) AS has_history FROM tasks"+(activeOnly?" WHERE status IN ('current','future')":'')+" ORDER BY created_at DESC")
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles}),tasks:t.rows});
 }catch(err){next(err);}});
@@ -237,7 +279,7 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
   }catch{return res.status(400).json({error:'Invalid archive cursor.'});}
  }
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
- COALESCE(completed_at,created_at) AS completed_at,
+ COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
  WHERE status='completed' AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
  ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[beforeDate,beforeId]);
@@ -295,30 +337,80 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res
  });
  res.status(result.status).json(result.body);
 }catch(err){next(err);}});
-function parseTask(b){
+function parseTask(b,existing={}){
  const title=cleanString(b?.title,180),notes=cleanString(b?.notes,1200),status=cleanString(b?.status,12),personId=safeId(b?.person_id),dueDate=b?.due_date||null;
  if(!title||!['current','future','completed'].includes(status)||!personId)return {error:'Provide a title, person, and status.'};
  if(dueDate){const date=typeof dueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(dueDate)?new Date(dueDate+'T12:00:00Z'):null;if(!date||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==dueDate||dueDate<'0001-01-01')return {error:'Invalid due date.'};}
- return {title,notes,status,personId,dueDate};
+ const repeatDays=b?.repeat_days===undefined?(existing.repeat_days??null):b.repeat_days;
+ let goalCount=b?.goal_count===undefined?(existing.goal_count??null):b.goal_count;
+ if(repeatDays!==null&&(!Number.isInteger(repeatDays)||repeatDays<1||repeatDays>3650))return {error:'Repeat days must be a whole number from 1 to 3650.'};
+ if(goalCount!==null&&(!Number.isInteger(goalCount)||goalCount<1||goalCount>1000000))return {error:'The goal must be a whole number from 1 to 1,000,000.'};
+ if(repeatDays!==null&&goalCount===null)goalCount=1;
+ const storedDueAt=existing.due_at instanceof Date?existing.due_at.toISOString():(existing.due_at??null);
+ const dueAt=b?.due_at===undefined?storedDueAt:b.due_at;
+ if(dueAt!==null){
+  if(typeof dueAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt)||!Number.isFinite(new Date(dueAt).getTime()))return {error:'Choose a valid deadline date and time.'};
+  const day=new Date(dueAt.slice(0,10)+'T12:00:00Z');if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==dueAt.slice(0,10)||dueAt.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
+ }
+ return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null&&dueAt!==null?new Date(dueAt).toISOString():null,repeatDays,goalCount};
 }
 app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
  if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
- const r=await pool.query("INSERT INTO tasks(person_id,title,notes,status,due_date) VALUES($1,$2,$3,$4,$5) RETURNING id::text",[p.personId,p.title,p.notes,p.status,p.dueDate]);res.status(201).json(r.rows[0]);
+ const r=await pool.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
+ VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
+ CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);res.status(201).json(r.rows[0]);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
 app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const id=safeId(req.params.id),p=parseTask(req.body);if(!id||p.error)return res.status(400).json({error:p.error||'Invalid task.'});
- const before=await pool.query('SELECT person_id::text,status FROM tasks WHERE id=$1',[id]);
- if(!before.rowCount)return res.status(404).json({error:'Task not found.'});
- if(p.status==='completed'&&before.rows[0].status!=='completed'){return res.status(403).json({error:'To complete a task, its assigned person must use the Done button.'});}
- const r=await pool.query("UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4,due_date=$5,completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$6 RETURNING id::text",[p.personId,p.title,p.notes,p.status,p.dueDate,id]);
- if(!r.rowCount)return res.status(404).json({error:'Task not found.'});res.json({ok:true});
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const client=await pool.connect();
+ let result;
+ try{
+  await client.query('BEGIN');await advanceTaskCycles(client,id);
+  const before=await client.query('SELECT person_id::text,status,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 FOR UPDATE',[id]);
+  if(!before.rowCount)result={status:404,body:{error:'Task not found.'}};
+  else{
+   const old=before.rows[0],p=parseTask(req.body,old);
+   if(p.error)result={status:400,body:{error:p.error}};
+   else if(p.status==='completed'&&old.status!=='completed')result={status:403,body:{error:'Only the assigned person can complete a task.'}};
+   else{
+    const reset=!sameId(old.person_id,p.personId)||(old.status==='completed'&&p.status!=='completed')||(p.repeatDays!==null&&(p.repeatDays!==old.repeat_days||(old.status==='future'&&p.status==='current')));
+    const count=reset||p.goalCount===null?0:old.progress_count;
+    const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
+    await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
+     progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
+     cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
+     repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
+     completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$10`,
+     [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
+    result={status:200,body:{ok:true}};
+   }
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
+ if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
+ await advanceTaskCycles(pool,id);
+ const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
+ if(result.rowCount)return res.json({ok:true,...result.rows[0]});
+ const current=await pool.query('SELECT person_id::text FROM tasks WHERE id=$1',[id]);
+ if(!current.rowCount)return res.status(404).json({error:'Task not found.'});
+ if(!sameId(current.rows[0].person_id,req.user.personId))return res.status(403).json({error:'Only the assigned person can update progress.'});
+ res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
+}catch(error){next(error);}});
+app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ await advanceTaskCycles(pool,id);
+ const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id WHERE h.task_id=$1 ORDER BY h.ended_at DESC LIMIT 12`,[id]);
+ res.json({cycles:result.rows});
+}catch(error){next(error);}});
 app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const r=await pool.query(`UPDATE tasks SET status='completed',completed_at=NOW(),updated_at=NOW()
- WHERE id=$1 AND status IN ('current','future') AND person_id=$2::bigint
- RETURNING id::text`,[id,req.user.personId]);
+ const r=await completeTask(pool,id,req.user.personId);
  if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed.'});
  res.json({ok:true});
 }catch(err){next(err);}});
@@ -326,6 +418,17 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const r=await pool.query('DELETE FROM tasks WHERE id=$1 RETURNING id',[id]);if(!r.rowCount)return res.status(404).json({error:'Task not found.'});res.json({ok:true});
 }catch(err){next(err);}});
+app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
+ const [items,count]=await Promise.all([
+  pool.query(`SELECT n.id::text,n.actor_id::text,n.actor_name,n.task_title,n.goal_count,n.progress_count,n.created_at,r.read_at
+   FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
+   WHERE r.person_id=$1 ORDER BY n.id DESC LIMIT 30`,[req.user.personId]),
+  pool.query('SELECT COUNT(*)::int AS total FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL',[req.user.personId])
+ ]);res.json({notifications:items.rows,unread_count:count.rows[0].total});
+}catch(error){next(error);}});
+app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
+ await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
+}catch(error){next(error);}});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
 app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
