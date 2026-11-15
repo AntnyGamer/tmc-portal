@@ -169,6 +169,7 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_prompt_dismissed_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_hash VARCHAR(64);
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activation_expires_at TIMESTAMPTZ;
  ALTER TABLE people DROP CONSTRAINT IF EXISTS people_portal_type_check;
@@ -419,6 +420,67 @@ app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,n
  await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
+// Display preferences belong to the individual account and are shared across devices.
+const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const VALID_UI_PREFERENCES=Object.freeze({
+ appearance:['light','dark'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+});
+function normalizedPreferences(value){
+ const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+ return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
+  [key,VALID_UI_PREFERENCES[key].includes(raw[key])?raw[key]:fallback]));
+}
+function validPreferencePatch(value){
+ return value&&typeof value==='object'&&!Array.isArray(value)&&
+  Object.keys(value).length===3&&
+  Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.prototype.hasOwnProperty.call(value,key)&&VALID_UI_PREFERENCES[key].includes(value[key]));
+}
+app.get('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.patch('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, and date format.'});
+ const {rows}=await pool.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1 AND is_active=TRUE RETURNING ui_preferences',
+  [req.user.personId,JSON.stringify(req.body)]);
+ if(!rows.length)return res.status(401).json({error:'Session expired.'});
+ res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.post('/api/account/deactivate',session,requireMember,db,async(req,res,next)=>{try{
+ if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||!req.body.password)
+  return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
+ const client=await pool.connect();
+ let response;
+ try{
+  await client.query('BEGIN');
+  // Match administrator changes, preventing two admins from retiring together.
+  await client.query('SELECT pg_advisory_xact_lock(214,1)');
+  const {rows}=await client.query('SELECT name,is_admin,is_active,password_hash FROM people WHERE id=$1 FOR UPDATE',[req.user.personId]);
+  const account=rows[0];
+  if(!account?.is_active)response={status:401,error:'Account is no longer active.'};
+  else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
+  else{
+   if(account.is_admin){
+    const admins=await client.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1',[req.user.personId]);
+    if(admins.rows[0].count<1)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+   }
+   if(!response){
+    await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
+      email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+      activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
+      WHERE id=$1`,[req.user.personId]);
+    await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+    await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
+   }
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ if(response)return res.status(response.status).json({error:response.error});
+ clearSession(res);
+ res.json({ok:true});
+}catch(error){next(error);}});
+
 app.post('/api/lock',async(req,res,next)=>{try{
  const user=currentUser(req);
  if(user){await initDb();await pool.query('DELETE FROM portal_sessions WHERE id=$1',[user.sid]);}
