@@ -693,6 +693,22 @@ test('Member resources only show readable files to regular members and clear on 
  assert.equal(p.$('resourcesList').textContent,'');
 });
 
+test('resource library has no acknowledgment, requirement, or response controls',async t=>{
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',mimeType:'image/png',size:1024,requires_ack:true,is_acknowledged:false}
+ ],canManage:true}):undefined);
+ p.activate();
+ p.$('shortcutResources').click();
+ await turn();await turn();
+ const actions=[...p.$('resourcesList').querySelectorAll('button[data-resource-action]')].map(b=>b.dataset.resourceAction);
+ assert.deepEqual(actions,['rename','remove']);
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.doesNotMatch(p.$('resourcesList').textContent,/acknowledge|responses|require/i);
+ const count=p.requests.length;
+ await turn();
+ assert.equal(p.requests.length,count,'rendering resources must not send acknowledgment requests');
+});
+
 test('Drive administrator controls are visible only when a connection is available',async t=>{
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
  p.activate();
