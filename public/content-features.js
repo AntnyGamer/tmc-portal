@@ -115,13 +115,12 @@
   $('rulesReview').classList.toggle('hidden',!state.admin);
   refreshAnnouncementList();refreshRules();
  }
- async function openReport(kind,id,scope='member'){
+ async function openReport(kind,id){
   if(!authenticated()||!state.admin)return;
   if(!alertDialog.open)alertDialog.showModal();
   $('acknowledgmentsReport').classList.remove('hidden');
   $('acknowledgmentsReportContent').textContent='Loading responses…';
   const url=kind==='rules'?'/api/rules/acknowledgments':
-   kind==='resource'?'/api/resources/'+encodeURIComponent(id)+'/acknowledgments?scope='+encodeURIComponent(scope):
    '/api/announcements/'+encodeURIComponent(id)+'/acknowledgments';
   const version=sessionVersion,serial=f.serial;
   try{
