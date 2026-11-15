@@ -67,6 +67,17 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const role=(occupied?.roles||[]).find(role=>roles.includes(role));
   return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
  }
+ if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
+ if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
+ if(q.includes('SELECT name,roles,is_admin FROM people WHERE id=$1 FOR UPDATE')){
+  const p=people.find(x=>x.id===String(params[0]));
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin}]:[]};
+ }
+ if(q==='SELECT name FROM people WHERE id=$1'){
+  const p=people.find(x=>x.id===String(params[0]));
+  return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
+ }
+ if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log'))return {rows:[]};
  if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
@@ -132,11 +143,13 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   const unknown=await request(base,'/api/member','POST',{person_id:'2',password:'bad'},gate.cookie);assert.equal(unknown.status,401);
   const member=await request(base,'/api/member','POST',{person_id:'2',password:'USER_TWO_PASSWORD'},gate.cookie);assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
+  assert.equal((await request(base,'/api/activity','GET',null,member.cookie)).status,403);
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},member.cookie)).status,403);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},member.cookie)).status,200);
   const ownerGate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
   const owner=await request(base,'/api/member','POST',{person_id:'1',password:'USER_ONE_PASSWORD'},ownerGate.cookie);assert.equal(owner.status,200);assert.equal(owner.json.admin,true);
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},owner.cookie)).status,200);
+  assert.equal((await request(base,'/api/activity','GET',null,owner.cookie)).status,200);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},owner.cookie)).status,403);
   assert.equal((await request(base,'/api/admin','POST',{password:'legacy'},owner.cookie)).status,404);
   const roleTaken=await request(base,'/api/people','POST',{name:'Role Clash',roles:['Treasurer','Events Director'],is_admin:false},owner.cookie);
