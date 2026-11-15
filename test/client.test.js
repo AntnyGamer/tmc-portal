@@ -30,7 +30,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/notifications')return json({notifications:[],unread_count:0});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -603,7 +603,7 @@ test('pending email confirmation can be resent after cooldown and cleared on ver
  assert.equal(p.$('emailPendingResend').disabled,true);
  assert.match(p.$('emailPendingMessage').textContent,/new verification email was sent/);
  prefs={...prefs,pending:'',enabled:true,email:'pending@example.org',resendAfter:null,expiresAt:null};
- await p.w.eval('refreshEmailStatus()');
+ await p.client.refreshEmailStatus();
  assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
 });
 
