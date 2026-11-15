@@ -197,7 +197,7 @@ test('raster images without Google thumbnails can be displayed through the priva
  const calls=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  if(opts.params?.alt==='media')return {data:Readable.from(['IMAGE_BINARY'])};
+  if(opts.params?.alt==='media')return {data:Readable.from(['IMAGE_BINARY']),headers:{'content-type':'image/png'}};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.png',mimeType:'image/png',
    size:'4194304',hasThumbnail:false,parents:[FOLDER]}};
   throw Error('Unexpected external request');
@@ -215,7 +215,7 @@ test('raster images fall back to original bytes when Google rejects its thumbnai
  const calls=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  if(opts.params?.alt==='media')return {data:Readable.from(['ORIGINAL_IMAGE'])};
+  if(opts.params?.alt==='media')return {data:Readable.from(['ORIGINAL_IMAGE']),headers:{'content-type':'image/webp'}};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.webp',mimeType:'image/webp',
    size:'150000',parents:[FOLDER],thumbnailLink:'https://lh3.googleusercontent.com/expired'}};
   if(opts.url==='https://lh3.googleusercontent.com/expired')throw Error('Expired Drive thumbnail');
