@@ -194,10 +194,11 @@ test('renames and deletions remain soft changes only',async()=>{
 });
 
 test('raster images without Google thumbnails can be displayed through the private thumbnail endpoint',async()=>{
- const calls=[];
+ const calls=[],validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  if(opts.params?.alt==='media')return {data:Readable.from(['IMAGE_BINARY']),headers:{'content-type':'image/png'}};
+  // Google can send a generic content type for valid image media.
+  if(opts.params?.alt==='media')return {data:Readable.from([validPng]),headers:{'content-type':'application/octet-stream'}};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.png',mimeType:'image/png',
    size:'4194304',hasThumbnail:false,parents:[FOLDER]}};
   throw Error('Unexpected external request');
@@ -207,15 +208,15 @@ test('raster images without Google thumbnails can be displayed through the priva
  assert.equal(preview.maxBytes,MAX_BYTES);
  assert.equal(calls.length,2);
  assert.equal(calls[1].params.alt,'media');
- let output='';for await(const chunk of preview.stream)output+=chunk.toString();
- assert.equal(output,'IMAGE_BINARY');
+ const parts=[];for await(const part of preview.stream)parts.push(part);
+ assert.deepEqual(Buffer.concat(parts.map(p=>Buffer.from(p))),validPng);
 });
 
 test('raster images fall back to original bytes when Google rejects its thumbnail URL',async()=>{
- const calls=[];
+ const calls=[],validWebp=Buffer.from('524946460000000057454250','hex');
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  if(opts.params?.alt==='media')return {data:Readable.from(['ORIGINAL_IMAGE']),headers:{'content-type':'image/webp'}};
+  if(opts.params?.alt==='media')return {data:Readable.from([validWebp]),headers:{'content-type':'image/webp'}};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.webp',mimeType:'image/webp',
    size:'150000',parents:[FOLDER],thumbnailLink:'https://lh3.googleusercontent.com/expired'}};
   if(opts.url==='https://lh3.googleusercontent.com/expired')throw Error('Expired Drive thumbnail');
@@ -226,9 +227,19 @@ test('raster images fall back to original bytes when Google rejects its thumbnai
  assert.equal(calls.length,3);
  assert.equal(calls[2].params.alt,'media');
  const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
- assert.equal(Buffer.concat(chunks.map(c=>Buffer.from(c))).toString(),'ORIGINAL_IMAGE');
+ assert.deepEqual(Buffer.concat(chunks.map(c=>Buffer.from(c))),validWebp);
  const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
   data:{id:FILE,name:'Document.pdf',mimeType:'application/pdf',parents:[FOLDER]}
  })});
  await assert.rejects(()=>missing.thumbnail(FILE),{status:404});
+});
+
+
+test('original-image thumbnail fallback refuses HTML or spoofed media bytes',async()=>{
+ const fake=createResourceDrive({folderId:FOLDER,request:async options=>{
+  if(options.params?.alt==='media')return {data:Readable.from(['<script>not an image</script>']),
+   headers:{'content-type':'image/png'}};
+  return {data:{id:FILE,name:'Fake.png',mimeType:'image/png',parents:[FOLDER],size:'30'}};
+ }});
+ await assert.rejects(()=>fake.thumbnail(FILE),{status:404});
 });
