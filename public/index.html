@@ -51,6 +51,7 @@
      <div id="accountMenu" class="account-menu hidden" aria-label="Account options">
       <a class="account-menu-item" href="/roles">Roles</a>
       <a class="account-menu-item" href="https://www.themoralcoalition.org/terms-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>
+      <button id="announcementsButton" class="account-menu-item" type="button">Announcements &amp; acknowledgments</button>
       <button id="resourcesButton" class="account-menu-item" type="button">Member resources</button>
       <button id="donationLog" class="account-menu-item hidden" type="button">Donation log</button>
       <button id="emailSettingsButton" class="account-menu-item" type="button">Email alerts</button>
@@ -61,6 +62,16 @@
    </nav>
   </header>
   <main class="content">
+   <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
+    <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2><button id="dashboardAnnouncements" class="text-btn" type="button">Announcements</button></div>
+    <div class="dashboard-grid">
+     <div class="dashboard-metric"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></div>
+     <div class="dashboard-metric"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></div>
+     <div class="dashboard-metric"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></div>
+     <div class="dashboard-metric"><strong id="dashboardNewFiles">—</strong><span>New resources (7 days)</span></div>
+    </div>
+    <p id="dashboardNotice" class="dashboard-notice muted"></p>
+   </section>
    <div class="page-heading"><h1>People &amp; tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>
    <div class="tabs" role="tablist" aria-label="Task type"><button type="button" class="tab selected" data-view="current" role="tab" aria-selected="true">Current</button><button type="button" class="tab" data-view="future" role="tab" aria-selected="false">Future</button></div>
    <div class="compact-filters"><button id="mineFilter" class="overdue-filter" type="button" aria-pressed="false">My tasks</button><button id="overdueFilter" class="overdue-filter hidden" type="button" aria-pressed="false">Overdue only</button><label id="areaFilterGroup" class="area-filter hidden" for="areaFilter">People <select id="areaFilter" aria-label="Filter people by login type"><option value="all">All</option><option value="leadership">Leadership</option><option value="other">Other</option></select></label></div>
@@ -68,12 +79,46 @@
    <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed tasks <span class="arrow">⌄</span></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <span class="arrow">⌄</span></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <span class="arrow">⌄</span></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
   </main>
  </div>
+ <dialog id="announcementsDialog" class="modal content-modal" aria-labelledby="announcementsHeading">
+  <div class="dialog-heading"><h2 id="announcementsHeading">Announcements</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
+  <p class="muted content-intro">Important updates from The Moral Coalition. Acknowledgment means you confirm you've read the item, not that someone else can verify your understanding.</p>
+  <div class="resources-toolbar"><button id="announcementsRefresh" class="small-btn" type="button">Refresh</button><button id="announcementsNew" class="small-btn hidden" type="button">+ Announcement</button></div>
+  <p id="announcementsMessage" class="muted" role="status"></p>
+  <div id="announcementsList" class="announcements-list" aria-live="polite"></div>
+  <div class="rules-acknowledgment">
+   <h3>Terms &amp; Conditions</h3>
+   <p>Review the organization's rules on Wix, then confirm you've read them.</p>
+   <a href="https://www.themoralcoalition.org/terms-conditions" target="_blank" rel="noopener noreferrer">Read on Wix <span aria-hidden="true">↗</span></a>
+   <div class="rules-actions"><button id="rulesAcknowledge" class="small-btn" type="button">I have read these terms</button><button id="rulesReview" class="text-btn hidden" type="button">Check acknowledgments</button><span id="rulesStatus" class="muted"></span></div>
+  </div>
+  <section id="announcementsEditor" class="announcements-editor hidden" aria-labelledby="announcementsEditorHeading">
+   <h3 id="announcementsEditorHeading">Write announcement</h3>
+   <form id="announcementsForm" class="form-fields">
+    <input type="hidden" id="announcementId">
+    <label for="announcementTitle">Title</label><input id="announcementTitle" required maxlength="180">
+    <label for="announcementBody">Message</label><textarea id="announcementBody" rows="5" required maxlength="3000"></textarea>
+    <label for="announcementAudience">Who can see it</label><select id="announcementAudience"><option value="all">Everyone</option><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select>
+    <label class="admin-checkbox"><input id="announcementPinned" type="checkbox"> Pin to top</label>
+    <label class="admin-checkbox"><input id="announcementRequiresAck" type="checkbox"> Require acknowledgment</label>
+    <div class="form-actions"><button id="announcementCancel" class="text-btn" type="button">Cancel</button><button id="announcementSave" class="primary" type="submit">Save announcement</button></div>
+   </form>
+  </section>
+  <section id="acknowledgmentsReport" class="acknowledgments-report hidden" aria-label="Acknowledgment report">
+   <div class="dialog-heading"><h3 id="acknowledgmentsReportHeading">Acknowledgments</h3><button id="acknowledgmentsClose" type="button" class="text-btn">Close</button></div>
+   <div id="acknowledgmentsReportContent"></div>
+  </section>
+ </dialog>
  <dialog id="resourcesDialog" class="modal resources-modal" aria-labelledby="resourcesHeading">
   <div class="dialog-heading"><h2 id="resourcesHeading">Member resources</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
   <p class="muted resources-help">View or download files shared by The Moral Coalition. Only administrators can change this collection.</p>
-  <div class="resources-toolbar"><button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
+  <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
+   <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
+   <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
   <p id="resourcesMessage" class="muted" role="status"></p>
   <div id="resourcesList" class="resources-list" aria-live="polite"></div>
+  <div id="resourcesHistory" class="resources-history hidden">
+   <details id="resourcesHistoryPanel"><summary>Resource activity history</summary><div id="resourcesHistoryList"></div><button id="resourcesHistoryMore" class="text-btn hidden" type="button">Show older activity</button></details>
+  </div>
   <div id="resourcesAdmin" class="resources-admin hidden"><label for="resourcesFile">Upload a resource (8 MB max)</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p class="muted">PDF, images, text, CSV and Office files. Deleting moves a file to Google Drive's trash.</p>
