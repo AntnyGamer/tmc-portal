@@ -151,9 +151,7 @@ async function initializeDatabase(){await pool.query(`
  UPDATE people SET portal_type='other',credential_version=credential_version+1 WHERE portal_type IN ('member','volunteer');
  ALTER TABLE people ALTER COLUMN portal_type SET DEFAULT 'leadership';
  ALTER TABLE people ADD CONSTRAINT people_portal_type_check CHECK(portal_type IN ('leadership','other'));
- -- Existing Other accounts default to Member; Leadership accounts have no Other label.
- UPDATE people SET other_label='member' WHERE portal_type='other' AND other_label IS NULL;
- UPDATE people SET other_label=NULL WHERE portal_type='leadership' AND other_label IS NOT NULL;
+ -- New Other labels are set on account creation or edit; no backfill of existing accounts.
  DO $other_label_constraint$
  BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='people_other_label_check' AND conrelid='people'::regclass) THEN
