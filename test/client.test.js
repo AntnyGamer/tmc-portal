@@ -834,6 +834,23 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
+test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'1',person_id:'1',title:'Late',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'2',person_id:'1',title:'Soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'3',person_id:'1',title:'Later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
+  {id:'4',person_id:'1',title:'Complete',status:'completed',due_at:new Date(now-3600_000).toISOString()},
+  {id:'5',person_id:'2',title:'Someone else',status:'current',due_at:new Date(now-3600_000).toISOString()}
+ ];
+ p.client.render();
+ assert.equal(p.$('dashboardCurrent').textContent,'3');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
+});
+
 test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
  let finishResources;
  const pending=new Promise(resolve=>{finishResources=resolve;});
