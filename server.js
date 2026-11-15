@@ -3,12 +3,15 @@ const express = require('express');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const {Transform}=require('node:stream');
+const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {advanceTaskCycles}=require('./task-cycles');
 const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
+const {createResourceDrive}=require('./drive-resources');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
 
 const RANKS = Object.freeze([
@@ -34,7 +37,7 @@ app.use((req,res,next)=>{
 });
 app.use('/api',restrictOrigin,(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
- if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json'))return res.status(415).json({error:'Send request bodies as application/json.'});
+ if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
 app.use(express.json({limit:'12kb'}));
@@ -45,6 +48,8 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
+const resourceDrive=createResourceDrive({credentialJson:process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,
+ folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined});
 const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
 // The historical VIEW secret belongs exclusively to Leadership.
 const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
@@ -826,6 +831,37 @@ app.post('/email/verify',restrictOrigin,express.urlencoded({extended:false,limit
   WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
  res.setHeader('Cache-Control','no-store');
  res.status(updated.rowCount?200:400).type('text/plain').send(updated.rowCount?'Email alerts enabled. You can close this page and return to the portal.':'This link is expired or has already been used.');
+}catch(error){next(error);}});
+// The Drive folder is private. All reads require a named portal member; writes require admin.
+app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
+ if(!resourceDrive.enabled())return res.json({configured:false,files:[]});
+ res.json({configured:true,files:await resourceDrive.list(),canManage:req.user.level==='admin'});
+}catch(error){next(error);}});
+app.get('/api/resources/:id/file',session,requireMember,async(req,res,next)=>{try{
+ const file=await resourceDrive.download(req.params.id);
+ res.setHeader('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+ res.type(file.mimeType==='text/html'?'application/octet-stream':file.mimeType);
+ let bytes=0;
+ const limit=new Transform({transform(chunk,encoding,callback){
+  bytes+=chunk.length;
+  if(bytes>file.maxBytes)return callback(Error('File exceeds download limit.'));
+  callback(null,chunk);
+ }});
+ await pipeline(file.stream,limit,res);
+}catch(error){if(res.headersSent)res.destroy();else next(error);}});
+app.post('/api/resources',session,requireMember,requireAdmin,
+ express.raw({type:'application/octet-stream',limit:'8mb'}),async(req,res,next)=>{try{
+ let name;
+ try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
+ catch{return res.status(400).json({error:'Invalid file name.'});}
+ if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
+ res.status(201).json({file:await resourceDrive.upload({name,buffer:req.body})});
+}catch(error){next(error);}});
+app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ res.json({file:await resourceDrive.rename(req.params.id,req.body?.name)});
+}catch(error){next(error);}});
+app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ res.json(await resourceDrive.trash(req.params.id));
 }catch(error){next(error);}});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
