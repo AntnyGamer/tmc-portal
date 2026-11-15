@@ -4,7 +4,7 @@
   "private": true,
   "description": "The Moral Coalition's secure, lightweight leadership and task portal",
   "engines": {
-    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+    "node": "^26.13.1"
   },
   "scripts": {
     "start": "node server.js",
