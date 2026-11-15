@@ -161,17 +161,17 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return result;
  }
  async function rename(id,name){
-  await lookup(id);
   const clean=safeName(name);
   if(!clean)throw failure('Enter a valid file name.',400);
+  const original=await lookup(id);
   const {data}=await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),
    params:{fields:'id,name,mimeType,size,modifiedTime',supportsAllDrives:true},data:{name:clean}});
-  return safeFile(data)||{id,name:clean};
+  return {...(safeFile(data)||{id,name:clean}),previousName:original.name};
  }
  async function trash(id){
-  await lookup(id);
+  const original=await lookup(id);
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
-  return {ok:true};
+  return {ok:true,previousName:original.name};
  }
  return {enabled,list,lookup,thumbnail,download,upload,rename,trash,folderId};
 }
