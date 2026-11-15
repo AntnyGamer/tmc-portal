@@ -1098,3 +1098,50 @@ test('resource activity coalesces overlapping pages and refreshes after a mutati
  assert.equal(entries.length,1,'Queued refresh should replace stale activity rather than duplicate it');
  assert.ok(entries[0].textContent.includes('Updated file'));
 });
+
+
+test('announcement refreshes share in-flight reads and discard stale results',async t=>{
+ const announcementReplies=[],rulesReplies=[];
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return new Promise(resolve=>announcementReplies.push(resolve));
+  if(url==='/api/rules')return new Promise(resolve=>rulesReplies.push(resolve));
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.activate();
+ assert.equal(announcementReplies.length,1);
+ assert.equal(rulesReplies.length,1);
+ p.$('shortcutUpdates').click();
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
+ assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
+
+ // A user-requested refresh should get fresh results even if older reads are pending.
+ p.$('announcementsRefresh').click();
+ assert.equal(announcementReplies.length,2);
+ assert.equal(rulesReplies.length,2);
+ const item=(title)=>({
+  id:'15',title,body:'Text',audience:'all',requires_ack:false,pinned:false,
+  is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'
+ });
+ announcementReplies[1](json({items:[item('Newest announcement')]}));
+ rulesReplies[1](json({acknowledged:true}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version');
+ announcementReplies[0](json({items:[item('Outdated announcement')]}));
+ rulesReplies[0](json({acknowledged:false}));
+ await turn();await turn();
+ assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'),
+  'An older response must not replace the manually refreshed announcement');
+ assert.ok(!p.$('announcementsList').textContent.includes('Outdated announcement'));
+ assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version',
+  'An older rules response must not undo a fresh acknowledgment status');
+
+ // Coalescing is only in-flight; subsequent openings must still check the server.
+ p.$('dashboardAnnouncements').click();
+ assert.equal(announcementReplies.length,3);
+ assert.equal(rulesReplies.length,3);
+ announcementReplies[2](json({items:[item('Newest announcement')]}));
+ rulesReplies[2](json({acknowledged:true}));
+ await turn();await turn();
+});
