@@ -571,3 +571,30 @@ test('task responses default to Accepted and update without expanding controls',
  await turn();await turn();
  assert.deepEqual(posts,[{status:'need_help'}]);
 });
+
+test('Member resources only show readable files to regular members and clear on Lock',async t=>{
+ const fileId='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>url==='/api/resources'?json({configured:true,files:[{id:fileId,name:'Handbook.pdf',mimeType:'application/pdf',size:15360}],canManage:false}):undefined);
+ p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.render();
+ p.$('resourcesButton').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
+ assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file$/);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesDialog').open,false);
+ assert.equal(p.$('resourcesList').textContent,'');
+});
+
+test('Drive administrator controls are visible only when a connection is available',async t=>{
+ const p=await portal(t,url=>url==='/api/resources'?json({configured:false,files:[]}):undefined);
+ p.activate();
+ p.$('resourcesButton').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+});
