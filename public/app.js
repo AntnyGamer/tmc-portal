@@ -136,7 +136,8 @@ async function reload({background=false}={}){
  const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
  if(archiveChanged)Object.assign(archive,{tasks:[],nextCursor:null,loaded:false,loading:false,revision:archive.revision+1,rendered:null});
- if(!background)Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
+ if(archiveChanged)Object.assign(trash,{items:[],nextCursor:null,loaded:false,loading:false,revision:trash.revision+1});
+ if(archiveChanged)Object.assign(activity,{items:[],nextCursor:null,loaded:false,loading:false,revision:activity.revision+1});
  render();if(!background)refreshNotifications();
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
@@ -223,6 +224,7 @@ function render(){
  if(focusedButton||focusedHistory){const target=focusedButton?[...$('leaders').querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...$('leaders').querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
+ if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
 }
 async function loadArchive(){
  if(!authenticated()||archive.loading||(archive.loaded&&!archive.nextCursor))return;
