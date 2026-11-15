@@ -1,0 +1,51 @@
+name: Temporary full dependency refresh
+
+on:
+  push:
+    branches:
+      - feature/email-verification-resend-and-25mb
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: ${{ !contains(github.event.head_commit.message, 'dependency-refresh-generated') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: feature/email-verification-resend-and-25mb
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Upgrade every direct dependency including breaking major versions
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save express@latest google-auth-library@latest pg@latest
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev @electric-sql/pglite@latest jsdom@latest
+          npm update --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ls --package-lock-only --depth=0
+      - name: Keep updated manifests as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-dependencies
+          path: |
+            package.json
+            package-lock.json
+      - name: Commit refreshed dependencies on this PR only
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(deps): update all npm packages (dependency-refresh-generated)"
+            git push origin HEAD:refs/heads/feature/email-verification-resend-and-25mb
+          fi
+      - name: Install refreshed dependency tree
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run test suite with major upgrades
+        run: npm test
+      - name: Validate assets
+        run: npm run build
