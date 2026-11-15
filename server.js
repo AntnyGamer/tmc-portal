@@ -17,6 +17,7 @@ const RANKS = Object.freeze([
  'Communications Director','Social Media Outreach Director','Digital Content Director',
  'Volunteer Coordinator','Education Director','Donations Manager','Standards Director'
 ]);
+const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -302,12 +303,12 @@ function requireGate(req,res,next){if(!req.user)return res.status(401).json({err
 function requireMember(req,res,next){if(!req.user||req.user.level==='gate')return res.status(401).json({error:'Please select your name and sign in.'});next();}
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
-function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&RANKS.includes(r))&&new Set(roles).size===roles.length;}
+function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
 function validPortalType(type){return type==='leadership'||type==='other';}
 function validOtherLabel(label){return label==null||label==='member'||label==='volunteer';}
 function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
 function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
-function sortedRoles(roles){return [...roles].sort((a,b)=>RANKS.indexOf(a)-RANKS.indexOf(b));}
+function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
@@ -390,8 +391,8 @@ app.post('/api/lock',async(req,res,next)=>{try{
  }catch(error){next(error);}
 });
 app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
- await advanceTaskCycles(pool,null,visibleGroup(req.user));
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
+ await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
   pool.query('SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
