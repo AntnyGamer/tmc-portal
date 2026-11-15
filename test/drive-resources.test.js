@@ -235,6 +235,35 @@ test('raster images fall back to original bytes when Google rejects its thumbnai
 });
 
 
+test('image magic reads across chunk boundaries without changing delivered bytes',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const content=Buffer.concat([validPng,Buffer.alloc(128*1024,0x7a)]);
+ const pieces=[content.subarray(0,2),content.subarray(2,7),content.subarray(7,11),content.subarray(11)];
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:Readable.from(pieces),headers:{'content-type':'application/octet-stream'}};
+  return {data:{id:FILE,name:'Large flyer.png',mimeType:'image/png',size:String(content.length),parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ const received=[];for await(const chunk of preview.stream)received.push(chunk);
+ assert.deepEqual(Buffer.concat(received.map(x=>Buffer.from(x))),content);
+});
+
+test('canceling a verified thumbnail stream also closes the provider stream',async()=>{
+ const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
+ const source=Readable.from([validPng,Buffer.alloc(512*1024)]);
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.params?.alt==='media')return {data:source};
+  return {data:{id:FILE,name:'Canceled flyer.png',mimeType:'image/png',size:'524300',parents:[FOLDER]}};
+ }});
+ const preview=await drive.thumbnail(FILE);
+ for await(const chunk of preview.stream){
+  assert.deepEqual(Buffer.from(chunk),validPng);
+  break;
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(source.destroyed,true,'Cancel must close the upstream Google Drive response');
+});
+
 test('original-image thumbnail fallback refuses HTML or spoofed media bytes',async()=>{
  const fake=createResourceDrive({folderId:FOLDER,request:async options=>{
   if(options.params?.alt==='media')return {data:Readable.from(['<script>not an image</script>']),
