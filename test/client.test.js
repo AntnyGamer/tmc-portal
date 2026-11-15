@@ -578,6 +578,23 @@ test('personal display settings change dark mode, time and date rendering and re
  assert.equal(p.client.getDisplaySettings().dateFormat,'short');
 });
 
+test('loading unchanged display preferences does not rebuild existing task controls',async t=>{
+ const p=await portal(t,url=>url==='/api/settings'?json({
+  preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}
+ }):undefined);
+ p.activate();
+ const existingRow=p.$('leaders').querySelector('.person');
+ assert.ok(existingRow);
+ p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+ assert.equal(p.$('settingsMessage').textContent,'');
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ // The mock has no PATCH handler, so the server-side refusal leaves the DOM untouched.
+ assert.equal(p.$('leaders').querySelector('.person'),existingRow);
+});
+
 test('deactivation requires user confirmation and locks the portal on success',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
@@ -815,6 +832,27 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  p.client.screen('locked');
  assert.equal(p.$('announcementsDialog').open,false);
  assert.equal(p.$('announcementsList').textContent,'');
+});
+
+test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
+ let finishResources;
+ const pending=new Promise(resolve=>{finishResources=resolve;});
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return pending;
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true,version:'1'});
+ },{withContent:true});
+ p.activate();await turn();
+ p.$('shortcutResources').click();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,1);
+ finishResources(json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',
+  mimeType:'image/png',createdTime:new Date().toISOString()}],canManage:true}));
+ await turn();await turn();await turn();
+ assert.match(p.$('resourcesList').textContent,/Flyer.png/);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ // Once the in-flight request finishes, a later explicit refresh is fresh.
+ p.$('resourcesRefresh').click();await turn();await turn();
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
 });
 
 test('resource filename search does not make more Drive requests',async t=>{
