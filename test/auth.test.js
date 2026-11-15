@@ -100,6 +100,13 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const [name,rank,roles,password_hash,is_admin,portal_type,other_label]=params;
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
+ if(q.startsWith('UPDATE people SET email_address=email_pending,email_enabled=TRUE')){
+  const p=people.find(x=>x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
+  if(!p)return {rowCount:0,rows:[]};
+  p.email_address=p.email_pending;p.email_enabled=true;p.email_enabled_at=new Date();
+  p.email_pending=null;p.email_verify_hash=null;p.email_verify_expires=null;p.email_prompt_dismissed_at=new Date();
+  return {rowCount:1,rows:[{id:p.id}]};
+ }
  throw Error('Unexpected mock DB query: '+q.slice(0,140));
 };
 const {app,RANKS,encodePassword,verifyPassword,sign,unsign,sortedRoles,validRoles}=require('../server');
@@ -116,36 +123,52 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  assert.equal(gate.status,200);
  return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
 }
-test('token-only HTTPS confirmation works behind proxies while authenticated API remains origin restricted',()=>withServer(async base=>{
+test('email confirmation accepts valid tokens behind proxies without weakening API origin checks',()=>withServer(async base=>{
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');
- // Node's fetch() overrides Host with the destination's address, so use the
- // core HTTP client to simulate Render forwarding the original public host.
- const post=origin=>new Promise((resolve,reject)=>{
-  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',
-   headers:{Host:'tmc-leadership-portal.onrender.com',Origin:origin,
-    'Content-Type':'application/x-www-form-urlencoded'}},response=>{
+ // Simulate Render forwarding a request with a public Host and a different Origin.
+ const post=(origin,token)=>new Promise((resolve,reject)=>{
+  const headers={Host:'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
+  if(origin)headers.Origin=origin;
+  const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',headers},response=>{
    let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);
    response.on('end',()=>resolve({status:response.statusCode,body}));
   });
-  req.on('error',reject);req.end('token=not-a-real-token');
+  req.on('error',reject);req.end(new URLSearchParams({token}).toString());
  });
  const previousBase=process.env.PUBLIC_BASE_URL;
- // Production can use a custom email-link domain while a user opens the Render
- // address itself. Both are first-party HTTPS hosts.
+ const person=people[1],fields=['email_address','email_enabled','email_enabled_at','email_pending','email_verify_hash','email_verify_expires','email_prompt_dismissed_at'];
+ const before=Object.fromEntries(fields.map(k=>[k,person[k]]));
+ const token=crypto.randomBytes(32).toString('hex');
  process.env.PUBLIC_BASE_URL='https://portal.example.org';
  try{
-  const allowed=await post('https://tmc-leadership-portal.onrender.com');
-  assert.equal(allowed.status,400,'Trusted Render-host submission should reach token validation');
-  assert.match(allowed.body,/Confirmation link unavailable/);
-  assert.match(allowed.body,/verify-email\.css/);
-  // The link contains a random, single-use token, and its confirmation POST
-  // does not use the viewer's session. A proxy-induced Origin mismatch cannot
-  // block confirmation, but an invalid token still fails without updating data.
-  const mismatchedOrigin=await post('https://another.example');
-  assert.equal(mismatchedOrigin.status,400);
-  assert.match(mismatchedOrigin.body,/Confirmation link unavailable/);
+  person.email_pending='person@example.org';
+  person.email_verify_hash=crypto.createHash('sha256').update(token).digest('hex');
+  person.email_verify_expires=new Date(Date.now()+60_000);
+  const landing=await fetch(base+'/email/verify?token='+token);
+  assert.equal(landing.status,200);
+  assert.match(await landing.text(),/Confirm my email/);
+  assert.equal(person.email_pending,'person@example.org','GET must never consume the token');
+  const confirmed=await post('https://different-proxy.example',token);
+  assert.equal(confirmed.status,200,'A valid token must not be blocked by an Origin mismatch');
+  assert.match(confirmed.body,/Email confirmed/);
+  assert.equal(person.email_address,'person@example.org');
+  assert.equal(person.email_enabled,true);
+  assert.equal(person.email_pending,null);
+  const replay=await post('https://tmc-leadership-portal.onrender.com',token);
+  assert.equal(replay.status,400,'A used verification token must not be accepted twice');
+  assert.match(replay.body,/Confirmation link unavailable/);
+  const malformed=await post('https://another.example','not-a-real-token');
+  assert.equal(malformed.status,400);
+  assert.match(malformed.body,/Confirmation link unavailable/);
+  assert.match(malformed.body,/verify-email\\.css/);
+  // Unlike this bearer-token-only form, session-backed API mutations still
+  // reject unrelated origins, even if the caller is already authenticated.
+  const apiResponse=await request(base,'/api/lock','POST',null,'',{Origin:'https://another.example'});
+  assert.equal(apiResponse.status,403);
+  assert.equal(apiResponse.json.error,'Invalid request origin.');
  }finally{
+  Object.assign(person,before);
   if(previousBase===undefined)delete process.env.PUBLIC_BASE_URL;
   else process.env.PUBLIC_BASE_URL=previousBase;
  }
