@@ -574,7 +574,7 @@ test('task responses default to Accepted and update without expanding controls',
 
 test('Member resources only show readable files to regular members and clear on Lock',async t=>{
  const fileId='1saPzq4v1GdKX6T23bYT';
- const p=await portal(t,url=>url==='/api/resources'?json({configured:true,files:[{id:fileId,name:'Handbook.pdf',mimeType:'application/pdf',size:15360}],canManage:false}):undefined);
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[{id:fileId,name:'Handbook.pdf',mimeType:'application/pdf',size:15360}],canManage:false}):undefined);
  p.activate();
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
  p.client.render();
@@ -591,7 +591,7 @@ test('Member resources only show readable files to regular members and clear on 
 });
 
 test('Drive administrator controls are visible only when a connection is available',async t=>{
- const p=await portal(t,url=>url==='/api/resources'?json({configured:false,files:[]}):undefined);
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined);
  p.activate();
  p.$('resourcesButton').click();
  await turn();await turn();
