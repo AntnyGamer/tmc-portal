@@ -1,0 +1,722 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
+const authenticated=()=>['member','admin'].includes(state.stage);
+let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+const resources={files:[],revision:0,scope:'member',historyCursor:null,historyLoaded:false};
+const pendingRequests=new Map();
+const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
+const tasksByPerson=new Map();
+let indexedTasks=null,indexedTaskCount=0;
+const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
+const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
+const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null};
+const taskActions=new Set();
+const donations={page:null,cell:null,loading:false,saving:false,revision:0};
+
+function resetPagedCollection(cache,key='items'){
+ cache[key]=[];
+ cache.nextCursor=null;
+ cache.loaded=false;
+ cache.loading=false;
+ cache.revision++;
+ if(key==='tasks')cache.rendered=null;
+}
+
+const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
+const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
+const same=(a,b)=>String(a)===String(b);
+const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
+const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;};
+const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
+const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
+const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
+const dateString=s=>s?new Date(String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
+const dateTimeString=s=>s?new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+function overdueAt(now=Date.now()){
+ const today=localDateParts(new Date(now)).date;
+ return t=>t.status==='current'&&!t.repeat_days&&(t.due_at?new Date(t.due_at).getTime()<now:!!(t.due_date&&String(t.due_date)<today));
+}
+function localDateParts(value){const date=new Date(value),pad=n=>String(n).padStart(2,'0');return {date:`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`,time:`${pad(date.getHours())}:${pad(date.getMinutes())}`};}
+function notice(msg,undoId=null){
+ const el=$('notice');el.textContent=msg;
+ if(undoId){const button=document.createElement('button');button.type='button';button.className='toast-undo';button.dataset.undoId=String(undoId);button.textContent='Undo';el.appendChild(button);}
+ el.classList.remove('hidden');clearTimeout(notice.timer);
+ notice.timer=setTimeout(()=>el.classList.add('hidden'),undoId?8500:3500);
+}
+function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
+function clearPrivateData(){
+ sessionVersion++;
+ resources.revision++;resources.files=[];resources.scope='member';resources.historyCursor=null;resources.historyLoaded=false;
+ $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesMessage').textContent='';
+ $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
+ window.TMCContent?.onLock();
+ Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
+ $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
+ for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
+ Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
+ taskActions.clear();
+ resetPagedCollection(archive,'tasks');
+ resetPagedCollection(trash);
+ resetPagedCollection(activity);
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null});
+ $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
+ for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
+ for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
+ $('entryType').value='leadership';
+ document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
+ for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
+ $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
+ $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
+ $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
+ clearTimeout(notice.timer);
+}
+function toggleAccountMenu(open=false){
+ $('accountMenu').classList.toggle('hidden',!open);
+ $('accountMenuButton').setAttribute('aria-expanded',String(open));
+}
+function screen(stage){
+ toggleAccountMenu(false);
+ if(stage==='locked'||(authenticated()&&!['member','admin'].includes(stage)))clearPrivateData();
+ state.stage=stage;
+ for(const name of ['loading','login','identity','app'])$(name).classList.add('hidden');
+ $(stage==='locked'?'login':stage==='gate'?'identity':['member','admin'].includes(stage)?'app':'loading').classList.remove('hidden');
+ if(authenticated()){render();window.TMCContent?.onRender();}
+}
+function lockStatus(message,retry=false){
+ $('loginError').textContent=message;
+ $('viewerPassword').disabled=lockPending;
+ $('loginForm').querySelector('button[type="submit"]').disabled=lockPending;
+ $('retryLock').classList.toggle('hidden',!retry);
+}
+function broadcastSession(type){sessionChannel?.postMessage({type});}
+async function lockPortal(){
+ if(lockRequest)return lockRequest;
+ lockPending=true;screen('locked');lockStatus('Signing out…');broadcastSession('locking');
+ lockRequest=(async()=>{
+  try{
+   await api('/api/lock',{method:'POST'});
+   lockPending=false;lockStatus('');broadcastSession('locked');
+  }catch{
+   lockStatus('Couldn’t finish signing out. Try again when you’re connected.',true);
+   broadcastSession('lock-failed');
+  }finally{lockRequest=null;}
+ })();
+ return lockRequest;
+}
+async function api(path,options={}){
+ if(lockPending&&path!=='/api/lock')throw Error('Please retry sign out before signing in.');
+ const version=sessionVersion,controller=new AbortController();
+ let timedOut=false;
+ const timeout=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+ pendingRequests.set(controller,path);
+ try{
+  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers};
+  const r=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',headers,signal:controller.signal});
+  if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
+  let data={};
+  if(r.status!==204){
+   if(!/application\/(?:[\w.+-]+\+)?json\b/i.test(r.headers.get('content-type')||''))throw Error('Unexpected server response. Refresh the page and try again.');
+   try{data=await r.json();}catch{throw Error('Invalid server response. Refresh the page and try again.');}
+   if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
+  }
+  if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
+  if(r.status===401){
+   if(!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
+    screen('locked');
+    try{await refreshSession();}catch{}
+   }
+   throw Error(data.error||'Your session has ended. Please sign in again.');
+  }
+  if(!r.ok){const error=Error(data.error||'Couldn’t save. Try again.');error.status=r.status;throw error;}
+  return data;
+ }catch(error){
+  if(timedOut)throw Error('Request timed out. Check your connection before trying again.');
+  if(controller.signal.aborted)throw Error('Session changed. Please sign in again.');
+  if(error instanceof TypeError)throw Error('Connection unavailable. Try again.');
+  throw error;
+ }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
+}
+async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);state.gateType=r.gateType||'leadership';if(r.stage==='gate')await loadNames();return r;}
+async function loadNames(){$('identityHeading').textContent=(state.gateType==='other'?'Other':'Leadership')+' sign-in';const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
+function refreshDeadlines(){
+ if(!authenticated())return;
+ const now=Date.now(),today=localDateParts(new Date(now)).date;
+ let filterChanged=false;
+ for(const time of $('leaders').querySelectorAll('time.due[datetime]')){
+  const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<now:time.dateTime<today);
+  const wasLate=time.classList.contains('overdue');
+  time.classList.toggle('overdue',late);
+  if(wasLate!==late){
+   filterChanged=true;
+   const task=time.closest('.task');
+   const label=task?.querySelector('.overdue-label');
+   if(late&&!label)task?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
+   else if(!late)label?.remove();
+  }
+ }
+ if(filterChanged&&state.overdueOnly)render();
+}
+async function reload({background=false}={}){
+ const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
+ if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
+ if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ if(background&&JSON.stringify([d.people,d.tasks,d.ranks])===JSON.stringify([state.people,state.tasks,state.ranks])){refreshDeadlines();return;}
+ const archiveChanged=!background||JSON.stringify(d.people)!==JSON.stringify(state.people)||JSON.stringify(d.tasks.map(t=>t.id).sort())!==JSON.stringify(state.tasks.map(t=>t.id).sort());
+ state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
+ if(archiveChanged)resetPagedCollection(archive,'tasks');
+ if(archiveChanged)resetPagedCollection(trash);
+ if(archiveChanged)resetPagedCollection(activity);
+ render();window.TMCContent?.onRender();if(!background){refreshNotifications();maybePromptEmail();}
+}
+function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
+function notificationMessage(item){
+ const who=same(item.actor_id,state.personId)?'You':item.actor_name;
+ const title='“'+item.task_title+'”';
+ switch(item.kind){
+  case 'assigned':return who+' assigned you '+title+'.';
+  case 'reassigned':return who+' reassigned '+title+' to you.';
+  case 'unassigned':return who+' reassigned '+title+' to someone else.';
+  case 'deadline':return who+' changed the deadline for '+title+'.';
+  case 'reminder':return 'Reminder: '+title+' is due within 24 hours.';
+  case 'blocked':return who+' reported '+title+' as blocked.';
+  case 'unblocked':return who+' unblocked '+title+'.';
+  case 'need_help':return who+' needs help with '+title+'.';
+  case 'cant_do':return who+' cannot do '+title+'.';
+  default:return who+' completed '+title+'.';
+ }
+}
+function renderNotifications(){
+ const badge=$('notificationBadge');badge.textContent=notifications.unread>99?'99+':String(notifications.unread);badge.classList.toggle('hidden',!notifications.unread);
+ $('notificationsButton').setAttribute('aria-label',notifications.unread?`Notifications, ${notifications.unread} unread`:'Notifications');
+ $('markNotificationsRead').disabled=!notifications.unread;
+ const content=JSON.stringify(notifications.items);
+ if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';notifications.rendered=content;}
+}
+async function refreshNotifications({force=false}={}){
+ if(!authenticated()||(notifications.loading&&!force)||document.visibilityState==='hidden')return;
+ const version=sessionVersion,revision=++notifications.revision;notifications.loading=true;
+ try{
+  const data=await api('/api/notifications');if(version!==sessionVersion||revision!==notifications.revision||!authenticated())return;
+  if(!Array.isArray(data.notifications)||!Number.isSafeInteger(data.unread_count)||data.unread_count<0)throw Error('Couldn’t load notifications.');
+  const newest=data.notifications[0];
+  const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
+  if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
+  notifications.items=data.notifications.slice(0,15);notifications.unread=notifications.items.filter(item=>!item.read_at).length;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+  if(hasNew)reload({background:true}).catch(()=>{});
+ }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
+ finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
+}
+function taskProgress(t){
+ const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
+ if(!(goal>0))return '';
+ const percent=Math.min(100,Math.round(count/goal*100));
+ return `<div class="task-progress"><div class="progress-count"><span>${count.toLocaleString()} of ${goal.toLocaleString()}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
+}
+function taskRow(t,p,isOverdue){
+ const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
+ const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
+ const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${escapeHtml(t.id)}">Update progress</button>`:'';
+ const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${escapeHtml(t.id)}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
+ const blockAction=owns?`<button class="inline-button" type="button" data-action="${t.blocked_at?'unblock':'block'}" data-id="${escapeHtml(t.id)}">${t.blocked_at?'Unblock':'Report blocked'}</button>`:'';
+ const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
+ const response=t.response_status||'accepted';
+ const responseText=response==='need_help'?'Need Help':response==='cant_do'?'Can’t Do':null;
+ const responseLabel=responseText?`<span class="response-label">${responseText}</span>`:'';
+ const responseSelect=owns?`<label class="task-response"><span class="sr-only">Response to ${escapeHtml(t.title)}</span><select data-response-for="${escapeHtml(t.id)}" aria-label="Response to ${escapeHtml(t.title)}"><option value="accepted"${response==='accepted'?' selected':''}>Accepted</option><option value="need_help"${response==='need_help'?' selected':''}>Need Help</option><option value="cant_do"${response==='cant_do'?' selected':''}>Can’t Do</option></select></label>`:'';
+ const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${escapeHtml(t.id)}">Edit</button>`:'';
+ const history=t.has_history?`<details class="cycle-history" data-task-id="${escapeHtml(t.id)}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
+ const late=isOverdue(t);
+ const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
+ const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
+ return `<li class="task"><div class="task-copy"><strong>${escapeHtml(t.title)}</strong>${lateLabel}${responseLabel}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
+}
+function render(){
+ if(!['member','admin'].includes(state.stage))return;
+ const leaders=$('leaders'),active=document.activeElement;
+ const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
+ const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
+ const isOverdue=overdueAt();
+ // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
+ // Length also detects locally appended task fixtures without a new array reference.
+ if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
+  tasksByPerson.clear();
+  for(const task of state.tasks){
+   const key=String(task.person_id);
+   let statuses=tasksByPerson.get(key);
+   if(!statuses){statuses=new Map();tasksByPerson.set(key,statuses);}
+   if(!statuses.has(task.status))statuses.set(task.status,[]);
+   statuses.get(task.status).push(task);
+  }
+  indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
+ }
+ state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
+ $('activityToggle').classList.toggle('hidden',!state.admin);
+ $('trashToggle').classList.toggle('hidden',!state.admin);
+ $('donationLog').classList.remove('hidden');
+ $('donationOriginal').classList.toggle('hidden',!state.admin);
+ $('mineFilter').classList.toggle('selected',state.mineOnly);
+ $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
+ $('overdueFilter').classList.toggle('hidden',!state.admin);
+ $('downloadBackup').classList.toggle('hidden',!state.admin);
+ $('areaFilterGroup').classList.toggle('hidden',!state.admin);
+ $('areaFilter').value=state.admin?state.peopleFilter:'all';
+ $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
+ $('overdueFilter').classList.toggle('selected',state.overdueOnly);
+ $('signedInName').textContent=state.personName||'';
+ document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
+ const people=state.people.filter(p=>(!state.admin||state.peopleFilter==='all'||p.portal_type===state.peopleFilter)&&(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue))).sort(byRank);
+ leaders.innerHTML=people.length?people.map(p=>{
+  const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('');
+  const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Set personal password</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
+ ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
+ }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
+ for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
+ if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
+ if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
+ if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
+}
+async function loadArchive(){
+ if(!authenticated()||archive.loading||(archive.loaded&&!archive.nextCursor))return;
+ const version=sessionVersion,revision=archive.revision;
+ archive.loading=true;$('loadArchiveMore').disabled=true;
+ if(!archive.loaded)$('archivedTasks').textContent='Loading completed tasks…';
+ try{
+  const data=await api('/api/archive'+(archive.nextCursor?'?before='+encodeURIComponent(archive.nextCursor):''));
+  if(version!==sessionVersion||revision!==archive.revision||!authenticated())return;
+  if(!Array.isArray(data.tasks)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid archive response.');
+  archive.tasks.push(...data.tasks);archive.nextCursor=data.nextCursor;archive.loaded=true;renderArchive();
+ }catch(error){
+  if(version===sessionVersion&&revision===archive.revision&&authenticated()){
+   if(!archive.loaded)$('archivedTasks').textContent='Unable to load completed tasks.';
+   $('loadArchiveMore').textContent='Retry';$('loadArchiveMore').classList.remove('hidden');notice(error.message);
+  }
+ }finally{if(version===sessionVersion&&revision===archive.revision){archive.loading=false;$('loadArchiveMore').disabled=false;}}
+}
+function renderArchive(){
+ if(!authenticated())return;
+ const completed=archive.tasks;
+ const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
+ if(content!==archive.rendered){
+ const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
+ $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
+  const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
+  const age=Date.now()-new Date(t.completed_at).getTime();
+  const canUndo=same(t.person_id,state.personId)&&Number.isFinite(age)&&age>=0&&age<=5*60_000;
+  const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
+  const undo=canUndo?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+  return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+ }).join(''):'<p class="archive-empty">No completed tasks.</p>';
+ archive.rendered=content;
+ }
+ $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
+}
+async function undoCompletion(id){
+ if(taskActions.has(String(id)))return;
+ const version=sessionVersion;taskActions.add(String(id));
+ try{
+  await api(`/api/tasks/${id}/undo`,{method:'POST'});
+  await reload();
+  notice('Completion undone.');
+ }catch(error){notice(error.message);}
+ finally{finishTaskAction(id,version);}
+}
+function renderTrash(){
+ if(!state.admin||!authenticated())return;
+ $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
+ $('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
+}
+async function loadTrash(){
+ if(!state.admin||!authenticated()||trash.loading||(trash.loaded&&!trash.nextCursor))return;
+ const version=sessionVersion,revision=trash.revision;trash.loading=true;$('loadTrashMore').disabled=true;
+ if(!trash.loaded)$('trashEntries').textContent='Loading deleted tasks…';
+ try{
+  const data=await api('/api/trash'+(trash.nextCursor?'?before='+encodeURIComponent(trash.nextCursor):''));
+  if(version!==sessionVersion||revision!==trash.revision||!state.admin)return;
+  if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid trash response.');
+  const seen=new Set(trash.items.map(item=>String(item.id)));
+  trash.items.push(...data.items.filter(item=>!seen.has(String(item.id))));
+  trash.nextCursor=data.nextCursor;trash.loaded=true;renderTrash();
+ }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){$('trashEntries').textContent=error.message;$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
+ finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
+}
+function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
+function openPerson(p=null){
+ $('personForm').reset();$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
+ $('passwordOptional').textContent='(leave blank to keep existing)';$('personPassword').required=false;$('passwordGroup').classList.remove('hidden');$('newPersonHint').classList.toggle('hidden',Boolean(p));$('personAdmin').checked=Boolean(p?.is_admin);$('personPortalType').value=p?.portal_type||state.gateType||'leadership';$('personOtherLabel').value=p?.other_label||'member';
+ const ownedRoles=new Map();
+ for(const other of state.people){
+  if(p&&same(other.id,p.id))continue;
+  for(const role of (other.roles||[other.rank]))ownedRoles.set(role,other.name);
+ }
+ $('personRoles').innerHTML=state.ranks.map(role=>{
+  const owner=ownedRoles.get(role);
+  const checked=(p?.roles||[p?.rank]).includes(role);
+  return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
+ }).join('');
+ personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
+}
+function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);$('otherLabelFields').classList.toggle('hidden',!other);}
+$('personPortalType').addEventListener('change',personAreaFields);
+function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
+function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit task':'Add task';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+function openProgress(t){
+ if(!same(t.person_id,state.personId)||!t.goal_count)return;
+ $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
+ $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+Number(t.goal_count).toLocaleString();
+ $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
+ if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
+}
+function showError(id,e){$(id).textContent=e.message||String(e);}
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d)return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
+ $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
+$('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';state.personId=d.personId;state.personName=d.personName;state.gateType=d.gateType||state.gateType;screen(d.admin?'admin':'member');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+$('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);$('donationDialog').showModal();loadDonations();});
+$('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
+async function loadDonations(start=1,sheetId=donations.page?.sheetId){
+ if(!authenticated()||donations.saving)return;
+ const version=sessionVersion,revision=++donations.revision;
+ donations.loading=true;donations.cell=null;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
+ try{
+  const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
+  const page=await api('/api/donation-sheet?'+params);
+  if(version!==sessionVersion||revision!==donations.revision)return;
+  if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
+  donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
+  $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(cell=>`<td><button type="button" class="sheet-cell" data-cell="${escapeHtml(cell.address)}" aria-label="Edit ${escapeHtml(cell.address)}">${escapeHtml(cell.display)||'&nbsp;'}</button></td>`).join('')}</tr>`).join('')+'</tbody></table>';
+  $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
+  $('donationPrevious').disabled=page.start<=1;$('donationNext').disabled=page.end>=page.totalRows;
+ }catch(error){if(version===sessionVersion&&revision===donations.revision){donations.page=null;$('donationMessage').textContent=error.message;}}
+ finally{if(version===sessionVersion&&revision===donations.revision)donations.loading=false;}
+}
+$('donationRefresh').addEventListener('click',()=>loadDonations(donations.page?.start||1));
+$('donationPrevious').addEventListener('click',()=>{if(donations.page)loadDonations(Math.max(1,donations.page.start-25));});
+$('donationNext').addEventListener('click',()=>{if(donations.page)loadDonations(donations.page.end+1);});
+$('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').value));
+$('donationGrid').addEventListener('click',event=>{
+ if(donations.loading||donations.saving)return;
+ const address=event.target.closest('[data-cell]')?.dataset.cell;
+ const cell=donations.page?.rows.flatMap(r=>r.cells).find(c=>c.address===address);if(!cell)return;
+ donations.cell=cell;$('donationCellLabel').textContent='Cell '+cell.address;$('donationValue').value=cell.value;$('donationEdit').classList.remove('hidden');$('donationValue').focus();
+});
+$('donationEdit').addEventListener('submit',async event=>{
+ event.preventDefault();if(!donations.cell||donations.saving||donations.loading||!authenticated())return;
+ const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
+ donations.saving=true;$('donationSave').disabled=true;$('donationMessage').textContent='Saving…';
+ try{
+  await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision})});
+  if(version!==sessionVersion||revision!==donations.revision)return;
+  donations.saving=false;await loadDonations(page.start,page.sheetId);
+ }catch(error){if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';}
+ finally{if(version===sessionVersion){donations.saving=false;$('donationSave').disabled=false;}}
+});
+// Member resources are loaded only when opened; Drive never receives member login cookies.
+function resourceSize(bytes){
+ if(bytes==null||!Number.isFinite(Number(bytes))||Number(bytes)<0)return '';
+ const size=Number(bytes);
+ return size<1024?size+' B':size<1048576?Math.round(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
+}
+function resourcePath(suffix=''){return '/api/resources'+suffix+'?scope='+resources.scope;}
+function renderResourceFiles(){
+ const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
+ const matches=resources.files.filter(file=>file.name.toLocaleLowerCase().includes(query));
+ $('resourcesList').innerHTML=matches.map(file=>{
+  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),ack=file.requires_ack?
+   (file.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
+    `<button class="small-btn" data-resource-action="ack" data-id="${id}" type="button">Acknowledge</button>`):'';
+  const manage=state.admin?`<div class="resource-actions">
+   <button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>
+   <button class="inline-button" type="button" data-resource-action="require" data-id="${id}">${file.requires_ack?'Stop requiring acknowledgment':'Require acknowledgment'}</button>
+   ${file.requires_ack?`<button class="inline-button" type="button" data-resource-action="report" data-id="${id}">Responses</button>`:''}
+  </div>`:'';
+  return `<div class="resource-row"><div class="resource-info">
+   <a href="${resourcePath('/'+id+'/file')}" download>${name}</a>
+   <span class="muted">${resourceSize(file.size)||'Google document'}</span>
+   ${ack}</div>${manage}</div>`;
+ }).join('');
+ if(!matches.length&&resources.files.length)$('resourcesList').textContent='No matching resources.';
+}
+async function loadResources(){
+ if(!authenticated())return;
+ const version=sessionVersion,revision=++resources.revision;
+ const scope=resources.scope;
+ $('resourcesMessage').textContent='Loading resources…';
+ $('resourcesList').replaceChildren();
+ $('resourcesAdmin').classList.add('hidden');
+ $('resourcesHistory').classList.toggle('hidden',!state.admin);
+ try{
+  const result=await api(resourcePath());
+  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||!$('resourcesDialog').open)return;
+  $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
+  if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
+  resources.files=Array.isArray(result.files)?result.files:[];
+  $('resourcesMessage').textContent=resources.files.length?'':'No resources have been added yet.';
+  renderResourceFiles();
+  if(scope==='member')window.TMCContent?.onResources(resources.files,true);
+ }catch(error){
+  if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
+ }
+}
+async function loadResourceActivity(more=false){
+ if(!state.admin||!authenticated())return;
+ if(!more){resources.historyCursor=null;resources.historyLoaded=false;$('resourcesHistoryList').replaceChildren();}
+ if(more&&!resources.historyCursor)return;
+ const version=sessionVersion;
+ try{
+  const q=resources.historyCursor?'?before='+encodeURIComponent(resources.historyCursor):'';
+  const result=await api('/api/resources/activity'+q);
+  if(version!==sessionVersion||!$('resourcesDialog').open)return;
+  for(const item of result.items||[]){
+   const entry=document.createElement('div');entry.className='resources-history-item';
+   const text=document.createElement('span');
+   text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
+   const date=document.createElement('small');date.textContent=new Date(item.created_at).toLocaleString();
+   entry.append(text,date);$('resourcesHistoryList').append(entry);
+  }
+  resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
+  $('resourcesHistoryMore').classList.toggle('hidden',!resources.historyCursor);
+  if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
+ }catch(error){$('resourcesMessage').textContent=error.message;}
+}
+$('resourcesButton').addEventListener('click',()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ resources.scope='member';$('resourcesScope').value='member';$('resourcesSearch').value='';
+ $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+ $('resourcesDialog').showModal();
+ $('resourcesHistory').classList.toggle('hidden',!state.admin);
+ loadResources();
+});
+$('resourcesScope').addEventListener('change',()=>{
+ if(!state.admin&&$('resourcesScope').value==='admin'){$('resourcesScope').value='member';return;}
+ resources.scope=$('resourcesScope').value;
+ $('resourcesSearch').value='';loadResources();
+});
+$('resourcesSearch').addEventListener('input',renderResourceFiles);
+$('resourcesRefresh').addEventListener('click',loadResources);
+$('resourcesHistoryPanel').addEventListener('toggle',()=>{
+ if($('resourcesHistoryPanel').open&&!resources.historyLoaded)loadResourceActivity();
+});
+$('resourcesHistoryMore').addEventListener('click',()=>loadResourceActivity(true));
+$('resourcesUpload').addEventListener('click',async()=>{
+ if(!authenticated()||!state.admin)return;
+ const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
+ if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
+ if(file.size>8*1024*1024){$('resourcesMessage').textContent='Choose a file smaller than 8 MB.';return;}
+ const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
+ try{
+  await api(resourcePath(),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
+  if(version!==sessionVersion)return;
+  $('resourcesFile').value='';await loadResources();
+  if(resources.historyLoaded)loadResourceActivity();
+ }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('resourcesList').addEventListener('click',async event=>{
+ const button=event.target.closest('button[data-resource-action]');
+ if(!button||!authenticated())return;
+ const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
+ if(!record)return;
+ const action=button.dataset.resourceAction;
+ if(action==='report'){
+  if(state.admin)window.TMCContent?.openReport('resource',record.id,resources.scope);
+  return;
+ }
+ if(action!=='ack'&&!state.admin)return;
+ let name;
+ if(action==='rename'){
+  name=window.prompt('New file name',record.name);
+  if(!name||name===record.name)return;
+ }else if(action==='remove'){
+  if(!window.confirm('Move "'+record.name+'" to Google Drive trash?'))return;
+ }
+ const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Saving…';
+ try{
+  if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
+  else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
+  else if(action==='require')await api(resourcePath('/'+id+'/requirement'),{method:'PATCH',body:JSON.stringify({required:!record.requires_ack})});
+  else if(action==='ack')await api(resourcePath('/'+id+'/acknowledge'),{method:'POST'});
+  else return;
+  if(version===sessionVersion)await loadResources();
+  if(state.admin&&resources.historyLoaded)loadResourceActivity();
+ }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('downloadBackup').addEventListener('click',()=>toggleAccountMenu(false));
+$('emailSettingsButton').addEventListener('click',async()=>{
+ toggleAccountMenu(false);
+ if(!authenticated())return;
+ const version=sessionVersion;
+ $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
+ try{
+  const prefs=await api('/api/email-preferences');
+  if(version!==sessionVersion||!$('emailDialog').open)return;
+  $('emailAddress').value=prefs.pending||prefs.email||'';
+  $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
+  $('emailMessage').textContent=prefs.pending?'Confirm the link sent to '+prefs.pending+' to activate email alerts.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+ }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)$('emailSave').disabled=false;}
+});
+// A skippable one-time setup prompt only when delivery is configured.
+async function maybePromptEmail(){
+ if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
+ emailPromptShownFor=state.personId;
+ $('emailSettingsButton').click();
+}
+$('emailSkip').addEventListener('click',async()=>{
+ if(!authenticated())return;
+ const version=sessionVersion;const button=$('emailSkip');button.disabled=true;
+ try{await api('/api/email-preferences/skip',{method:'POST'});if(version!==sessionVersion)return;state.needsEmailPrompt=false;$('emailDialog').close();}
+ catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('emailForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('emailSave').disabled)return;
+ const version=sessionVersion;
+ $('emailSave').disabled=true;$('emailMessage').textContent='Saving…';
+ try{
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
+  if(version!==sessionVersion)return;
+  state.needsEmailPrompt=false;
+  $('emailMessage').textContent=result.pending?'Confirmation link sent to '+result.pending+'. Open the link to enable alerts.':result.enabled?'Email alerts enabled.':'Email alerts disabled.';
+ }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ finally{if(version===sessionVersion)$('emailSave').disabled=false;}
+});
+$('accountMenuButton').addEventListener('click',()=>{
+ const open=$('accountMenu').classList.contains('hidden');
+ toggleNotifications(false);
+ toggleAccountMenu(open);
+});
+$('identityLock').addEventListener('click',lockPortal);
+$('exitButton').addEventListener('click',lockPortal);
+$('retryLock').addEventListener('click',lockPortal);
+$('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
+$('taskRepeat').addEventListener('input',repeatOptions);
+$('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
+ let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
+ if(!$('taskRepeat').value&&time){if(!date)throw Error('Choose a date for the deadline.');const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time)throw Error('Choose a valid local date and time.');dueAt=local.toISOString();}
+ await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
+$('progressForm').addEventListener('submit',async e=>{
+ e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';
+ try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);}
+ catch(error){
+  if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
+  showError('progressError',error);
+ }finally{button.disabled=false;}
+});
+$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('leaders').addEventListener('change',async event=>{
+ const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
+ const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));
+ if(!t||!same(t.person_id,state.personId)||taskActions.has(String(id)))return;
+ const version=sessionVersion;taskActions.add(String(id));select.disabled=true;
+ try{
+  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status:select.value})});
+  await reload();notice('Task response updated.');
+ }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
+ finally{finishTaskAction(id,version);}
+});
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+ if(action==='progress')return openProgress(t);
+ if(action==='block'||action==='unblock'){
+  if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
+  const blocked=action==='block';
+  const reason=blocked?window.prompt('What is blocking this task? (optional)',''):'';
+  if(blocked&&reason===null)return;
+  if(blocked&&reason.length>500){notice('Use a reason under 500 characters.');return;}
+  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+  try{await api(`/api/tasks/${t.id}/blocked`,{method:'POST',body:JSON.stringify({blocked,reason})});await reload();notice(blocked?'Task marked blocked.':'Task unblocked.');}
+  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+  return;
+ }
+ if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.',t.id);}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
+$('leaders').addEventListener('toggle',async e=>{
+ const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
+ const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${Number(c.progress_count).toLocaleString()} of ${Number(c.goal_count).toLocaleString()}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
+},true);
+$('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}});
+async function loadActivity(){
+ if(!state.admin||!authenticated()||activity.loading||(activity.loaded&&!activity.nextCursor))return;
+ const version=sessionVersion,revision=activity.revision;
+ activity.loading=true;$('loadActivityMore').disabled=true;
+ if(!activity.loaded)$('activityEntries').textContent='Loading activity…';
+ try{
+  const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
+  if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
+  if(!Array.isArray(data.items))throw Error('Invalid activity response.');
+  const seen=new Set(activity.items.map(item=>item.id));
+  activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
+  activity.nextCursor=data.nextCursor||null;activity.loaded=true;
+  $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
+  $('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
+ }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin)$('activityEntries').textContent=error.message;}
+ finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}
+}
+$('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});
+$('loadActivityMore').addEventListener('click',loadActivity);
+
+$('trashToggle').addEventListener('toggle',()=>{if($('trashToggle').open&&!trash.loaded)loadTrash();});
+$('loadTrashMore').addEventListener('click',loadTrash);
+$('trashEntries').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-recover-id]');if(!b||!state.admin||b.disabled)return;
+ const id=b.dataset.recoverId;b.disabled=true;
+ try{await api(`/api/tasks/${id}/recover`,{method:'POST'});await reload();notice('Task recovered.');}
+ catch(err){notice(err.message);}finally{b.disabled=false;}
+});
+$('notice').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-undo-id]');if(!b||b.disabled)return;
+ b.disabled=true;await undoCompletion(b.dataset.undoId);
+});
+$('loadArchiveMore').addEventListener('click',loadArchive);
+$('archivedTasks').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-action]');if(!b)return;
+ const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;
+ if(b.dataset.action==='undo'){if(same(t.person_id,state.personId))await undoCompletion(t.id);return;}
+ if(b.dataset.action!=='restore'||!state.admin||taskActions.has(String(t.id)))return;
+ const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
+ try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
+ catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+});
+$('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
+$('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
+$('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
+$('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
+$('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
+$('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});
+document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);if(!event.target.closest('.account-menu-area'))toggleAccountMenu(false);});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menuWasOpen=!$('accountMenu').classList.contains('hidden');toggleNotifications(false);toggleAccountMenu(false);if(menuWasOpen)$('accountMenuButton').focus();}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')refreshNotifications();});
+setInterval(refreshNotifications,15000);
+if(sessionChannel)sessionChannel.onmessage=({data})=>{
+ if(!['locking','locked','lock-failed'].includes(data?.type))return;
+ lockPending=data.type!=='locked';screen('locked');
+ lockStatus(data.type==='locking'?'Signing out in another tab…':data.type==='lock-failed'?'Couldn’t finish signing out. Try again when you’re connected.':'',data.type==='lock-failed');
+};
+async function checkVisibleSession(){
+ if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
+ const version=sessionVersion;
+ sessionCheck=(async()=>{try{await refreshSession();if(authenticated())await reload({background:true});}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+ return sessionCheck;
+}
+document.addEventListener('visibilitychange',checkVisibleSession);
+window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
+window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
+setInterval(checkVisibleSession,60000);
+async function restorePortal(){const version=sessionVersion;try{const r=await refreshSession();if(version===sessionVersion&&(r.stage==='member'||r.stage==='admin'))await reload();}catch{if(version===sessionVersion){screen('locked');notice('Unable to load portal. Try again.');}}}
+restorePortal();
