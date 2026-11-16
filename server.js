@@ -955,7 +955,7 @@ app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>
   [req.user.personId,address,tokenHash(token),enabled,announcementsEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
-  text:'Confirm your email to receive your selected portal updates (tasks, announcements, or both):\\n'+publicPortalOrigin()+'/email/verify?token='+token+'\\n\\nThis request expires in 24 hours. If you did not request it, ignore this message.',
+  text:'Confirm your email to receive your selected portal updates (tasks, announcements, or both):\n'+publicPortalOrigin()+'/email/verify?token='+token+'\n\nThis request expires in 24 hours. If you did not request it, ignore this message.',
   idempotencyKey:'tmc-verify-'+tokenHash(token)});}
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
