@@ -1142,6 +1142,33 @@ test('announcement email deep link opens its exact notice after member sign-in',
  assert.match(p.$('announcementsMessage').textContent,/not available to your account/);
 });
 
+test('older deep-linked announcement remains available after marking it read',async t=>{
+ let read=false;
+ const linked={id:'5',title:'Older notice',body:'Please review.',audience:'all',requires_ack:true,
+  pinned:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements/5/read'&&options?.method==='POST'){read=true;return json({ok:true});}
+  if(url==='/api/announcements?focus=5')return json({items:[{...linked,is_read:read}]});
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.w.location.hash='#announcement-5';
+ p.activate();await turn();await turn();
+ assert.ok(p.$('announcement-5'));
+ p.$('announcement-5').querySelector('button[data-ann-action="read"]').click();
+ await turn();await turn();
+ assert.equal(read,true);
+ assert.ok(p.$('announcement-5'),'a normal refresh must retain the linked older announcement');
+ assert.equal(p.$('announcement-5').querySelector('button[data-ann-action="read"]'),null);
+ assert.ok(p.$('announcement-5').querySelector('button[data-ann-action="ack"]'),'acknowledgment remains available');
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=5').length,2);
+ p.$('announcementsDialog').close();
+ p.$('shortcutUpdates').click();await turn();await turn();
+ assert.equal(p.$('announcement-5'),null,'ordinary browsing should restore the normal recent list');
+ assert.ok(p.requests.some(r=>r.url==='/api/announcements'),'normal browsing should not keep the focus');
+});
+
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
  let saved=null;
  const p=await portal(t,(url,options)=>{

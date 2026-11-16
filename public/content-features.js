@@ -1,7 +1,7 @@
 'use strict';
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
-  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null};
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null};
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
  function renderDashboard(){
@@ -47,7 +47,7 @@
   $('announcementsMessage').textContent='Loading announcements…';
   const pending=(async()=>{
    try{
-    const result=await api('/api/announcements'+(f.targetAnnouncementId?'?focus='+f.targetAnnouncementId:''));
+    const result=await api('/api/announcements'+(f.focusedAnnouncementId?'?focus='+f.focusedAnnouncementId:''));
     if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
     f.items=Array.isArray(result.items)?result.items:[];
     recalc();
@@ -179,7 +179,7 @@
  function onLock(){
   f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
-  f.lastDeepLink=null;f.targetAnnouncementId=null;
+  f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
   $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
@@ -188,10 +188,10 @@
  function openLinkedAnnouncement(){
   if(!authenticated()||!state.personId)return;
   const match=/^#announcement-([1-9][0-9]{0,17})$/.exec(window.location.hash);
-  if(!match)return;
+  if(!match){f.lastDeepLink=null;return;}
   const key=String(state.personId)+':'+match[1];
   if(f.lastDeepLink===key)return;
-  f.lastDeepLink=key;f.targetAnnouncementId=match[1];
+  f.lastDeepLink=key;f.targetAnnouncementId=match[1];f.focusedAnnouncementId=match[1];
   openAnnouncements(true);
  }
  function onRender(){
@@ -211,7 +211,7 @@
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
  $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
- alertDialog.addEventListener('close',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
+ alertDialog.addEventListener('close',()=>{f.focusedAnnouncementId=null;f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
  $('rulesAcknowledge').addEventListener('click',async()=>{
   if(!authenticated())return;
