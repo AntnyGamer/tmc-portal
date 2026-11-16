@@ -578,6 +578,68 @@ test('notifications show at most 15 and unchanged polls keep the existing feed n
  failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/Couldn’t load/);failed=false;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
 });
 
+test('older notifications load in pages without duplicate cards and survive background refreshes',async t=>{
+ const item=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Task '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
+ let newest=31,read=false;
+ const p=await portal(t,(url,options)=>{
+  const list=items=>items.map(value=>({...value,read_at:read?'2026-11-16T13:00:00Z':value.read_at}));
+  if(url==='/api/notifications')return json({notifications:list(Array.from({length:15},(_,i)=>item(newest-i))),next_cursor:String(newest-14),unread_count:31});
+  if(url==='/api/notifications?before=17')return json({notifications:list(Array.from({length:15},(_,i)=>item(16-i))),next_cursor:'2'});
+  if(url==='/api/notifications?before=2')return json({notifications:list([item(1)]),next_cursor:null});
+  if(url==='/api/notifications/read'){read=true;return json({ok:true});}
+ });
+ p.activate();await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,15);
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),false);
+ p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,30);
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),false);
+ p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,31);
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),true);
+ newest=32;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,32,'polling must retain manually loaded history');
+ assert.equal(new Set([...p.client.notifications.items].map(n=>n.id)).size,32);
+ p.$('markNotificationsRead').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item.unread').length,0,'mark all read updates previously fetched pages');
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),true);
+});
+
+test('older notifications support retry without losing already loaded messages',async t=>{
+ const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Latest note',created_at:'2026-11-16T12:00:00Z',read_at:null};
+ let error=true;
+ const p=await portal(t,url=>{
+  if(url==='/api/notifications')return json({notifications:[item],next_cursor:'8',unread_count:1});
+  if(url==='/api/notifications?before=8')return error?json({error:'Temporarily unavailable'},503):
+   json({notifications:[{...item,id:'7',task_title:'Older note'}],next_cursor:null});
+ });
+ p.activate();await p.client.refreshNotifications();
+ p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.match(p.$('notificationsHistoryError').textContent,/Temporarily unavailable/);
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,1);
+ assert.equal(p.$('loadNotificationsMore').disabled,false);
+ error=false;p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,2);
+ assert.equal(p.$('notificationsHistoryError').textContent,'');
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),true);
+});
+
+test('late older-notification responses cannot reappear after Lock',async t=>{
+ const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Private latest',created_at:'2026-11-16T12:00:00Z',read_at:null};
+ let finish;
+ const p=await portal(t,url=>url==='/api/notifications'?json({notifications:[item],next_cursor:'8',unread_count:1}):
+  url==='/api/notifications?before=8'?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.activate();await p.client.refreshNotifications();
+ p.$('loadNotificationsMore').click();await turn();
+ assert.equal(typeof finish,'function');
+ p.client.screen('locked');
+ finish(json({notifications:[{...item,id:'7',task_title:'Private older'}],next_cursor:null}));
+ await turn();await turn();
+ assert.equal(p.$('notificationsList').textContent,'');
+ assert.equal(p.$('notificationsFooter').classList.contains('hidden'),true);
+ assert.deepEqual([...p.client.notifications.items],[]);
+});
+
 test('Restore cannot be submitted twice while the first restore is pending',async t=>{
  let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await turn();const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
  button.click();button.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await turn();await turn();assert.equal(button.disabled,false);
