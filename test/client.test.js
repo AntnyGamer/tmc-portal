@@ -1306,15 +1306,16 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
-test('dashboard links to the three external TMC website pages',async t=>{
+test('dashboard links to all four external TMC website pages',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();
  const links=[...p.$('memberDashboard').querySelectorAll('nav.website-links a')];
- assert.deepEqual(links.map(a=>a.textContent.trim()),['Offers','Private events','Member support']);
+ assert.deepEqual(links.map(a=>a.textContent.trim()),['Offers','Private events','Member support','Member rules']);
  assert.deepEqual(links.map(a=>a.href),[
   'https://www.themoralcoalition.org/offers',
   'https://www.themoralcoalition.org/private-events',
-  'https://www.themoralcoalition.org/member-support'
+  'https://www.themoralcoalition.org/member-support',
+  'https://www.themoralcoalition.org/member-rules'
  ]);
  for(const link of links){
   assert.equal(link.target,'_blank');
