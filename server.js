@@ -170,7 +170,6 @@ async function initializeDatabase(){await pool.query(`
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership' CHECK(portal_type IN ('leadership','other')),
   other_label VARCHAR(9),
-  participation_mode VARCHAR(9) CHECK(participation_mode IN ('in_person','remote')),
   email_address VARCHAR(254),
   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   email_enabled_at TIMESTAMPTZ,
@@ -190,9 +189,11 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- -- Existing installations get the optional participation label without resetting people.
- ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
-  CHECK(participation_mode IN ('in_person','remote'));
+ -- Optional participation labels live apart from accounts. No ALTER TABLE or backfill.
+ CREATE TABLE IF NOT EXISTS person_participation (
+  person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  mode VARCHAR(9) NOT NULL CHECK(mode IN ('in_person','remote'))
+ );
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -475,7 +476,9 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
+  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,
+   (SELECT mode FROM person_participation WHERE person_id=people.id) AS participation_mode,
+   (password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label,participation_mode:x.participation_mode}),tasks:t.rows});
@@ -507,20 +510,21 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel]);
+  if(participationMode)await client.query('INSERT INTO person_participation(person_id,mode) VALUES($1,$2)',[rows[0].id,participationMode]);
   await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
-  return {status:201,body:rows[0]};
+  return {status:201,body:{...rows[0],participation_mode:participationMode}};
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
 app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  let portalType=req.body?.portal_type;
- const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode;
+ const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
- if(participationMode!==undefined&&!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
+ if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -530,7 +534,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
   // unlocked lookup when checking whether this edit demotes the last admin.
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
   if(!isAdmin&&previous.is_admin&&previous.has_password){
@@ -541,18 +545,21 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
   const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
-  const savedMode=participationMode===undefined?previous.participation_mode:participationMode;
-  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,savedMode]);
+  const earlier=await client.query('SELECT mode FROM person_participation WHERE person_id=$1',[id]);
+  const previousMode=earlier.rows[0]?.mode??null;
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel]);
+  if(participationMode)await client.query('INSERT INTO person_participation(person_id,mode) VALUES($1,$2) ON CONFLICT(person_id) DO UPDATE SET mode=EXCLUDED.mode',[id,participationMode]);
+  else await client.query('DELETE FROM person_participation WHERE person_id=$1',[id]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
   if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
   if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
-  if((previous.participation_mode||null)!==(savedMode||null))changes.push('Participation changed to '+(savedMode==='in_person'?'In-person':savedMode==='remote'?'Remote':'Not specified'));
+  if(previousMode!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
   if(passwordHash)changes.push('Personal password changed');
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
-  return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
+  return rows.length?{status:200,body:{...rows[0],participation_mode:participationMode}}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
