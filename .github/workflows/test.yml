@@ -18,6 +18,8 @@ jobs:
       # Production-style install runs auth smoke tests and generates public assets.
       - run: npm ci --no-audit --no-fund
       - run: npm test
+      - name: Verify Render production installation
+        run: npm ci --omit=dev --no-audit --no-fund
       - name: Verify immutable frontend assets
         run: |
           node - <<'NODE'
