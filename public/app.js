@@ -434,7 +434,8 @@ function render(){
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
-  const tasks=tasksFor(p,state.view).filter(t=>!state.overdueOnly||isOverdue(t));
+  const assigned=tasksFor(p,state.view);
+  const tasks=state.overdueOnly?assigned.filter(isOverdue):assigned;
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
