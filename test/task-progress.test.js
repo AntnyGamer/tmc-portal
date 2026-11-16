@@ -9,8 +9,9 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const salt=crypto.randomBytes(16).toString('hex');
 process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TASK_TEST_GATE',salt,64).toString('hex');
-let database,expireBeforeUpdate=null,revokeAfterValidation=false;
+let database,expireBeforeUpdate=null,revokeAfterValidation=false,assigneeNameLookups=0;
 pg.Pool.prototype.query=async function(sql,params=[]){
+ if(String(sql).trim()==='SELECT name FROM people WHERE id=$1')assigneeNameLookups++;
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
  if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
  const result=await database.query(sql,params);
@@ -69,6 +70,17 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    await database.query("UPDATE tasks SET progress_count=12,cycle_started_at=NOW()-INTERVAL '29 days',repeat_at=NOW()-INTERVAL '22 days' WHERE id=$1",[id]);
    await request('/api/overview?active=1','GET',undefined,member);const task=await row(id);assert.equal(task.progress_count,0);assert.ok(new Date(task.repeat_at)>new Date());assert.ok(new Date(task.repeat_at)-Date.now()<7*86400000);
    assert.equal((await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body.cycles.length,2);
+  });
+  await t.test('routine task edits skip the assignee-name lookup',async()=>{
+   const current=await row(id),previousLookups=assigneeNameLookups;
+   const edited=await request(`/api/tasks/${id}`,'PATCH',{
+    person_id:String(current.person_id),title:current.title,status:current.status,
+    notes:'Updated task notes'
+   },admin);
+   assert.equal(edited.status,200);
+   assert.equal((await row(id)).notes,'Updated task notes');
+   assert.equal(assigneeNameLookups,previousLookups,
+    'assignee names are only needed when a task is reassigned');
   });
   await t.test('goal edits preserve the count; interval changes and reassignments reset it',async()=>{
    let current=await row(id);await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);const before=await row(id);
