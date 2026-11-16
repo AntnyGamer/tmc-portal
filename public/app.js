@@ -433,10 +433,10 @@ function renderArchive(){
  const completed=archive.tasks;
  const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
  if(content!==archive.rendered){
- const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
+ const peopleById=new Map(state.people.map(person=>[String(person.id),person])),now=Date.now();
  $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
   const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
-  const age=Date.now()-new Date(t.completed_at).getTime();
+  const age=now-new Date(t.completed_at).getTime();
   const canUndo=same(t.person_id,state.personId)&&Number.isFinite(age)&&age>=0&&age<=5*60_000;
   const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
   const undo=canUndo?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
