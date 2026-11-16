@@ -738,6 +738,18 @@ test('email preferences opened from Settings hide the first-time Skip button',as
  assert.equal(p.$('emailSave').disabled,false);
 });
 
+test('email preferences stay read-only when loading fails',async t=>{
+ const p=await portal(t,url=>url==='/api/email-preferences'?json({error:'Service unavailable'},503):undefined);
+ p.activate();
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailDialog').open,true);
+ assert.match(p.$('emailMessage').textContent,/Couldn’t load email preferences/);
+ assert.equal(p.$('emailSave').disabled,true);
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ assert.equal(p.requests.some(r=>r.url==='/api/email-preferences'&&r.options?.method==='POST'),false);
+});
+
 test('account header order, skippable email prompt, and default-enabled form',async t=>{
  let skipped=0;
  const p=await portal(t,(url,options)=>{
