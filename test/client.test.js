@@ -163,6 +163,80 @@ test('Other account labels appear only in Other edit form and survive saving',as
  assert.equal(requests[1].body.other_label,null);
 });
 
+test('person editor keeps common fields visible and groups optional account controls',async t=>{
+ const p=await portal(t);p.activate();
+ Object.assign(p.client.state.people[1],{
+  portal_type:'other',other_label:'volunteer',participation_mode:'remote',
+  has_password:true,is_active:true,roles:[]
+ });
+ p.client.render();
+ let volunteer=p.$('leaders').querySelector('section[data-person-id="2"]');
+ assert.match(volunteer.textContent,/Remote/);
+ assert.match(volunteer.querySelector('.rank').textContent,/Volunteer/);
+ volunteer.querySelector('button[data-action="editperson"]').click();
+ assert.equal(p.$('personParticipationMode').value,'remote');
+ assert.equal(p.$('personAdvanced').open,false);
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
+ assert.equal(p.$('personAdmin').checked,false);
+ assert.equal(p.$('deletePerson').closest('details').id,'personAdvanced');
+ assert.equal(p.$('personPasswordHelp').textContent.includes('Changing it signs the person out'),true);
+ p.$('personDialog').close();
+ p.$('addPerson').click();
+ assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
+ assert.equal(p.$('personAdvanced').open,false);
+ assert.equal(p.$('leadershipRoleFields').open,false);
+ assert.match(p.$('personPasswordHelp').textContent,/one-time code later/);
+ p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
+ const role=p.$('personRoles').querySelector('input[value="Secretary"]');
+ assert.ok(role);role.checked=true;role.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(p.$('personRolesSummary').textContent,'1 selected');
+ p.$('personDialog').close();
+ p.client.state.people[1].has_password=false;
+ p.client.render();
+ p.$('leaders').querySelector('section[data-person-id="2"] button[data-action="editperson"]').click();
+ assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
+ assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+});
+
+test('person label saves with account type and displays consistently after refresh',async t=>{
+ const requests=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people'||url==='/api/people/2'){
+   requests.push({url,body:JSON.parse(options.body)});
+   return json({ok:true});
+  }
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({
+   people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},
+    {id:'2',name:'Helper',portal_type:'other',other_label:'member',roles:[],participation_mode:'in_person'}],
+   tasks:[],ranks:['President','Secretary']
+  });
+ });
+ p.activate();p.$('addPerson').click();
+ p.$('personName').value='New remote member';
+ p.$('personPortalType').value='other';
+ p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ p.$('personParticipationMode').value='remote';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(requests[0].body.portal_type,'other');
+ assert.equal(requests[0].body.participation_mode,'remote');
+ assert.deepEqual(requests[0].body.roles,[]);
+ assert.equal(requests[0].body.other_label,'member');
+ p.client.render();
+ const edit=p.$('leaders').querySelector('section[data-person-id="2"] button[data-action="editperson"]');
+ edit.click();
+ assert.equal(p.$('personParticipationMode').value,'in_person');
+ p.$('personParticipationMode').value='';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(requests[1].body.participation_mode,null,'Not specified clears an existing label');
+ assert.equal(requests[1].body.other_label,'member');
+ assert.match(p.$('leaders').textContent,/In-person/,'the refreshed server profile is rendered');
+});
+
 test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
  const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
  let finish;
