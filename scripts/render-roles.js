@@ -28,7 +28,7 @@ const html=`<!doctype html>
  <a class="skip-link" href="#role-content">Skip to role descriptions</a>
  <header class="public-header"><a class="public-brand" href="/roles"><img src="${logo}" width="42" height="42" alt="The Moral Coalition flag logo"><span>The Moral Coalition<small>Leadership &amp; responsibilities</small></span></a><a class="portal-link" href="/">Team portal <span aria-hidden="true">↗</span></a></header>
  <main class="roles-content" id="role-content">
-  <div class="roles-intro"><h1>Leadership roles</h1><p class="roles-lead">Responsibilities and example duties for each position, listed in order of authority.</p></div>
+  <div class="roles-intro"><h1>Leadership Roles</h1><p class="roles-lead">Responsibilities and example duties for each position, listed in order of authority.</p></div>
   <section class="authority-note" aria-labelledby="authority-heading"><h2 id="authority-heading">${escape(data.authorityTitle)}</h2><p>${escape(data.authority)}</p></section>
   <div class="roles-layout"><aside class="role-index"><details open><summary>Jump to a role</summary><nav aria-label="Leadership positions"><ol>${navigation}</ol></nav></details></aside><div class="role-profiles">${profiles}</div></div>
  </main>

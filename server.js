@@ -345,7 +345,7 @@ function makeTimestampCursor(last){
 
 async function findRoleConflict(client,roles,ignoreId=null){
  // Member and volunteer profiles have no leadership roles to reserve.
- if(roles.length===0)return null;
+ if(!roles.length)return null;
  const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
   JOIN people p ON p.id=a.person_id
   WHERE a.role=ANY($1::text[]) AND ($2::bigint IS NULL OR a.person_id<>$2::bigint)
