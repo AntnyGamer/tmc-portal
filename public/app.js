@@ -308,6 +308,11 @@ async function refreshNotifications({force=false}={}){
    notifications.items=latest;
    notifications.nextCursor=data.next_cursor||null;
   }
+  // Other sessions can mark the entire inbox read. Reflect that in cached older pages too.
+  if(data.unread_count===0&&notifications.items.some(item=>!item.read_at)){
+   const readAt=latest[0]?.read_at||new Date().toISOString();
+   notifications.items=notifications.items.map(item=>item.read_at?item:{...item,read_at:readAt});
+  }
   notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
  }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
@@ -324,7 +329,11 @@ async function loadOlderNotifications(){
    (data.next_cursor!==null&&!/^[1-9][0-9]{0,17}$/.test(data.next_cursor)))
    throw Error('Invalid notification history response.');
   const existing=new Set(notifications.items.map(item=>String(item.id)));
-  notifications.items.push(...data.notifications.filter(item=>!existing.has(String(item.id))));
+  const older=data.notifications.filter(item=>!existing.has(String(item.id)));
+  if(notifications.unread===0){
+   const readAt=new Date().toISOString();
+   notifications.items.push(...older.map(item=>item.read_at?item:{...item,read_at:readAt}));
+  }else notifications.items.push(...older);
   notifications.nextCursor=data.next_cursor;
   notifications.expanded=true;
   notifications.rendered=null;
