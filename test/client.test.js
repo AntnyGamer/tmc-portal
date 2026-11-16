@@ -1348,11 +1348,11 @@ test('announcement submit button distinguishes new and edited announcements',asy
   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
   created_at:'2026-11-15T12:00:00Z'};
  const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements'&&options?.method==='POST')return new Promise(resolve=>{completeSend=resolve;});
   if(url==='/api/announcements')return json({items:[item]});
   if(url==='/api/rules')return json({acknowledged:false});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
   if(url==='/api/announcements/7'&&options?.method==='PATCH')return json({item});
-  if(url==='/api/announcements'&&options?.method==='POST')return new Promise(resolve=>{completeSend=resolve;});
  },{withContent:true});
  p.activate();await turn();await turn();
  p.$('shortcutUpdates').click();await turn();await turn();
