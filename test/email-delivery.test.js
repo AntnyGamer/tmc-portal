@@ -58,4 +58,25 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(rows[0].email_attempts,1);
  assert.ok(rows[0].email_sent_at);
  assert.equal(rows[0].email_claimed_at,null);
+ // A task may move to the Other area after a Leadership member was assigned
+ // to it. Deliver the former assignee's 'unassigned' notice, but do not
+ // send them ordinary notifications about another area's task.
+ await pg.exec(`
+  INSERT INTO people(id,portal_type,is_admin,email_enabled,email_address,email_enabled_at)
+   VALUES (4,'other',FALSE,FALSE,NULL,NULL);
+  UPDATE tasks SET person_id=4 WHERE id=1;
+  INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
+   VALUES (2,1,1,'Admin','Cross-area handoff','unassigned'),
+          (3,1,1,'Admin','Other group task','assigned');
+  INSERT INTO notification_recipients(notification_id,person_id)
+   VALUES (2,3),(3,3);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,2,'deliver only the former assignee handoff email');
+ assert.match(calls[1].body.subject,/Task reassigned away/);
+ const checks=await pg.query('SELECT notification_id,email_sent_at,email_attempts FROM notification_recipients WHERE notification_id IN (2,3) ORDER BY notification_id');
+ assert.ok(checks.rows[0].email_sent_at);
+ assert.equal(checks.rows[0].email_attempts,1);
+ assert.equal(checks.rows[1].email_sent_at,null);
+ assert.equal(checks.rows[1].email_attempts,0);
 });
