@@ -118,20 +118,10 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  app.patch('/api/announcements/:id',...admin,async(req,res,next)=>{try{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const a=validateAnnouncement(req.body);
-  const {rows}=await pool.query(`WITH item AS (
-   UPDATE portal_announcements SET title=$2,body=$3,audience=$4,requires_ack=$5,pinned=$6,
+  const {rows}=await pool.query(`UPDATE portal_announcements SET title=$2,body=$3,audience=$4,requires_ack=$5,pinned=$6,
    revision=revision+1,updated_at=NOW() WHERE id=$1 AND archived=FALSE
    AND EXISTS(SELECT 1 FROM people p WHERE p.id=$7 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$8)
-   RETURNING id,title,body,audience,requires_ack,pinned,revision,updated_at
-  ), queued AS (
-   INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
-   SELECT item.id,p.id,item.revision FROM item JOIN people p ON
-    p.is_active=TRUE AND p.password_hash IS NOT NULL AND p.email_announcements_enabled=TRUE
-    AND p.email_address IS NOT NULL
-    AND (p.is_admin=TRUE OR item.audience='all' OR p.portal_type=item.audience)
-   RETURNING announcement_id
-  )
-  SELECT id::text,title,body,audience,requires_ack,pinned,revision,updated_at FROM item`,
+   RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length){
    const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
