@@ -864,7 +864,7 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
     n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
-   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2)
+   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2 OR n.kind='unassigned')
      AND ($3::bigint IS NULL OR n.id<$3::bigint)
    ORDER BY n.id DESC LIMIT 16
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
@@ -874,7 +874,7 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
      JOIN task_notifications event ON event.id=unread.notification_id
      JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
-       AND ($2::text IS NULL OR assignee.portal_type=$2))
+       AND ($2::text IS NULL OR assignee.portal_type=$2 OR event.kind='unassigned'))
    END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user),before??null]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
