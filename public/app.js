@@ -477,7 +477,7 @@ function renderArchive(){
  }
  const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoDeadlines.keys()]]);
  if(content!==archive.rendered){
-  const peopleById=new Map(state.people.map(person=>[String(person.id)]));
+  const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
    const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
