@@ -605,6 +605,30 @@ test('older notifications load in pages without duplicate cards and survive back
  assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),true);
 });
 
+test('new notifications cannot drop history during an in-flight older page',async t=>{
+ const notification=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
+ let newest=30,finishOlder;
+ const p=await portal(t,url=>{
+  if(url==='/api/notifications')return json({
+   notifications:Array.from({length:15},(_,i)=>notification(newest-i)),
+   next_cursor:String(newest-14),unread_count:30
+  });
+  if(url==='/api/notifications?before=16')
+   return new Promise(resolve=>{finishOlder=resolve;});
+ });
+ p.activate();await p.client.refreshNotifications();
+ p.$('loadNotificationsMore').click();await turn();
+ assert.equal(typeof finishOlder,'function');
+ newest=31;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,16,
+  'polling must preserve the former oldest item while history is loading');
+ finishOlder(json({notifications:Array.from({length:15},(_,i)=>notification(15-i)),next_cursor:null}));
+ await turn();await turn();
+ const ids=[...p.client.notifications.items].map(item=>Number(item.id));
+ assert.equal(ids.length,31,'all original and incoming messages remain present');
+ assert.deepEqual(ids,Array.from({length:31},(_,i)=>31-i));
+});
+
 test('older notifications support retry without losing already loaded messages',async t=>{
  const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Latest note',created_at:'2026-11-16T12:00:00Z',read_at:null};
  let error=true;
