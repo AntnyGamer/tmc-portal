@@ -180,5 +180,40 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    const newAdmin=await login('leadership',otherTwoId,'OTHER_PERSONAL');assert.equal((await request('/api/donation-log','GET',undefined,newAdmin)).status,200);
    assert.equal((await request('/api/lock','POST',{},other)).status,200);assert.equal((await request('/api/archive','GET',undefined,other)).status,401);
   });
+  await t.test('in-person and remote labels are optional, persistent, validated, and visible to members',async()=>{
+   const created=await request('/api/people','POST',{
+    name:'Travel Member',roles:[],portal_type:'other',other_label:'member',
+    is_admin:false,participation_mode:'remote'
+   },admin);
+   assert.equal(created.status,201);
+   assert.equal(created.body.participation_mode,'remote');
+   const id=created.body.id;
+   let row=await database.query('SELECT participation_mode FROM people WHERE id=$1',[id]);
+   assert.equal(row.rows[0].participation_mode,'remote');
+   const otherSession=await login('other',otherId,'OTHER_PERSONAL');
+   const overview=await request('/api/overview','GET',undefined,otherSession);
+   assert.equal(overview.body.people.find(p=>p.id===id).participation_mode,'remote');
+   assert.equal((await request('/api/overview','GET',undefined,leader)).body.people.some(p=>p.id===id),false);
+   const base={name:'Travel Member',roles:[],is_admin:false,portal_type:'other',other_label:'member'};
+   const changed=await request('/api/people/'+id,'PATCH',{...base,participation_mode:'in_person'},admin);
+   assert.equal(changed.status,200);
+   assert.equal(changed.body.participation_mode,'in_person');
+   const unchanged=await request('/api/people/'+id,'PATCH',base,admin);
+   assert.equal(unchanged.status,200);
+   assert.equal(unchanged.body.participation_mode,'in_person','older edit clients preserve existing labels');
+   const cleared=await request('/api/people/'+id,'PATCH',{...base,participation_mode:null},admin);
+   assert.equal(cleared.status,200);
+   assert.equal(cleared.body.participation_mode,null);
+   for(const invalid of ['hybrid','',true,0,{},['remote']]){
+    const edit=await request('/api/people/'+id,'PATCH',{...base,participation_mode:invalid},admin);
+    assert.equal(edit.status,400,'reject invalid edit label '+JSON.stringify(invalid));
+    const insert=await request('/api/people','POST',{...base,name:'Invalid '+JSON.stringify(invalid),participation_mode:invalid},admin);
+    assert.equal(insert.status,400,'reject invalid create label '+JSON.stringify(invalid));
+   }
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null);
+   await initializeDatabase();
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null,
+    'repeated schema initialization preserves account data');
+  });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
