@@ -1370,7 +1370,14 @@ test('announcement submit button distinguishes new and edited announcements',asy
  },{withContent:true});
  p.activate();await turn();await turn();
  p.$('shortcutUpdates').click();await turn();await turn();
+ const composer=p.$('announcementsEditor');
+ const list=p.$('announcementsList'),rules=p.$('rulesAcknowledge').closest('.rules-acknowledgment');
+ assert.ok(composer.compareDocumentPosition(list)&p.w.Node.DOCUMENT_POSITION_FOLLOWING,
+  'New announcement editor must appear above existing announcements');
+ assert.ok(composer.compareDocumentPosition(rules)&p.w.Node.DOCUMENT_POSITION_FOLLOWING,
+  'New announcement editor must appear above member rules');
  p.$('announcementsNew').click();
+ assert.equal(composer.classList.contains('hidden'),false);
  assert.equal(p.$('announcementSave').textContent,'Send announcement');
  assert.equal(p.$('announcementId').value,'');
  p.$('announcementsList').querySelector('button[data-ann-action="edit"]').click();

@@ -120,14 +120,6 @@
   <div class="dialog-heading"><h2 id="announcementsHeading">Announcements</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
   <p class="muted content-intro">Updates from The Moral Coalition. Some announcements ask you to confirm you've read them.</p>
   <div class="resources-toolbar"><button id="announcementsRefresh" class="small-btn" type="button">Refresh</button><button id="announcementsNew" class="small-btn hidden" type="button">+ Announcement</button></div>
-  <p id="announcementsMessage" class="muted" role="status"></p>
-  <div id="announcementsList" class="announcements-list" aria-live="polite"></div>
-  <div class="rules-acknowledgment">
-   <h3>Member Rules</h3>
-   <p>Review the organization's member rules, then confirm you've read them.</p>
-   <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Read member rules <span aria-hidden="true">↗</span></a>
-   <div class="rules-actions"><button id="rulesAcknowledge" class="small-btn" type="button">I have read these rules</button><button id="rulesReview" class="text-btn hidden" type="button">Check acknowledgments</button><span id="rulesStatus" class="muted"></span></div>
-  </div>
   <section id="announcementsEditor" class="announcements-editor hidden" aria-labelledby="announcementsEditorHeading">
    <h3 id="announcementsEditorHeading">Write announcement</h3>
    <form id="announcementsForm" class="form-fields">
@@ -140,6 +132,14 @@
     <div class="form-actions"><button id="announcementCancel" class="text-btn" type="button">Cancel</button><button id="announcementSave" class="primary" type="submit">Send announcement</button></div>
    </form>
   </section>
+  <p id="announcementsMessage" class="muted" role="status"></p>
+  <div id="announcementsList" class="announcements-list" aria-live="polite"></div>
+  <div class="rules-acknowledgment">
+   <h3>Member Rules</h3>
+   <p>Review the organization's member rules, then confirm you've read them.</p>
+   <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Read member rules <span aria-hidden="true">↗</span></a>
+   <div class="rules-actions"><button id="rulesAcknowledge" class="small-btn" type="button">I have read these rules</button><button id="rulesReview" class="text-btn hidden" type="button">Check acknowledgments</button><span id="rulesStatus" class="muted"></span></div>
+  </div>
   <section id="acknowledgmentsReport" class="acknowledgments-report hidden" aria-label="Acknowledgment report">
    <div class="dialog-heading"><h3 id="acknowledgmentsReportHeading">Acknowledgments</h3><button id="acknowledgmentsClose" type="button" class="text-btn">Close</button></div>
    <div id="acknowledgmentsReportContent"></div>
