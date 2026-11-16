@@ -31,6 +31,11 @@ test('database initialization, session rotation, admin transactions and archive 
  }
  try{
   const gate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});assert.equal(gate.status,200);
+  const indexes=(await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='activity_log'")).rows.map(row=>row.indexname);
+  assert.ok(indexes.includes('activity_log_pkey'),'Primary key supplies ID ordering');
+  assert.ok(indexes.includes('activity_log_chronological'),'Timestamp ordering remains indexed');
+  assert.ok(!indexes.includes('activity_log_recent'),'Duplicate ID index is removed');
+
   const ownerHash=await encodePassword('INTEGRATION_OWNER');
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);
   const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
@@ -68,6 +73,44 @@ test('database initialization, session rotation, admin transactions and archive 
   const second=await request('/api/archive?before='+first.body.nextCursor,{cookie:owner.cookie});assert.equal(second.status,200);assert.equal(second.body.tasks.length,4);assert.equal(second.body.nextCursor,null);
   assert.equal(new Set([...first.body.tasks,...second.body.tasks].map(t=>t.id)).size,54);
   const activated=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true,password:'INTEGRATION_OTHER'},cookie:owner.cookie});assert.equal(activated.status,200);
+  // An inactive administrator cannot stand in for the last usable admin.
+  const paused=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:false},cookie:owner.cookie});
+  assert.equal(paused.status,200);
+  const unsafeDemotion=await request('/api/people/1',{method:'PATCH',
+   body:{name:'Test Owner',roles:['President'],is_admin:false},cookie:owner.cookie});
+  assert.equal(unsafeDemotion.status,400,'An inactive admin does not count as a usable replacement');
+  assert.match(unsafeDemotion.body.error,/active administrator/i);
+  const resumed=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:true},cookie:owner.cookie});
+  assert.equal(resumed.status,200);
+  // An administrator can delete a different administrator without a second
+  // last-admin query: the authenticated requester remains active and passworded.
+  const temporary=await request('/api/people',{method:'POST',body:{
+   name:'Temporary Admin',roles:['Treasurer'],is_admin:true,password:'TEMPORARY_ADMIN_PASSWORD'
+  },cookie:owner.cookie});
+  assert.equal(temporary.status,201);
+  assert.equal((await request('/api/people/1',{method:'DELETE',cookie:owner.cookie})).status,400,
+   'The currently logged-in administrator cannot delete their own account');
+  const removed=await request('/api/people/'+temporary.body.id,{method:'DELETE',cookie:owner.cookie});
+  assert.equal(removed.status,200);
+  const usableAdmins=await database.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL');
+  assert.equal(usableAdmins.rows[0].count,2,'Deleting another admin retains the owner and pending admin');
+  // A secondary active administrator may self-deactivate because the owner remains available.
+  const selfRemoval=await request('/api/people',{method:'POST',body:{
+   name:'Departing Admin',roles:[],is_admin:true,password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:owner.cookie});
+  assert.equal(selfRemoval.status,201);
+  const departingGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
+  assert.equal(departingGate.status,200);
+  const departingLogin=await request('/api/member',{method:'POST',body:{
+   person_id:selfRemoval.body.id,password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:departingGate.cookie});
+  assert.equal(departingLogin.status,200);
+  assert.equal(departingLogin.body.admin,true);
+  const departed=await request('/api/account/deactivate',{method:'POST',body:{
+   confirm:'DEACTIVATE',password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:departingLogin.cookie});
+  assert.equal(departed.status,200,'Admin may self-deactivate when an active replacement exists');
+  assert.equal((await request('/api/overview',{cookie:departingLogin.cookie})).status,401);
   // Roles can be transferred, but only after their previous owner releases them.
   const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
   assert.equal(released.status,200);

@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
-const authenticated=()=>['member','admin'].includes(state.stage);
+const isSignedInStage=stage=>stage==='member'||stage==='admin';
+const authenticated=()=>isSignedInStage(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
@@ -33,7 +34,7 @@ const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,re
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:''};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:'',refreshError:''};
 const taskActions=new Set();
 const donations={page:null,cell:null,loading:false,saving:false,revision:0};
 
@@ -144,7 +145,7 @@ function clearPrivateData(){
  resetPagedCollection(archive,'tasks');
  resetPagedCollection(trash);
  resetPagedCollection(activity);
- Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
@@ -168,12 +169,12 @@ function toggleAccountMenu(open=false){
 }
 function screen(stage){
  toggleAccountMenu(false);
- const firstPersonalLogin=['member','admin'].includes(stage)&&!authenticated();
- if(stage==='locked'||(authenticated()&&!['member','admin'].includes(stage)))clearPrivateData();
+ const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
+ if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
  state.stage=stage;
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
- $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':['member','admin'].includes(stage)?'app':'loading').classList.remove('hidden');
+ $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
  if(authenticated()){render();window.TMCContent?.onRender();}
 }
 function lockStatus(message,retry=false){
@@ -295,9 +296,10 @@ function renderNotifications(){
  more.classList.toggle('hidden',!notifications.nextCursor);
  more.disabled=notifications.loadingMore;
  more.textContent=notifications.loadingMore?'Loading…':'Show older notifications';
- $('notificationsHistoryError').textContent=notifications.historyError;
- $('notificationsHistoryError').classList.toggle('hidden',!notifications.historyError);
- $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!notifications.historyError);
+ const errors=[notifications.historyError,notifications.refreshError].filter(Boolean).join(' ');
+ $('notificationsHistoryError').textContent=errors;
+ $('notificationsHistoryError').classList.toggle('hidden',!errors);
+ $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!errors);
  const content=JSON.stringify(notifications.items);
  if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';notifications.rendered=content;}
 }
@@ -332,9 +334,12 @@ async function refreshNotifications({force=false}={}){
    notifications.items=latest;
    notifications.nextCursor=data.next_cursor||null;
   }
-  notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+  notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;notifications.refreshError='';renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
- }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
+ }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){
+  if(notifications.items.length){notifications.refreshError='Couldn’t refresh notifications. Try again.';renderNotifications();}
+  else{notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}
+ }}
  finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
 }
 async function loadOlderNotifications(){
@@ -393,7 +398,7 @@ function taskRow(t,p,isOverdue){
  return `<li class="task"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
- if(!['member','admin'].includes(state.stage))return;
+ if(!authenticated())return;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
@@ -506,7 +511,7 @@ async function undoCompletion(id){
 function renderTrash(){
  if(!state.admin||!authenticated())return;
  $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
- $('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
+ $('loadTrashMore').textContent='Show more';$('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
 }
 async function loadTrash(){
  if(!state.admin||!authenticated()||trash.loading||(trash.loaded&&!trash.nextCursor))return;
@@ -519,7 +524,7 @@ async function loadTrash(){
   const seen=new Set(trash.items.map(item=>String(item.id)));
   trash.items.push(...data.items.filter(item=>!seen.has(String(item.id))));
   trash.nextCursor=data.nextCursor;trash.loaded=true;renderTrash();
- }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){$('trashEntries').textContent=error.message;$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
+ }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){if(!trash.loaded)$('trashEntries').textContent=error.message;else notice(error.message);$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
@@ -1126,7 +1131,7 @@ $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated())await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
@@ -1192,13 +1197,13 @@ async function loadActivity(){
  try{
   const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
   if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
-  if(!Array.isArray(data.items))throw Error('Invalid activity response.');
+  if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid activity response.');
   const seen=new Set(activity.items.map(item=>item.id));
   activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
   $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
-  $('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
- }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin)$('activityEntries').textContent=error.message;}
+  $('loadActivityMore').textContent='Show more';$('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
+ }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin){if(!activity.loaded)$('activityEntries').textContent=error.message;else notice(error.message);$('loadActivityMore').textContent='Retry';$('loadActivityMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}
 }
 $('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});

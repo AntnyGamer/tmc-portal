@@ -24,13 +24,14 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.startsWith('CREATE TABLE IF NOT EXISTS people'))return {rowCount:0,rows:[]};
  if(q.startsWith('WITH due AS MATERIALIZED'))return {rowCount:0,rows:[]};
  if(['BEGIN','COMMIT','ROLLBACK','SELECT pg_advisory_xact_lock(214,1)'].includes(q))return {rowCount:0,rows:[]};
- if(q==='SELECT is_admin,credential_version FROM people WHERE id=$1'){
-  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,credential_version:p.credential_version}]:[]};
+ if(q==='SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1'){
+  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash,credential_version:p.credential_version}]:[]};
  }
- if(q==='SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1'){
-  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,has_password:!!p.password_hash}]:[]};
+ if(q==='SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1'){
+  const others=people.filter(p=>p.id!==String(params[0])&&p.is_admin&&p.is_active!==false&&p.password_hash);
+  return {rowCount:others.length?1:0,rows:others.length?[{'?column?':1}]:[]};
  }
- if(q==='SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL')return {rowCount:1,rows:[{total:people.filter(p=>p.is_admin&&p.password_hash).length}]};
+
  if(q.startsWith('WITH previous AS (DELETE FROM portal_sessions')){
   const [previousId,id,person_id,expires_at,requirePrevious]=params;
   const previous=previousId?sessions.delete(previousId):false;
@@ -43,9 +44,6 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
  if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1')){
-  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
- }
- if(q.includes('SELECT id::text,name,credential_version,is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
  if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
@@ -73,19 +71,15 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,is_active:p.is_active!==false,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
  }
- if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log'))return {rows:[]};
- if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
-  const p=people.find(x=>x.id===String(params[0]));
-  return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
- }
+ if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at'))return {rows:[]};
  if(q.includes('UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE')){
   const [name,rank,roles,password_hash,id,is_admin,portal_type,other_label,participation_mode]=params;
   const p=people.find(x=>x.id===String(id));
@@ -111,7 +105,6 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 };
 const {app,RANKS,encodePassword,verifyPassword,sign,unsign,sortedRoles,validRoles}=require('../server');
 const jsonHeaders={'Content-Type':'application/json'};
-const sleep=()=>{};
 async function request(base,path,method='GET',body=null,cookie='',extraHeaders={}){
  const headers={...jsonHeaders,...extraHeaders};if(cookie)headers.cookie=cookie;
  const res=await fetch(base+path,{method,headers,body:body===null?undefined:JSON.stringify(body)});

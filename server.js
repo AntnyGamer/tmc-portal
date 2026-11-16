@@ -277,7 +277,9 @@ async function initializeDatabase(){await pool.query(`
   detail VARCHAR(450) NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
- CREATE INDEX IF NOT EXISTS activity_log_recent ON activity_log(id DESC);
+ -- The primary key already supports reverse-order ID scans; avoid maintaining a duplicate index.
+ DROP INDEX IF EXISTS activity_log_recent;
+ CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -368,9 +370,9 @@ async function adminWrite(user,work){
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
-  const actor=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[user.personId]);
+  const actor=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[user.personId]);
   let result;
-  if(!actor.rows[0]?.is_admin||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
+  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
   else result=await work(client);
   await client.query('COMMIT');return result;
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
@@ -444,8 +446,8 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
   else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
   else{
    if(account.is_admin){
-    const admins=await client.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1',[req.user.personId]);
-    if(admins.rows[0].count<1)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
+    if(!other.rowCount)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
    }
    if(!response){
     await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
@@ -529,12 +531,12 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
   // unlocked lookup when checking whether this edit demotes the last admin.
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
+  const previousResult=await client.query('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
-  if(!isAdmin&&previous.is_admin&&previous.has_password){
-   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
-   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
+  if(!isAdmin&&previous.is_admin&&previous.is_active&&previous.has_password){
+   const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[id]);
+   if(!other.rowCount)return {status:400,body:{error:'At least one active administrator with a password must remain.'}};
   }
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
@@ -609,11 +611,6 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await adminWrite(req.user,async client=>{
-  const check=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
-  if(check.rows[0]?.is_admin&&check.rows[0].has_password){
-   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
-   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
-  }
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id,name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
@@ -1001,7 +998,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
 }catch(error){next(error);}});
 // The Drive folder is private. All reads require a named portal member; writes require admin.
 const resourceFeatures=registerPortalFeatures(app,{
- pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives
+ pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
 });
 async function resourceContext(req){
  const scope=resourceFeatures.scopeFrom(req);
@@ -1086,11 +1083,14 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
  }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
 });
 app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const before=req.query.before;
- if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid activity cursor.'});
- const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log
-  WHERE ($1::bigint IS NULL OR id<$1::bigint) ORDER BY id DESC LIMIT 31`,[before||null]);
- res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid activity cursor.'});}
+ const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
+  to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM activity_log
+  WHERE ($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
+  ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
+ const page=rows.slice(0,30),last=page.at(-1);
+ res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
 }catch(error){next(error);}});
 app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});

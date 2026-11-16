@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -41,6 +41,13 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+test('member and administrator stage checks are exact',async t=>{
+ const p=await portal(t);
+ for(const stage of ['member','admin'])assert.equal(p.client.isSignedInStage(stage),true);
+ for(const stage of ['locked','gate','activation','loading','member-extra',null])
+  assert.equal(p.client.isSignedInStage(stage),false);
+});
+
 test('entry and personal sign-in show the exact missing-name guidance',async t=>{
  const p=await portal(t);
  const expected="If you cannot find your name on here, contact TMC leadership and request that your name be added.";
@@ -48,6 +55,14 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('identityMissingNameHelp').textContent,expected);
  assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
  assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
+});
+
+test('content feature cache URL changes with its source bytes',()=>{
+ const bytes=fs.readFileSync(path.join(root,'public/content-features.js'));
+ const version=require('node:crypto').createHash('sha1')
+  .update(`blob ${bytes.length}\0`).update(bytes).digest('hex').slice(0,12);
+ assert.ok(html.includes(`src="/content-features.js?v=${version}"`),
+  'A new content module must bypass the one-hour browser cache');
 });
 
 test('service worker registration points to a real public file',()=>{
@@ -626,6 +641,36 @@ test('overdue dates are highlighted and administrators can filter only their ove
  assert.equal(p.$('activityToggle').classList.contains('hidden'),true);
 });
 
+test('failed older activity and trash pages retain rows and recover on retry',async t=>{
+ let activityFail=true,trashFail=true;
+ const event=(id,subject)=>({id,actor_name:'Test Admin',action:'task_edited',subject,detail:'',created_at:'2026-11-15T12:00:00Z'});
+ const deletion=(id,title)=>({id,title,person_name:'Synthetic Member',deleted_at:'2026-11-15T12:00:00Z'});
+ const p=await portal(t,url=>{
+  if(url==='/api/activity')return json({items:[event('12','Newest activity')],nextCursor:'activity-older'});
+  if(url==='/api/activity?before=activity-older')return activityFail?json({error:'History unavailable'},503):json({items:[event('11','Older activity')],nextCursor:'activity-oldest'});
+  if(url==='/api/trash')return json({items:[deletion('22','Newest deletion')],nextCursor:'trash-older'});
+  if(url==='/api/trash?before=trash-older')return trashFail?json({error:'Trash unavailable'},503):json({items:[deletion('21','Older deletion')],nextCursor:'trash-oldest'});
+ });
+ p.activate();
+ for(const [panel,button] of [['activityToggle','loadActivityMore'],['trashToggle','loadTrashMore']]){
+  p.$(panel).open=true;p.$(panel).dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+  assert.equal(p.$(button).textContent,'Show more');
+ }
+ p.$('loadActivityMore').click();p.$('loadTrashMore').click();await turn();await turn();
+ assert.match(p.$('activityEntries').textContent,/Newest activity/);
+ assert.match(p.$('trashEntries').textContent,/Newest deletion/);
+ assert.equal(p.$('loadActivityMore').textContent,'Retry');
+ assert.equal(p.$('loadTrashMore').textContent,'Retry');
+ activityFail=false;trashFail=false;
+ p.$('loadActivityMore').click();p.$('loadTrashMore').click();await turn();await turn();
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,2);
+ assert.equal(p.$('trashEntries').querySelectorAll('article.trash-entry').length,2);
+ assert.match(p.$('activityEntries').querySelector('article.activity-entry').textContent,/Newest activity/);
+ assert.match(p.$('trashEntries').querySelector('article.trash-entry').textContent,/Newest deletion/);
+ assert.equal(p.$('loadActivityMore').textContent,'Show more');
+ assert.equal(p.$('loadTrashMore').textContent,'Show more');
+});
+
 test('activity history stays collapsed and administrator-only until opened',async t=>{
  const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
@@ -760,7 +805,13 @@ test('notifications show at most 15 and unchanged polls keep the existing feed n
  let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
  const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
  const first=p.$('notificationsList').firstElementChild;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').firstElementChild,first);
- failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/Couldn’t load/);failed=false;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
+ failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').firstElementChild,first,'Failed refresh retains the existing notification DOM');
+ assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
+ assert.match(p.$('notificationsHistoryError').textContent,/Couldn’t refresh notifications/);
+ failed=false;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
+ assert.equal(p.$('notificationsHistoryError').textContent,'','Successful refresh clears the transient error');
 });
 
 test('older notifications load in pages without duplicate cards and survive background refreshes',async t=>{
@@ -1305,6 +1356,41 @@ test('Drive administrator controls are visible only when a connection is availab
 });
 
 
+test('announcement submit button distinguishes new and edited announcements',async t=>{
+ let completeSend;
+ const item={id:'7',title:'Original announcement',body:'Original message',audience:'all',
+  requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
+  created_at:'2026-11-15T12:00:00Z'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements'&&options?.method==='POST')return new Promise(resolve=>{completeSend=resolve;});
+  if(url==='/api/announcements')return json({items:[item]});
+  if(url==='/api/rules')return json({acknowledged:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+  if(url==='/api/announcements/7'&&options?.method==='PATCH')return json({item});
+ },{withContent:true});
+ p.activate();await turn();await turn();
+ p.$('shortcutUpdates').click();await turn();await turn();
+ p.$('announcementsNew').click();
+ assert.equal(p.$('announcementSave').textContent,'Send announcement');
+ assert.equal(p.$('announcementId').value,'');
+ p.$('announcementsList').querySelector('button[data-ann-action="edit"]').click();
+ assert.equal(p.$('announcementSave').textContent,'Update announcement');
+ assert.equal(p.$('announcementId').value,'7');
+ p.$('announcementCancel').click();
+ p.$('announcementsNew').click();
+ assert.equal(p.$('announcementSave').textContent,'Send announcement');
+ p.$('announcementTitle').value='Follow-up announcement';
+ p.$('announcementBody').value='The meeting details.';
+ const submit=()=>p.$('announcementsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ submit();submit();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements'&&r.options?.method==='POST').length,1,
+  'A pending send must block duplicate form submissions');
+ assert.equal(p.$('announcementSave').disabled,true);
+ completeSend(json({item}));await turn();await turn();
+ assert.equal(p.$('announcementSave').disabled,false);
+});
+
+
 test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
  const id='11';
  const state={read:false,ack:false};
@@ -1355,6 +1441,7 @@ test('dashboard links to all four external TMC website pages',async t=>{
   assert.ok(link.relList.contains('noopener')&&link.relList.contains('noreferrer'));
  }
  assert.equal(p.$('memberDashboard').querySelector('nav.website-links').getAttribute('aria-label'),'TMC website links');
+ assert.equal(p.w.document.querySelector('.website-links-label').textContent,'On the TMC website:');
 });
 
 test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{

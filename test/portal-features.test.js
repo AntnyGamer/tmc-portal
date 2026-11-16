@@ -34,6 +34,14 @@ async function setup(t){
  const admin=(req,res,next)=>req.user?.level==='admin'?next():res.status(403).json({error:'Admin required'});
  registerPortalFeatures(app,{pool:pg,session:fakeSession,requireMember:member,requireAdmin:admin,db:(req,res,next)=>next(),
   safeId:v=>/^[1-9][0-9]{0,17}$/.test(v)?v:null,
+  parseTimestampCursor:encoded=>{
+   if(encoded===undefined)return {beforeDate:null,beforeId:null};
+   if(!/^[A-Za-z0-9_-]{1,256}$/.test(encoded))throw Error('Invalid cursor');
+   const {id,at}=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+   if(!/^[1-9][0-9]{0,17}$/.test(id)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(at))throw Error('Invalid cursor');
+   return {beforeDate:at,beforeId:id};
+  },
+  makeTimestampCursor:entry=>Buffer.from(JSON.stringify({id:entry.id,at:entry.cursor_at})).toString('base64url'),
   recordActivity:async(db,user,action,subject,detail)=>{
    await db.query('INSERT INTO activity_log(actor_id,actor_name,action,subject,detail) VALUES($1,$2,$3,$4,$5)',
     [user.personId,user.level,action,subject,detail]);
@@ -123,5 +131,34 @@ test('announcements, rules and activity remain independent',async t=>{
  assert.equal((await req('/api/announcements/'+made.body.item.id+'/acknowledge','leader','POST')).status,200);
  assert.equal((await req('/api/rules/acknowledge','leader','POST')).status,200);
  assert.equal((await req('/api/resources/activity','admin')).status,200);
+ assert.equal((await req('/api/resources/activity','volunteer')).status,403);
+});
+
+test('resource activity orders newest timestamps first across pages',async t=>{
+ const {req,pg}=await setup(t);
+ await pg.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
+  SELECT 1,'Admin','resource_added','Chronological resource '||i,'',
+   TIMESTAMPTZ '2099-01-01T00:00:00Z' - i*INTERVAL '1 microsecond'
+  FROM generate_series(1,35) AS i`);
+ const expected=(await pg.query("SELECT id::text FROM activity_log WHERE subject LIKE 'Chronological resource %' ORDER BY created_at DESC,id DESC")).rows.map(x=>x.id);
+ const first=await req('/api/resources/activity','admin');
+ assert.equal(first.status,200);
+ assert.deepEqual(first.body.items.map(x=>x.id),expected.slice(0,30));
+ assert.equal(first.body.items.some(x=>Object.hasOwn(x,'cursor_at')),false);
+ assert.ok(first.body.nextCursor);
+ const second=await req('/api/resources/activity?before='+encodeURIComponent(first.body.nextCursor),'admin');
+ assert.equal(second.status,200);
+ assert.deepEqual(second.body.items.map(x=>x.id),expected.slice(30));
+ assert.equal(second.body.nextCursor,null);
+ assert.equal((await req('/api/resources/activity?before=not-a-cursor','admin')).status,400);
+ await pg.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
+  SELECT 1,'Admin','resource_added','Tied resource '||i,'',
+   TIMESTAMPTZ '2100-01-01T00:00:00Z' FROM generate_series(1,35) AS i`);
+ const ties=(await pg.query("SELECT id::text FROM activity_log WHERE subject LIKE 'Tied resource %' ORDER BY created_at DESC,id DESC")).rows.map(x=>x.id);
+ const tieFirst=await req('/api/resources/activity','admin');
+ const tieSecond=await req('/api/resources/activity?before='+encodeURIComponent(tieFirst.body.nextCursor),'admin');
+ assert.deepEqual(tieFirst.body.items.map(x=>x.id),ties.slice(0,30));
+ assert.deepEqual(tieSecond.body.items.slice(0,5).map(x=>x.id),ties.slice(30));
+ assert.equal(new Set([...tieFirst.body.items,...tieSecond.body.items].slice(0,35).map(x=>x.id)).size,35);
  assert.equal((await req('/api/resources/activity','volunteer')).status,403);
 });

@@ -133,6 +133,7 @@
  function editAnnouncement(a){
   $('announcementsEditor').classList.remove('hidden');
   $('announcementsEditorHeading').textContent=a?'Edit announcement':'New announcement';
+  $('announcementSave').textContent=a?'Update announcement':'Send announcement';
   $('announcementId').value=a?.id||'';
   $('announcementTitle').value=a?.title||'';
   $('announcementBody').value=a?.body||'';
@@ -221,6 +222,7 @@
  $('announcementsForm').addEventListener('submit',async event=>{
   event.preventDefault();if(!state.admin||!authenticated())return;
   const id=$('announcementId').value,button=$('announcementSave');
+  if(button.disabled)return;
   const body={title:$('announcementTitle').value,body:$('announcementBody').value,
    audience:$('announcementAudience').value,pinned:$('announcementPinned').checked,
    requires_ack:$('announcementRequiresAck').checked};
