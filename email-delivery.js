@@ -73,11 +73,11 @@ async function sendPendingEmails(pool){
   for(let i=0;i<20;i++){
    const claim=await pool.query(`WITH next AS (
     SELECT r.announcement_id,r.person_id,r.revision FROM portal_announcement_email_recipients r
-    JOIN portal_announcements a ON a.id=r.announcement_id AND a.revision=r.revision AND a.archived=FALSE
+    JOIN portal_announcements a ON a.id=r.announcement_id AND a.archived=FALSE
     JOIN people p ON p.id=r.person_id
     WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
       AND p.email_announcements_enabled=TRUE AND p.email_address IS NOT NULL
-      AND a.updated_at>=p.email_announcements_enabled_at
+      AND a.created_at>=p.email_announcements_enabled_at
       AND (p.is_admin=TRUE OR a.audience='all' OR a.audience=p.portal_type)
       AND r.email_sent_at IS NULL AND r.email_attempts<5
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())
@@ -91,12 +91,12 @@ async function sendPendingEmails(pool){
    ) SELECT c.announcement_id::text AS announcement_id,c.person_id::text AS person_id,c.revision,
      p.email_address,a.title,a.body,a.creator_name
    FROM claimed c JOIN people p ON p.id=c.person_id
-     JOIN portal_announcements a ON a.id=c.announcement_id AND a.revision=c.revision`);
+     JOIN portal_announcements a ON a.id=c.announcement_id`);
    if(!claim.rows.length)break;
    const item=claim.rows[0];
    try{
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
-     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/\n\nChange announcement emails in Settings > Email alerts.',
+     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/#announcement-'+item.announcement_id+'\n\nChange announcement emails in Settings > Email alerts.',
      idempotencyKey:'tmc-announcement-'+item.announcement_id+'-'+item.person_id+'-'+item.revision});
     await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3',[item.announcement_id,item.person_id,item.revision]);
    }catch(error){
