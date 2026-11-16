@@ -133,7 +133,7 @@ function clearPrivateData(){
  resetPagedCollection(trash);
  resetPagedCollection(activity);
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
- $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
+ $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
  $('entryType').value='leadership';
