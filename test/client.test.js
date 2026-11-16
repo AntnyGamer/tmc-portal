@@ -50,6 +50,11 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
 });
 
+test('service worker registration points to a real public file',()=>{
+ for(const match of contentSource.matchAll(/navigator\.serviceWorker\.register\(['"]\/([^'"]+)['"]/g))
+  assert.ok(fs.existsSync(path.join(root,'public',match[1])),`Missing service worker: /${match[1]}`);
+});
+
 test('portal headings and metadata match current access and features',async t=>{
  const p=await portal(t);
  assert.match(p.w.document.querySelector('meta[name="description"]').content,/leaders, members, and volunteers/);
