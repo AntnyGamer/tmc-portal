@@ -291,7 +291,7 @@ async function refreshNotifications({force=false}={}){
   const newest=data.notifications[0];
   const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
-  notifications.items=data.notifications.slice(0,15);notifications.unread=notifications.items.filter(item=>!item.read_at).length;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+  notifications.items=data.notifications.slice(0,15);notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
  }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
  finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
