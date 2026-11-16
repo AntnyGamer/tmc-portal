@@ -446,8 +446,8 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
   else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
   else{
    if(account.is_admin){
-    const admins=await client.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1',[req.user.personId]);
-    if(admins.rows[0].count<1)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
+    if(!other.rowCount)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
    }
    if(!response){
     await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,

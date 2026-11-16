@@ -94,6 +94,23 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(removed.status,200);
   const usableAdmins=await database.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL');
   assert.equal(usableAdmins.rows[0].count,2,'Deleting another admin retains the owner and pending admin');
+  // A secondary active administrator may self-deactivate because the owner remains available.
+  const selfRemoval=await request('/api/people',{method:'POST',body:{
+   name:'Departing Admin',roles:[],is_admin:true,password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:owner.cookie});
+  assert.equal(selfRemoval.status,201);
+  const departingGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
+  assert.equal(departingGate.status,200);
+  const departingLogin=await request('/api/member',{method:'POST',body:{
+   person_id:selfRemoval.body.id,password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:departingGate.cookie});
+  assert.equal(departingLogin.status,200);
+  assert.equal(departingLogin.body.admin,true);
+  const departed=await request('/api/account/deactivate',{method:'POST',body:{
+   confirm:'DEACTIVATE',password:'DEPARTING_ADMIN_PASSWORD'
+  },cookie:departingLogin.cookie});
+  assert.equal(departed.status,200,'Admin may self-deactivate when an active replacement exists');
+  assert.equal((await request('/api/overview',{cookie:departingLogin.cookie})).status,401);
   // Roles can be transferred, but only after their previous owner releases them.
   const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
   assert.equal(released.status,200);
