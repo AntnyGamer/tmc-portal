@@ -573,7 +573,7 @@ test('repeat Done clicks remain blocked through a render and can retry after a f
 
 test('notifications show at most 15 and unchanged polls keep the existing feed nodes',async t=>{
  let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
- const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
+ const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
  const first=p.$('notificationsList').firstElementChild;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').firstElementChild,first);
  failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();assert.match(p.$('notificationsList').textContent,/Couldn’t load/);failed=false;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
 });
