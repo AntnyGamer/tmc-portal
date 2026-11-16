@@ -1312,6 +1312,30 @@ test('Drive administrator controls are visible only when a connection is availab
 });
 
 
+test('announcement submit button distinguishes new and edited announcements',async t=>{
+ const item={id:'7',title:'Original announcement',body:'Original message',audience:'all',
+  requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
+  created_at:'2026-11-15T12:00:00Z'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return json({items:[item]});
+  if(url==='/api/rules')return json({acknowledged:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+  if(url==='/api/announcements/7'&&options?.method==='PATCH')return json({item});
+  if(url==='/api/announcements'&&options?.method==='POST')return json({item});
+ },{withContent:true});
+ p.activate();await turn();await turn();
+ p.$('shortcutUpdates').click();await turn();await turn();
+ p.$('announcementsNew').click();
+ assert.equal(p.$('announcementSave').textContent,'Send announcement');
+ assert.equal(p.$('announcementId').value,'');
+ p.$('announcementsList').querySelector('button[data-ann-action="edit"]').click();
+ assert.equal(p.$('announcementSave').textContent,'Update announcement');
+ assert.equal(p.$('announcementId').value,'7');
+ p.$('announcementCancel').click();
+ p.$('announcementsNew').click();
+ assert.equal(p.$('announcementSave').textContent,'Send announcement');
+});
+
 test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
  const id='11';
  const state={read:false,ack:false};
