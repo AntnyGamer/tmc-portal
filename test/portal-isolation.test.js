@@ -147,6 +147,25 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    await request('/api/notifications/read','POST',{},other);
    assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
   });
+  await t.test('former assignee sees reassigned-away notice across login areas',async()=>{
+   const created=await request('/api/tasks','POST',taskBody(otherId,'Cross-area handoff'),admin);
+   assert.equal(created.status,201);
+   const id=created.body.id;
+   const changed=await request('/api/tasks/'+id,'PATCH',taskBody('2','Cross-area handoff'),admin);
+   assert.equal(changed.status,200);
+   const previous=await request('/api/notifications','GET',undefined,other);
+   assert.equal(previous.status,200);
+   assert.ok(previous.body.notifications.some(n=>n.kind==='unassigned'&&n.task_title==='Cross-area handoff'),
+    'former assignee must receive the reassignment notice');
+   assert.ok(!previous.body.notifications.some(n=>n.kind==='reassigned'&&n.task_title==='Cross-area handoff'),
+    'reassigned-to notice belongs to the new assignee');
+   assert.ok(!JSON.stringify(previous.body).includes('Leadership private'));
+   const next=await request('/api/notifications','GET',undefined,leader);
+   assert.ok(next.body.notifications.some(n=>n.kind==='reassigned'&&n.task_title==='Cross-area handoff'),
+    'new assignee receives their own notification');
+   const hidden=await request('/api/tasks/'+id+'/history','GET',undefined,other);
+   assert.equal(hidden.status,404,'the old assignee still cannot read the other area’s tasks');
+  });
   await t.test('role uniqueness, category changes and omitted category edits remain safe',async()=>{
    const conflict=await request('/api/people','POST',{name:'Duplicate role',portal_type:'leadership',roles:['President']},admin);assert.equal(conflict.status,409);
    const badRole=await request('/api/people','POST',{name:'Other role',portal_type:'other',roles:['President']},admin);assert.equal(badRole.status,400);
