@@ -82,10 +82,12 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.startsWith('UPDATE people SET is_active=$2,')){
   assert.match(q,/email_enabled_at=CASE WHEN \$2 THEN email_enabled_at ELSE NULL END/);
   assert.match(q,/email_announcements_enabled_at=CASE WHEN \$2 THEN email_announcements_enabled_at ELSE NULL END/);
+  assert.match(q,/email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL/);
   const p=people.find(x=>x.id===String(params[0]));if(!p)return {rows:[],rowCount:0};
   p.is_active=params[1];p.email_enabled=Boolean(p.email_enabled&&p.is_active);
   p.email_announcements_enabled=Boolean(p.email_announcements_enabled&&p.is_active);
   if(!p.is_active){p.email_enabled_at=null;p.email_announcements_enabled_at=null;}
+  p.email_pending=null;p.email_verify_hash=null;p.email_verify_expires=null;p.email_verification_sent_at=null;
   p.credential_version++;
   return {rows:[],rowCount:1};
  }
@@ -113,7 +115,8 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
  if(q.startsWith('UPDATE people SET email_address=email_pending,')){
-  const p=people.find(x=>x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
+  assert.match(q,/WHERE is_active=TRUE AND email_verify_hash=\$1/);
+  const p=people.find(x=>x.is_active!==false&&x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
   if(!p)return {rowCount:0,rows:[]};
   p.email_address=p.email_pending;p.email_enabled=p.email_pending_tasks!==false;p.email_enabled_at=p.email_enabled?new Date():null;
   p.email_announcements_enabled=p.email_pending_announcements===true;
@@ -370,12 +373,16 @@ test('completed history is paginated without losing PostgreSQL timestamp precisi
 }));
 
 test('admin deactivation clears stale task and announcement opt-in dates',()=>withServer(async base=>{
- const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','credential_version'];
+ const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','email_pending','email_verify_hash','email_verify_expires','email_verification_sent_at','credential_version'];
  const before=Object.fromEntries(keys.map(key=>[key,p[key]]));
  try{
   p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
   p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
   p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
+  const token=crypto.randomBytes(32).toString('hex');
+  p.email_pending='pending@example.org';p.email_verify_hash=crypto.createHash('sha256').update(token).digest('hex');
+  p.email_verify_expires=new Date(Date.now()+600_000);p.email_verification_sent_at=new Date();
+  const attemptVerify=()=>fetch(base+'/email/verify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token})});
   const session=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.171'});
   assert.equal(session.status,200,'Admin login: '+JSON.stringify(session.json));
   const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
@@ -385,10 +392,15 @@ test('admin deactivation clears stale task and announcement opt-in dates',()=>wi
   assert.equal(p.email_announcements_enabled,false);
   assert.equal(p.email_enabled_at,null);
   assert.equal(p.email_announcements_enabled_at,null);
+  assert.equal(p.email_pending,null);
+  assert.equal(p.email_verify_hash,null);
+  assert.equal(p.email_verify_expires,null);
+  assert.equal((await attemptVerify()).status,400,'deactivated accounts cannot confirm pending email subscriptions');
   const on=await request(base,'/api/people/2/active','PATCH',{active:true},session.cookie);
   assert.equal(on.status,200);
   assert.equal(p.is_active,true);
   assert.equal(p.email_announcements_enabled,false,'reactivation cannot restore an old opt-in');
+  assert.equal((await attemptVerify()).status,400,'the old verification link stays revoked after reactivation');
  }finally{Object.assign(p,before);}
 }));
 
