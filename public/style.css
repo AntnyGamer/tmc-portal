@@ -138,7 +138,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .portal-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:22px}
 .portal-shortcut{min-height:43px;border:1px solid #e3dbe7;border-radius:9px;background:#fff;color:#583264;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:10px 8px}
 .portal-shortcut:hover,.portal-shortcut:focus-visible{background:#f6f1f8;border-color:#bdaac5}
-.portal-shortcut[aria-current="page"]{background:#efe6f3;border-color:#c4aece}
 .activation-person{font-size:14px;font-weight:650;color:#51315b}
 .activation-issued{display:flex;flex-direction:column;align-items:flex-start;gap:9px;background:#f7f2fa;border:1px solid #e2d4e9;border-radius:8px;padding:12px;margin:8px 0}
 .activation-issued p{margin:0;line-height:1.5;font-size:12px}
