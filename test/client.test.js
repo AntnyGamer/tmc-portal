@@ -924,7 +924,7 @@ test('resource refresh drops detached card references while requesting new files
  p.$('resourcesRefresh').click();await turn();
  assert.equal(loads,2);
  assert.equal(p.client.resources.cards.length,0,'old detached cards should not be retained during reload');
- assert.deepEqual(p.client.resources.searchNames,[]);
+ assert.equal(p.client.resources.searchNames.length,0);
  assert.equal(p.client.resources.emptyMessage,null);
  assert.equal(p.$('resourcesList').children.length,0);
  resolveRefresh(json({configured:true,files,canManage:false}));await turn();await turn();
