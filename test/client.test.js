@@ -1118,6 +1118,33 @@ test('email preferences opened from Settings hide the first-time Skip button',as
  assert.equal(p.$('emailSave').disabled,false);
 });
 
+test('email preferences can enable announcement-only delivery and default it off',async t=>{
+ let saved=null;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))
+   return json({configured:true,email:'member@example.org',enabled:true,announcementsEnabled:false,pending:''});
+  if(url==='/api/email-preferences'&&options?.method==='POST'){
+   saved=JSON.parse(options.body);
+   return json({ok:true,verified:true,enabled:saved.enabled,announcementsEnabled:saved.announcementsEnabled});
+  }
+ });
+ p.activate();
+ assert.equal(p.$('dashboardAnnouncements'),null,'duplicate dashboard button must be removed');
+ assert.equal(p.$('shortcutUpdates').textContent,'Announcements','navigation shortcut remains');
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailAnnouncementsEnabled').checked,false,'announcements are opted out by default');
+ assert.match(p.$('emailDialog').textContent,/Send me email alerts for tasks and deadlines/);
+ assert.match(p.$('emailDialog').textContent,/Send me email alerts for announcements/);
+ assert.match(p.$('emailMessage').textContent,/Alerts are enabled for your email\./);
+ p.$('emailEnabled').checked=false;
+ p.$('emailAnnouncementsEnabled').checked=true;
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{email:'member@example.org',enabled:false,announcementsEnabled:true});
+ assert.equal(p.$('emailDialog').open,false);
+});
+
 test('email preferences stay read-only when loading fails',async t=>{
  const p=await portal(t,url=>url==='/api/email-preferences'?json({error:'Service unavailable'},503):undefined);
  p.activate();
@@ -1728,7 +1755,7 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  assert.equal(announcementReplies.length,1);
  assert.equal(rulesReplies.length,1);
  p.$('shortcutUpdates').click();
- p.$('dashboardAnnouncements').click();
+ p.$('shortcutUpdates').click();
  assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
  assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
 
@@ -1755,7 +1782,7 @@ test('announcement refreshes share in-flight reads and discard stale results',as
   'An older rules response must not undo a fresh acknowledgment status');
 
  // Coalescing is only in-flight; subsequent openings must still check the server.
- p.$('dashboardAnnouncements').click();
+ p.$('shortcutUpdates').click();
  assert.equal(announcementReplies.length,3);
  assert.equal(rulesReplies.length,3);
  announcementReplies[2](json({items:[item('Newest announcement')]}));
