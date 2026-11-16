@@ -935,32 +935,31 @@ app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,ne
  res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const enabled=req.body?.enabled;
- if(typeof enabled!=='boolean')return res.status(400).json({error:'Specify whether you want email alerts.'});
- if(!enabled){await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);return res.json({ok:true,enabled:false});}
+ const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
+ if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean')
+  return res.status(400).json({error:'Choose which email alerts you want.'});
+ if(!enabled&&!announcementsEnabled){
+  await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+  return res.json({ok:true,enabled:false,announcementsEnabled:false});
+ }
  if(!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
  const address=emailAddress(req.body?.email);
  if(!address)return res.status(400).json({error:'Enter a valid email address.'});
- const current=await pool.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[req.user.personId]);
+ const current=await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId]);
  if(current.rows[0]?.email_address===address){
-  await pool.query('UPDATE people SET email_enabled=TRUE,email_enabled_at=NOW(),email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
-  return res.json({ok:true,enabled:true,verified:true});
+  await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled]);
+  return res.json({ok:true,enabled,announcementsEnabled,verified:true});
  }
  const token=crypto.randomBytes(32).toString('hex');
- const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
-  email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
-  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING email_verification_sent_at,email_verify_expires`,
-  [req.user.personId,address,tokenHash(token)]);
+ const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5 WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
+  [req.user.personId,address,tokenHash(token),enabled,announcementsEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
-  text:`Confirm that you want optional task notifications by opening this link:
-${publicPortalOrigin()}/email/verify?token=${token}
-
-This request expires in 24 hours. If you did not request this, ignore this message.`,
-  idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
+  text:'Confirm your email to receive your selected portal updates (tasks, announcements, or both):\\n'+publicPortalOrigin()+'/email/verify?token='+token+'\\n\\nThis request expires in 24 hours. If you did not request it, ignore this message.',
+  idempotencyKey:'tmc-verify-'+tokenHash(token)});}
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
- res.json({ok:true,pending:address,verified:false,
+ res.json({ok:true,pending:address,pendingTasks:enabled,pendingAnnouncements:announcementsEnabled,verified:false,
   resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET never activates email alerts: link-preview crawlers cannot use the token.
