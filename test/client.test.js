@@ -605,6 +605,25 @@ test('older notifications load in pages without duplicate cards and survive back
  assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),true);
 });
 
+test('read status in loaded history follows another session marking all notifications read',async t=>{
+ const item=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,
+  created_at:'2026-11-16T12:00:00Z',read_at:null});
+ let unread=17;
+ const p=await portal(t,url=>{
+  if(url==='/api/notifications')return json({
+   notifications:Array.from({length:15},(_,i)=>({...item(17-i),read_at:unread===0?'2026-11-16T13:00:00Z':null})),
+   next_cursor:'3',unread_count:unread
+  });
+  if(url==='/api/notifications?before=3')return json({notifications:[item(2),item(1)],next_cursor:null});
+ });
+ p.activate();await p.client.refreshNotifications();p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item.unread').length,17);
+ unread=0;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item.unread').length,0,
+  'cached older items must not contradict the server unread count');
+});
+
 test('new notifications cannot drop history during an in-flight older page',async t=>{
  const notification=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
  let newest=30,finishOlder;
