@@ -38,7 +38,7 @@ async function setup(t){
    if(encoded===undefined)return {beforeDate:null,beforeId:null};
    if(!/^[A-Za-z0-9_-]{1,256}$/.test(encoded))throw Error('Invalid cursor');
    const {id,at}=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
-   if(!/^[1-9][0-9]{0,17}$/.test(id)||!/^\\d{4}-\\d{2}-\\d{2}T/.test(at))throw Error('Invalid cursor');
+   if(!/^[1-9][0-9]{0,17}$/.test(id)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(at))throw Error('Invalid cursor');
    return {beforeDate:at,beforeId:id};
   },
   makeTimestampCursor:entry=>Buffer.from(JSON.stringify({id:entry.id,at:entry.cursor_at})).toString('base64url'),
