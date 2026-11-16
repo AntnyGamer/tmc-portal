@@ -13,7 +13,8 @@ async function setup(t){
  CREATE TABLE people(
   id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,portal_type TEXT NOT NULL,
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1,
+  email_address TEXT,email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE
  );
  CREATE TABLE activity_log(
   id BIGSERIAL PRIMARY KEY,actor_id BIGINT,actor_name TEXT,action VARCHAR(32),subject VARCHAR(180),detail VARCHAR(450),created_at TIMESTAMPTZ DEFAULT NOW()
@@ -161,4 +162,26 @@ test('resource activity orders newest timestamps first across pages',async t=>{
  assert.deepEqual(tieSecond.body.items.slice(0,5).map(x=>x.id),ties.slice(30));
  assert.equal(new Set([...tieFirst.body.items,...tieSecond.body.items].slice(0,35).map(x=>x.id)).size,35);
  assert.equal((await req('/api/resources/activity','volunteer')).status,403);
+});
+
+test('new and revised announcements queue email only for opted-in visible recipients',async t=>{
+ const {req,pg}=await setup(t);
+ await pg.exec(`UPDATE people SET email_address=lower(name)||'@example.org',
+  email_announcements_enabled=TRUE WHERE id IN (1,2,3)`);
+ const a={title:'Leadership notice',body:'Meeting Friday.',audience:'leadership',requires_ack:false,pinned:false};
+ const created=await req('/api/announcements','admin','POST',a);
+ assert.equal(created.status,201);
+ const id=created.body.item.id;
+ const queued=await pg.query('SELECT person_id::text,revision FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY person_id',[id]);
+ assert.deepEqual(queued.rows.map(r=>r.person_id),['1','2'],'other area must not be notified about leadership-only notices');
+ assert.ok(queued.rows.every(r=>r.revision===1));
+ const modified=await req('/api/announcements/'+id,'admin','PATCH',{...a,audience:'all',title:'Updated for everyone'});
+ assert.equal(modified.status,200);
+ const revisions=await pg.query('SELECT person_id::text,revision FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY revision,person_id',[id]);
+ assert.deepEqual(revisions.rows.map(r=>[r.person_id,r.revision]),[['1',1],['2',1],['1',2],['2',2],['3',2]]);
+ await pg.query('UPDATE people SET email_announcements_enabled=FALSE WHERE id=3');
+ const next=await req('/api/announcements','admin','POST',{...a,audience:'all',title:'Another announcement'});
+ assert.equal(next.status,201);
+ const later=await pg.query('SELECT person_id::text FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY person_id',[next.body.item.id]);
+ assert.deepEqual(later.rows.map(r=>r.person_id),['1','2'],'disabled recipients must be excluded from future queues');
 });
