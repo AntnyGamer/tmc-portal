@@ -115,6 +115,7 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    await request('/api/notifications/read','POST',{},other);assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
   });
   await t.test('notification unread count includes older notifications outside the latest 15',async()=>{
+   const leaderUnreadBefore=(await request('/api/notifications','GET',undefined,leader)).body.unread_count;
    await database.query(`INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
     SELECT $1::bigint,1,'Owner','Unread test '||n,'assigned' FROM generate_series(1,18) AS n`,[ownTask]);
    await database.query(`INSERT INTO notification_recipients(notification_id,person_id)
@@ -123,8 +124,10 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal(result.status,200);
    assert.equal(result.body.notifications.length,15,'keep the feed limited for performance');
    assert.equal(result.body.unread_count,18,'count every unread notification for the signed-in person');
-   assert.equal((await request('/api/notifications','GET',undefined,leader)).body.unread_count,1,
+   const leadership=await request('/api/notifications','GET',undefined,leader);
+   assert.equal(leadership.body.unread_count,leaderUnreadBefore,
     'do not count another category’s notifications');
+   assert.ok(leadership.body.notifications.every(n=>!n.task_title.startsWith('Unread test')));
    await request('/api/notifications/read','POST',{},other);
    assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
   });
