@@ -43,7 +43,10 @@ function resetPagedCollection(cache,key='items'){
  cache.loaded=false;
  cache.loading=false;
  cache.revision++;
- if(key==='tasks')cache.rendered=null;
+ if(key==='tasks'){
+  cache.rendered=null;
+  clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
+ }
 }
 
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
@@ -139,7 +142,6 @@ function clearPrivateData(){
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
- clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
  resetPagedCollection(trash);
  resetPagedCollection(activity);
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
