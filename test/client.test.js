@@ -127,6 +127,28 @@ test('admin filter preserves leadership ordering and shares one deadline clock a
  assert.ok(checks<=2,'Deadline evaluation should snapshot the clock once rather than once per task');
 });
 
+test('leadership sorting and role labels reuse ranked positions after rank list changes',async t=>{
+ const p=await portal(t);p.activate();
+ const state=p.client.state;
+ state.people=[
+  {id:'1',name:'Alpha',portal_type:'leadership',roles:['President']},
+  {id:'2',name:'Beta',portal_type:'leadership',roles:['Secretary']}
+ ];
+ state.tasks=[];
+ state.ranks=['President','Secretary'];
+ state.ranks.indexOf=()=>{throw Error('Rendering must not repeatedly scan the rank list.');};
+ p.client.render();
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['Alpha You','Beta']);
+ assert.match(p.$('leaders').querySelector('.rank').textContent,/President \(#1\)/);
+ state.ranks=['Secretary','President'];
+ state.ranks.indexOf=()=>{throw Error('Rank positions must be cached.');};
+ p.client.render();
+ assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['Beta','Alpha You']);
+ assert.match(p.$('leaders').querySelector('.rank').textContent,/Secretary \(#1\)/);
+ p.client.openTask();
+ assert.deepEqual([...p.$('taskPerson').options].map(option=>option.textContent),['Beta','Alpha']);
+});
+
 test('escaping special characters preserves exact text without creating HTML nodes',async t=>{
  const p=await portal(t);p.activate();
  const title=`Review <img src=x onerror=alert(1)> & "special" 'text'`;
@@ -1244,6 +1266,29 @@ test('dashboard counts current, overdue, and upcoming tasks in one pass',async t
  assert.equal(p.$('dashboardCurrent').textContent,'3');
  assert.equal(p.$('dashboardUpcoming').textContent,'1');
  assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
+});
+
+test('dashboard uses the indexed current-person tasks and falls back before reindexing',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});p.activate();
+ const state=p.client.state,soon=new Date(Date.now()+3600_000).toISOString();
+ state.tasks=[
+  {id:'1',person_id:'1',title:'Mine',status:'current',due_at:soon},
+  ...Array.from({length:500},(_,i)=>({id:String(i+2),person_id:'2',title:'Teammate',status:'current',due_at:soon}))
+ ];
+ p.client.render();
+ const tasks=state.tasks;
+ tasks[Symbol.iterator]=()=>{throw Error('Dashboard should use the already indexed personal tasks.');};
+ p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardCurrent').textContent,'1');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ delete tasks[Symbol.iterator];
+ state.tasks=[
+  {id:'3',person_id:'1',title:'Fresh personal task',status:'current',due_at:soon},
+  {id:'4',person_id:'1',title:'Done',status:'completed',due_at:soon}
+ ];
+ p.w.TMCContent.onResources([],true);
+ assert.equal(p.$('dashboardCurrent').textContent,'1',
+  'a dashboard update before reindexing must use the new task array');
 });
 
 test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
