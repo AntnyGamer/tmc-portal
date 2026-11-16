@@ -117,20 +117,19 @@ function throttle(scope){return(req,res,next)=>{
  const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
  const personId=safeId(req.body?.person_id);
  if((scope==='member'||activation)&&personId)keys.push(`${scope}:person:${personId}`);
- // Expire the requested counters immediately, without scanning every other
- // visitor's counters for each sign-in. Sweep the map periodically or at cap.
- for(const key of keys)if(attempts.get(key)?.until<=now)attempts.delete(key);
- if(now>=nextAttemptCleanup||attempts.size+keys.filter(key=>!attempts.has(key)).length>10000){
+ // Expire requested counters immediately; sweep all periodically or at cap.
+ let missing=0;
+ for(const key of keys){if(attempts.get(key)?.until<=now)attempts.delete(key);if(!attempts.has(key))missing++;}
+ if(now>=nextAttemptCleanup||attempts.size+missing>10000){
   for(const [key,value] of attempts)if(now>=value.until)attempts.delete(key);
   nextAttemptCleanup=now+60_000;
  }
- const entries=keys.map(key=>[key,attempts.get(key)||{count:0,until:now+period}]);
- const blocked=entries.find(([,value])=>value.count>=maxAttempts);
- if(blocked||attempts.size+entries.filter(([key])=>!attempts.has(key)).length>10000){
-  res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((blocked[1].until-now)/1000)):60));
+ const blocked=keys.find(key=>attempts.get(key)?.count>=maxAttempts);
+ if(blocked||attempts.size+missing>10000){
+  res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((attempts.get(blocked).until-now)/1000)):60));
   return res.status(429).json({error:'Too many attempts. Try again later.'});
  }
- for(const [key,value] of entries){value.count++;attempts.set(key,value);}
+ for(const key of keys){const value=attempts.get(key)||{count:0,until:now+period};value.count++;attempts.set(key,value);}
  req.loginAttempt=keys;next();
 };}
 function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete(key);}
