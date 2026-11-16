@@ -1012,7 +1012,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
 const resourceFeatures=registerPortalFeatures(app,{
  pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
 });
-async function resourceContext(req){
+function resourceContext(req){
  const scope=resourceFeatures.scopeFrom(req);
  return {scope,drive:resourceDrives[scope]};
 }
@@ -1021,14 +1021,14 @@ async function logResourceEvent(user,action,name,scope){
  catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
 }
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
  const files=await drive.list();
  res.json({configured:true,files,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
-  const {drive}=await resourceContext(req);
+  const {drive}=resourceContext(req);
   const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
    await drive.download(req.params.id,{preview:mode==='preview'});
   if(mode==='preview'){
@@ -1058,19 +1058,19 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
  try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
  catch{return res.status(400).json({error:'Invalid file name.'});}
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const file=await drive.upload({name,buffer:req.body});
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
  res.json({file,previousName});
 }catch(error){next(error);}});
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});
