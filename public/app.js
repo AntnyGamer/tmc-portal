@@ -30,6 +30,7 @@ const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('
 const tasksByPerson=new Map();
 let indexedTasks=null,indexedTaskCount=0;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
+let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:''};
@@ -138,6 +139,7 @@ function clearPrivateData(){
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
+ clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
  resetPagedCollection(trash);
  resetPagedCollection(activity);
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
@@ -459,19 +461,32 @@ async function loadArchive(){
 }
 function renderArchive(){
  if(!authenticated())return;
- const completed=archive.tasks;
- const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id)))]);
+ const completed=archive.tasks,now=Date.now(),undoWindow=5*60_000;
+ const undoDeadlines=new Map();
+ let nextExpiry=Infinity;
+ for(const task of completed){
+  if(!same(task.person_id,state.personId))continue;
+  const completedAt=Date.parse(task.completed_at);
+  const expires=completedAt+undoWindow;
+  if(Number.isFinite(expires)&&completedAt<=now&&expires>=now){
+   undoDeadlines.set(String(task.id),expires);
+   nextExpiry=Math.min(nextExpiry,expires);
+  }
+ }
+ const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoDeadlines.keys()]]);
  if(content!==archive.rendered){
- const peopleById=new Map(state.people.map(person=>[String(person.id),person])),now=Date.now();
- $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
-  const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
-  const age=now-new Date(t.completed_at).getTime();
-  const canUndo=same(t.person_id,state.personId)&&Number.isFinite(age)&&age>=0&&age<=5*60_000;
-  const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
-  const undo=canUndo?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
-  return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
- }).join(''):'<p class="archive-empty">No completed tasks.</p>';
- archive.rendered=content;
+  const peopleById=new Map(state.people.map(person=>[String(person.id)]));
+  $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
+   const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
+   const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
+   const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+  }).join(''):'<p class="archive-empty">No completed tasks.</p>';
+  archive.rendered=content;
+ }
+ clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
+ if(Number.isFinite(nextExpiry)&&$('archiveToggle').open){
+  archiveUndoTimer=setTimeout(()=>{archiveUndoTimer=null;renderArchive();},Math.max(1,nextExpiry-now+1));
  }
  $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
 }
