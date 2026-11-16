@@ -369,6 +369,29 @@ test('completed history is paginated without losing PostgreSQL timestamp precisi
  }finally{tasks.splice(start);}
 }));
 
+test('admin deactivation clears stale task and announcement opt-in dates',()=>withServer(async base=>{
+ const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','credential_version'];
+ const before=Object.fromEntries(keys.map(key=>[key,p[key]]));
+ try{
+  p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
+  p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
+  p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
+  const session=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.171'});
+  assert.equal(session.status,200,'Admin login: '+JSON.stringify(session.json));
+  const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
+  assert.equal(off.status,200,'Deactivate: '+JSON.stringify(off.json));
+  assert.equal(p.is_active,false);
+  assert.equal(p.email_enabled,false);
+  assert.equal(p.email_announcements_enabled,false);
+  assert.equal(p.email_enabled_at,null);
+  assert.equal(p.email_announcements_enabled_at,null);
+  const on=await request(base,'/api/people/2/active','PATCH',{active:true},session.cookie);
+  assert.equal(on.status,200);
+  assert.equal(p.is_active,true);
+  assert.equal(p.email_announcements_enabled,false,'reactivation cannot restore an old opt-in');
+ }finally{Object.assign(p,before);}
+}));
+
 test('re-entering the shared password cannot reset personal-password rate limits',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.42'};
  let gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
@@ -435,27 +458,4 @@ test('email verification can enable announcement alerts without task emails',()=
   assert.equal(person.email_announcements_enabled,true);
   assert.ok(person.email_announcements_enabled_at);
  }finally{Object.assign(person,original);}
-}));
-
-test('admin deactivation clears stale task and announcement opt-in dates',()=>withServer(async base=>{
- const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','credential_version'];
- const before=Object.fromEntries(keys.map(key=>[key,p[key]]));
- try{
-  p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
-  p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
-  p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
-  const session=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.171'});
-  assert.equal(session.status,200,'Admin login: '+JSON.stringify(session.json));
-  const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
-  assert.equal(off.status,200,'Deactivate: '+JSON.stringify(off.json));
-  assert.equal(p.is_active,false);
-  assert.equal(p.email_enabled,false);
-  assert.equal(p.email_announcements_enabled,false);
-  assert.equal(p.email_enabled_at,null);
-  assert.equal(p.email_announcements_enabled_at,null);
-  const on=await request(base,'/api/people/2/active','PATCH',{active:true},session.cookie);
-  assert.equal(on.status,200);
-  assert.equal(p.is_active,true);
-  assert.equal(p.email_announcements_enabled,false,'reactivation cannot restore an old opt-in');
- }finally{Object.assign(p,before);}
 }));
