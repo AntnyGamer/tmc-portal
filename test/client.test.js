@@ -59,10 +59,33 @@ test('portal headings and metadata match current access and features',async t=>{
  assert.match(p.w.document.querySelector('#announcementsDialog .content-intro').textContent,/confirm you've read them/);
 });
 
+test('navigation uses clear labels without changing login-area values or destinations',async t=>{
+ const p=await portal(t);
+ p.activate();
+ assert.deepEqual([...p.$('entryType').options].map(o=>[o.value,o.textContent.trim()]),[
+  ['leadership','Leadership'],['other','Members & volunteers']
+ ]);
+ assert.equal(p.$('shortcutTasks').textContent.trim(),'My Tasks');
+ assert.equal(p.$('shortcutTasks').hasAttribute('aria-current'),false);
+ assert.equal(p.$('shortcutUpdates').textContent.trim(),'Announcements');
+ assert.equal(p.$('shortcutUpdates').getAttribute('aria-controls'),'announcementsDialog');
+ assert.equal(p.$('shortcutUpdates').getAttribute('aria-haspopup'),'dialog');
+ assert.equal(p.$('shortcutResources').getAttribute('aria-controls'),'resourcesDialog');
+ assert.equal(p.$('shortcutResources').getAttribute('aria-haspopup'),'dialog');
+ assert.equal(p.$('accountMenu').querySelector('a[href="/roles"]').textContent.trim(),'Leadership roles');
+ assert.equal(p.$('personPortalType').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
+ assert.equal(p.$('areaFilter').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
+ p.$('shortcutUpdates').click();await turn();
+ assert.equal(p.$('announcementsDialog').open,true,'Announcements shortcut opens the existing dialog');
+ p.$('announcementsDialog').close();
+ p.$('shortcutResources').click();await turn();
+ assert.equal(p.$('resourcesDialog').open,true,'Resources shortcut opens the existing dialog');
+});
+
 test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
  const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
  assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
- assert.equal(p.$('identityHeading').textContent,'Other sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
+ assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
 });
 
 test('switching from a signed-in session to Other gate retains the Other login area',async t=>{
@@ -73,7 +96,7 @@ test('switching from a signed-in session to Other gate retains the Other login a
  await p.client.refreshSession();
  assert.equal(p.client.state.stage,'gate');
  assert.equal(p.client.state.gateType,'other','Screen cleanup must not reset the selected login area');
- assert.equal(p.$('identityHeading').textContent,'Other sign-in');
+ assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');
  assert.match(p.$('memberSelect').textContent,/Other volunteer/);
 });
 
