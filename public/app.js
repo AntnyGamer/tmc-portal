@@ -299,19 +299,26 @@ async function refreshNotifications({force=false}={}){
   const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   const latest=data.notifications.slice(0,15);
-  if(notifications.expanded||notifications.loadingMore){
-   // An in-flight older-page request still uses the previous page boundary.
-   // Preserve those rows even if a new notification shifts the newest 15.
+  const browsing=notifications.expanded||notifications.loadingMore;
+  const knownIds=browsing?new Set(notifications.items.map(item=>String(item.id))):null;
+  if(browsing&&notifications.items.length&&!latest.some(item=>knownIds.has(String(item.id)))){
+   // The newest page no longer overlaps this history. Restart from the fresh
+   // cursor rather than silently hide a gap after many incoming notices.
+   notifications.moreRevision++;notifications.loadingMore=false;notifications.expanded=false;
+   notifications.items=latest;notifications.nextCursor=data.next_cursor||null;
+   notifications.historyError='';
+  }else if(browsing){
+   // Preserve the old page boundary while an older-page fetch is in flight.
    const recentIds=new Set(latest.map(item=>String(item.id)));
-   notifications.items=[...latest,...notifications.items.filter(item=>!recentIds.has(String(item.id)))];
+   let older=notifications.items.filter(item=>!recentIds.has(String(item.id)));
+   if(data.unread_count===0&&older.some(item=>!item.read_at)){
+    const readAt=latest[0]?.read_at||new Date().toISOString();
+    older=older.map(item=>item.read_at?item:{...item,read_at:readAt});
+   }
+   notifications.items=[...latest,...older];
   }else{
    notifications.items=latest;
    notifications.nextCursor=data.next_cursor||null;
-  }
-  // Other sessions can mark the entire inbox read. Reflect that in cached older pages too.
-  if(data.unread_count===0&&notifications.items.some(item=>!item.read_at)){
-   const readAt=latest[0]?.read_at||new Date().toISOString();
-   notifications.items=notifications.items.map(item=>item.read_at?item:{...item,read_at:readAt});
   }
   notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
