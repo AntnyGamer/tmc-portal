@@ -114,6 +114,20 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.deepEqual(recipients.rows.map(p=>p.person_id),['1',otherId,otherTwoId]);
    await request('/api/notifications/read','POST',{},other);assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
   });
+  await t.test('notification unread count includes older notifications outside the latest 15',async()=>{
+   await database.query(`INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+    SELECT $1::bigint,1,'Owner','Unread test '||n,'assigned' FROM generate_series(1,18) AS n`,[ownTask]);
+   await database.query(`INSERT INTO notification_recipients(notification_id,person_id)
+    SELECT n.id,$2::bigint FROM task_notifications n WHERE n.task_id=$1 AND n.task_title LIKE 'Unread test %'`,[ownTask,otherId]);
+   const result=await request('/api/notifications','GET',undefined,other);
+   assert.equal(result.status,200);
+   assert.equal(result.body.notifications.length,15,'keep the feed limited for performance');
+   assert.equal(result.body.unread_count,18,'count every unread notification for the signed-in person');
+   assert.equal((await request('/api/notifications','GET',undefined,leader)).body.unread_count,1,
+    'do not count another category’s notifications');
+   await request('/api/notifications/read','POST',{},other);
+   assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
+  });
   await t.test('role uniqueness, category changes and omitted category edits remain safe',async()=>{
    const conflict=await request('/api/people','POST',{name:'Duplicate role',portal_type:'leadership',roles:['President']},admin);assert.equal(conflict.status,409);
    const badRole=await request('/api/people','POST',{name:'Other role',portal_type:'other',roles:['President']},admin);assert.equal(badRole.status,400);
