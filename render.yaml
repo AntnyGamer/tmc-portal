@@ -2,7 +2,7 @@ services:
   - type: web
     name: tmc-leadership-portal
     runtime: node
-    repo: https://github.com/AntnyGamer/tmc-leadership-portal
+    repo: https://github.com/AntnyGamer/tmc-portal
     branch: main
     region: virginia
     plan: free
