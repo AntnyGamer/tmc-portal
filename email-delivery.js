@@ -96,7 +96,7 @@ async function sendPendingEmails(pool){
    const item=claim.rows[0];
    try{
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
-     text:item.title+'\\nFrom: '+item.creator_name+'\\n\\n'+item.body+'\\n\\nOpen your portal: '+publicPortalOrigin()+'/\\n\\nChange announcement emails in Settings > Email alerts.',
+     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/\n\nChange announcement emails in Settings > Email alerts.',
      idempotencyKey:'tmc-announcement-'+item.announcement_id+'-'+item.person_id+'-'+item.revision});
     await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3',[item.announcement_id,item.person_id,item.revision]);
    }catch(error){
