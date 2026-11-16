@@ -507,7 +507,7 @@ async function undoCompletion(id){
 function renderTrash(){
  if(!state.admin||!authenticated())return;
  $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
- $('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
+ $('loadTrashMore').textContent='Show more';$('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
 }
 async function loadTrash(){
  if(!state.admin||!authenticated()||trash.loading||(trash.loaded&&!trash.nextCursor))return;
@@ -520,7 +520,7 @@ async function loadTrash(){
   const seen=new Set(trash.items.map(item=>String(item.id)));
   trash.items.push(...data.items.filter(item=>!seen.has(String(item.id))));
   trash.nextCursor=data.nextCursor;trash.loaded=true;renderTrash();
- }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){$('trashEntries').textContent=error.message;$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
+ }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){if(!trash.loaded)$('trashEntries').textContent=error.message;else notice(error.message);$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
 function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
@@ -1193,13 +1193,13 @@ async function loadActivity(){
  try{
   const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
   if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
-  if(!Array.isArray(data.items))throw Error('Invalid activity response.');
+  if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid activity response.');
   const seen=new Set(activity.items.map(item=>item.id));
   activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
   $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
-  $('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
- }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin)$('activityEntries').textContent=error.message;}
+  $('loadActivityMore').textContent='Show more';$('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
+ }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin){if(!activity.loaded)$('activityEntries').textContent=error.message;else notice(error.message);$('loadActivityMore').textContent='Retry';$('loadActivityMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}
 }
 $('activityToggle').addEventListener('toggle',()=>{if($('activityToggle').open&&!activity.loaded)loadActivity();});

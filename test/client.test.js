@@ -633,6 +633,36 @@ test('overdue dates are highlighted and administrators can filter only their ove
  assert.equal(p.$('activityToggle').classList.contains('hidden'),true);
 });
 
+test('failed older activity and trash pages retain rows and recover on retry',async t=>{
+ let activityFail=true,trashFail=true;
+ const event=(id,subject)=>({id,actor_name:'Test Admin',action:'task_edited',subject,detail:'',created_at:'2026-11-15T12:00:00Z'});
+ const deletion=(id,title)=>({id,title,person_name:'Synthetic Member',deleted_at:'2026-11-15T12:00:00Z'});
+ const p=await portal(t,url=>{
+  if(url==='/api/activity')return json({items:[event('12','Newest activity')],nextCursor:'activity-older'});
+  if(url==='/api/activity?before=activity-older')return activityFail?json({error:'History unavailable'},503):json({items:[event('11','Older activity')],nextCursor:'activity-oldest'});
+  if(url==='/api/trash')return json({items:[deletion('22','Newest deletion')],nextCursor:'trash-older'});
+  if(url==='/api/trash?before=trash-older')return trashFail?json({error:'Trash unavailable'},503):json({items:[deletion('21','Older deletion')],nextCursor:'trash-oldest'});
+ });
+ p.activate();
+ for(const [panel,button] of [['activityToggle','loadActivityMore'],['trashToggle','loadTrashMore']]){
+  p.$(panel).open=true;p.$(panel).dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+  assert.equal(p.$(button).textContent,'Show more');
+ }
+ p.$('loadActivityMore').click();p.$('loadTrashMore').click();await turn();await turn();
+ assert.match(p.$('activityEntries').textContent,/Newest activity/);
+ assert.match(p.$('trashEntries').textContent,/Newest deletion/);
+ assert.equal(p.$('loadActivityMore').textContent,'Retry');
+ assert.equal(p.$('loadTrashMore').textContent,'Retry');
+ activityFail=false;trashFail=false;
+ p.$('loadActivityMore').click();p.$('loadTrashMore').click();await turn();await turn();
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,2);
+ assert.equal(p.$('trashEntries').querySelectorAll('article.trash-entry').length,2);
+ assert.match(p.$('activityEntries').querySelector('article.activity-entry').textContent,/Newest activity/);
+ assert.match(p.$('trashEntries').querySelector('article.trash-entry').textContent,/Newest deletion/);
+ assert.equal(p.$('loadActivityMore').textContent,'Show more');
+ assert.equal(p.$('loadTrashMore').textContent,'Show more');
+});
+
 test('activity history stays collapsed and administrator-only until opened',async t=>{
  const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
