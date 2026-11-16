@@ -300,7 +300,7 @@ async function refreshNotifications({force=false}={}){
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   const latest=data.notifications.slice(0,15);
   const browsing=notifications.expanded||notifications.loadingMore;
-  const knownIds=browsing?new Set(notifications.items.map(item=>String(item.id))):null;
+  const knownIds=browsing?new Set(notifications.items.slice(0,15).map(item=>String(item.id))):null;
   if(browsing&&notifications.items.length&&!latest.some(item=>knownIds.has(String(item.id)))){
    // The newest page no longer overlaps this history. Restart from the fresh
    // cursor rather than silently hide a gap after many incoming notices.
