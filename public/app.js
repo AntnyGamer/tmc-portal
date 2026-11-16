@@ -1063,7 +1063,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
  const version=sessionVersion,address=emailPendingState.pending,button=$('emailPendingResend');
  button.disabled=true;$('emailPendingMessage').textContent='Sending a new link…';
  try{
-  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:true})});
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:emailPendingState.pendingTasks??true,announcementsEnabled:emailPendingState.pendingAnnouncements??false})});
   if(version!==sessionVersion)return;
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
@@ -1081,14 +1081,15 @@ async function openEmailPreferences(setupPrompt=false){
  if(!authenticated())return;
  const version=sessionVersion;
  $('emailSkip').classList.toggle('hidden',!setupPrompt);
- $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
+ $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
   if(version!==sessionVersion||!$('emailDialog').open)return;
   if(!prefs){$('emailMessage').textContent='Couldn’t load email preferences. Close this window and try again.';return;}
   $('emailAddress').value=prefs.pending||prefs.email||'';
-  $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+  $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
+  $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled?'Alerts are enabled for your email.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
@@ -1112,13 +1113,13 @@ $('emailForm').addEventListener('submit',async event=>{
  const version=sessionVersion;
  $('emailSave').disabled=true;$('emailMessage').textContent='Saving…';
  try{
-  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked})});
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked,announcementsEnabled:$('emailAnnouncementsEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
   $('emailDialog').close();
-  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled?'Email alerts enabled.':'Email alerts disabled.');
+  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled||result.announcementsEnabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });

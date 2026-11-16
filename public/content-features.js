@@ -189,7 +189,6 @@
   }
  }
  $('shortcutUpdates').addEventListener('click',openAnnouncements);
- $('dashboardAnnouncements').addEventListener('click',openAnnouncements);
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
