@@ -10,13 +10,7 @@ for(const [name,extension] of [['app','js'],['style','css']]){
  const bytes=fs.readFileSync(path.join(publicDir,`${name}.${extension}`));
  const hash=crypto.createHash('sha256').update(bytes).digest('hex').slice(0,12);
  const target=`/assets/${name}.${hash}.${extension}`;
- const assetsDir=path.join(publicDir,'assets');
- fs.writeFileSync(path.join(assetsDir,`${name}.${hash}.${extension}`),bytes);
- // Retain only the currently linked fingerprinted build for this file.
- const oldAsset=new RegExp('^'+name+'\\.[0-9a-f]{12}\\.'+extension+'$');
- for(const file of fs.readdirSync(assetsDir)){
-  if(file!==`${name}.${hash}.${extension}`&&oldAsset.test(file))fs.unlinkSync(path.join(assetsDir,file));
- }
+ fs.writeFileSync(path.join(publicDir,target),bytes);
  const pattern=name==='app'?/src="\/(?:assets\/)?app(?:\.[a-f0-9]{12})?\.js(?:\?v=\d+)?"/:/href="\/(?:assets\/)?style(?:\.[a-f0-9]{12})?\.css(?:\?v=\d+)?"/;
  for(const [page,html] of markup)markup.set(page,html.replace(pattern,`${name==='app'?'src':'href'}="${target}"`));
 }
