@@ -60,7 +60,11 @@ test('portal headings and metadata match current access and features',async t=>{
 });
 
 test('navigation uses clear labels without changing login-area values or destinations',async t=>{
- const p=await portal(t);
+ const p=await portal(t,url=>
+  url==='/api/announcements'?json({items:[]}):
+  url==='/api/rules'?json({acknowledged:true,version:'1'}):
+  url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined,
+  {withContent:true});
  p.activate();
  assert.deepEqual([...p.$('entryType').options].map(o=>[o.value,o.textContent.trim()]),[
   ['leadership','Leadership'],['other','Members & volunteers']
@@ -74,6 +78,7 @@ test('navigation uses clear labels without changing login-area values or destina
  assert.equal(p.$('shortcutResources').getAttribute('aria-haspopup'),'dialog');
  assert.equal(p.$('accountMenu').querySelector('a[href="/roles"]').textContent.trim(),'Leadership roles');
  assert.equal(p.$('personPortalType').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
+ assert.equal(p.w.document.querySelector('label[for="personOtherLabel"]').textContent.trim(),'Member type');
  assert.equal(p.$('areaFilter').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
  p.$('shortcutUpdates').click();await turn();
  assert.equal(p.$('announcementsDialog').open,true,'Announcements shortcut opens the existing dialog');
