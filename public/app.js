@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
-const authenticated=()=>['member','admin'].includes(state.stage);
+const isSignedInStage=stage=>stage==='member'||stage==='admin';
+const authenticated=()=>isSignedInStage(state.stage);
 let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
@@ -168,12 +169,12 @@ function toggleAccountMenu(open=false){
 }
 function screen(stage){
  toggleAccountMenu(false);
- const firstPersonalLogin=['member','admin'].includes(stage)&&!authenticated();
- if(stage==='locked'||(authenticated()&&!['member','admin'].includes(stage)))clearPrivateData();
+ const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
+ if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
  state.stage=stage;
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
- $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':['member','admin'].includes(stage)?'app':'loading').classList.remove('hidden');
+ $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
  if(authenticated()){render();window.TMCContent?.onRender();}
 }
 function lockStatus(message,retry=false){
@@ -393,7 +394,7 @@ function taskRow(t,p,isOverdue){
  return `<li class="task"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
- if(!['member','admin'].includes(state.stage))return;
+ if(!authenticated())return;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
@@ -1126,7 +1127,7 @@ $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(['member','admin'].includes(state.stage))await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated())await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{

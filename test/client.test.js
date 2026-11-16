@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -40,6 +40,13 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  };
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
+
+test('member and administrator stage checks are exact',async t=>{
+ const p=await portal(t);
+ for(const stage of ['member','admin'])assert.equal(p.client.isSignedInStage(stage),true);
+ for(const stage of ['locked','gate','activation','loading','member-extra',null])
+  assert.equal(p.client.isSignedInStage(stage),false);
+});
 
 test('entry and personal sign-in show the exact missing-name guidance',async t=>{
  const p=await portal(t);
