@@ -677,9 +677,11 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
   const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
   const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
   if(changed){
-   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
    const changes=[];
-   if(reassigned)changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   if(reassigned){
+    const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+    changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   }
    if(deadlineChanged)changes.push('Deadline changed');
    if(old.status!==p.status)changes.push('Status: '+old.status+' → '+p.status);
    if(old.title!==p.title)changes.push('Renamed from '+old.title);
