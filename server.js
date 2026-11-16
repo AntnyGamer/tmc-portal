@@ -173,6 +173,10 @@ async function initializeDatabase(){await pool.query(`
   email_address VARCHAR(254),
   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   email_enabled_at TIMESTAMPTZ,
+  email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  email_announcements_enabled_at TIMESTAMPTZ,
+  email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE,
+  email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE,
   email_pending VARCHAR(254),
   email_verify_hash VARCHAR(64),
   email_verify_expires TIMESTAMPTZ,
@@ -192,6 +196,10 @@ async function initializeDatabase(){await pool.query(`
  -- Add the optional participation label to existing accounts without changing data.
  ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
   CHECK(participation_mode IN ('in_person','remote'));
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -451,7 +459,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
    }
    if(!response){
     await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
-      email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+      email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
       activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
       WHERE id=$1`,[req.user.personId]);
     await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
@@ -565,7 +573,7 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
-  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
+  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,email_announcements_enabled=CASE WHEN $2 THEN email_announcements_enabled ELSE FALSE END,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
@@ -912,11 +920,13 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,
 });
 // Members choose their own verified email address. Administrators cannot opt in other users.
 app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_announcements_enabled,email_pending_tasks,email_pending_announcements,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
  const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
- res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),pending,
+ res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
+  announcementsEnabled:Boolean(preference.email_announcements_enabled),pending,
+  pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
   prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
 }catch(error){next(error);}});
@@ -958,8 +968,8 @@ function emailVerifyPage({kind='confirm',token=null}={}){
  const valid=kind==='confirm';
  const success=kind==='success';
  const title=valid?'Confirm email alerts':success?'Email confirmed':'Confirmation link unavailable';
- const message=valid?'Confirm that you want The Moral Coalition Portal to email you task notifications. You can change this preference in Settings at any time.':
-  success?'Your email address is verified and task notification emails are now enabled. You can return to your portal.':
+ const message=valid?'Confirm your email address to receive your selected portal notifications. You can change your preferences in Settings at any time.':
+  success?'Your email is verified and your selected email alerts are enabled. You can return to your portal.':
   'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
  const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
   '<a class="button" href="/">Return to portal</a>';
@@ -991,7 +1001,10 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
   return res.status(400).type('html').send(emailVerifyPage({kind:'invalid'}));
  await initDb();
- const updated=await pool.query(`UPDATE people SET email_address=email_pending,email_enabled=TRUE,email_enabled_at=NOW(),
+ const updated=await pool.query(`UPDATE people SET email_address=email_pending,
+  email_enabled=email_pending_tasks,email_enabled_at=CASE WHEN email_pending_tasks THEN NOW() ELSE NULL END,
+  email_announcements_enabled=email_pending_announcements,
+  email_announcements_enabled_at=CASE WHEN email_pending_announcements THEN NOW() ELSE NULL END,
   email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
   WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
