@@ -370,9 +370,9 @@ async function adminWrite(user,work){
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
-  const actor=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[user.personId]);
+  const actor=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[user.personId]);
   let result;
-  if(!actor.rows[0]?.is_admin||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
+  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
   else result=await work(client);
   await client.query('COMMIT');return result;
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
@@ -611,11 +611,6 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await adminWrite(req.user,async client=>{
-  const check=await client.query('SELECT is_admin,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1',[id]);
-  if(check.rows[0]?.is_admin&&check.rows[0].has_password){
-   const admins=await client.query('SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL');
-   if(admins.rows[0].total<=1)return {status:400,body:{error:'At least one administrator with a password must remain.'}};
-  }
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id,name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};

@@ -82,6 +82,18 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.match(unsafeDemotion.body.error,/active administrator/i);
   const resumed=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:true},cookie:owner.cookie});
   assert.equal(resumed.status,200);
+  // An administrator can delete a different administrator without a second
+  // last-admin query: the authenticated requester remains active and passworded.
+  const temporary=await request('/api/people',{method:'POST',body:{
+   name:'Temporary Admin',roles:['Treasurer'],is_admin:true,password:'TEMPORARY_ADMIN_PASSWORD'
+  },cookie:owner.cookie});
+  assert.equal(temporary.status,201);
+  assert.equal((await request('/api/people/1',{method:'DELETE',cookie:owner.cookie})).status,400,
+   'The currently logged-in administrator cannot delete their own account');
+  const removed=await request('/api/people/'+temporary.body.id,{method:'DELETE',cookie:owner.cookie});
+  assert.equal(removed.status,200);
+  const usableAdmins=await database.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL');
+  assert.equal(usableAdmins.rows[0].count,2,'Deleting another admin retains the owner and pending admin');
   // Roles can be transferred, but only after their previous owner releases them.
   const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
   assert.equal(released.status,200);
