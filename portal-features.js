@@ -163,11 +163,12 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   res.json({title:item.title,people:rows,requiresAck:item.requires_ack});
  }catch(e){next(e);}});
  app.get('/api/rules/acknowledgments',...admin,async(req,res,next)=>{try{
+  const version=rulesVersion();
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules'
    AND k.item_id='wix-member-rules' AND k.revision=$1
-   WHERE p.password_hash IS NOT NULL ORDER BY p.name`,[rulesVersion()]);
-  res.json({people:rows,version:rulesVersion()});
+   WHERE p.password_hash IS NOT NULL ORDER BY p.name`,[version]);
+  res.json({people:rows,version});
  }catch(e){next(e);}});
  app.get('/api/rules',...member,async(req,res,next)=>{try{
   const v=rulesVersion();
