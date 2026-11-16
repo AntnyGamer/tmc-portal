@@ -95,6 +95,14 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .dashboard-metric strong{font-size:24px;line-height:1;color:#563164;font-weight:650}
 .dashboard-metric span{font-size:11px;color:#7b6e82;line-height:1.4}
 .dashboard-notice{font-size:12px;line-height:1.6;margin:10px 0 0}
+.website-links{display:flex;align-items:center;flex-wrap:wrap;column-gap:16px;row-gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #e9e3eb;font-size:12px}
+.website-links-label{color:#7b6e82;font-weight:600}
+.website-links a{color:#603469;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.website-links a:hover{color:#43254e}
+:root[data-theme="dark"] .website-links{border-color:#494051}
+:root[data-theme="dark"] .website-links-label{color:#b7abbf}
+:root[data-theme="dark"] .website-links a{color:#d5addf}
+
 .content-modal{width:min(94vw,660px)}
 .content-intro{font-size:12px;line-height:1.55;margin:0 0 14px}
 .announcements-list{max-height:45vh;overflow:auto}
