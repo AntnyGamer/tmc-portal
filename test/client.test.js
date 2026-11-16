@@ -401,9 +401,9 @@ test('completed tasks load only on demand and append a second page',async t=>{
  const p=await portal(t,url=>url==='/api/archive'?json({tasks:[{id:'201',person_id:'1',title:'First archived task',status:'completed'}],nextCursor:'next-page'}):url==='/api/archive?before=next-page'?json({tasks:[{id:'202',person_id:'2',title:'Second archived task',status:'completed'}],nextCursor:null}):undefined);
  p.activate();assert.equal(p.requests.some(r=>r.url.startsWith('/api/archive')),false);
  p.$('archiveToggle').open=true;await p.client.loadArchive();
- assert.match(p.$('archivedTasks').textContent,/First archived task/);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),false);
+ assert.match(p.$('archivedTasks').textContent,/First archived task/);assert.match(p.$('archivedTasks').textContent,/Synthetic Admin/,'archive displays the completed task owner');assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),false);
  await p.client.loadArchive();
- assert.match(p.$('archivedTasks').textContent,/Second archived task/);assert.equal(p.client.archive.tasks.length,2);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),true);
+ assert.match(p.$('archivedTasks').textContent,/Second archived task/);assert.match(p.$('archivedTasks').textContent,/Synthetic Member/,'archive displays the second task owner');assert.equal(p.client.archive.tasks.length,2);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),true);
 });
 
 test('completed-task Undo automatically expires in an open cached archive',async t=>{
