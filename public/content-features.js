@@ -8,7 +8,11 @@
   if(!authenticated())return;
   const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
   let current=0,overdue=0,upcoming=0;
-  for(const task of state.tasks){
+  // Reuse the task index already built by the main renderer. Fall back to
+  // the source list if a dashboard refresh precedes a task render.
+  const tasks=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length?
+   tasksFor({id:personId},'current'):state.tasks;
+  for(const task of tasks){
    if(String(task.person_id)!==personId||task.status!=='current')continue;
    current++;
    const date=task.due_at?task.due_at:task.due_date?task.due_date+'T23:59:59':null;
