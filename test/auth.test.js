@@ -31,6 +31,11 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT COUNT(*)::int AS total FROM people WHERE is_admin=TRUE AND password_hash IS NOT NULL')return {rowCount:1,rows:[{total:people.filter(p=>p.is_admin&&p.password_hash).length}]};
+ if(q==='SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1'){
+  const others=people.filter(p=>p.id!==String(params[0])&&p.is_admin&&p.is_active!==false&&p.password_hash);
+  return {rowCount:others.length?1:0,rows:others.length?[{'?column?':1}]:[]};
+ }
+
  if(q.startsWith('WITH previous AS (DELETE FROM portal_sessions')){
   const [previousId,id,person_id,expires_at,requirePrevious]=params;
   const previous=previousId?sessions.delete(previousId):false;
@@ -73,9 +78,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,is_active:p.is_active!==false,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));

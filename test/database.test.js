@@ -73,6 +73,15 @@ test('database initialization, session rotation, admin transactions and archive 
   const second=await request('/api/archive?before='+first.body.nextCursor,{cookie:owner.cookie});assert.equal(second.status,200);assert.equal(second.body.tasks.length,4);assert.equal(second.body.nextCursor,null);
   assert.equal(new Set([...first.body.tasks,...second.body.tasks].map(t=>t.id)).size,54);
   const activated=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true,password:'INTEGRATION_OTHER'},cookie:owner.cookie});assert.equal(activated.status,200);
+  // An inactive administrator cannot stand in for the last usable admin.
+  const paused=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:false},cookie:owner.cookie});
+  assert.equal(paused.status,200);
+  const unsafeDemotion=await request('/api/people/1',{method:'PATCH',
+   body:{name:'Test Owner',roles:['President'],is_admin:false},cookie:owner.cookie});
+  assert.equal(unsafeDemotion.status,400,'An inactive admin does not count as a usable replacement');
+  assert.match(unsafeDemotion.body.error,/active administrator/i);
+  const resumed=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:true},cookie:owner.cookie});
+  assert.equal(resumed.status,200);
   // Roles can be transferred, but only after their previous owner releases them.
   const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
   assert.equal(released.status,200);
