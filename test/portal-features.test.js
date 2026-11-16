@@ -185,3 +185,23 @@ test('only newly created announcements queue email for opted-in visible recipien
  const later=await pg.query('SELECT person_id::text FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY person_id',[next.body.item.id]);
  assert.deepEqual(later.rows.map(r=>r.person_id),['1','2'],'disabled recipients must be excluded from future queues');
 });
+
+test('deep-linked older announcements stay visible without leaking inaccessible notices',async t=>{
+ const {req,pg}=await setup(t);
+ await pg.exec(`INSERT INTO portal_announcements(title,body,audience,creator_name)
+  SELECT 'Notice '||i,'Text','leadership','Admin' FROM generate_series(1,105) AS i`);
+ const normal=await req('/api/announcements','leader');
+ assert.equal(normal.body.items.length,100);
+ assert.equal(normal.body.items.some(a=>a.id==='1'),false);
+ const focused=await req('/api/announcements?focus=1','leader');
+ assert.equal(focused.status,200);
+ assert.equal(focused.body.items.length,100,'focus must not fetch unbounded history');
+ assert.equal(focused.body.items[0].id,'1','linked item must appear even if older than the first page');
+ assert.equal(focused.body.items[1].id,'105','other items should keep their normal order');
+ await pg.query("UPDATE portal_announcements SET audience='other' WHERE id=1");
+ assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
+ await pg.query("UPDATE portal_announcements SET audience='leadership',archived=TRUE WHERE id=1");
+ assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
+ assert.equal((await req('/api/announcements?focus=abc','leader')).status,400);
+ assert.equal((await req('/api/announcements?focus=1',null)).status,401);
+});

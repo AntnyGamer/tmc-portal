@@ -1120,8 +1120,8 @@ test('email preferences opened from Settings hide the first-time Skip button',as
 
 test('announcement email deep link opens its exact notice after member sign-in',async t=>{
  const p=await portal(t,url=>{
-  if(url==='/api/announcements')return json({items:[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
-   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}]});
+  if(url.startsWith('/api/announcements'))return json({items:url.endsWith('focus=42')?[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
+   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}]:[]});
   if(url==='/api/rules')return json({acknowledged:true,version:'1'});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
  },{withContent:true});
@@ -1130,6 +1130,7 @@ test('announcement email deep link opens its exact notice after member sign-in',
  assert.equal(p.$('announcementsDialog').open,false,'the URL hash cannot bypass sign-in');
  p.activate();await turn();await turn();
  assert.equal(p.$('announcementsDialog').open,true);
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=42').length,1,'deep links should not require a duplicate list request');
  const row=p.$('announcement-42');
  assert.ok(row,'linked notice is present');
  assert.match(row.textContent,/Friday gathering/);

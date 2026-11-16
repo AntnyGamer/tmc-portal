@@ -82,6 +82,8 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   return rows[0];
  }
  app.get('/api/announcements',...member,async(req,res,next)=>{try{
+  const focus=req.query.focus===undefined?null:safeId(req.query.focus);
+  if(req.query.focus!==undefined&&!focus)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`SELECT a.id::text,a.title,a.body,a.audience,a.requires_ack,a.pinned,a.revision,
    a.creator_name,a.created_at,a.updated_at,
    COALESCE(r.revision=a.revision,FALSE) AS is_read,
@@ -90,8 +92,8 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
    LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1
    LEFT JOIN portal_acknowledgments k ON k.kind='announcement' AND k.item_id=a.id::text AND k.person_id=$1
    WHERE a.archived=FALSE AND ($2::boolean OR a.audience='all' OR a.audience=$3::text)
-   ORDER BY a.pinned DESC,a.id DESC LIMIT 100`,
-   [req.user.personId,req.user.level==='admin',req.user.gateType]);
+   ORDER BY (a.id=$4::bigint) DESC,a.pinned DESC,a.id DESC LIMIT 100`,
+   [req.user.personId,req.user.level==='admin',req.user.gateType,focus]);
   res.json({items:rows,canManage:req.user.level==='admin'});
  }catch(e){next(e);}});
  app.post('/api/announcements',...admin,async(req,res,next)=>{try{

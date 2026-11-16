@@ -75,6 +75,24 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,is_active:p.is_active!==false,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
+ if(q==='SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE'){
+  const p=people.find(x=>x.id===String(params[0]));
+  return {rowCount:p?1:0,rows:p?[{name:p.name,is_active:p.is_active!==false}]:[]};
+ }
+ if(q.startsWith('UPDATE people SET is_active=$2,')){
+  assert.match(q,/email_enabled_at=CASE WHEN \\$2 THEN email_enabled_at ELSE NULL END/);
+  assert.match(q,/email_announcements_enabled_at=CASE WHEN \\$2 THEN email_announcements_enabled_at ELSE NULL END/);
+  const p=people.find(x=>x.id===String(params[0]));if(!p)return {rows:[],rowCount:0};
+  p.is_active=params[1];p.email_enabled=Boolean(p.email_enabled&&p.is_active);
+  p.email_announcements_enabled=Boolean(p.email_announcements_enabled&&p.is_active);
+  if(!p.is_active){p.email_enabled_at=null;p.email_announcements_enabled_at=null;}
+  p.credential_version++;
+  return {rows:[],rowCount:1};
+ }
+ if(q==='DELETE FROM portal_sessions WHERE person_id=$1'){
+  for(const [id,s] of sessions)if(s.person_id===String(params[0]))sessions.delete(id);
+  return {rows:[],rowCount:1};
+ }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
@@ -417,4 +435,26 @@ test('email verification can enable announcement alerts without task emails',()=
   assert.equal(person.email_announcements_enabled,true);
   assert.ok(person.email_announcements_enabled_at);
  }finally{Object.assign(person,original);}
+}));
+
+test('admin deactivation clears stale task and announcement opt-in dates',()=>withServer(async base=>{
+ const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','credential_version'];
+ const before=Object.fromEntries(keys.map(key=>[key,p[key]]));
+ try{
+  p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
+  p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
+  p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
+  const session=await login(base);
+  const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
+  assert.equal(off.status,200);
+  assert.equal(p.is_active,false);
+  assert.equal(p.email_enabled,false);
+  assert.equal(p.email_announcements_enabled,false);
+  assert.equal(p.email_enabled_at,null);
+  assert.equal(p.email_announcements_enabled_at,null);
+  const on=await request(base,'/api/people/2/active','PATCH',{active:true},session.cookie);
+  assert.equal(on.status,200);
+  assert.equal(p.is_active,true);
+  assert.equal(p.email_announcements_enabled,false,'reactivation cannot restore an old opt-in');
+ }finally{Object.assign(p,before);}
 }));

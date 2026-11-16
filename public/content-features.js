@@ -47,7 +47,7 @@
   $('announcementsMessage').textContent='Loading announcements…';
   const pending=(async()=>{
    try{
-    const result=await api('/api/announcements');
+    const result=await api('/api/announcements'+(f.targetAnnouncementId?'?focus='+f.targetAnnouncementId:''));
     if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
     f.items=Array.isArray(result.items)?result.items:[];
     recalc();
@@ -148,13 +148,13 @@
   $('announcementRequiresAck').checked=!!a?.requires_ack;
   $('announcementTitle').focus();
  }
- function openAnnouncements(){
+ function openAnnouncements(force=false){
   if(!authenticated())return;
   toggleAccountMenu(false);
   if(!alertDialog.open)alertDialog.showModal();
   $('announcementsNew').classList.toggle('hidden',!state.admin);
   $('rulesReview').classList.toggle('hidden',!state.admin);
-  refreshAnnouncementList();refreshRules();
+  refreshAnnouncementList(force);refreshRules();
  }
  async function openReport(kind,id){
   if(!authenticated()||!state.admin)return;
@@ -192,18 +192,18 @@
   const key=String(state.personId)+':'+match[1];
   if(f.lastDeepLink===key)return;
   f.lastDeepLink=key;f.targetAnnouncementId=match[1];
-  openAnnouncements();
+  openAnnouncements(true);
  }
  function onRender(){
   if(!authenticated()||!state.personId)return;
   renderDashboard();
   if(f.personId!==String(state.personId)){
    f.personId=String(state.personId);
+   openLinkedAnnouncement();
    refreshAnnouncementList();
    refreshRules();
    updateNewResourceCount();
-  }
-  openLinkedAnnouncement();
+  }else openLinkedAnnouncement();
  }
  window.addEventListener('hashchange',openLinkedAnnouncement);
  $('shortcutUpdates').addEventListener('click',openAnnouncements);
