@@ -27,7 +27,9 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  await pg.exec(`
   CREATE TABLE people(
    id BIGSERIAL PRIMARY KEY,portal_type TEXT NOT NULL,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
-   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_address TEXT,email_enabled_at TIMESTAMPTZ
+   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_address TEXT,email_enabled_at TIMESTAMPTZ,
+   is_active BOOLEAN NOT NULL DEFAULT TRUE,password_hash TEXT NOT NULL DEFAULT 'hash',
+   email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_announcements_enabled_at TIMESTAMPTZ
   );
   CREATE TABLE tasks(id BIGSERIAL PRIMARY KEY,person_id BIGINT NOT NULL);
   CREATE TABLE task_notifications(
@@ -37,6 +39,16 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
   );
   CREATE TABLE notification_recipients(
    notification_id BIGINT NOT NULL,person_id BIGINT NOT NULL,
+   email_sent_at TIMESTAMPTZ,email_claimed_at TIMESTAMPTZ,email_next_retry_at TIMESTAMPTZ,
+   email_attempts INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE portal_announcements(
+   id BIGSERIAL PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 1,archived BOOLEAN NOT NULL DEFAULT FALSE,
+   audience TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,creator_name TEXT NOT NULL,
+   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+  CREATE TABLE portal_announcement_email_recipients(
+   announcement_id BIGINT NOT NULL,person_id BIGINT NOT NULL,revision INTEGER NOT NULL,
    email_sent_at TIMESTAMPTZ,email_claimed_at TIMESTAMPTZ,email_next_retry_at TIMESTAMPTZ,
    email_attempts INTEGER NOT NULL DEFAULT 0
   );
@@ -79,4 +91,34 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(checks.rows[0].email_attempts,1);
  assert.equal(checks.rows[1].email_sent_at,null);
  assert.equal(checks.rows[1].email_attempts,0);
+ // Announcement alerts must honor a separate opt-in, audience and unsubscribe.
+ await pg.exec(`
+  UPDATE people SET email_announcements_enabled=TRUE,
+   email_announcements_enabled_at=NOW()-INTERVAL '1 day' WHERE id=3;
+  UPDATE people SET email_address='taskonly@example.org' WHERE id=2;
+  INSERT INTO portal_announcements(id,audience,title,body,creator_name)
+   VALUES (1,'leadership','Upcoming event','We meet Friday.','Admin');
+  INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
+   VALUES (1,2,1),(1,3,1),(1,4,1);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,3,'only opted-in visible recipients get announcement email');
+ assert.deepEqual(calls[2].body.to,['recipient@example.org']);
+ assert.match(calls[2].body.subject,/Upcoming event/);
+ assert.match(calls[2].body.text,/We meet Friday/);
+ const sent=await pg.query('SELECT email_sent_at,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id=3');
+ assert.ok(sent.rows[0].email_sent_at);
+ assert.equal(sent.rows[0].email_attempts,1);
+ const notSent=await pg.query('SELECT person_id::text,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id IN (2,4) ORDER BY person_id');
+ assert.deepEqual(notSent.rows.map(r=>r.email_attempts),[0,0],'task-only and out-of-audience recipients are never attempted');
+ await pg.exec(`
+  UPDATE people SET email_announcements_enabled=FALSE WHERE id=3;
+  INSERT INTO portal_announcements(id,audience,title,body,creator_name)
+   VALUES (2,'all','Unsubscribed notice','No mail expected.','Admin');
+  INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision) VALUES (2,3,1);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,3,'disabling announcement alerts stops new sends');
+ const off=await pg.query('SELECT email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=2');
+ assert.equal(off.rows[0].email_attempts,0);
 });
