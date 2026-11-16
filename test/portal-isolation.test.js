@@ -114,6 +114,58 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.deepEqual(recipients.rows.map(p=>p.person_id),['1',otherId,otherTwoId]);
    await request('/api/notifications/read','POST',{},other);assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
   });
+  await t.test('notification unread count includes older notifications outside the latest 15',async()=>{
+   const leaderUnreadBefore=(await request('/api/notifications','GET',undefined,leader)).body.unread_count;
+   await database.query(`INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
+    SELECT $1::bigint,1,'Owner','Unread test '||n,'assigned' FROM generate_series(1,18) AS n`,[ownTask]);
+   await database.query(`INSERT INTO notification_recipients(notification_id,person_id)
+    SELECT n.id,$2::bigint FROM task_notifications n WHERE n.task_id=$1 AND n.task_title LIKE 'Unread test %'`,[ownTask,otherId]);
+   const result=await request('/api/notifications','GET',undefined,other);
+   assert.equal(result.status,200);
+   assert.equal(result.body.notifications.length,15,'keep the feed limited for performance');
+   assert.equal(result.body.unread_count,18,'count every unread notification for the signed-in person');
+   assert.match(result.body.next_cursor,/^[1-9][0-9]*$/);
+   const older=await request('/api/notifications?before='+result.body.next_cursor,'GET',undefined,other);
+   assert.equal(older.status,200);
+   assert.equal(older.body.notifications.filter(n=>n.task_title.startsWith('Unread test ')).length,3);
+   assert.equal(older.body.next_cursor,null,'the final page must not offer another load');
+   const allTestNotices=[...result.body.notifications,...older.body.notifications].filter(n=>n.task_title.startsWith('Unread test '));
+   assert.equal(new Set(allTestNotices.map(n=>n.id)).size,18);
+   assert.equal(older.body.unread_count,undefined,'older pages must not recount unread notifications');
+   for(const cursor of ['not-an-id','0','01','18446744073709551616']){
+    const invalid=await request('/api/notifications?before='+cursor,'GET',undefined,other);
+    assert.equal(invalid.status,400,'reject invalid notification cursor '+cursor);
+   }
+   const leadership=await request('/api/notifications','GET',undefined,leader);
+   const otherCursor=await request('/api/notifications?before='+result.body.next_cursor,'GET',undefined,leader);
+   assert.equal(otherCursor.status,200);
+   assert.ok(otherCursor.body.notifications.every(n=>!n.task_title.startsWith('Unread test')),
+    'older pages must retain their account-category restrictions');
+   assert.equal(leadership.body.unread_count,leaderUnreadBefore,
+    'do not count another category’s notifications');
+   assert.ok(leadership.body.notifications.every(n=>!n.task_title.startsWith('Unread test')));
+   await request('/api/notifications/read','POST',{},other);
+   assert.equal((await request('/api/notifications','GET',undefined,other)).body.unread_count,0);
+  });
+  await t.test('former assignee sees reassigned-away notice across login areas',async()=>{
+   const created=await request('/api/tasks','POST',taskBody(otherId,'Cross-area handoff'),admin);
+   assert.equal(created.status,201);
+   const id=created.body.id;
+   const changed=await request('/api/tasks/'+id,'PATCH',taskBody('2','Cross-area handoff'),admin);
+   assert.equal(changed.status,200);
+   const previous=await request('/api/notifications','GET',undefined,other);
+   assert.equal(previous.status,200);
+   assert.ok(previous.body.notifications.some(n=>n.kind==='unassigned'&&n.task_title==='Cross-area handoff'),
+    'former assignee must receive the reassignment notice');
+   assert.ok(!previous.body.notifications.some(n=>n.kind==='reassigned'&&n.task_title==='Cross-area handoff'),
+    'reassigned-to notice belongs to the new assignee');
+   assert.ok(!JSON.stringify(previous.body).includes('Leadership private'));
+   const next=await request('/api/notifications','GET',undefined,leader);
+   assert.ok(next.body.notifications.some(n=>n.kind==='reassigned'&&n.task_title==='Cross-area handoff'),
+    'new assignee receives their own notification');
+   const hidden=await request('/api/tasks/'+id+'/history','GET',undefined,other);
+   assert.equal(hidden.status,404,'the old assignee still cannot read the other area’s tasks');
+  });
   await t.test('role uniqueness, category changes and omitted category edits remain safe',async()=>{
    const conflict=await request('/api/people','POST',{name:'Duplicate role',portal_type:'leadership',roles:['President']},admin);assert.equal(conflict.status,409);
    const badRole=await request('/api/people','POST',{name:'Other role',portal_type:'other',roles:['President']},admin);assert.equal(badRole.status,400);
@@ -127,6 +179,45 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal((await request('/api/session','GET',undefined,otherTwo)).body.stage,'locked');
    const newAdmin=await login('leadership',otherTwoId,'OTHER_PERSONAL');assert.equal((await request('/api/donation-log','GET',undefined,newAdmin)).status,200);
    assert.equal((await request('/api/lock','POST',{},other)).status,200);assert.equal((await request('/api/archive','GET',undefined,other)).status,401);
+  });
+  await t.test('in-person and remote labels are optional, persistent, validated, and visible to members',async()=>{
+   const created=await request('/api/people','POST',{
+    name:'Travel Member',roles:[],portal_type:'other',other_label:'member',
+    is_admin:false,participation_mode:'remote'
+   },admin);
+   assert.equal(created.status,201);
+   assert.equal(created.body.participation_mode,'remote');
+   const id=created.body.id;
+   let row=await database.query('SELECT participation_mode FROM people WHERE id=$1',[id]);
+   assert.equal(row.rows[0].participation_mode,'remote');
+   await initializeDatabase();
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,'remote');
+   const otherSession=await login('other',otherId,'OTHER_PERSONAL');
+   const overview=await request('/api/overview','GET',undefined,otherSession);
+   assert.equal(overview.body.people.find(p=>p.id===id).participation_mode,'remote');
+   assert.equal((await request('/api/overview','GET',undefined,leader)).body.people.some(p=>p.id===id),false);
+   const base={name:'Travel Member',roles:[],is_admin:false,portal_type:'other',other_label:'member'};
+   const changed=await request('/api/people/'+id,'PATCH',{...base,participation_mode:'in_person'},admin);
+   assert.equal(changed.status,200);
+   assert.equal(changed.body.participation_mode,'in_person');
+   const unchanged=await request('/api/people/'+id,'PATCH',{...base,participation_mode:'in_person'},admin);
+   assert.equal(unchanged.status,200);
+   assert.equal(unchanged.body.participation_mode,'in_person');
+   const cleared=await request('/api/people/'+id,'PATCH',{...base,participation_mode:null},admin);
+   assert.equal(cleared.status,200);
+   assert.equal(cleared.body.participation_mode,null);
+   for(const invalid of ['hybrid','',true,0,{},['remote']]){
+    const edit=await request('/api/people/'+id,'PATCH',{...base,participation_mode:invalid},admin);
+    assert.equal(edit.status,400,'reject invalid edit label '+JSON.stringify(invalid));
+    const insert=await request('/api/people','POST',{...base,name:'Invalid '+JSON.stringify(invalid),participation_mode:invalid},admin);
+    assert.equal(insert.status,400,'reject invalid create label '+JSON.stringify(invalid));
+   }
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null);
+   await initializeDatabase();
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null,
+    'cleared labels stay cleared after schema initialization');
+   assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM people WHERE id=$1',[id])).rows[0].n,1,
+    'removing a label must not delete its account');
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

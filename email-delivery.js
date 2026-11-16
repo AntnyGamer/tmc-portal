@@ -10,6 +10,12 @@ const emailAddress=value=>{
  return address;
 };
 const tokenHash=token=>crypto.createHash('sha256').update(token).digest('hex');
+const EMAIL_VERBS=Object.freeze({
+ assigned:'New task assigned',reassigned:'Task reassigned to you',unassigned:'Task reassigned away',
+ deadline:'Task deadline changed',reminder:'Task deadline approaching',completed:'Task completed',
+ blocked:'Task reported blocked',unblocked:'Task unblocked',need_help:'Member needs help',
+ cant_do:'Member cannot complete task'
+});
 function publicPortalOrigin(){
  const url=new URL(process.env.PUBLIC_BASE_URL||'https://tmc-leadership-portal.onrender.com');
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('PUBLIC_BASE_URL must be an HTTPS origin');
@@ -37,7 +43,7 @@ async function sendPendingEmails(pool){
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
     JOIN people p ON p.id=r.person_id
     WHERE p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
-      AND (p.is_admin OR owner.portal_type=p.portal_type)
+      AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
       AND r.email_sent_at IS NULL AND r.email_attempts<5
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())
       AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
@@ -53,7 +59,7 @@ async function sendPendingEmails(pool){
    if(!claim.rows.length)break;
    const item=claim.rows[0];
    try{
-    const verb={assigned:'New task assigned',reassigned:'Task reassigned to you',unassigned:'Task reassigned away',deadline:'Task deadline changed',reminder:'Task deadline approaching',completed:'Task completed',blocked:'Task reported blocked',unblocked:'Task unblocked',need_help:'Member needs help',cant_do:'Member cannot complete task'}[item.kind]||'Task update';
+    const verb=EMAIL_VERBS[item.kind]||'Task update';
     await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${publicPortalOrigin()}/\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
     await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2',[item.notification_id,item.person_id]);
    }catch(error){

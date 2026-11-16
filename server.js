@@ -23,6 +23,7 @@ const RANKS = Object.freeze([
  'Volunteer Coordinator','Education Director','Donations Manager','Standards Director'
 ]);
 const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
+const validParticipationMode=value=>value===null||value==='in_person'||value==='remote';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -188,6 +189,9 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
+ -- Add the optional participation label to existing accounts without changing data.
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
+  CHECK(participation_mode IN ('in_person','remote'));
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -470,10 +474,10 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
+  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
  ]);
- res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label}),tasks:t.rows});
+ res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label,participation_mode:x.participation_mode}),tasks:t.rows});
 }catch(err){next(err);}});
 app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  let cursor;
@@ -489,10 +493,11 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  res.json({tasks,nextCursor});
 }catch(error){next(error);}});
 app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label;
+ const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
  if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
  const savedLabel=portalType==='other'?otherLabel??'member':null;
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
@@ -501,7 +506,7 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel]);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
   await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
@@ -510,10 +515,11 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
 app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  let portalType=req.body?.portal_type;
- const otherLabel=req.body?.other_label;
+ const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -523,7 +529,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
   // unlocked lookup when checking whether this edit demotes the last admin.
-  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
+  const previousResult=await client.query('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
   if(!isAdmin&&previous.is_admin&&previous.has_password){
@@ -534,13 +540,14 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
   const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
-  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel]);
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
   if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
   if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
+  if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
   if(passwordHash)changes.push('Personal password changed');
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
@@ -670,9 +677,11 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
   const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
   const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
   if(changed){
-   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
    const changes=[];
-   if(reassigned)changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   if(reassigned){
+    const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
+    changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
+   }
    if(deadlineChanged)changes.push('Deadline changed');
    if(old.status!==p.status)changes.push('Status: '+old.status+' → '+p.status);
    if(old.title!==p.title)changes.push('Renamed from '+old.title);
@@ -853,17 +862,33 @@ async function queueDeadlineReminders(personId){
  SELECT id,$1::bigint FROM added`,[personId]);
 }
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
- await queueDeadlineReminders(req.user.personId);
+ const before=req.query.before;
+ if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
+  return res.status(400).json({error:'Invalid notification cursor.'});
+ // Only the newest-page poll needs to generate deadline reminders or count unread items.
+ if(before===undefined)await queueDeadlineReminders(req.user.personId);
  const result=await pool.query(`WITH latest AS MATERIALIZED (
    SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
     CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
     n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
-   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2) ORDER BY n.id DESC LIMIT 15
+   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2 OR n.kind='unassigned')
+     AND ($3::bigint IS NULL OR n.id<$3::bigint)
+   ORDER BY n.id DESC LIMIT 16
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
- res.json(result.rows[0]);
+   CASE WHEN $3::bigint IS NOT NULL THEN 0
+    WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
+    ELSE (SELECT COUNT(*)::int FROM notification_recipients unread
+     JOIN task_notifications event ON event.id=unread.notification_id
+     JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
+     WHERE unread.person_id=$1 AND unread.read_at IS NULL
+       AND ($2::text IS NULL OR assignee.portal_type=$2 OR event.kind='unassigned'))
+   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user),before??null]);
+ const all=result.rows[0].notifications;
+ const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
+ if(before===undefined)page.unread_count=result.rows[0].unread_count;
+ res.json(page);
 }catch(error){next(error);}});
 // A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
 app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{

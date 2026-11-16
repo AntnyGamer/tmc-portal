@@ -9,8 +9,9 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const salt=crypto.randomBytes(16).toString('hex');
 process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TASK_TEST_GATE',salt,64).toString('hex');
-let database,expireBeforeUpdate=null,revokeAfterValidation=false;
+let database,expireBeforeUpdate=null,revokeAfterValidation=false,assigneeNameLookups=0;
 pg.Pool.prototype.query=async function(sql,params=[]){
+ if(String(sql).trim()==='SELECT name FROM people WHERE id=$1')assigneeNameLookups++;
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
  if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
  const result=await database.query(sql,params);
@@ -31,7 +32,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
   admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
   await t.test('administrators assign a seven-day task with a goal of 35',async()=>{
-   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],unread_count:0});
+   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],next_cursor:null,unread_count:0});
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:35,repeat_days:7},admin);assert.equal(created.status,201);id=created.body.id;
    const task=await row(id);assert.equal(task.goal_count,35);assert.equal(task.progress_count,0);assert.equal(task.repeat_days,7);assert.ok(task.repeat_at>new Date());assert.equal(new Date(task.repeat_at)-new Date(task.cycle_started_at),7*86400000);
    const forbidden=await request('/api/tasks','POST',{person_id:'2',title:'Forbidden',status:'current',goal_count:35,repeat_days:7},member);assert.equal(forbidden.status,403);
@@ -69,6 +70,17 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    await database.query("UPDATE tasks SET progress_count=12,cycle_started_at=NOW()-INTERVAL '29 days',repeat_at=NOW()-INTERVAL '22 days' WHERE id=$1",[id]);
    await request('/api/overview?active=1','GET',undefined,member);const task=await row(id);assert.equal(task.progress_count,0);assert.ok(new Date(task.repeat_at)>new Date());assert.ok(new Date(task.repeat_at)-Date.now()<7*86400000);
    assert.equal((await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body.cycles.length,2);
+  });
+  await t.test('routine task edits skip the assignee-name lookup',async()=>{
+   const current=await row(id),previousLookups=assigneeNameLookups;
+   const edited=await request(`/api/tasks/${id}`,'PATCH',{
+    person_id:String(current.person_id),title:current.title,status:current.status,
+    notes:'Updated task notes'
+   },admin);
+   assert.equal(edited.status,200);
+   assert.equal((await row(id)).notes,'Updated task notes');
+   assert.equal(assigneeNameLookups,previousLookups,
+    'assignee names are only needed when a task is reassigned');
   });
   await t.test('goal edits preserve the count; interval changes and reassignments reset it',async()=>{
    let current=await row(id);await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);const before=await row(id);
@@ -247,16 +259,19 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    }
    assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
   });
-  await t.test('only the latest 15 notices appear and older unread notices do not inflate the badge',async()=>{
+  await t.test('only the latest 15 notices appear, but all unread notices count toward the badge',async()=>{
    await database.query(`WITH added AS (
     INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title)
     SELECT $1,2,'Task Member','Latest notification '||number FROM generate_series(1,20) number RETURNING id
    ) INSERT INTO notification_recipients(notification_id,person_id) SELECT a.id,p.id FROM added a CROSS JOIN people p`,[id]);
    await database.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=1 AND notification_id IN(SELECT id FROM task_notifications ORDER BY id DESC LIMIT 15)');
    const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
-   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,0);assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,15);
+   const adminUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total);
+   const memberUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=2 AND read_at IS NULL')).rows[0].total);
+   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,adminUnread);
+   assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,memberUnread);
    assert.equal(read.notifications[0].task_title,'Latest notification 20');assert.equal(read.notifications[14].task_title,'Latest notification 6');
-   assert.ok(Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total)>0);
+   assert.ok(adminUnread>0,'older unread notifications must count even when all 15 visible notifications are read');
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
