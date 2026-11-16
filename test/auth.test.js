@@ -73,9 +73,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
-  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,has_password:!!p.password_hash}]:[]};
+  return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
@@ -87,18 +87,18 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
  }
  if(q.includes('UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE')){
-  const [name,rank,roles,password_hash,id,is_admin,portal_type,other_label]=params;
+  const [name,rank,roles,password_hash,id,is_admin,portal_type,other_label,participation_mode]=params;
   const p=people.find(x=>x.id===String(id));
   if(!p)return {rows:[],rowCount:0};
   const changed=p.is_admin!==is_admin||!!password_hash;
-  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;p.portal_type=portal_type;p.other_label=other_label;
+  p.name=name;p.rank=rank;p.roles=roles;p.is_admin=is_admin;p.portal_type=portal_type;p.other_label=other_label;p.participation_mode=participation_mode;
   if(password_hash)p.password_hash=password_hash;
   if(changed)p.credential_version++;
   return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label)')){
-  const [name,rank,roles,password_hash,is_admin,portal_type,other_label]=params;
-  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode)')){
+  const [name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode]=params;
+  const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
  if(q.startsWith('UPDATE people SET email_address=email_pending,email_enabled=TRUE')){
   const p=people.find(x=>x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
