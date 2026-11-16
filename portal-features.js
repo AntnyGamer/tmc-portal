@@ -25,6 +25,18 @@ const schema=`
   read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY(person_id,announcement_id)
  );
+ CREATE TABLE IF NOT EXISTS portal_announcement_email_recipients (
+  announcement_id BIGINT NOT NULL REFERENCES portal_announcements(id) ON DELETE CASCADE,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  email_sent_at TIMESTAMPTZ,
+  email_claimed_at TIMESTAMPTZ,
+  email_next_retry_at TIMESTAMPTZ,
+  email_attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(announcement_id,person_id,revision)
+ );
+ CREATE INDEX IF NOT EXISTS announcement_email_unsent ON portal_announcement_email_recipients(announcement_id,revision)
+  WHERE email_sent_at IS NULL;
  CREATE TABLE IF NOT EXISTS portal_acknowledgments (
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   kind VARCHAR(12) NOT NULL CHECK(kind IN ('announcement','rules')),
@@ -70,6 +82,9 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   return rows[0];
  }
  app.get('/api/announcements',...member,async(req,res,next)=>{try{
+  const focus=req.query.focus===undefined?null:safeId(req.query.focus);
+  if(req.query.focus!==undefined&&!focus)throw bad('Invalid announcement ID.');
+  const order=focus?'(a.id=$4::bigint) DESC,':'';
   const {rows}=await pool.query(`SELECT a.id::text,a.title,a.body,a.audience,a.requires_ack,a.pinned,a.revision,
    a.creator_name,a.created_at,a.updated_at,
    COALESCE(r.revision=a.revision,FALSE) AS is_read,
@@ -78,16 +93,26 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
    LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1
    LEFT JOIN portal_acknowledgments k ON k.kind='announcement' AND k.item_id=a.id::text AND k.person_id=$1
    WHERE a.archived=FALSE AND ($2::boolean OR a.audience='all' OR a.audience=$3::text)
-   ORDER BY a.pinned DESC,a.id DESC LIMIT 100`,
-   [req.user.personId,req.user.level==='admin',req.user.gateType]);
+   ORDER BY ${order}a.pinned DESC,a.id DESC LIMIT 100`,
+   [req.user.personId,req.user.level==='admin',req.user.gateType,...(focus?[focus]:[])]);
   res.json({items:rows,canManage:req.user.level==='admin'});
  }catch(e){next(e);}});
  app.post('/api/announcements',...admin,async(req,res,next)=>{try{
   const a=validateAnnouncement(req.body);
-  const {rows}=await pool.query(`INSERT INTO portal_announcements(title,body,audience,requires_ack,pinned,creator_id,creator_name)
+  const {rows}=await pool.query(`WITH item AS (
+   INSERT INTO portal_announcements(title,body,audience,requires_ack,pinned,creator_id,creator_name)
    SELECT $2,$3,$4,$5,$6,id,name FROM people
    WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$7
-   RETURNING id::text,title,body,audience,requires_ack,pinned,revision,created_at`,
+   RETURNING id,title,body,audience,requires_ack,pinned,revision,created_at
+  ), queued AS (
+   INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
+   SELECT item.id,p.id,item.revision FROM item JOIN people p ON
+    p.is_active=TRUE AND p.password_hash IS NOT NULL AND p.email_announcements_enabled=TRUE
+    AND p.email_address IS NOT NULL
+    AND (p.is_admin=TRUE OR item.audience='all' OR p.portal_type=item.audience)
+   RETURNING announcement_id
+  )
+  SELECT id::text,title,body,audience,requires_ack,pinned,revision,created_at FROM item`,
    [req.user.personId,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.version]);
   if(!rows.length)return res.status(403).json({error:'Administrator access required.'});
   await changes(req.user,'announcement_added',a.title,'Audience: '+a.audience);

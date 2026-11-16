@@ -13,7 +13,8 @@ async function setup(t){
  CREATE TABLE people(
   id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,portal_type TEXT NOT NULL,
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1,
+  email_address TEXT,email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE
  );
  CREATE TABLE activity_log(
   id BIGSERIAL PRIMARY KEY,actor_id BIGINT,actor_name TEXT,action VARCHAR(32),subject VARCHAR(180),detail VARCHAR(450),created_at TIMESTAMPTZ DEFAULT NOW()
@@ -161,4 +162,46 @@ test('resource activity orders newest timestamps first across pages',async t=>{
  assert.deepEqual(tieSecond.body.items.slice(0,5).map(x=>x.id),ties.slice(30));
  assert.equal(new Set([...tieFirst.body.items,...tieSecond.body.items].slice(0,35).map(x=>x.id)).size,35);
  assert.equal((await req('/api/resources/activity','volunteer')).status,403);
+});
+
+test('only newly created announcements queue email for opted-in visible recipients',async t=>{
+ const {req,pg}=await setup(t);
+ await pg.exec(`UPDATE people SET email_address=lower(name)||'@example.org',
+  email_announcements_enabled=TRUE WHERE id IN (1,2,3)`);
+ const a={title:'Leadership notice',body:'Meeting Friday.',audience:'leadership',requires_ack:false,pinned:false};
+ const created=await req('/api/announcements','admin','POST',a);
+ assert.equal(created.status,201);
+ const id=created.body.item.id;
+ const queued=await pg.query('SELECT person_id::text,revision FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY person_id',[id]);
+ assert.deepEqual(queued.rows.map(r=>r.person_id),['1','2'],'other area must not be notified about leadership-only notices');
+ assert.ok(queued.rows.every(r=>r.revision===1));
+ const modified=await req('/api/announcements/'+id,'admin','PATCH',{...a,audience:'all',title:'Updated for everyone'});
+ assert.equal(modified.status,200);
+ const revisions=await pg.query('SELECT person_id::text,revision FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY revision,person_id',[id]);
+ assert.deepEqual(revisions.rows.map(r=>[r.person_id,r.revision]),[['1',1],['2',1]],'editing must not queue another email');
+ await pg.query('UPDATE people SET email_announcements_enabled=FALSE WHERE id=3');
+ const next=await req('/api/announcements','admin','POST',{...a,audience:'all',title:'Another announcement'});
+ assert.equal(next.status,201);
+ const later=await pg.query('SELECT person_id::text FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY person_id',[next.body.item.id]);
+ assert.deepEqual(later.rows.map(r=>r.person_id),['1','2'],'disabled recipients must be excluded from future queues');
+});
+
+test('deep-linked older announcements stay visible without leaking inaccessible notices',async t=>{
+ const {req,pg}=await setup(t);
+ await pg.exec(`INSERT INTO portal_announcements(title,body,audience,creator_name)
+  SELECT 'Notice '||i,'Text','leadership','Admin' FROM generate_series(1,105) AS i`);
+ const normal=await req('/api/announcements','leader');
+ assert.equal(normal.body.items.length,100);
+ assert.equal(normal.body.items.some(a=>a.id==='1'),false);
+ const focused=await req('/api/announcements?focus=1','leader');
+ assert.equal(focused.status,200);
+ assert.equal(focused.body.items.length,100,'focus must not fetch unbounded history');
+ assert.equal(focused.body.items[0].id,'1','linked item must appear even if older than the first page');
+ assert.equal(focused.body.items[1].id,'105','other items should keep their normal order');
+ await pg.query("UPDATE portal_announcements SET audience='other' WHERE id=1");
+ assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
+ await pg.query("UPDATE portal_announcements SET audience='leadership',archived=TRUE WHERE id=1");
+ assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
+ assert.equal((await req('/api/announcements?focus=abc','leader')).status,400);
+ assert.equal((await req('/api/announcements?focus=1',null)).status,401);
 });

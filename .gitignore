@@ -3,3 +3,7 @@ node_modules/
 .env.*
 !.env.example
 *.log
+
+# Deterministically generated from public/app.js and public/style.css.
+/public/assets/app.*.js
+/public/assets/style.*.css

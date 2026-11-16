@@ -11,8 +11,8 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.b4c52b198443.css">
- <script defer src="/assets/app.09f699c4df1f.js"></script>
- <script defer src="/content-features.js?v=3f1a06dc2c5b"></script>
+ <script defer src="/assets/app.099bd0ed9534.js"></script>
+ <script defer src="/content-features.js?v=308864b17f6e"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><span class="muted">Loading…</span></div>
@@ -93,7 +93,7 @@
     <button id="emailPendingResend" class="small-btn" type="button">Resend verification email</button>
    </section>
    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
-    <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2><button id="dashboardAnnouncements" class="text-btn" type="button">Announcements</button></div>
+    <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2></div>
     <div class="dashboard-grid">
      <div class="dashboard-metric"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></div>
      <div class="dashboard-metric"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></div>
@@ -202,7 +202,7 @@
    <div class="form-actions"><button id="deactivateCancel" class="text-btn" type="button">Cancel</button><button id="deactivateSubmit" class="small-btn settings-danger" type="submit">Deactivate account</button></div>
   </form>
  </dialog>
- <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="emailForm" class="form-fields"><p class="muted">Add your email to receive task and deadline updates. Email alerts are optional, and in-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> Send me email alerts</label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSkip" type="button" class="text-btn hidden">Skip for now</button><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
+ <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span><strong>Send me email alerts</strong> for tasks and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span><strong>Send me email alerts</strong> for announcements</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSkip" type="button" class="text-btn hidden">Skip for now</button><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
  <dialog id="personDialog" class="modal" aria-labelledby="personHeading">
   <div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
   <form id="personForm" class="form-fields">

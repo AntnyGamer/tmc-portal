@@ -75,6 +75,26 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,is_active:p.is_active!==false,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
+ if(q==='SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE'){
+  const p=people.find(x=>x.id===String(params[0]));
+  return {rowCount:p?1:0,rows:p?[{name:p.name,is_active:p.is_active!==false}]:[]};
+ }
+ if(q.startsWith('UPDATE people SET is_active=$2,')){
+  assert.match(q,/email_enabled_at=CASE WHEN \$2 THEN email_enabled_at ELSE NULL END/);
+  assert.match(q,/email_announcements_enabled_at=CASE WHEN \$2 THEN email_announcements_enabled_at ELSE NULL END/);
+  assert.match(q,/email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL/);
+  const p=people.find(x=>x.id===String(params[0]));if(!p)return {rows:[],rowCount:0};
+  p.is_active=params[1];p.email_enabled=Boolean(p.email_enabled&&p.is_active);
+  p.email_announcements_enabled=Boolean(p.email_announcements_enabled&&p.is_active);
+  if(!p.is_active){p.email_enabled_at=null;p.email_announcements_enabled_at=null;}
+  p.email_pending=null;p.email_verify_hash=null;p.email_verify_expires=null;p.email_verification_sent_at=null;
+  p.credential_version++;
+  return {rows:[],rowCount:1};
+ }
+ if(q==='DELETE FROM portal_sessions WHERE person_id=$1'){
+  for(const [id,s] of sessions)if(s.person_id===String(params[0]))sessions.delete(id);
+  return {rows:[],rowCount:1};
+ }
  if(q==='SELECT name FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
@@ -94,10 +114,13 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const [name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode]=params;
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.startsWith('UPDATE people SET email_address=email_pending,email_enabled=TRUE')){
-  const p=people.find(x=>x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
+ if(q.startsWith('UPDATE people SET email_address=email_pending,')){
+  assert.match(q,/WHERE is_active=TRUE AND email_verify_hash=\$1/);
+  const p=people.find(x=>x.is_active!==false&&x.email_verify_hash===params[0]&&x.email_pending&&x.email_verify_expires&&new Date(x.email_verify_expires)>new Date());
   if(!p)return {rowCount:0,rows:[]};
-  p.email_address=p.email_pending;p.email_enabled=true;p.email_enabled_at=new Date();
+  p.email_address=p.email_pending;p.email_enabled=p.email_pending_tasks!==false;p.email_enabled_at=p.email_enabled?new Date():null;
+  p.email_announcements_enabled=p.email_pending_announcements===true;
+  p.email_announcements_enabled_at=p.email_announcements_enabled?new Date():null;
   p.email_pending=null;p.email_verify_hash=null;p.email_verify_expires=null;p.email_prompt_dismissed_at=new Date();
   return {rowCount:1,rows:[{id:p.id}]};
  }
@@ -130,7 +153,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   req.on('error',reject);req.end(new URLSearchParams({token}).toString());
  });
  const previousBase=process.env.PUBLIC_BASE_URL;
- const person=people[1],fields=['email_address','email_enabled','email_enabled_at','email_pending','email_verify_hash','email_verify_expires','email_prompt_dismissed_at'];
+ const person=people[1],fields=['email_address','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','email_pending_tasks','email_pending_announcements','email_pending','email_verify_hash','email_verify_expires','email_prompt_dismissed_at'];
  const before=Object.fromEntries(fields.map(k=>[k,person[k]]));
  const token=crypto.randomBytes(32).toString('hex');
  process.env.PUBLIC_BASE_URL='https://portal.example.org';
@@ -147,6 +170,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   assert.match(confirmed.body,/Email confirmed/);
   assert.equal(person.email_address,'person@example.org');
   assert.equal(person.email_enabled,true);
+  assert.equal(person.email_announcements_enabled,false);
   assert.equal(person.email_pending,null);
   const replay=await post('https://tmc-leadership-portal.onrender.com',token);
   assert.equal(replay.status,400,'A used verification token must not be accepted twice');
@@ -348,6 +372,38 @@ test('completed history is paginated without losing PostgreSQL timestamp precisi
  }finally{tasks.splice(start);}
 }));
 
+test('admin deactivation clears stale task and announcement opt-in dates',()=>withServer(async base=>{
+ const p=people[1],keys=['is_active','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','email_pending','email_verify_hash','email_verify_expires','email_verification_sent_at','credential_version'];
+ const before=Object.fromEntries(keys.map(key=>[key,p[key]]));
+ try{
+  p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
+  p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
+  p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
+  const token=crypto.randomBytes(32).toString('hex');
+  p.email_pending='pending@example.org';p.email_verify_hash=crypto.createHash('sha256').update(token).digest('hex');
+  p.email_verify_expires=new Date(Date.now()+600_000);p.email_verification_sent_at=new Date();
+  const attemptVerify=()=>fetch(base+'/email/verify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token})});
+  const session=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.171'});
+  assert.equal(session.status,200,'Admin login: '+JSON.stringify(session.json));
+  const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
+  assert.equal(off.status,200,'Deactivate: '+JSON.stringify(off.json));
+  assert.equal(p.is_active,false);
+  assert.equal(p.email_enabled,false);
+  assert.equal(p.email_announcements_enabled,false);
+  assert.equal(p.email_enabled_at,null);
+  assert.equal(p.email_announcements_enabled_at,null);
+  assert.equal(p.email_pending,null);
+  assert.equal(p.email_verify_hash,null);
+  assert.equal(p.email_verify_expires,null);
+  assert.equal((await attemptVerify()).status,400,'deactivated accounts cannot confirm pending email subscriptions');
+  const on=await request(base,'/api/people/2/active','PATCH',{active:true},session.cookie);
+  assert.equal(on.status,200);
+  assert.equal(p.is_active,true);
+  assert.equal(p.email_announcements_enabled,false,'reactivation cannot restore an old opt-in');
+  assert.equal((await attemptVerify()).status,400,'the old verification link stays revoked after reactivation');
+ }finally{Object.assign(p,before);}
+}));
+
 test('re-entering the shared password cannot reset personal-password rate limits',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.42'};
  let gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
@@ -396,4 +452,22 @@ test('database TLS settings preserve certificate and hostname verification',()=>
 test('member IDs reject ambiguous non-scalar and unsafe numeric input',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'192.0.2.150'};const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
  for(const person_id of [[1],{id:'1'},1.5,9007199254740992])assert.equal((await request(base,'/api/member','POST',{person_id,password:'incorrect'},gate.cookie,ip)).status,400);
+}));
+
+test('email verification can enable announcement alerts without task emails',()=>withServer(async base=>{
+ const person=people[1],keys=['email_address','email_enabled','email_enabled_at','email_announcements_enabled','email_announcements_enabled_at','email_pending_tasks','email_pending_announcements','email_pending','email_verify_hash','email_verify_expires'];
+ const original=Object.fromEntries(keys.map(k=>[k,person[k]])),token=crypto.randomBytes(32).toString('hex');
+ try{
+  person.email_pending='announcements@example.org';
+  person.email_pending_tasks=false;
+  person.email_pending_announcements=true;
+  person.email_verify_hash=crypto.createHash('sha256').update(token).digest('hex');
+  person.email_verify_expires=new Date(Date.now()+60_000);
+  const res=await fetch(base+'/email/verify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token})});
+  assert.equal(res.status,200);
+  assert.equal(person.email_address,'announcements@example.org');
+  assert.equal(person.email_enabled,false,'announcement-only subscriptions must not enable task mail');
+  assert.equal(person.email_announcements_enabled,true);
+  assert.ok(person.email_announcements_enabled_at);
+ }finally{Object.assign(person,original);}
 }));

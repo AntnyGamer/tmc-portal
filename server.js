@@ -173,6 +173,10 @@ async function initializeDatabase(){await pool.query(`
   email_address VARCHAR(254),
   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   email_enabled_at TIMESTAMPTZ,
+  email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  email_announcements_enabled_at TIMESTAMPTZ,
+  email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE,
+  email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE,
   email_pending VARCHAR(254),
   email_verify_hash VARCHAR(64),
   email_verify_expires TIMESTAMPTZ,
@@ -192,6 +196,10 @@ async function initializeDatabase(){await pool.query(`
  -- Add the optional participation label to existing accounts without changing data.
  ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
   CHECK(participation_mode IN ('in_person','remote'));
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -451,7 +459,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
    }
    if(!response){
     await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
-      email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+      email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
       activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
       WHERE id=$1`,[req.user.personId]);
     await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
@@ -565,7 +573,7 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
-  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
+  await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,email_enabled_at=CASE WHEN $2 THEN email_enabled_at ELSE NULL END,email_announcements_enabled=CASE WHEN $2 THEN email_announcements_enabled ELSE FALSE END,email_announcements_enabled_at=CASE WHEN $2 THEN email_announcements_enabled_at ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
@@ -912,11 +920,13 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,
 });
 // Members choose their own verified email address. Administrators cannot opt in other users.
 app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT email_address,email_enabled,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
+ const {rows}=await pool.query('SELECT email_address,email_enabled,email_announcements_enabled,email_pending_tasks,email_pending_announcements,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
  const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
- res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),pending,
+ res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
+  announcementsEnabled:Boolean(preference.email_announcements_enabled),pending,
+  pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
   prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
 }catch(error){next(error);}});
@@ -925,32 +935,31 @@ app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,ne
  res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
- const enabled=req.body?.enabled;
- if(typeof enabled!=='boolean')return res.status(400).json({error:'Specify whether you want email alerts.'});
- if(!enabled){await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);return res.json({ok:true,enabled:false});}
+ const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
+ if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean')
+  return res.status(400).json({error:'Choose which email alerts you want.'});
+ if(!enabled&&!announcementsEnabled){
+  await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
+  return res.json({ok:true,enabled:false,announcementsEnabled:false});
+ }
  if(!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
  const address=emailAddress(req.body?.email);
  if(!address)return res.status(400).json({error:'Enter a valid email address.'});
- const current=await pool.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[req.user.personId]);
+ const current=await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId]);
  if(current.rows[0]?.email_address===address){
-  await pool.query('UPDATE people SET email_enabled=TRUE,email_enabled_at=NOW(),email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
-  return res.json({ok:true,enabled:true,verified:true});
+  await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled]);
+  return res.json({ok:true,enabled,announcementsEnabled,verified:true});
  }
  const token=crypto.randomBytes(32).toString('hex');
- const changed=await pool.query(`UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL '24 hours',
-  email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW()
-  WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL '5 minutes') RETURNING email_verification_sent_at,email_verify_expires`,
-  [req.user.personId,address,tokenHash(token)]);
+ const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5 WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
+  [req.user.personId,address,tokenHash(token),enabled,announcementsEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
-  text:`Confirm that you want optional task notifications by opening this link:
-${publicPortalOrigin()}/email/verify?token=${token}
-
-This request expires in 24 hours. If you did not request this, ignore this message.`,
-  idempotencyKey:`tmc-verify-${tokenHash(token)}`});}
+  text:'Confirm your email to receive your selected portal updates (tasks, announcements, or both):\n'+publicPortalOrigin()+'/email/verify?token='+token+'\n\nThis request expires in 24 hours. If you did not request it, ignore this message.',
+  idempotencyKey:'tmc-verify-'+tokenHash(token)});}
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,tokenHash(token)]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
- res.json({ok:true,pending:address,verified:false,
+ res.json({ok:true,pending:address,pendingTasks:enabled,pendingAnnouncements:announcementsEnabled,verified:false,
   resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET never activates email alerts: link-preview crawlers cannot use the token.
@@ -958,8 +967,8 @@ function emailVerifyPage({kind='confirm',token=null}={}){
  const valid=kind==='confirm';
  const success=kind==='success';
  const title=valid?'Confirm email alerts':success?'Email confirmed':'Confirmation link unavailable';
- const message=valid?'Confirm that you want The Moral Coalition Portal to email you task notifications. You can change this preference in Settings at any time.':
-  success?'Your email address is verified and task notification emails are now enabled. You can return to your portal.':
+ const message=valid?'Confirm your email address to receive your selected portal notifications. You can change your preferences in Settings at any time.':
+  success?'Your email is verified and your selected email alerts are enabled. You can return to your portal.':
   'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
  const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
   '<a class="button" href="/">Return to portal</a>';
@@ -991,16 +1000,19 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
   return res.status(400).type('html').send(emailVerifyPage({kind:'invalid'}));
  await initDb();
- const updated=await pool.query(`UPDATE people SET email_address=email_pending,email_enabled=TRUE,email_enabled_at=NOW(),
+ const updated=await pool.query(`UPDATE people SET email_address=email_pending,
+  email_enabled=email_pending_tasks,email_enabled_at=CASE WHEN email_pending_tasks THEN NOW() ELSE NULL END,
+  email_announcements_enabled=email_pending_announcements,
+  email_announcements_enabled_at=CASE WHEN email_pending_announcements THEN NOW() ELSE NULL END,
   email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
-  WHERE email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
+  WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
 // The Drive folder is private. All reads require a named portal member; writes require admin.
 const resourceFeatures=registerPortalFeatures(app,{
  pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
 });
-async function resourceContext(req){
+function resourceContext(req){
  const scope=resourceFeatures.scopeFrom(req);
  return {scope,drive:resourceDrives[scope]};
 }
@@ -1009,14 +1021,14 @@ async function logResourceEvent(user,action,name,scope){
  catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
 }
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
  const files=await drive.list();
  res.json({configured:true,files,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
-  const {drive}=await resourceContext(req);
+  const {drive}=resourceContext(req);
   const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
    await drive.download(req.params.id,{preview:mode==='preview'});
   if(mode==='preview'){
@@ -1046,19 +1058,19 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
  try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
  catch{return res.status(400).json({error:'Invalid file name.'});}
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const file=await drive.upload({name,buffer:req.body});
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
  res.json({file,previousName});
 }catch(error){next(error);}});
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const {scope,drive}=await resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});

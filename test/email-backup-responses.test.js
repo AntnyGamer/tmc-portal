@@ -82,8 +82,8 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.ok(!JSON.stringify(backup.body).includes('portal_sessions'));
   assert.equal((await request('/api/email-preferences/skip','POST',{},member)).status,200);
   assert.equal((await request('/api/session','GET',undefined,member)).body.emailPrompt,false);
-  assert.equal((await request('/api/email-preferences','POST',{enabled:true,email:'invalid'},member)).status,400);
-  const changed=await request('/api/email-preferences','POST',{enabled:true,email:'person@example.org'},member);
+  assert.equal((await request('/api/email-preferences','POST',{enabled:true,announcementsEnabled:false,email:'invalid'},member)).status,400);
+  const changed=await request('/api/email-preferences','POST',{enabled:true,announcementsEnabled:false,email:'person@example.org'},member);
   assert.equal(changed.status,200);assert.equal(changed.body.pending,'person@example.org');assert.equal(deliveries.length,1);
   assert.ok(deliveries[0].text.includes('https://portal.example.org/email/verify?token='));
   assert.equal((await database.query('SELECT email_enabled FROM people WHERE id=2')).rows[0].email_enabled,false);
@@ -98,7 +98,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.match(await verify.text(),/Email confirmed/,'Successful verification must show a styled result, not plain text');
   assert.equal((await database.query('SELECT email_enabled,email_address FROM people WHERE id=2')).rows[0].email_address,'person@example.org');
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,true);
-  assert.equal((await request('/api/email-preferences','POST',{enabled:false},member)).status,200);
+  assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false},member)).status,200);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,false);
  }finally{
   global.fetch=nativeFetch;delete process.env.RESEND_API_KEY;delete process.env.EMAIL_FROM;delete process.env.PUBLIC_BASE_URL;

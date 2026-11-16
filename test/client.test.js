@@ -1118,6 +1118,84 @@ test('email preferences opened from Settings hide the first-time Skip button',as
  assert.equal(p.$('emailSave').disabled,false);
 });
 
+test('announcement email deep link opens its exact notice after member sign-in',async t=>{
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/announcements'))return json({items:url.endsWith('focus=42')?[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
+   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}]:[]});
+  if(url==='/api/rules')return json({acknowledged:true,version:'1'});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.w.location.hash='#announcement-42';
+ await turn();
+ assert.equal(p.$('announcementsDialog').open,false,'the URL hash cannot bypass sign-in');
+ p.activate();await turn();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=42').length,1,'deep links should not require a duplicate list request');
+ const row=p.$('announcement-42');
+ assert.ok(row,'linked notice is present');
+ assert.match(row.textContent,/Friday gathering/);
+ assert.equal(p.w.document.activeElement,row,'linked notice receives keyboard focus');
+ p.$('announcementsDialog').close();
+ p.w.location.hash='#announcement-99';p.w.dispatchEvent(new p.w.Event('hashchange'));
+ await turn();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ assert.match(p.$('announcementsMessage').textContent,/not available to your account/);
+});
+
+test('older deep-linked announcement remains available after marking it read',async t=>{
+ let read=false;
+ const linked={id:'5',title:'Older notice',body:'Please review.',audience:'all',requires_ack:true,
+  pinned:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements/5/read'&&options?.method==='POST'){read=true;return json({ok:true});}
+  if(url==='/api/announcements?focus=5')return json({items:[{...linked,is_read:read}]});
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.w.location.hash='#announcement-5';
+ p.activate();await turn();await turn();
+ assert.ok(p.$('announcement-5'));
+ p.$('announcement-5').querySelector('button[data-ann-action="read"]').click();
+ await turn();await turn();
+ assert.equal(read,true);
+ assert.ok(p.$('announcement-5'),'a normal refresh must retain the linked older announcement');
+ assert.equal(p.$('announcement-5').querySelector('button[data-ann-action="read"]'),null);
+ assert.ok(p.$('announcement-5').querySelector('button[data-ann-action="ack"]'),'acknowledgment remains available');
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=5').length,2);
+ p.$('announcementsDialog').close();
+ p.$('shortcutUpdates').click();await turn();await turn();
+ assert.equal(p.$('announcement-5'),null,'ordinary browsing should restore the normal recent list');
+ assert.ok(p.requests.some(r=>r.url==='/api/announcements'),'normal browsing should not keep the focus');
+});
+
+test('email preferences can enable announcement-only delivery and default it off',async t=>{
+ let saved=null;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))
+   return json({configured:true,email:'member@example.org',enabled:true,announcementsEnabled:false,pending:''});
+  if(url==='/api/email-preferences'&&options?.method==='POST'){
+   saved=JSON.parse(options.body);
+   return json({ok:true,verified:true,enabled:saved.enabled,announcementsEnabled:saved.announcementsEnabled});
+  }
+ });
+ p.activate();
+ assert.equal(p.$('dashboardAnnouncements'),null,'duplicate dashboard button must be removed');
+ assert.equal(p.$('shortcutUpdates').textContent,'Announcements','navigation shortcut remains');
+ p.$('emailSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('emailEnabled').checked,true);
+ assert.equal(p.$('emailAnnouncementsEnabled').checked,false,'announcements are opted out by default');
+ assert.match(p.$('emailDialog').textContent,/Send me email alerts for tasks and deadlines/);
+ assert.match(p.$('emailDialog').textContent,/Send me email alerts for announcements/);
+ assert.match(p.$('emailMessage').textContent,/Alerts are enabled for your email\./);
+ p.$('emailEnabled').checked=false;
+ p.$('emailAnnouncementsEnabled').checked=true;
+ p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(saved,{email:'member@example.org',enabled:false,announcementsEnabled:true});
+ assert.equal(p.$('emailDialog').open,false);
+});
+
 test('email preferences stay read-only when loading fails',async t=>{
  const p=await portal(t,url=>url==='/api/email-preferences'?json({error:'Service unavailable'},503):undefined);
  p.activate();
@@ -1728,7 +1806,7 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  assert.equal(announcementReplies.length,1);
  assert.equal(rulesReplies.length,1);
  p.$('shortcutUpdates').click();
- p.$('dashboardAnnouncements').click();
+ p.$('shortcutUpdates').click();
  assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
  assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
 
@@ -1755,7 +1833,7 @@ test('announcement refreshes share in-flight reads and discard stale results',as
   'An older rules response must not undo a fresh acknowledgment status');
 
  // Coalescing is only in-flight; subsequent openings must still check the server.
- p.$('dashboardAnnouncements').click();
+ p.$('shortcutUpdates').click();
  assert.equal(announcementReplies.length,3);
  assert.equal(rulesReplies.length,3);
  announcementReplies[2](json({items:[item('Newest announcement')]}));
