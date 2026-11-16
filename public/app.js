@@ -299,7 +299,9 @@ async function refreshNotifications({force=false}={}){
   const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   const latest=data.notifications.slice(0,15);
-  if(notifications.expanded){
+  if(notifications.expanded||notifications.loadingMore){
+   // An in-flight older-page request still uses the previous page boundary.
+   // Preserve those rows even if a new notification shifts the newest 15.
    const recentIds=new Set(latest.map(item=>String(item.id)));
    notifications.items=[...latest,...notifications.items.filter(item=>!recentIds.has(String(item.id)))];
   }else{
