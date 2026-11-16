@@ -206,7 +206,7 @@
   }else openLinkedAnnouncement();
  }
  window.addEventListener('hashchange',openLinkedAnnouncement);
- $('shortcutUpdates').addEventListener('click',openAnnouncements);
+ $('shortcutUpdates').addEventListener('click',()=>openAnnouncements());
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
