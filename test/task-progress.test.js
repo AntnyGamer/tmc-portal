@@ -247,16 +247,19 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    }
    assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
   });
-  await t.test('only the latest 15 notices appear and older unread notices do not inflate the badge',async()=>{
+  await t.test('only the latest 15 notices appear, but all unread notices count toward the badge',async()=>{
    await database.query(`WITH added AS (
     INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title)
     SELECT $1,2,'Task Member','Latest notification '||number FROM generate_series(1,20) number RETURNING id
    ) INSERT INTO notification_recipients(notification_id,person_id) SELECT a.id,p.id FROM added a CROSS JOIN people p`,[id]);
    await database.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=1 AND notification_id IN(SELECT id FROM task_notifications ORDER BY id DESC LIMIT 15)');
    const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
-   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,0);assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,15);
+   const adminUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total);
+   const memberUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=2 AND read_at IS NULL')).rows[0].total);
+   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,adminUnread);
+   assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,memberUnread);
    assert.equal(read.notifications[0].task_title,'Latest notification 20');assert.equal(read.notifications[14].task_title,'Latest notification 6');
-   assert.ok(Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total)>0);
+   assert.ok(adminUnread>0,'older unread notifications must count even when all 15 visible notifications are read');
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
