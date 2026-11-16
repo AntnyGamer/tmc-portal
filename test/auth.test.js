@@ -80,8 +80,8 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   return {rowCount:p?1:0,rows:p?[{name:p.name,is_active:p.is_active!==false}]:[]};
  }
  if(q.startsWith('UPDATE people SET is_active=$2,')){
-  assert.match(q,/email_enabled_at=CASE WHEN \\$2 THEN email_enabled_at ELSE NULL END/);
-  assert.match(q,/email_announcements_enabled_at=CASE WHEN \\$2 THEN email_announcements_enabled_at ELSE NULL END/);
+  assert.match(q,/email_enabled_at=CASE WHEN \$2 THEN email_enabled_at ELSE NULL END/);
+  assert.match(q,/email_announcements_enabled_at=CASE WHEN \$2 THEN email_announcements_enabled_at ELSE NULL END/);
   const p=people.find(x=>x.id===String(params[0]));if(!p)return {rows:[],rowCount:0};
   p.is_active=params[1];p.email_enabled=Boolean(p.email_enabled&&p.is_active);
   p.email_announcements_enabled=Boolean(p.email_announcements_enabled&&p.is_active);
