@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -908,6 +908,28 @@ test('resource filtering reuses cached DOM cards and resets them on Lock',async 
  assert.equal(p.$('resourcesList').querySelector('.resource-row'),rows[0],'search should not rebuild cards');
  p.client.screen('locked');
  assert.equal(p.$('resourcesList').children.length,0);
+});
+
+test('resource refresh drops detached card references while requesting new files',async t=>{
+ let resolveRefresh,loads=0;
+ const files=[{id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.pdf',mimeType:'application/pdf',size:100}];
+ const p=await portal(t,url=>{
+  if(url!=='/api/resources?scope=member')return;
+  return ++loads===1?json({configured:true,files,canManage:false}):new Promise(resolve=>{resolveRefresh=resolve;});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.client.resources.cards.length,1);
+ assert.ok(p.client.resources.emptyMessage);
+ const originalCard=p.client.resources.cards[0];
+ p.$('resourcesRefresh').click();await turn();
+ assert.equal(loads,2);
+ assert.equal(p.client.resources.cards.length,0,'old detached cards should not be retained during reload');
+ assert.deepEqual(p.client.resources.searchNames,[]);
+ assert.equal(p.client.resources.emptyMessage,null);
+ assert.equal(p.$('resourcesList').children.length,0);
+ resolveRefresh(json({configured:true,files,canManage:false}));await turn();await turn();
+ assert.equal(p.client.resources.cards.length,1);
+ assert.notEqual(p.client.resources.cards[0],originalCard);
 });
 
 test('Member resources only show readable files to regular members and clear on Lock',async t=>{
