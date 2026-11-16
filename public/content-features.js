@@ -133,6 +133,7 @@
  function editAnnouncement(a){
   $('announcementsEditor').classList.remove('hidden');
   $('announcementsEditorHeading').textContent=a?'Edit announcement':'New announcement';
+  $('announcementSave').textContent=a?'Update announcement':'Send announcement';
   $('announcementId').value=a?.id||'';
   $('announcementTitle').value=a?.title||'';
   $('announcementBody').value=a?.body||'';
