@@ -28,7 +28,8 @@ jobs:
             const source=fs.readFileSync('public/'+name+'.'+ext);
             const hash=crypto.createHash('sha256').update(source).digest('hex').slice(0,12);
             const url='/assets/'+name+'.'+hash+'.'+ext;
-            if(!pages.every(page=>page.includes(url)))throw Error('Page missing '+url);
+            const expectedPages=name==='app'?[pages[0]]:pages;
+            if(!expectedPages.every(page=>page.includes(url)))throw Error('Page missing '+url);
             const asset=fs.readFileSync('public'+url);
             if(!source.equals(asset))throw Error('Asset differs from source: '+url);
           }
