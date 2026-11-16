@@ -32,7 +32,7 @@ let indexedTasks=null,indexedTaskCount=0;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:''};
 const taskActions=new Set();
 const donations={page:null,cell:null,loading:false,saving:false,revision:0};
 
@@ -132,7 +132,7 @@ function clearPrivateData(){
  resetPagedCollection(archive,'tasks');
  resetPagedCollection(trash);
  resetPagedCollection(activity);
- Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null});
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
  $('notificationsList').replaceChildren();$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
@@ -279,6 +279,13 @@ function renderNotifications(){
  const badge=$('notificationBadge');badge.textContent=notifications.unread>99?'99+':String(notifications.unread);badge.classList.toggle('hidden',!notifications.unread);
  $('notificationsButton').setAttribute('aria-label',notifications.unread?`Notifications, ${notifications.unread} unread`:'Notifications');
  $('markNotificationsRead').disabled=!notifications.unread;
+ const more=$('loadNotificationsMore');
+ more.classList.toggle('hidden',!notifications.nextCursor);
+ more.disabled=notifications.loadingMore;
+ more.textContent=notifications.loadingMore?'Loading…':'Show older notifications';
+ $('notificationsHistoryError').textContent=notifications.historyError;
+ $('notificationsHistoryError').classList.toggle('hidden',!notifications.historyError);
+ $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!notifications.historyError);
  const content=JSON.stringify(notifications.items);
  if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';notifications.rendered=content;}
 }
@@ -291,10 +298,42 @@ async function refreshNotifications({force=false}={}){
   const newest=data.notifications[0];
   const hasNew=notifications.initialized&&newest&&(notifications.latestId===null||BigInt(newest.id)>BigInt(notifications.latestId));
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
-  notifications.items=data.notifications.slice(0,15);notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+  const latest=data.notifications.slice(0,15);
+  if(notifications.expanded){
+   const recentIds=new Set(latest.map(item=>String(item.id)));
+   notifications.items=[...latest,...notifications.items.filter(item=>!recentIds.has(String(item.id)))];
+  }else{
+   notifications.items=latest;
+   notifications.nextCursor=data.next_cursor||null;
+  }
+  notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
  }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
  finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
+}
+async function loadOlderNotifications(){
+ if(!authenticated()||notifications.loadingMore||!notifications.nextCursor)return;
+ const version=sessionVersion,revision=++notifications.moreRevision,cursor=notifications.nextCursor;
+ notifications.loadingMore=true;notifications.historyError='';renderNotifications();
+ try{
+  const data=await api('/api/notifications?before='+encodeURIComponent(cursor));
+  if(version!==sessionVersion||revision!==notifications.moreRevision||!authenticated())return;
+  if(!Array.isArray(data.notifications)||!('next_cursor' in data)||
+   (data.next_cursor!==null&&!/^[1-9][0-9]{0,17}$/.test(data.next_cursor)))
+   throw Error('Invalid notification history response.');
+  const existing=new Set(notifications.items.map(item=>String(item.id)));
+  notifications.items.push(...data.notifications.filter(item=>!existing.has(String(item.id))));
+  notifications.nextCursor=data.next_cursor;
+  notifications.expanded=true;
+  notifications.rendered=null;
+ }catch(error){
+  if(version===sessionVersion&&revision===notifications.moreRevision)
+   notifications.historyError=error.message;
+ }finally{
+  if(version===sessionVersion&&revision===notifications.moreRevision){
+   notifications.loadingMore=false;renderNotifications();
+  }
+ }
 }
 function taskProgress(t){
  const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
@@ -1138,7 +1177,19 @@ $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.ov
 $('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
-$('markNotificationsRead').addEventListener('click',async()=>{const button=$('markNotificationsRead');button.disabled=true;try{await api('/api/notifications/read',{method:'POST'});await refreshNotifications({force:true});}catch(error){notice(error.message);}finally{if(authenticated())button.disabled=!notifications.unread;}});
+$('loadNotificationsMore').addEventListener('click',loadOlderNotifications);
+$('markNotificationsRead').addEventListener('click',async()=>{
+ const button=$('markNotificationsRead');button.disabled=true;
+ try{
+  await api('/api/notifications/read',{method:'POST'});
+  notifications.moreRevision++;notifications.loadingMore=false;
+  const markedAt=new Date().toISOString();
+  notifications.items=notifications.items.map(item=>({...item,read_at:item.read_at||markedAt}));
+  notifications.unread=0;notifications.rendered=null;renderNotifications();
+  await refreshNotifications({force:true});
+ }catch(error){notice(error.message);}
+ finally{if(authenticated())button.disabled=!notifications.unread;}
+});
 document.addEventListener('click',event=>{if(!event.target.closest('.notifications-area'))toggleNotifications(false);if(!event.target.closest('.account-menu-area'))toggleAccountMenu(false);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menuWasOpen=!$('accountMenu').classList.contains('hidden');toggleNotifications(false);toggleAccountMenu(false);if(menuWasOpen)$('accountMenuButton').focus();}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')refreshNotifications();});
