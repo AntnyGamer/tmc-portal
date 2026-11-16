@@ -444,7 +444,7 @@ test('admin deactivation clears stale task and announcement opt-in dates',()=>wi
   p.is_active=true;p.email_enabled=true;p.email_announcements_enabled=true;
   p.email_enabled_at=new Date('2026-01-01T00:00:00Z');
   p.email_announcements_enabled_at=new Date('2026-01-01T00:00:00Z');
-  const session=await login(base);
+  const session=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.171'});
   assert.equal(session.status,200,'Admin login: '+JSON.stringify(session.json));
   const off=await request(base,'/api/people/2/active','PATCH',{active:false},session.cookie);
   assert.equal(off.status,200,'Deactivate: '+JSON.stringify(off.json));
