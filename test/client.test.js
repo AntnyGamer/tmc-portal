@@ -57,6 +57,14 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
 });
 
+test('content feature cache URL changes with its source bytes',()=>{
+ const bytes=fs.readFileSync(path.join(root,'public/content-features.js'));
+ const version=require('node:crypto').createHash('sha1')
+  .update(`blob ${bytes.length}\0`).update(bytes).digest('hex').slice(0,12);
+ assert.ok(html.includes(`src="/content-features.js?v=${version}"`),
+  'A new content module must bypass the one-hour browser cache');
+});
+
 test('service worker registration points to a real public file',()=>{
  for(const match of contentSource.matchAll(/navigator\.serviceWorker\.register\(['"]\/([^'"]+)['"]/g))
   assert.ok(fs.existsSync(path.join(root,'public',match[1])),`Missing service worker: /${match[1]}`);
