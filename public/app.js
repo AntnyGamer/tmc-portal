@@ -49,8 +49,16 @@ const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
-const rankOrder=p=>{const n=state.ranks.indexOf(firstRank(p));return n<0?999:n;};
-const roleLabel=role=>{const index=state.ranks.indexOf(role);return index<0?role:`${role} (#${index+1})`;};
+let rankedRoles=null,rolePositions=new Map();
+function rolePosition(role){
+ if(rankedRoles!==state.ranks){
+  rankedRoles=state.ranks;
+  rolePositions=new Map(state.ranks.map((name,index)=>[name,index]));
+ }
+ return rolePositions.get(role);
+}
+const rankOrder=p=>rolePosition(firstRank(p))??999;
+const roleLabel=role=>{const index=rolePosition(role);return index===undefined?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 function formattedDate(s,withTime=false){
