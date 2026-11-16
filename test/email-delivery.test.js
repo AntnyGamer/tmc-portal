@@ -45,7 +45,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
   CREATE TABLE portal_announcements(
    id BIGSERIAL PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 1,archived BOOLEAN NOT NULL DEFAULT FALSE,
    audience TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,creator_name TEXT NOT NULL,
-   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
   CREATE TABLE portal_announcement_email_recipients(
    announcement_id BIGINT NOT NULL,person_id BIGINT NOT NULL,revision INTEGER NOT NULL,
@@ -106,6 +106,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.deepEqual(calls[2].body.to,['recipient@example.org']);
  assert.match(calls[2].body.subject,/Upcoming event/);
  assert.match(calls[2].body.text,/We meet Friday/);
+ assert.match(calls[2].body.text,/#announcement-1/,'email links directly to the new announcement');
  const sent=await pg.query('SELECT email_sent_at,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id=3');
  assert.ok(sent.rows[0].email_sent_at);
  assert.equal(sent.rows[0].email_attempts,1);

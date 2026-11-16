@@ -1118,6 +1118,29 @@ test('email preferences opened from Settings hide the first-time Skip button',as
  assert.equal(p.$('emailSave').disabled,false);
 });
 
+test('announcement email deep link opens its exact notice after member sign-in',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
+   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}]});
+  if(url==='/api/rules')return json({acknowledged:true,version:'1'});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true});
+ p.w.location.hash='#announcement-42';
+ await turn();
+ assert.equal(p.$('announcementsDialog').open,false,'the URL hash cannot bypass sign-in');
+ p.activate();await turn();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ const row=p.$('announcement-42');
+ assert.ok(row,'linked notice is present');
+ assert.match(row.textContent,/Friday gathering/);
+ assert.equal(p.w.document.activeElement,row,'linked notice receives keyboard focus');
+ p.$('announcementsDialog').close();
+ p.w.location.hash='#announcement-99';p.w.dispatchEvent(new p.w.Event('hashchange'));
+ await turn();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ assert.match(p.$('announcementsMessage').textContent,/not available to your account/);
+});
+
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
  let saved=null;
  const p=await portal(t,(url,options)=>{

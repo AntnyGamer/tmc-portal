@@ -164,7 +164,7 @@ test('resource activity orders newest timestamps first across pages',async t=>{
  assert.equal((await req('/api/resources/activity','volunteer')).status,403);
 });
 
-test('new and revised announcements queue email only for opted-in visible recipients',async t=>{
+test('only newly created announcements queue email for opted-in visible recipients',async t=>{
  const {req,pg}=await setup(t);
  await pg.exec(`UPDATE people SET email_address=lower(name)||'@example.org',
   email_announcements_enabled=TRUE WHERE id IN (1,2,3)`);
@@ -178,7 +178,7 @@ test('new and revised announcements queue email only for opted-in visible recipi
  const modified=await req('/api/announcements/'+id,'admin','PATCH',{...a,audience:'all',title:'Updated for everyone'});
  assert.equal(modified.status,200);
  const revisions=await pg.query('SELECT person_id::text,revision FROM portal_announcement_email_recipients WHERE announcement_id=$1 ORDER BY revision,person_id',[id]);
- assert.deepEqual(revisions.rows.map(r=>[r.person_id,r.revision]),[['1',1],['2',1],['1',2],['2',2],['3',2]]);
+ assert.deepEqual(revisions.rows.map(r=>[r.person_id,r.revision]),[['1',1],['2',1]],'editing must not queue another email');
  await pg.query('UPDATE people SET email_announcements_enabled=FALSE WHERE id=3');
  const next=await req('/api/announcements','admin','POST',{...a,audience:'all',title:'Another announcement'});
  assert.equal(next.status,201);
