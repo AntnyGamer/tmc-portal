@@ -124,7 +124,22 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal(result.status,200);
    assert.equal(result.body.notifications.length,15,'keep the feed limited for performance');
    assert.equal(result.body.unread_count,18,'count every unread notification for the signed-in person');
+   assert.match(result.body.next_cursor,/^[1-9][0-9]*$/);
+   const older=await request('/api/notifications?before='+result.body.next_cursor,'GET',undefined,other);
+   assert.equal(older.status,200);
+   assert.equal(older.body.notifications.length,3);
+   assert.equal(older.body.next_cursor,null,'the final page must not offer another load');
+   assert.equal(new Set([...result.body.notifications,...older.body.notifications].map(n=>n.id)).size,18);
+   assert.equal(older.body.unread_count,undefined,'older pages must not recount unread notifications');
+   for(const cursor of ['not-an-id','0','01','18446744073709551616']){
+    const invalid=await request('/api/notifications?before='+cursor,'GET',undefined,other);
+    assert.equal(invalid.status,400,'reject invalid notification cursor '+cursor);
+   }
    const leadership=await request('/api/notifications','GET',undefined,leader);
+   const otherCursor=await request('/api/notifications?before='+result.body.next_cursor,'GET',undefined,leader);
+   assert.equal(otherCursor.status,200);
+   assert.ok(otherCursor.body.notifications.every(n=>!n.task_title.startsWith('Unread test')),
+    'older pages must retain their account-category restrictions');
    assert.equal(leadership.body.unread_count,leaderUnreadBefore,
     'do not count another category’s notifications');
    assert.ok(leadership.body.notifications.every(n=>!n.task_title.startsWith('Unread test')));
