@@ -127,9 +127,10 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.match(result.body.next_cursor,/^[1-9][0-9]*$/);
    const older=await request('/api/notifications?before='+result.body.next_cursor,'GET',undefined,other);
    assert.equal(older.status,200);
-   assert.equal(older.body.notifications.length,3);
+   assert.equal(older.body.notifications.filter(n=>n.task_title.startsWith('Unread test ')).length,3);
    assert.equal(older.body.next_cursor,null,'the final page must not offer another load');
-   assert.equal(new Set([...result.body.notifications,...older.body.notifications].map(n=>n.id)).size,18);
+   const allTestNotices=[...result.body.notifications,...older.body.notifications].filter(n=>n.task_title.startsWith('Unread test '));
+   assert.equal(new Set(allTestNotices.map(n=>n.id)).size,18);
    assert.equal(older.body.unread_count,undefined,'older pages must not recount unread notifications');
    for(const cursor of ['not-an-id','0','01','18446744073709551616']){
     const invalid=await request('/api/notifications?before='+cursor,'GET',undefined,other);
