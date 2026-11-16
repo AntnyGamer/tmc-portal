@@ -31,7 +31,7 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
   admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
   await t.test('administrators assign a seven-day task with a goal of 35',async()=>{
-   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],unread_count:0});
+   assert.deepEqual((await request('/api/notifications','GET',undefined,member)).body,{notifications:[],next_cursor:null,unread_count:0});
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:35,repeat_days:7},admin);assert.equal(created.status,201);id=created.body.id;
    const task=await row(id);assert.equal(task.goal_count,35);assert.equal(task.progress_count,0);assert.equal(task.repeat_days,7);assert.ok(task.repeat_at>new Date());assert.equal(new Date(task.repeat_at)-new Date(task.cycle_started_at),7*86400000);
    const forbidden=await request('/api/tasks','POST',{person_id:'2',title:'Forbidden',status:'current',goal_count:35,repeat_days:7},member);assert.equal(forbidden.status,403);
