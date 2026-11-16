@@ -222,6 +222,7 @@
  $('announcementsForm').addEventListener('submit',async event=>{
   event.preventDefault();if(!state.admin||!authenticated())return;
   const id=$('announcementId').value,button=$('announcementSave');
+  if(button.disabled)return;
   const body={title:$('announcementTitle').value,body:$('announcementBody').value,
    audience:$('announcementAudience').value,pinned:$('announcementPinned').checked,
    requires_ack:$('announcementRequiresAck').checked};

@@ -1343,6 +1343,7 @@ test('Drive administrator controls are visible only when a connection is availab
 
 
 test('announcement submit button distinguishes new and edited announcements',async t=>{
+ let completeSend;
  const item={id:'7',title:'Original announcement',body:'Original message',audience:'all',
   requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,
   created_at:'2026-11-15T12:00:00Z'};
@@ -1351,7 +1352,7 @@ test('announcement submit button distinguishes new and edited announcements',asy
   if(url==='/api/rules')return json({acknowledged:false});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
   if(url==='/api/announcements/7'&&options?.method==='PATCH')return json({item});
-  if(url==='/api/announcements'&&options?.method==='POST')return json({item});
+  if(url==='/api/announcements'&&options?.method==='POST')return new Promise(resolve=>{completeSend=resolve;});
  },{withContent:true});
  p.activate();await turn();await turn();
  p.$('shortcutUpdates').click();await turn();await turn();
@@ -1364,7 +1365,17 @@ test('announcement submit button distinguishes new and edited announcements',asy
  p.$('announcementCancel').click();
  p.$('announcementsNew').click();
  assert.equal(p.$('announcementSave').textContent,'Send announcement');
+ p.$('announcementTitle').value='Follow-up announcement';
+ p.$('announcementBody').value='The meeting details.';
+ const submit=()=>p.$('announcementsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ submit();submit();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements'&&r.options?.method==='POST').length,1,
+  'A pending send must block duplicate form submissions');
+ assert.equal(p.$('announcementSave').disabled,true);
+ completeSend(json({item}));await turn();await turn();
+ assert.equal(p.$('announcementSave').disabled,false);
 });
+
 
 test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
  const id='11';
