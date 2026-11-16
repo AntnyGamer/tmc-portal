@@ -1306,6 +1306,23 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
+test('dashboard links to the three external TMC website pages',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const links=[...p.$('memberDashboard').querySelectorAll('nav.website-links a')];
+ assert.deepEqual(links.map(a=>a.textContent.trim()),['Offers','Private events','Member support']);
+ assert.deepEqual(links.map(a=>a.href),[
+  'https://www.themoralcoalition.org/offers',
+  'https://www.themoralcoalition.org/private-events',
+  'https://www.themoralcoalition.org/member-support'
+ ]);
+ for(const link of links){
+  assert.equal(link.target,'_blank');
+  assert.ok(link.relList.contains('noopener')&&link.relList.contains('noreferrer'));
+ }
+ assert.equal(p.$('memberDashboard').querySelector('nav.website-links').getAttribute('aria-label'),'TMC website links');
+});
+
 test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();
