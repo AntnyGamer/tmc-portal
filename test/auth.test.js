@@ -22,6 +22,7 @@ pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),r
 pg.Pool.prototype.query=async function(sql,params=[]){
  const q=String(sql).replace(/\s+/g,' ').trim();
  if(q.startsWith('CREATE TABLE IF NOT EXISTS people'))return {rowCount:0,rows:[]};
+ if(q.startsWith('WITH due AS MATERIALIZED'))return {rowCount:0,rows:[]};
  if(['BEGIN','COMMIT','ROLLBACK','SELECT pg_advisory_xact_lock(214,1)'].includes(q))return {rowCount:0,rows:[]};
  if(q==='SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1'){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash,credential_version:p.credential_version}]:[]};
