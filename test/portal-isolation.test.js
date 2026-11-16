@@ -188,10 +188,10 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal(created.status,201);
    assert.equal(created.body.participation_mode,'remote');
    const id=created.body.id;
-   let row=await database.query('SELECT mode FROM person_participation WHERE person_id=$1',[id]);
-   assert.equal(row.rows[0].mode,'remote');
+   let row=await database.query('SELECT participation_mode FROM people WHERE id=$1',[id]);
+   assert.equal(row.rows[0].participation_mode,'remote');
    await initializeDatabase();
-   assert.equal((await database.query('SELECT mode FROM person_participation WHERE person_id=$1',[id])).rows[0].mode,'remote');
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,'remote');
    const otherSession=await login('other',otherId,'OTHER_PERSONAL');
    const overview=await request('/api/overview','GET',undefined,otherSession);
    assert.equal(overview.body.people.find(p=>p.id===id).participation_mode,'remote');
@@ -212,9 +212,9 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
     const insert=await request('/api/people','POST',{...base,name:'Invalid '+JSON.stringify(invalid),participation_mode:invalid},admin);
     assert.equal(insert.status,400,'reject invalid create label '+JSON.stringify(invalid));
    }
-   assert.equal((await database.query('SELECT mode FROM person_participation WHERE person_id=$1',[id])).rows.length,0);
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null);
    await initializeDatabase();
-   assert.equal((await database.query('SELECT mode FROM person_participation WHERE person_id=$1',[id])).rows.length,0,
+   assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,null,
     'cleared labels stay cleared after schema initialization');
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM people WHERE id=$1',[id])).rows[0].n,1,
     'removing a label must not delete its account');
