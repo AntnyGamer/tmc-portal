@@ -81,7 +81,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name}]:[]};
  }
- if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log'))return {rows:[]};
+ if(q.startsWith('SELECT id::text,actor_name,action,subject,detail,created_at'))return {rows:[]};
  if(q.includes('SELECT is_admin FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));
   return {rows:p?[{is_admin:p.is_admin}]:[],rowCount:p?1:0};
