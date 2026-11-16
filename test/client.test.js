@@ -407,6 +407,33 @@ test('completed-task Undo automatically expires in an open cached archive',async
  }finally{p.w.Date.now=originalNow;p.w.setTimeout=originalTimer;}
 });
 
+test('refresh invalidates archive Undo timer without waiting for its deadline',async t=>{
+ const now=Date.now(),completedAt=new Date(now-120_000).toISOString();
+ const p=await portal(t,url=>{
+  if(url==='/api/archive')return json({tasks:[{id:'201',person_id:'1',title:'Past work',status:'completed',completed_at:completedAt}],nextCursor:null});
+  if(url==='/api/overview?active=1')return json({
+   people:[{id:'1',name:'Synthetic Admin',roles:['President']},{id:'2',name:'Synthetic Member',roles:['Secretary']}],
+   tasks:[{id:'401',person_id:'1',title:'New work',status:'current'}],ranks:['President','Secretary']
+  });
+ });
+ p.activate();p.$('archiveToggle').open=true;
+ const originalNow=p.w.Date.now,originalTimer=p.w.setTimeout,originalClear=p.w.clearTimeout;
+ let oldTimer=null,cancelled=false;
+ p.w.Date.now=()=>now;
+ p.w.setTimeout=(callback,ms,...args)=>{
+  if(ms>100_000&&ms<300_001){oldTimer=987654;return oldTimer;}
+  return originalTimer(callback,ms,...args);
+ };
+ p.w.clearTimeout=id=>{if(id===oldTimer)cancelled=true;else originalClear(id);};
+ try{
+  await p.client.loadArchive();
+  assert.equal(oldTimer,987654,'an Undo expiry timer must exist');
+  await p.client.reload();
+  assert.equal(cancelled,true,'replacing archive data must immediately cancel its old Undo expiry timer');
+  assert.equal(p.client.archive.loaded,false);
+ }finally{p.w.Date.now=originalNow;p.w.setTimeout=originalTimer;p.w.clearTimeout=originalClear;}
+});
+
 test('a stale archive response is discarded after task data is refreshed',async t=>{
  let resolveArchive;
  const p=await portal(t,url=>url==='/api/archive'?new Promise(resolve=>{resolveArchive=resolve;}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']}):undefined);
