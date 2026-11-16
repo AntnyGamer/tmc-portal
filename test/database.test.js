@@ -31,6 +31,11 @@ test('database initialization, session rotation, admin transactions and archive 
  }
  try{
   const gate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});assert.equal(gate.status,200);
+  const indexes=(await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='activity_log'")).rows.map(row=>row.indexname);
+  assert.ok(indexes.includes('activity_log_pkey'),'Primary key supplies ID ordering');
+  assert.ok(indexes.includes('activity_log_chronological'),'Timestamp ordering remains indexed');
+  assert.ok(!indexes.includes('activity_log_recent'),'Duplicate ID index is removed');
+
   const ownerHash=await encodePassword('INTEGRATION_OWNER');
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);
   const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
