@@ -979,12 +979,13 @@ async function openEmailPreferences(setupPrompt=false){
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
-  if(version!==sessionVersion||!$('emailDialog').open||!prefs)return;
+  if(version!==sessionVersion||!$('emailDialog').open)return;
+  if(!prefs){$('emailMessage').textContent='Couldn’t load email preferences. Close this window and try again.';return;}
   $('emailAddress').value=prefs.pending||prefs.email||'';
   $('emailEnabled').checked=Boolean(prefs.enabled||prefs.pending||(!prefs.email&&!prefs.pending));
   $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled?'Alerts are enabled for your confirmed email.':'Enter your email to receive a confirmation link. Alerts are selected by default.';
+  $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
- finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
 // A skippable one-time setup prompt only when delivery is configured.
