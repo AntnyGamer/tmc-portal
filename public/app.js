@@ -34,7 +34,7 @@ const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,re
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:''};
+const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:'',refreshError:''};
 const taskActions=new Set();
 const donations={page:null,cell:null,loading:false,saving:false,revision:0};
 
@@ -145,7 +145,7 @@ function clearPrivateData(){
  resetPagedCollection(archive,'tasks');
  resetPagedCollection(trash);
  resetPagedCollection(activity);
- Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:''});
+ Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
@@ -296,9 +296,10 @@ function renderNotifications(){
  more.classList.toggle('hidden',!notifications.nextCursor);
  more.disabled=notifications.loadingMore;
  more.textContent=notifications.loadingMore?'Loading…':'Show older notifications';
- $('notificationsHistoryError').textContent=notifications.historyError;
- $('notificationsHistoryError').classList.toggle('hidden',!notifications.historyError);
- $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!notifications.historyError);
+ const errors=[notifications.historyError,notifications.refreshError].filter(Boolean).join(' ');
+ $('notificationsHistoryError').textContent=errors;
+ $('notificationsHistoryError').classList.toggle('hidden',!errors);
+ $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!errors);
  const content=JSON.stringify(notifications.items);
  if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';notifications.rendered=content;}
 }
@@ -333,9 +334,12 @@ async function refreshNotifications({force=false}={}){
    notifications.items=latest;
    notifications.nextCursor=data.next_cursor||null;
   }
-  notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;renderNotifications();
+  notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;notifications.refreshError='';renderNotifications();
   if(hasNew)reload({background:true}).catch(()=>{});
- }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}}
+ }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){
+  if(notifications.items.length){notifications.refreshError='Couldn’t refresh notifications. Try again.';renderNotifications();}
+  else{notifications.rendered=null;$('notificationsList').textContent='Couldn’t load notifications. Try again.';}
+ }}
  finally{if(version===sessionVersion&&revision===notifications.revision)notifications.loading=false;}
 }
 async function loadOlderNotifications(){
