@@ -111,9 +111,9 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  }catch(e){next(e);}});
  app.delete('/api/announcements/:id',...admin,async(req,res,next)=>{try{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const {rows}=await pool.query('UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
+  const {rows}=await pool.query(`UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
    AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$3)
-   RETURNING title',[id,req.user.personId,req.user.version]);
+   RETURNING title`,[id,req.user.personId,req.user.version]);
   if(!rows.length){
    const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
     [req.user.personId,req.user.version]);
