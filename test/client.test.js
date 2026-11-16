@@ -648,6 +648,45 @@ test('new notifications cannot drop history during an in-flight older page',asyn
  assert.deepEqual(ids,Array.from({length:31},(_,i)=>31-i));
 });
 
+test('a completely new newest page restarts history instead of silently skipping messages',async t=>{
+ const message=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
+ let newest=30;
+ const p=await portal(t,url=>{
+  if(url==='/api/notifications')return json({
+   notifications:Array.from({length:15},(_,i)=>message(newest-i)),
+   next_cursor:String(newest-14),unread_count:30
+  });
+  if(url==='/api/notifications?before=16')return json({
+   notifications:Array.from({length:15},(_,i)=>message(15-i)),next_cursor:null
+  });
+ });
+ p.activate();await p.client.refreshNotifications();p.$('loadNotificationsMore').click();await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,30);
+ newest=50;await p.client.refreshNotifications();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,15);
+ assert.equal(p.client.notifications.nextCursor,'36');
+ assert.equal(p.$('loadNotificationsMore').classList.contains('hidden'),false,
+  'the user can reload a continuous history from the newest page');
+ assert.equal(p.client.notifications.expanded,false);
+});
+
+test('stale older-page request cannot append across an entirely replaced newest page',async t=>{
+ const message=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
+ let newest=30,resolveOld;
+ const p=await portal(t,url=>{
+  if(url==='/api/notifications')return json({notifications:Array.from({length:15},(_,i)=>message(newest-i)),
+   next_cursor:String(newest-14),unread_count:30});
+  if(url==='/api/notifications?before=16')return new Promise(resolve=>{resolveOld=resolve;});
+ });
+ p.activate();await p.client.refreshNotifications();p.$('loadNotificationsMore').click();await turn();
+ newest=50;await p.client.refreshNotifications();
+ resolveOld(json({notifications:Array.from({length:15},(_,i)=>message(15-i)),next_cursor:null}));
+ await turn();await turn();
+ assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,15);
+ assert.equal(p.client.notifications.nextCursor,'36');
+ assert.equal(p.client.notifications.loadingMore,false);
+});
+
 test('older notifications support retry without losing already loaded messages',async t=>{
  const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Latest note',created_at:'2026-11-16T12:00:00Z',read_at:null};
  let error=true;
