@@ -85,10 +85,11 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  app.post('/api/announcements',...admin,async(req,res,next)=>{try{
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`INSERT INTO portal_announcements(title,body,audience,requires_ack,pinned,creator_id,creator_name)
-   SELECT $2,$3,$4,$5,$6,id,name FROM people WHERE id=$1
+   SELECT $2,$3,$4,$5,$6,id,name FROM people
+   WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$7
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,created_at`,
-   [req.user.personId,a.title,a.body,a.audience,a.requires_ack,a.pinned]);
-  if(!rows.length)return res.status(401).json({error:'Session expired.'});
+   [req.user.personId,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.version]);
+  if(!rows.length)return res.status(403).json({error:'Administrator access required.'});
   await changes(req.user,'announcement_added',a.title,'Audience: '+a.audience);
   res.status(201).json({item:rows[0]});
  }catch(e){next(e);}});
@@ -97,16 +98,27 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`UPDATE portal_announcements SET title=$2,body=$3,audience=$4,requires_ack=$5,pinned=$6,
    revision=revision+1,updated_at=NOW() WHERE id=$1 AND archived=FALSE
+   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$7 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$8)
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
-   [id,a.title,a.body,a.audience,a.requires_ack,a.pinned]);
-  if(!rows.length)throw bad('Announcement not found.',404);
+   [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
+  if(!rows.length){
+   const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
+    [req.user.personId,req.user.version]);
+   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
+  }
   await changes(req.user,'announcement_updated',a.title,'Acknowledgments reset after editing');
   res.json({item:rows[0]});
  }catch(e){next(e);}});
  app.delete('/api/announcements/:id',...admin,async(req,res,next)=>{try{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const {rows}=await pool.query('UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE RETURNING title',[id]);
-  if(!rows.length)throw bad('Announcement not found.',404);
+  const {rows}=await pool.query('UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
+   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$3)
+   RETURNING title',[id,req.user.personId,req.user.version]);
+  if(!rows.length){
+   const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
+    [req.user.personId,req.user.version]);
+   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
+  }
   await changes(req.user,'announcement_archived',rows[0].title,'Kept in database for audit');
   res.json({ok:true});
  }catch(e){next(e);}});
