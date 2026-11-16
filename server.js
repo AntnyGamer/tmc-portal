@@ -862,7 +862,13 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
    WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2) ORDER BY n.id DESC LIMIT 15
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   COUNT(*) FILTER(WHERE read_at IS NULL)::int AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
+   CASE WHEN COUNT(*)<15 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
+    ELSE (SELECT COUNT(*)::int FROM notification_recipients unread
+     JOIN task_notifications event ON event.id=unread.notification_id
+     JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
+     WHERE unread.person_id=$1 AND unread.read_at IS NULL
+       AND ($2::text IS NULL OR assignee.portal_type=$2))
+   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
  res.json(result.rows[0]);
 }catch(error){next(error);}});
 // A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
