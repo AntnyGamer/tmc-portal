@@ -662,7 +662,7 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
 });
 
-test('account menu contains Roles, donation log, and Lock without extra header controls',async t=>{
+test('account menu contains Leadership roles, donation log, and Lock without extra header controls',async t=>{
  const p=await portal(t);p.activate();
  const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
  assert.equal(button.getAttribute('aria-label'),'Account menu');
@@ -672,7 +672,7 @@ test('account menu contains Roles, donation log, and Lock without extra header c
  button.click();
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
- assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Roles');
+ assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Leadership roles');
  assert.equal(p.$('donationLog').textContent,'Donation Log');
  assert.equal(p.$('exitButton').textContent.trim(),'Lock');
  p.w.document.body.click();
