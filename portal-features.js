@@ -56,7 +56,7 @@ function scopeFrom(request){
  if(scope==='admin'&&request.user?.level!=='admin')throw bad('Administrator access required.',403);
  return scope;
 }
-function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,safeId,recordActivity}){
+function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor}){
  const member=[session,requireMember,db],admin=[session,requireMember,requireAdmin,db];
  async function changes(actor,action,subject,detail){
   try{await recordActivity(pool,actor,action,subject,detail);}
@@ -183,12 +183,15 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   res.json({ok:true,version:v});
  }catch(e){next(e);}});
  app.get('/api/resources/activity',...admin,async(req,res,next)=>{try{
-  const before=req.query.before;
-  if(before!==undefined&&!safeId(before))throw bad('Invalid activity cursor.');
-  const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at
+  let cursor;
+  try{cursor=parseTimestampCursor(req.query.before);}catch{throw bad('Invalid activity cursor.');}
+  const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
+   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
    FROM activity_log WHERE action IN ('resource_added','resource_renamed','resource_trashed')
-   AND ($1::bigint IS NULL OR id<$1::bigint) ORDER BY id DESC LIMIT 31`,[before||null]);
-  res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+   AND ($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
+   ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
+  const page=rows.slice(0,30),last=page.at(-1);
+  res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
  }catch(e){next(e);}});
  return {scopeFrom};
 }

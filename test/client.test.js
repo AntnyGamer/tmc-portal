@@ -1355,6 +1355,7 @@ test('dashboard links to all four external TMC website pages',async t=>{
   assert.ok(link.relList.contains('noopener')&&link.relList.contains('noreferrer'));
  }
  assert.equal(p.$('memberDashboard').querySelector('nav.website-links').getAttribute('aria-label'),'TMC website links');
+ assert.equal(p.w.document.querySelector('.website-links-label').textContent,'On the TMC website:');
 });
 
 test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{

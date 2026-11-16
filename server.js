@@ -278,6 +278,7 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS activity_log_recent ON activity_log(id DESC);
+ CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -1001,7 +1002,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
 }catch(error){next(error);}});
 // The Drive folder is private. All reads require a named portal member; writes require admin.
 const resourceFeatures=registerPortalFeatures(app,{
- pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives
+ pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
 });
 async function resourceContext(req){
  const scope=resourceFeatures.scopeFrom(req);
@@ -1086,11 +1087,14 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
  }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
 });
 app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- const before=req.query.before;
- if(before!==undefined&&!safeId(before))return res.status(400).json({error:'Invalid activity cursor.'});
- const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at FROM activity_log
-  WHERE ($1::bigint IS NULL OR id<$1::bigint) ORDER BY id DESC LIMIT 31`,[before||null]);
- res.json({items:rows.slice(0,30),nextCursor:rows.length>30?rows[29].id:null});
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid activity cursor.'});}
+ const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
+  to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM activity_log
+  WHERE ($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
+  ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
+ const page=rows.slice(0,30),last=page.at(-1);
+ res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
 }catch(error){next(error);}});
 app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
