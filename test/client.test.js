@@ -96,7 +96,7 @@ test('navigation uses clear labels without changing login-area values or destina
  assert.equal(p.$('shortcutUpdates').getAttribute('aria-haspopup'),'dialog');
  assert.equal(p.$('shortcutResources').getAttribute('aria-controls'),'resourcesDialog');
  assert.equal(p.$('shortcutResources').getAttribute('aria-haspopup'),'dialog');
- assert.equal(p.$('accountMenu').querySelector('a[href="/roles"]').textContent.trim(),'Leadership roles');
+ assert.equal(p.$('accountMenu').querySelector('a[href="/roles"]').textContent.trim(),'Leadership Roles');
  assert.equal(p.$('personPortalType').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
  assert.equal(p.w.document.querySelector('label[for="personOtherLabel"]').textContent.trim(),'Member type');
  assert.equal(p.$('areaFilter').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
@@ -712,7 +712,7 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
 });
 
-test('account menu contains Leadership roles, donation log, and Lock without extra header controls',async t=>{
+test('account menu contains Leadership Roles, donation log, and Lock without extra header controls',async t=>{
  const p=await portal(t);p.activate();
  const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
  assert.equal(button.getAttribute('aria-label'),'Account menu');
@@ -722,7 +722,7 @@ test('account menu contains Leadership roles, donation log, and Lock without ext
  button.click();
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
- assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Leadership roles');
+ assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Leadership Roles');
  assert.equal(p.$('donationLog').textContent,'Donation Log');
  assert.equal(p.$('exitButton').textContent.trim(),'Lock');
  p.w.document.body.click();
