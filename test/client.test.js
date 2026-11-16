@@ -378,6 +378,35 @@ test('completed tasks load only on demand and append a second page',async t=>{
  assert.match(p.$('archivedTasks').textContent,/Second archived task/);assert.equal(p.client.archive.tasks.length,2);assert.equal(p.$('loadArchiveMore').classList.contains('hidden'),true);
 });
 
+test('completed-task Undo automatically expires in an open cached archive',async t=>{
+ const now=Date.now(),finished=new Date(now-2*60_000).toISOString();
+ const p=await portal(t,url=>url==='/api/archive'?json({tasks:[
+  {id:'201',person_id:'1',title:'Recently completed',status:'completed',completed_at:finished},
+  {id:'202',person_id:'2',title:'Other person completed',status:'completed',completed_at:finished}
+ ],nextCursor:null}):undefined);
+ p.activate();p.$('archiveToggle').open=true;
+ const originalNow=p.w.Date.now,originalTimer=p.w.setTimeout;
+ let expireCallback=null,delay=null;
+ p.w.Date.now=()=>now;
+ p.w.setTimeout=(callback,ms,...args)=>{
+  if(ms>100_000&&ms<300_001){expireCallback=callback;delay=ms;return 100001;}
+  return originalTimer(callback,ms,...args);
+ };
+ try{
+  await p.client.loadArchive();
+  const first=p.$('archivedTasks');
+  assert.equal(first.querySelectorAll('button[data-action="undo"]').length,1);
+  assert.ok(delay>170_000&&delay<=180_002,'expiry should use the completion timestamp');
+  assert.equal(typeof expireCallback,'function','schedule automatic Undo expiration');
+  const previous=first.firstElementChild;
+  p.w.Date.now=()=>now+3*60_000+1;
+  expireCallback();
+  assert.equal(first.querySelectorAll('button[data-action="undo"]').length,0,'expired Undo is removed without user interaction');
+  assert.notEqual(first.firstElementChild,previous,'cached markup is refreshed once the expiration changes');
+  assert.match(first.textContent,/Recently completed/);
+ }finally{p.w.Date.now=originalNow;p.w.setTimeout=originalTimer;}
+});
+
 test('a stale archive response is discarded after task data is refreshed',async t=>{
  let resolveArchive;
  const p=await portal(t,url=>url==='/api/archive'?new Promise(resolve=>{resolveArchive=resolve;}):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']}):undefined);
