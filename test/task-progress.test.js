@@ -157,6 +157,16 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.deepEqual(second.body.items.slice(0,5).map(x=>x.id),expected.slice(30));
    assert.equal(new Set([...first.body.items,...second.body.items].map(x=>x.id)).size,first.body.items.length+second.body.items.length);
    assert.equal((await request('/api/activity?before=not-a-cursor','GET',undefined,admin)).status,400);
+   // Tied timestamps at the page boundary must fall back to descending IDs.
+   await database.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
+    SELECT 1,'Task Admin','task_edited','Tied activity '||i,'',
+     TIMESTAMPTZ '2100-01-01T00:00:00Z' FROM generate_series(1,35) AS i`);
+   const tieIds=(await database.query("SELECT id::text FROM activity_log WHERE subject LIKE 'Tied activity %' ORDER BY created_at DESC,id DESC")).rows.map(x=>x.id);
+   const tiedFirst=await request('/api/activity','GET',undefined,admin);
+   const tiedSecond=await request('/api/activity?before='+encodeURIComponent(tiedFirst.body.nextCursor),'GET',undefined,admin);
+   assert.deepEqual(tiedFirst.body.items.map(x=>x.id),tieIds.slice(0,30));
+   assert.deepEqual(tiedSecond.body.items.slice(0,5).map(x=>x.id),tieIds.slice(30));
+   assert.equal(new Set([...tiedFirst.body.items,...tiedSecond.body.items].slice(0,35).map(x=>x.id)).size,35);
   });
   await t.test('completion reaches every member once and read status is personal',async()=>{
    const before=Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications')).rows[0].total);
