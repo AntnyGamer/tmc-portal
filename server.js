@@ -853,23 +853,33 @@ async function queueDeadlineReminders(personId){
  SELECT id,$1::bigint FROM added`,[personId]);
 }
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
- await queueDeadlineReminders(req.user.personId);
+ const before=req.query.before;
+ if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
+  return res.status(400).json({error:'Invalid notification cursor.'});
+ // Only the newest-page poll needs to generate deadline reminders or count unread items.
+ if(before===undefined)await queueDeadlineReminders(req.user.personId);
  const result=await pool.query(`WITH latest AS MATERIALIZED (
    SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
     CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
     n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
-   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2) ORDER BY n.id DESC LIMIT 15
+   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2)
+     AND ($3::bigint IS NULL OR n.id<$3::bigint)
+   ORDER BY n.id DESC LIMIT 16
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   CASE WHEN COUNT(*)<15 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
+   CASE WHEN $3::bigint IS NOT NULL THEN 0
+    WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
     ELSE (SELECT COUNT(*)::int FROM notification_recipients unread
      JOIN task_notifications event ON event.id=unread.notification_id
      JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
        AND ($2::text IS NULL OR assignee.portal_type=$2))
-   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user)]);
- res.json(result.rows[0]);
+   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user),before??null]);
+ const all=result.rows[0].notifications;
+ const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
+ if(before===undefined)page.unread_count=result.rows[0].unread_count;
+ res.json(page);
 }catch(error){next(error);}});
 // A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
 app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{
