@@ -11,7 +11,9 @@ async function setup(t){
  t.after(()=>pg.close());
  await pg.exec(`
  CREATE TABLE people(
-  id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,portal_type TEXT NOT NULL,is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT
+  id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,portal_type TEXT NOT NULL,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1
  );
  CREATE TABLE activity_log(
   id BIGSERIAL PRIMARY KEY,actor_id BIGINT,actor_name TEXT,action VARCHAR(32),subject VARCHAR(180),detail VARCHAR(450),created_at TIMESTAMPTZ DEFAULT NOW()
@@ -25,7 +27,7 @@ async function setup(t){
  const fakeSession=(req,res,next)=>{
   const role=req.headers['x-account'];
   const ids={admin:'1',leader:'2',volunteer:'3'};
-  req.user=ids[role]?{level:role==='admin'?'admin':'member',personId:ids[role],gateType:role==='volunteer'?'other':'leadership'}:null;
+  req.user=ids[role]?{level:role==='admin'?'admin':'member',personId:ids[role],gateType:role==='volunteer'?'other':'leadership',version:1}:null;
   next();
  };
  const member=(req,res,next)=>req.user?next():res.status(401).json({error:'Login required'});
@@ -82,6 +84,23 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  assert.equal((await req('/api/announcements/'+id,'leader','DELETE')).status,403);
  assert.equal((await req('/api/announcements/'+id,'admin','DELETE')).status,200);
  assert.equal((await req('/api/announcements','leader')).body.items.length,0);
+});
+test('revoked administrator cannot create, edit, or archive an announcement with stale credentials',async t=>{
+ const {req,pg}=await setup(t);
+ const original={title:'Before revocation',body:'Original content',audience:'all',requires_ack:false,pinned:false};
+ const made=await req('/api/announcements','admin','POST',original);
+ assert.equal(made.status,201);
+ const id=made.body.item.id;
+ // The test's fake session continues to claim Admin, simulating a token
+ // validated before another request revoked its database privileges.
+ await pg.query('UPDATE people SET is_admin=FALSE,credential_version=credential_version+1 WHERE id=1');
+ assert.equal((await req('/api/announcements','admin','POST',{...original,title:'Forbidden new'})).status,403);
+ assert.equal((await req('/api/announcements/'+id,'admin','PATCH',{...original,title:'Forbidden edit'})).status,403);
+ assert.equal((await req('/api/announcements/'+id,'admin','DELETE')).status,403);
+ const {rows}=await pg.query('SELECT title,archived FROM portal_announcements WHERE id=$1',[id]);
+ assert.equal(rows[0].title,'Before revocation');
+ assert.equal(rows[0].archived,false);
+ assert.equal((await pg.query('SELECT COUNT(*)::int AS total FROM portal_announcements')).rows[0].total,1);
 });
 test('rules acknowledgement is per person and review is admin-only',async t=>{
  const {req}=await setup(t);
