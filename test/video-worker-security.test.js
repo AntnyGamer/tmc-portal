@@ -171,3 +171,47 @@ test('a generated 1 GiB download preserves every byte and checksum in a streamin
  assert.equal(count,size);
  assert.equal(received.digest('hex'),expected.digest('hex'));
 });
+
+test('Cloudflare fixed-length streaming path copies exact range bytes',async t=>{
+ const {handle}=await worker;
+ const previous=globalThis.FixedLengthStream,observed=[];
+ globalThis.FixedLengthStream=class {
+  constructor(length){
+   observed.push(length);
+   const stream=new TransformStream();
+   this.readable=stream.readable;
+   this.writable=stream.writable;
+  }
+ };
+ t.after(()=>{
+  if(previous===undefined)delete globalThis.FixedLengthStream;
+  else globalThis.FixedLengthStream=previous;
+ });
+ stub(t,()=>new Response(new Uint8Array([1,2,3]),{
+  status:206,headers:{'Content-Range':'bytes 0-2/3','Content-Length':'3'}
+ }),()=>json({...grant,size:3}));
+ const response=await handle(new Request(url,{headers:{Range:'bytes=0-2'}}),env);
+ assert.equal(response.status,206);
+ assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[1,2,3]);
+ assert.deepEqual(observed,[3]);
+});
+
+test('Googleusercontent redirects can stream but never receive the Google bearer',async t=>{
+ const {handle}=await worker,seen=[];
+ stub(t,(input,opts)=>{
+  seen.push({input,opts});
+  if(input.startsWith('https://www.googleapis.com/'))
+   return new Response(null,{status:302,headers:{Location:'https://r3---sn.googleusercontent.com/private-media'}});
+  return new Response(new Uint8Array([4,5,6]),{
+   status:206,headers:{'Content-Range':'bytes 0-2/3','Content-Length':'3'}
+  });
+ },()=>json({...grant,size:3}));
+ const response=await handle(new Request(url,{headers:{Range:'bytes=0-2'}}),env);
+ assert.equal(response.status,206);
+ assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[4,5,6]);
+ assert.equal(seen.length,2);
+ assert.equal(seen[0].opts.headers.Authorization,'Bearer '+grant.accessToken);
+ assert.equal(seen[1].opts.headers.Authorization,undefined);
+ assert.equal(seen[1].opts.headers.Range,'bytes=0-2');
+ assert.equal(response.headers.get('location'),null);
+});
