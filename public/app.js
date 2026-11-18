@@ -8,14 +8,24 @@ let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStat
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
 // Reuse the formatters when a page contains dozens of task deadlines.
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
+const numberFormatter=new Intl.NumberFormat();
+const formatNumber=value=>numberFormatter.format(Number(value));
 const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
+function clearResourcePreview(){
+ // Removing a playing element alone may leave its media fetch running.
+ // Reset the source first so closing, replacing or locking releases it.
+ for(const video of $('resourcePreviewStage').querySelectorAll('video')){
+  video.pause();video.removeAttribute('src');video.load();
+ }
+ $('resourcePreviewStage').replaceChildren();
+}
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
 // private folder contents after it completes or after the portal is locked.
@@ -132,12 +142,14 @@ function clearPrivateData(){
  sessionVersion++;
  resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
+ resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;
+ renderResourcePagination();
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
- $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
+ $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
@@ -380,7 +392,7 @@ function taskProgress(t){
  const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
  if(!(goal>0))return '';
  const percent=Math.min(100,Math.round(count/goal*100));
- return `<div class="task-progress"><div class="progress-count"><span>${count.toLocaleString()} of ${goal.toLocaleString()}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
+ return `<div class="task-progress"><div class="progress-count"><span>${formatNumber(count)} of ${formatNumber(goal)}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
 }
 function taskRow(t,p,isOverdue){
  const taskId=escapeHtml(t.id),taskTitle=escapeHtml(t.title);
@@ -495,7 +507,7 @@ function renderArchive(){
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
    const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
    const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
-   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty">No completed tasks.</p>';
   archive.rendered=content;
  }
@@ -611,7 +623,7 @@ function openTask(t=null,personId=null){if(!state.people.length){notice('Add a p
 function openProgress(t){
  if(!same(t.person_id,state.personId)||!t.goal_count)return;
  $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
- $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+Number(t.goal_count).toLocaleString();
+ $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+formatNumber(t.goal_count);
  $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
  if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
 }
@@ -750,8 +762,10 @@ function renderResourceFiles(){
  const list=$('resourcesList');
  // A search should only hide cards, not destroy and reload their images.
  // Rebuild once whenever the server returns a new resource collection.
- if(resources.renderedFiles!==resources.files){
- list.innerHTML=resources.files.map(file=>{
+ if(resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length){
+ const append=resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
+ const added=append?resources.files.slice(resources.renderedCount):resources.files;
+ const markup=added.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
   const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
@@ -780,14 +794,20 @@ function renderResourceFiles(){
    </div>
   </article>`;
  }).join('');
- const noMatches=document.createElement('p');
- noMatches.className='resource-search-empty';
- noMatches.textContent='No matching resources.';
- list.append(noMatches);
- resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
+ if(append){
+  resources.emptyMessage.insertAdjacentHTML('beforebegin',markup);
+  resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
+ }else{
+  list.innerHTML=markup;
+  const noMatches=document.createElement('p');
+  noMatches.className='resource-search-empty';
+  noMatches.textContent='No matching resources.';
+  list.append(noMatches);resources.emptyMessage=noMatches;
+  resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
+ }
  resources.cards=list.querySelectorAll('article.resource-row');
- resources.emptyMessage=noMatches;
  resources.renderedFiles=resources.files;
+ resources.renderedCount=resources.files.length;
  }
  let matched=0;
  for(let i=0;i<resources.cards.length;i++){
@@ -802,7 +822,7 @@ async function openResourcePreview(file){
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
  const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
- stage.replaceChildren();
+ clearResourcePreview();
  $('resourcePreviewHeading').textContent=file.name;
  $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
  $('resourcePreviewMessage').textContent='';
@@ -817,7 +837,8 @@ async function openResourcePreview(file){
    video.controls=true;video.playsInline=true;video.preload='metadata';
    video.src=result.watchUrl;
    video.addEventListener('error',()=>{
-    if(dialog.open)$('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open&&video.isConnected)
+     $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
    });
    stage.replaceChildren(video);
    $('resourcePreviewDownload').href=result.downloadUrl;
@@ -871,6 +892,7 @@ async function loadResources(){
  const scope=resources.scope,folderId=resources.folderId;
  $('resourcesMessage').textContent='Loading resources…';
  resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
+ resources.renderedCount=0;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
  $('resourcesList').replaceChildren();
  $('resourcesAdmin').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
@@ -880,14 +902,38 @@ async function loadResources(){
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.files=Array.isArray(result.files)?result.files:[];
+  resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
   renderResourcePath();
-  $('resourcesMessage').textContent=resources.files.length?'':folderId?'This folder is empty.':'No resources have been added yet.';
+  $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
   renderResourceFiles();
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true);
+  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
+}
+function renderResourcePagination(){
+ const more=$('resourcesMore'),partial=Boolean(resources.nextPageToken);
+ more.classList.toggle('hidden',!partial);more.disabled=resources.loadingMore;
+ more.textContent=resources.loadingMore?'Loading…':'Show more files';
+ $('resourcesPageHint').classList.toggle('hidden',!partial);
+ $('resourcesSearch').placeholder=partial?'Search loaded files…':'Search files…';
+}
+async function loadMoreResources(){
+ if(!authenticated()||!$('resourcesDialog').open||resources.loadingMore||!resources.nextPageToken)return;
+ const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId,cursor=resources.nextPageToken;
+ resources.loadingMore=true;renderResourcePagination();
+ try{
+  const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
+  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
+  if(!result.configured||!Array.isArray(result.files)||result.nextPageToken===cursor)throw Error('Refresh the folder and try again.');
+  const seen=new Set(resources.files.map(file=>file.id));
+  for(const file of result.files)if(!seen.has(file.id)){seen.add(file.id);resources.files.push(file);}
+  resources.nextPageToken=result.nextPageToken||null;
+  renderResourceFiles();$('resourcesMessage').textContent='';
+  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+ }catch(error){if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;}
+ finally{if(version===sessionVersion&&revision===resources.revision){resources.loadingMore=false;renderResourcePagination();}}
 }
 async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
@@ -953,6 +999,7 @@ $('resourcesPath').addEventListener('click',event=>{
 });
 $('resourcesSearch').addEventListener('input',renderResourceFiles);
 $('resourcesRefresh').addEventListener('click',loadResources);
+$('resourcesMore').addEventListener('click',loadMoreResources);
 $('resourcesHistoryPanel').addEventListener('toggle',()=>{
  if($('resourcesHistoryPanel').open&&!resources.historyLoaded)loadResourceActivity();
 });
@@ -1043,7 +1090,7 @@ $('resourcesDialog').addEventListener('close',()=>{
 });
 $('resourcePreviewDialog').addEventListener('close',()=>{
  videoPreviewRequest++;
- $('resourcePreviewStage').replaceChildren();
+ clearResourcePreview();
  $('resourcePreviewDownload').removeAttribute('href');
 });
 $('resourcesList').addEventListener('click',async event=>{
@@ -1520,7 +1567,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${Number(c.progress_count).toLocaleString()} of ${Number(c.goal_count).toLocaleString()}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});

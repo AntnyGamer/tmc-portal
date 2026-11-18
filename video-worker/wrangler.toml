@@ -2,6 +2,14 @@ name = "tmc-private-video"
 main = "index.mjs"
 compatibility_date = "2026-11-18"
 workers_dev = true
+logpush = false
+
+# Request URLs contain bearer tickets. Do not persist invocation logs or traces.
+[observability]
+enabled = false
+
+[observability.traces]
+enabled = false
 
 [vars]
 RENDER_ORIGIN = "https://tmc-leadership-portal.onrender.com"

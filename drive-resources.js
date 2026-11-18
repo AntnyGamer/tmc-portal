@@ -93,15 +93,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   path.unshift({id:folderId,name:'Resources'});
   return path;
  }
- async function browse(id=folderId){
+ async function browse(id=folderId,{pageToken}={}){
+  if(pageToken!==undefined&&(typeof pageToken!=='string'||!pageToken||pageToken.length>8192||/[\u0000-\u0020\u007f]/.test(pageToken)))
+   throw failure('Invalid resource page. Refresh the folder and try again.',400);
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
    q:`'${parent}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
-   pageSize:100,orderBy:'name',supportsAllDrives:true
+   pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
-  if(data.nextPageToken)throw failure('Too many items in this resources folder. Organize it into a smaller collection.');
-  return {files:(data.files||[]).map(safeFile).filter(Boolean),path};
+  return {files:(data.files||[]).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
  async function checkedMetadata(id,fields=''){

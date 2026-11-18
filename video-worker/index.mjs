@@ -1,14 +1,15 @@
 // Streams private Drive videos to authorized TMC Portal members without exposing Google tokens.
-const MAX_WATCH_CHUNK=8*1024*1024;
 const BASE_HEADERS={
  'Cache-Control':'private, no-store, max-age=0',
  'Referrer-Policy':'no-referrer',
  'X-Content-Type-Options':'nosniff',
+ 'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",
+ 'X-Frame-Options':'DENY',
  'Accept-Ranges':'bytes'
 };
 const response=(message,status,extra={})=>new Response(message,{status,headers:{...BASE_HEADERS,...extra,'Content-Type':'text/plain; charset=utf-8'}});
 
-function parseRange(value,size,watch){
+function parseRange(value,size){
  if(value&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(value))return null;
  if(!Number.isSafeInteger(size)||size<1)return null;
  let start=0,end=size-1;
@@ -29,12 +30,15 @@ function parseRange(value,size,watch){
    }
   }
  }
- if(watch)end=Math.min(end,start+MAX_WATCH_CHUNK-1);
- return {start,end,partial:watch||Boolean(value)};
+ // Honor the complete requested range, including suffixes used to read MP4
+ // metadata. Artificial chunk caps can stall native players and multiply
+ // portal/Drive authorization traffic. A request without Range is a full 200.
+ return {start,end,partial:Boolean(value)};
 }
 function filenameHeader(name,mode){
- const safe=String(name||'video').replace(/[\r\n]/g,'').slice(0,160);
- return (mode==='download'?'attachment':'inline')+"; filename*=UTF-8''"+encodeURIComponent(safe);
+ const safe=String(name||'video').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,160).toWellFormed();
+ return (mode==='download'?'attachment':'inline')+"; filename*=UTF-8''"+
+  encodeURIComponent(safe).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 }
 function origin(raw){
  try{
@@ -53,8 +57,10 @@ async function handle(request,env){
  const base=origin(env.RENDER_ORIGIN);
  if(!base||!env.VIDEO_WORKER_SHARED_SECRET||env.VIDEO_WORKER_SHARED_SECRET.length<32)
   return response('Video streaming is not configured.',503);
- const rangeHeader=request.headers.get('Range');
- if(rangeHeader&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(rangeHeader))return response('Invalid byte range.',416);
+ // Range applies only to GET. Without a matching validator, If-Range must
+ // fall back to a complete representation rather than splice changed bytes.
+ const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
+ if(rangeHeader&&(rangeHeader.length>128||!/^bytes=(?:\d+-\d*|-\d+)$/.test(rangeHeader)))return response('Invalid byte range.',416);
  let authorization;
  try{
   authorization=await fetch(base+'/api/internal/video-authorize',{
@@ -63,17 +69,20 @@ async function handle(request,env){
     'X-TMC-Worker-Secret':env.VIDEO_WORKER_SHARED_SECRET
    },
    body:JSON.stringify({ticket,id:match[1],mode,userAgent:request.headers.get('User-Agent')||''}),
-   cache:'no-store'
+   cache:'no-store',signal:request.signal
   });
  }catch{return response('Video authorization is temporarily unavailable.',503);}
- if(!authorization.ok)return response(authorization.status===403||authorization.status===401?'Video access denied.':'Unable to load video.',
-  authorization.status===401||authorization.status===403?403:authorization.status===404?404:503);
+ if(!authorization.ok){
+  await authorization.body?.cancel().catch(()=>{});
+  return response(authorization.status===403||authorization.status===401?'Video access denied.':'Unable to load video.',
+   authorization.status===401||authorization.status===403?403:[404,415,429].includes(authorization.status)?authorization.status:503);
+ }
  let grant;
  try{grant=await authorization.json();}catch{return response('Video authorization failed.',502);}
- const size=Number(grant.size),mime=grant.mimeType,token=grant.accessToken;
+ const size=Number(grant?.size),mime=grant?.mimeType,token=grant?.accessToken;
  if(!Number.isSafeInteger(size)||size<1||!['video/mp4','video/webm','video/quicktime'].includes(mime)||
   typeof token!=='string'||token.length<10)return response('Video authorization failed.',502);
- const parsed=parseRange(rangeHeader,size,mode==='watch');
+ const parsed=parseRange(rangeHeader,size);
  if(!parsed)return response('Requested range is unavailable.',416,{'Content-Range':'bytes */'+size});
  const fileHeaders={'Content-Type':mime,'Content-Disposition':filenameHeader(grant.name,mode),...BASE_HEADERS};
  if(request.method==='HEAD'){
@@ -85,12 +94,19 @@ async function handle(request,env){
  let upstream;
  try{
   upstream=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(match[1])+'?alt=media',
-   {headers:upstreamHeaders,redirect:'manual',cache:'no-store'});
+   {headers:upstreamHeaders,redirect:'manual',cache:'no-store',signal:request.signal});
  }catch{return response('Google Drive is temporarily unavailable.',503);}
  // Never redirect members or their Google authorization to third-party hosts.
  if(upstream.status!==200&&upstream.status!==206){
   await upstream.body?.cancel().catch(()=>{});
-  return response('Google Drive could not deliver this video.',upstream.status===404?404:502);
+  return response('Google Drive could not deliver this video.',upstream.status===404?404:upstream.status===429?429:502);
+ }
+ const expectedLength=parsed.end-parsed.start+1;
+ const encoding=upstream.headers.get('Content-Encoding');
+ const length=upstream.headers.get('Content-Length');
+ if((encoding&&encoding!=='identity')||(length!==null&&length!==String(expectedLength))){
+  await upstream.body?.cancel().catch(()=>{});
+  return response('Google Drive returned an unexpected representation.',502);
  }
  if(parsed.partial){
   if(upstream.status!==206||

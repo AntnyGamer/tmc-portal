@@ -33,7 +33,16 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    throw failure('Donation log is unavailable. Ask an administrator to check its Google connection.');
   }
  }
- const revision=raw=>crypto.createHmac('sha256',signingKey).update(JSON.stringify(raw||{})).digest('hex');
+ // Most cells on sparse pages are empty. Their revision is identical for this
+ // signing key, so avoid hundreds of repeated HMACs without caching sheet data.
+ let emptyRevision;
+ const revision=raw=>{
+  const encoded=JSON.stringify(raw||{});
+  if(encoded==='{}'&&emptyRevision)return emptyRevision;
+  const hash=crypto.createHmac('sha256',signingKey).update(encoded).digest('hex');
+  if(encoded==='{}')emptyRevision=hash;
+  return hash;
+ };
  async function metadata(){
   const {data}=await request({url:BASE,method:'GET',params:{fields:'properties(title),sheets(properties(sheetId,title,hidden,gridProperties))'}});
   const sheets=(data.sheets||[]).map(s=>s.properties).filter(s=>!s.hidden&&s.gridProperties);

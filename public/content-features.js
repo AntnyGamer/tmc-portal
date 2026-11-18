@@ -1,7 +1,7 @@
 'use strict';
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
-  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null};
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesPartial:false};
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
  function renderDashboard(){
@@ -25,7 +25,8 @@
   $('dashboardCurrent').textContent=String(current);
   $('dashboardUpcoming').textContent=String(upcoming);
   $('dashboardUnread').textContent=f.unread==null?'—':String(f.unread);
-  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles);
+  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles)+(f.newFilesPartial?'+':'');
+  $('dashboardNewFiles').title=f.newFilesPartial?'Recent files among loaded resources. Show more files for the complete count.':'';
   const bits=[];
   if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
@@ -99,15 +100,15 @@
    const resources=await getMemberResources();
    if(version!==sessionVersion||serial!==f.serial)return;
    if(!resources.configured){f.newFiles=null;renderDashboard();return;}
-   onResources(resources.files||[],true);
+   onResources(resources.files||[],true,Boolean(resources.nextPageToken));
   }catch{if(version===sessionVersion&&serial===f.serial){f.newFiles=null;renderDashboard();}}
  }
- function onResources(files,configured){
+ function onResources(files,configured,hasMore=false){
   if(!configured)return;
   const cutoff=Date.now()-7*86400000;
   let recent=0;
   for(const file of files)if(file.mimeType!=='application/vnd.google-apps.folder'&&file.createdTime&&Date.parse(file.createdTime)>=cutoff)recent++;
-  f.newFiles=recent;
+  f.newFiles=recent;f.newFilesPartial=hasMore;
   renderDashboard();
  }
  function renderAnnouncements(force=false){
@@ -177,7 +178,7 @@
   }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
  function onLock(){
-  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.pending=0;
+  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesPartial=false;f.pending=0;
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';

@@ -1094,8 +1094,8 @@ async function logResourceEvent(user,action,name,scope){
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
- const {files,path}=await drive.browse(req.query.folder);
- res.json({configured:true,files,path,canManage:req.user.level==='admin',scope});
+ const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
+ res.json({configured:true,files,path,nextPageToken,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{

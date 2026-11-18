@@ -28,7 +28,7 @@ function signTicket({file,scope,mode,user,userAgent,secret,now=Date.now()}){
  return {ticket:raw+'.'+signature,expiresAt:payload.exp};
 }
 function verifyTicket(ticket,secret,userAgent='',now=Date.now()){
- if(typeof ticket!=='string'||ticket.length>2000||!secret)return null;
+ if(typeof ticket!=='string'||ticket.length>2000||!secret||typeof userAgent!=='string')return null;
  const parts=ticket.split('.');
  if(parts.length!==2||!parts.every(x=>/^[A-Za-z0-9_-]+$/.test(x)))return null;
  const expected=crypto.createHmac('sha256',secret).update(parts[0]).digest();

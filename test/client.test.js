@@ -2295,8 +2295,14 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.equal(video.src,watchUrl);
  assert.equal(video.controls,true);
  assert.equal(video.preload,'metadata');
+ assert.equal(video.playsInline,true);
  assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ let paused=0,released=0;
+ video.pause=()=>{paused++;};video.load=()=>{released++;};
  p.$('resourcePreviewDialog').close();
+ assert.equal(paused,1);
+ assert.equal(released,1);
+ assert.equal(video.getAttribute('src'),null,'closing the player releases its media source');
  let downloaded=null;
  p.w.HTMLAnchorElement.prototype.click=function(){downloaded=this.href;};
  item.querySelector('button[data-resource-download]').click();
@@ -2306,4 +2312,62 @@ test('large private videos use separate playback and direct-download URLs',async
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
  assert.equal(p.$('resourcesList').querySelector('video'),null);
+});
+
+test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{
+ const files=Array.from({length:100},(_,i)=>({id:'resource_file_'+i,name:'Guide '+i,mimeType:'application/pdf',hasThumbnail:true}));
+ let resolveMore,attempts=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files,nextPageToken:'page-two'});
+  if(url==='/api/resources?scope=member&pageToken=page-two')return new Promise(resolve=>{resolveMore=resolve;});
+  if(url==='/api/resources?scope=member&pageToken=page-three')return ++attempts===1?json({error:'Try again'},503):json({configured:true,files:[],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,100);
+ const first=p.$('resourcesList').querySelector('.resource-row'),thumbnail=first.querySelector('img');
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),false);
+ assert.match(p.$('resourcesPageHint').textContent,/loaded files/);
+ p.$('resourcesSearch').value='Final file';p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ p.$('resourcesMore').click();p.$('resourcesMore').click();await turn();
+ assert.equal(p.requests.filter(r=>r.url.includes('pageToken=page-two')).length,1);
+ resolveMore(json({configured:true,files:[files[0],{id:'last_file_12345',name:'Final file',mimeType:'video/mp4',size:1073741824}],nextPageToken:'page-three'}));
+ await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
+ assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
+ assert.equal(first.querySelector('img'),thumbnail,'loading a page must not refetch earlier thumbnails');
+ assert.equal(first.hidden,true);assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,1);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.match(p.$('resourcesMessage').textContent,/Try again/);
+ assert.equal(p.$('resourcesMore').disabled,false);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+ p.client.screen('locked');
+ assert.equal(p.client.resources.nextPageToken,null);assert.equal(p.$('resourcesList').textContent,'');
+});
+
+test('a pending resource page cannot appear in a different folder or after logout',async t=>{
+ let finish;
+ const folder='nested_folder_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:folder,name:'Folder',mimeType:'application/vnd.google-apps.folder'}],nextPageToken:'next'});
+  if(url==='/api/resources?scope=member&pageToken=next')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/resources?scope=member&folder='+folder)return json({configured:true,files:[],path:[{id:folder,name:'Folder'}]});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesMore').click();await turn();
+ p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
+ finish(json({configured:true,files:[{id:'stale_file_12345',name:'Old scope file'}]}));await turn();await turn();
+ assert.equal(p.$('resourcesList').textContent.includes('Old scope file'),false);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+});
+
+test('dashboard marks a paginated resource count as a lower bound until all pages load',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});p.activate();
+ const files=[{id:'recent_file_12345',name:'Recent',createdTime:new Date().toISOString(),mimeType:'video/mp4'}];
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1+');
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
 });
