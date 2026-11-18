@@ -178,6 +178,8 @@ test('private previews verify folder membership and MIME type before sending fil
  }});
  await assert.rejects(()=>office.download(FILE,{preview:true}),{status:415});
  const outside=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/private-other-folder'))return {data:{id:'private-other-folder',
+   mimeType:'application/vnd.google-apps.folder',parents:['unrelated']}};
   assert.equal(opts.url.endsWith('/'+FILE),true);
   return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:['private-other-folder']}};
  }});
