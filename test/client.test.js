@@ -2564,11 +2564,11 @@ test('resource page deduplication reuses the folder ID index and clears it on lo
    ],nextPageToken:null});
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
- const ids=p.client.resources.fileIds;
- assert.deepEqual([...ids],[first]);
+ const ids=p.client.resources.fileById;
+ assert.deepEqual([...ids.keys()],[first]);
  p.$('resourcesMore').click();await turn();await turn();
- assert.equal(p.client.resources.fileIds,ids,'existing ID index remains in use for new pages');
- assert.deepEqual([...ids],[first,second]);
+ assert.equal(p.client.resources.fileById,ids,'existing ID index remains in use for new pages');
+ assert.deepEqual([...ids.keys()],[first,second]);
  assert.deepEqual(p.client.resources.files.map(file=>file.name),['First','Second']);
  p.client.screen('locked');
  assert.equal(ids.size,0,'private folder IDs are cleared on logout');
