@@ -352,6 +352,7 @@ function validPortalType(type){return type==='leadership'||type==='other';}
 function validOtherLabel(label){return label==null||label==='member'||label==='volunteer';}
 function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
 function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
+function personalProfileId(user){return user.gateType==='other'&&user.level!=='admin'?user.personId:null;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
@@ -500,11 +501,11 @@ app.post('/api/lock',async(req,res,next)=>{try{
  }catch(error){next(error);}
 });
 app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
- const activeOnly=req.query.active==='1',group=visibleGroup(req.user);
+ const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) ORDER BY name',[group]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" ORDER BY created_at DESC",[group])
+  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
+  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label,participation_mode:x.participation_mode}),tasks:t.rows});
 }catch(err){next(err);}});
@@ -514,8 +515,8 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
  COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
- WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
- ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user)]);
+ WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($4::bigint IS NULL OR person_id=$4::bigint) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
+ ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user),personalProfileId(req.user)]);
  const page=result.rows.slice(0,50),last=page.at(-1);
  const tasks=page.map(({cursor_at,...task})=>task);
  const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
@@ -818,11 +819,11 @@ app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)
 }catch(error){next(error);}});
 app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2))',[id,visibleGroup(req.user)]);
+ const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,visibleGroup(req.user),personalProfileId(req.user)]);
  if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
  await advanceTaskCycles(pool,id,visibleGroup(req.user));
  const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
-  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user)]);
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user),personalProfileId(req.user)]);
  res.json({cycles:result.rows});
 }catch(error){next(error);}});
 app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
