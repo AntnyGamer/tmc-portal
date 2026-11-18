@@ -6,6 +6,7 @@ const ALLOWED_HOSTS=new Set([
 ]);
 const CONTACT='mailto:themoralcoalition@gmail.com';
 let processing=false;
+let cachedVapid=null;
 
 function generateKeys(){
  const pair=crypto.createECDH('prime256v1');
@@ -16,7 +17,11 @@ function generateKeys(){
 function vapidKey(){
  const publicKey=process.env.VAPID_PUBLIC_KEY;
  const privateKey=process.env.VAPID_PRIVATE_KEY;
- if(!publicKey||!privateKey)return null;
+ if(!publicKey||!privateKey){cachedVapid=null;return null;}
+ if(cachedVapid?.publicKey===publicKey&&cachedVapid.sourcePrivateKey===privateKey)
+  return cachedVapid.key;
+ // A configuration change must invalidate the previous key before validation.
+ cachedVapid=null;
  try{
   const pub=Buffer.from(publicKey,'base64url'),priv=Buffer.from(privateKey,'base64url');
   if(pub.length!==65||pub[0]!==4||priv.length!==32)return null;
@@ -25,7 +30,9 @@ function vapidKey(){
   if(!crypto.timingSafeEqual(pub,pair.getPublicKey()))return null;
   const jwk={kty:'EC',crv:'P-256',x:pub.subarray(1,33).toString('base64url'),
    y:pub.subarray(33).toString('base64url'),d:priv.toString('base64url')};
-  return {publicKey,privateKey:crypto.createPrivateKey({key:jwk,format:'jwk'})};
+  const key={publicKey,privateKey:crypto.createPrivateKey({key:jwk,format:'jwk'})};
+  cachedVapid={publicKey,sourcePrivateKey:privateKey,key};
+  return key;
  }catch{return null;}
 }
 const available=()=>Boolean(vapidKey());
