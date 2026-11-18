@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
 // Reuse the formatters when a page contains dozens of task deadlines.
@@ -65,6 +65,14 @@ const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
 const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
+const normalizedPersonNames=new WeakMap();
+function searchablePersonName(person){
+ const cached=normalizedPersonNames.get(person);
+ if(cached?.name===person.name)return cached.text;
+ const text=personSearchText(person.name);
+ normalizedPersonNames.set(person,{name:person.name,text});
+ return text;
+}
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 let rankedRoles=null,rolePositions=new Map();
 function rolePosition(role){
@@ -159,6 +167,7 @@ function clearPrivateData(){
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ overviewLoaded=false;$('overviewError').classList.add('hidden');
  $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
@@ -273,9 +282,18 @@ function refreshDeadlines(){
  if(filterChanged&&state.overdueOnly)render();
 }
 async function reload({background=false}={}){
- const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
- if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
- if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ const version=sessionVersion,revision=++overviewRevision;
+ let d;
+ try{
+  d=await api('/api/overview?active=1');
+  if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
+  if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ }catch(error){
+  if(version===sessionVersion&&revision===overviewRevision&&authenticated()&&!overviewLoaded&&!state.people.length&&!state.tasks.length)
+   $('overviewError').classList.remove('hidden');
+  throw error;
+ }
+ overviewLoaded=true;$('overviewError').classList.add('hidden');
  const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
  if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
   refreshDeadlines();return;
@@ -455,13 +473,15 @@ function render(){
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const query=personSearchText($('peopleSearch').value);
+ let matchedPeople=false;
  const people=state.people.filter(person=>{
   if(state.mineOnly&&!same(person.id,state.personId))return false;
   if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
-  if(query&&!personSearchText(person.name).includes(query))return false;
+  if(query&&!searchablePersonName(person).includes(query))return false;
+  matchedPeople=true;
   return !state.overdueOnly||tasksFor(person,'current').some(isOverdue);
  }).sort(byRank);
- const emptyPeopleMessage=query?'No people match your search.':state.overdueOnly?'No overdue tasks.':
+ const emptyPeopleMessage=query&&!matchedPeople?'No people match your search.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
   state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
@@ -1789,6 +1809,13 @@ window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading'
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
 $('retryPortal').addEventListener('click',restorePortal);
+$('retryOverview').addEventListener('click',async()=>{
+ const button=$('retryOverview');
+ if(!authenticated()||button.disabled)return;
+ button.disabled=true;
+ try{await reload();}catch(error){if(authenticated())notice(error.message);}
+ finally{button.disabled=false;}
+});
 async function restorePortal(){
  if(lockPending)return;
  const version=sessionVersion;
@@ -1801,7 +1828,7 @@ async function restorePortal(){
   if(version!==sessionVersion)return;
   if(error.status===401){screen('locked');return;}
   if(authenticated()){
-   notice('Couldn’t load portal data. Retrying automatically.');
+   notice(overviewLoaded?'Couldn’t refresh portal data. Retrying automatically.':'Couldn’t load portal data. Try again.');
    return;
   }
   screen('loading');
