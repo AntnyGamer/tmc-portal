@@ -2356,7 +2356,10 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  assert.equal(fileIndex.size,100);
  const first=p.$('resourcesList').querySelector('.resource-row'),thumbnail=first.querySelector('img');
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),false);
- assert.match(p.$('resourcesPageHint').textContent,/loaded files/);
+ assert.equal(p.$('resourcesPageHint'),null,'redundant partial-search hint is removed');
+ assert.equal(p.$('resourcesMore').classList.contains('primary'),true,'pagination uses a prominent styled button');
+ assert.equal(p.$('resourcesMore').tagName,'BUTTON');
+ assert.equal(p.$('resourcesSearch').placeholder,'Search loaded files…');
  p.$('resourcesSearch').value='Final file';p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
  p.$('resourcesMore').click();p.$('resourcesMore').click();await turn();
  assert.equal(p.requests.filter(r=>r.url.includes('pageToken=page-two')).length,1);
