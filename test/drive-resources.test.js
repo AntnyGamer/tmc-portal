@@ -16,7 +16,7 @@ test('resources are unavailable without authorized Google credentials',async()=>
  assert.equal(safeName('quarterly-report.pdf'),'quarterly-report.pdf');
 });
 
-test('the reader lists only direct files, never folders or Google Drive shortcuts',async()=>{
+test('the reader lists direct files and folders, but never Drive shortcuts',async()=>{
  let sent;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   sent=opts;
@@ -27,10 +27,48 @@ test('the reader lists only direct files, never folders or Google Drive shortcut
   ]}};
  }});
  const files=await drive.list();
- assert.equal(files.length,1);
+ assert.equal(files.length,2);
  assert.equal(files[0].name,'Membership guide.pdf');
+ assert.equal(files[1].mimeType,'application/vnd.google-apps.folder');
  assert.match(sent.params.q,/^'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39' in parents and trashed = false$/);
  assert.equal(sent.params.pageSize,100);
+});
+
+test('nested folders can be browsed and their files can be downloaded and uploaded securely',async()=>{
+ const nested=OTHER,calls=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='GET'&&opts.url.endsWith('/'+nested))
+   return {data:{id:nested,name:'Promotions',mimeType:'application/vnd.google-apps.folder',parents:[FOLDER]}};
+  if(opts.method==='GET'&&opts.url.endsWith('/'+FILE)&&!opts.params?.alt)
+   return {data:{id:FILE,name:'Flyer.pdf',mimeType:'application/pdf',parents:[nested],size:'12'}};
+  if(opts.method==='GET'&&opts.params?.q)
+   return {data:{files:[{id:FILE,name:'Flyer.pdf',mimeType:'application/pdf'}]}};
+  if(opts.method==='GET'&&opts.params?.alt==='media')return {data:Readable.from(['private file'])};
+  if(opts.method==='POST')return {data:{id:FILE,name:'New.pdf',mimeType:'application/pdf'}};
+  throw Error('Unexpected Drive operation: '+opts.method+' '+opts.url);
+ }});
+ const result=await drive.browse(nested);
+ assert.deepEqual(result.path.map(folder=>folder.id),[FOLDER,nested]);
+ assert.equal(result.files[0].name,'Flyer.pdf');
+ assert.match(calls.find(call=>call.params?.q).params.q,new RegExp("^'"+nested+"' in parents"));
+ const download=await drive.download(FILE);
+ const parts=[];for await(const part of download.stream)parts.push(part);
+ assert.equal(Buffer.concat(parts.map(part=>Buffer.from(part))).toString(),'private file');
+ await drive.upload({name:'New.pdf',buffer:Buffer.from('PDF'),folder:nested});
+ const create=calls.find(call=>call.method==='POST');
+ assert.ok(create.data.includes(Buffer.from('"parents":["'+nested+'"]')));
+});
+
+test('folders outside the authorized tree cannot be listed or used for uploads',async()=>{
+ const outsider=OTHER,drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/'+outsider))
+   return {data:{id:outsider,name:'Outsider',mimeType:'application/vnd.google-apps.folder',parents:['outside']}};
+  throw Error('Outside folders must never be listed or changed');
+ }});
+ await assert.rejects(()=>drive.browse(outsider),{status:404});
+ await assert.rejects(()=>drive.upload({name:'New.pdf',buffer:Buffer.from('PDF'),folder:outsider}),{status:404});
+ await assert.rejects(()=>drive.browse('../escape'),{status:400});
 });
 
 test('file access checks direct parent before reading or changing bytes',async()=>{
@@ -38,12 +76,13 @@ test('file access checks direct parent before reading or changing bytes',async()
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   if(opts.method==='GET'&&opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Private.pdf',mimeType:'application/pdf',parents:['different-folder']}};
+  if(opts.method==='GET'&&opts.url.endsWith('/different-folder'))return {data:{id:'different-folder',mimeType:'application/vnd.google-apps.folder',parents:['outside']}};
   throw Error('Must not fetch media or mutate a file outside the configured folder');
  }});
  for(const action of [
   ()=>drive.download(FILE),()=>drive.rename(FILE,'Rename.pdf'),()=>drive.trash(FILE)
  ])await assert.rejects(action(),{status:404});
- assert.equal(calls.length,3);
+ assert.equal(calls.length,6);
  await assert.rejects(()=>drive.download('..'),{status:400});
 });
 
@@ -139,6 +178,8 @@ test('private previews verify folder membership and MIME type before sending fil
  }});
  await assert.rejects(()=>office.download(FILE,{preview:true}),{status:415});
  const outside=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/private-other-folder'))return {data:{id:'private-other-folder',
+   mimeType:'application/vnd.google-apps.folder',parents:['unrelated']}};
   assert.equal(opts.url.endsWith('/'+FILE),true);
   return {data:{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:['private-other-folder']}};
  }});

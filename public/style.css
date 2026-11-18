@@ -20,6 +20,20 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-details summary .muted{float:right;font-size:11px;font-weight:400}
 .person-details[open] summary{margin-bottom:12px}
 .person-details-content{display:grid;gap:12px}
+.person-name-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.person-name-fields>div{min-width:0;display:flex;flex-direction:column;gap:6px}
+.person-name-fields input{min-width:0;width:100%;box-sizing:border-box}
+.push-actions{flex-wrap:wrap}
+#pushDialog .admin-checkbox{display:flex;align-items:flex-start;gap:8px;margin:14px 0;font-size:13px;line-height:1.5}
+.notification-setup-intro{font-size:13px;line-height:1.55;margin:0 0 4px}
+.notification-setup-group{border:1px solid #e5ddea;border-radius:9px;margin:8px 0 4px;padding:7px 13px 12px;min-width:0}
+.notification-setup-group legend{font-size:13px;font-weight:700;padding:0 5px;color:#583264}
+.notification-setup-group .admin-checkbox{margin:7px 0!important;gap:10px;font-size:13px;font-weight:500;cursor:pointer}
+.notification-setup-note,.install-home-instructions{font-size:12px;line-height:1.6}
+.notification-setup-install{align-self:flex-start;text-align:left;padding-left:0}
+.notification-setup-actions{flex-wrap:wrap}
+:root[data-theme="dark"] .notification-setup-group{border-color:#61506a}
+:root[data-theme="dark"] .notification-setup-group legend{color:#d5addf}
 .person-details-content #passwordGroup,.person-select-field{display:flex;flex-direction:column;gap:7px}
 .person-details-content #passwordGroup label{margin:0}
 .person-details-content #passwordGroup small{font-size:11px;line-height:1.45}
@@ -213,6 +227,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 /* Resource gallery: real thumbnails when Drive provides them, file tiles otherwise. */
 .resources-modal{width:min(95vw,820px)}
+.resources-path{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:8px 0;font-size:12px}
+.resources-path .text-btn{font-size:12px;padding:3px 4px}
+.resources-path [aria-current="location"]{font-weight:700;cursor:default}
+.resources-path .separator{color:#8c8290}
 .resources-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;max-height:55vh;overflow:auto;border:0;padding:3px 2px 6px}
 .resource-row[hidden],.resource-search-empty[hidden]{display:none!important}
 .resource-search-empty{grid-column:1/-1;padding:14px 5px;color:#76697d;font-size:13px}

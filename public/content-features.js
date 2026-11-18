@@ -106,7 +106,7 @@
   if(!configured)return;
   const cutoff=Date.now()-7*86400000;
   let recent=0;
-  for(const file of files)if(file.createdTime&&Date.parse(file.createdTime)>=cutoff)recent++;
+  for(const file of files)if(file.mimeType!=='application/vnd.google-apps.folder'&&file.createdTime&&Date.parse(file.createdTime)>=cutoff)recent++;
   f.newFiles=recent;
   renderDashboard();
  }
