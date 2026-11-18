@@ -25,6 +25,8 @@ test('scoped signed video URLs are tamper-resistant and expire',()=>{
  assert.equal(expiresAt,now+TICKET_LIFETIME);
  assert.equal(verifyTicket(ticket,secret,'DIFFERENT AGENT',now+1),null);
  assert.equal(verifyTicket(ticket,secret,'TEST AGENT',expiresAt),null);
- assert.equal(verifyTicket(ticket.slice(0,-1)+'x',secret,'TEST AGENT',now+1),null);
+ const [payload,signature]=ticket.split('.');
+ const tampered=payload+'.'+(signature[0]==='a'?'b':'a')+signature.slice(1);
+ assert.equal(verifyTicket(tampered,secret,'TEST AGENT',now+1),null);
  assert.equal(verifyTicket(ticket,'wrong','TEST AGENT',now+1),null);
 });
