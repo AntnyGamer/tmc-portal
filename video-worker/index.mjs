@@ -103,8 +103,10 @@ async function handle(request,env){
    try{target=new URL(upstream.headers.get('Location'));}catch{}
    if(!target||target.protocol!=='https:'||
     !/^[a-z0-9.-]+\.googleusercontent\.com$/i.test(target.hostname)||
-    target.username||target.password||target.port)
+    target.username||target.password||target.port){
+    await upstream.body?.cancel().catch(()=>{});
     return response('Google Drive returned an unsafe redirect.',502);
+   }
    await upstream.body?.cancel().catch(()=>{});
    const redirectedHeaders={'Accept-Encoding':'identity'};
    if(parsed.partial)redirectedHeaders.Range=upstreamHeaders.Range;
