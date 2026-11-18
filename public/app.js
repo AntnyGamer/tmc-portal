@@ -481,7 +481,8 @@ function render(){
   matchedPeople=true;
   return !state.overdueOnly||tasksFor(person,'current').some(isOverdue);
  }).sort(byRank);
- const emptyPeopleMessage=query&&!matchedPeople?'No people match your search.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
+ const emptyPeopleMessage=!overviewLoaded&&!state.people.length&&!state.tasks.length?'Loading tasks…':
+  query&&!matchedPeople?'No people match your search.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
   state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
