@@ -1,7 +1,8 @@
 'use strict';
 const crypto=require('node:crypto');
 const VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
-const TICKET_LIFETIME=4*60*60*1000;
+// Keep reusable media links short-lived; the player renews them when needed.
+const TICKET_LIFETIME=10*60*1000;
 
 function isVideo(file){
  return Boolean(file&&VIDEO_TYPES.has(file.mimeType)&&Number.isSafeInteger(Number(file.size))&&Number(file.size)>0);
