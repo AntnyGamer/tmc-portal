@@ -2324,6 +2324,8 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,100);
+ const fileIndex=p.client.resources.fileById;
+ assert.equal(fileIndex.size,100);
  const first=p.$('resourcesList').querySelector('.resource-row'),thumbnail=first.querySelector('img');
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),false);
  assert.match(p.$('resourcesPageHint').textContent,/loaded files/);
@@ -2333,6 +2335,10 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  resolveMore(json({configured:true,files:[files[0],{id:'last_file_12345',name:'Final file',mimeType:'video/mp4',size:1073741824}],nextPageToken:'page-three'}));
  await turn();await turn();
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
+ assert.equal(p.client.resources.fileById,fileIndex,'continuation pages must reuse the same index');
+ assert.equal(fileIndex.size,101,'duplicate page entries must not overwrite existing records');
+ assert.equal(fileIndex.get(files[0].id),files[0]);
+ assert.equal(fileIndex.get('last_file_12345').name,'Final file');
  assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
  assert.equal(first.querySelector('img'),thumbnail,'loading a page must not refetch earlier thumbnails');
  assert.equal(first.hidden,true);assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,1);
@@ -2343,6 +2349,7 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
  p.client.screen('locked');
+ assert.equal(fileIndex.size,0,'locking clears the index of private file metadata');
  assert.equal(p.client.resources.nextPageToken,null);assert.equal(p.$('resourcesList').textContent,'');
 });
 
@@ -2406,6 +2413,35 @@ test('a pending resource page cannot appear in a different folder or after logou
  assert.equal(p.$('resourcesList').textContent.includes('Old scope file'),false);
  p.client.screen('locked');
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+});
+
+test('resource lookup index is replaced on folder navigation without stale entries',async t=>{
+ const folder='nested_folder_12345',outer='outer_file_12345',inner='inner_file_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[
+    {id:folder,name:'Subfolder',mimeType:'application/vnd.google-apps.folder'},
+    {id:outer,name:'Outside.pdf',mimeType:'application/pdf'}
+   ],path:[{id:'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',name:'Resources'}]});
+  if(url==='/api/resources?scope=member&folder='+folder)
+   return json({configured:true,files:[{id:inner,name:'Inside.pdf',mimeType:'application/pdf'}],
+    path:[{id:'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',name:'Resources'},{id:folder,name:'Subfolder'}]});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const index=p.client.resources.fileById;
+ assert.equal(index.size,2);
+ p.$('resourcesList').querySelector('[data-resource-open]').click();
+ await turn();await turn();
+ assert.equal(p.client.resources.fileById,index);
+ assert.equal(index.size,1);
+ assert.equal(index.has(outer),false);
+ assert.equal(index.has(folder),false);
+ assert.equal(index.get(inner).name,'Inside.pdf');
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ card.querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewHeading').textContent,'Inside.pdf');
+ p.client.screen('locked');
+ assert.equal(index.size,0);
 });
 
 test('dashboard marks a paginated resource count as a lower bound until all pages load',async t=>{
