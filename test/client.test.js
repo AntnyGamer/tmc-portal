@@ -207,7 +207,27 @@ test('person editor uses adjacent first and last name fields and recombines the 
  assert.equal(p.$('personLastName').required,true);
 });
 
-test('phone notifications require an explicit click and save choices for this device',async t=>{
+
+test('push controls share one nonwrapping row, use consistent labels, and omit redundant person statuses',async t=>{
+ const p=await portal(t);
+ assert.equal(p.$('pushSettingsButton').textContent,'Push notifications');
+ assert.equal(p.$('pushHeading').textContent,'Push notifications');
+ assert.equal(p.$('pushEnable').parentElement,p.$('pushDisable').parentElement);
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.push-actions\{[^}]*flex-wrap:nowrap/);
+ p.activate();
+ p.client.openPerson({...p.client.state.people[0],is_active:true,has_password:true});
+ assert.equal(p.$('personStatus').textContent,'');
+ p.$('personDialog').close();
+ p.client.openPerson({...p.client.state.people[0],is_active:false,has_password:true});
+ assert.equal(p.$('personStatus').textContent,'');
+ p.$('personDialog').close();
+ p.client.openPerson({...p.client.state.people[0],is_active:true,has_password:false});
+ assert.match(p.$('personStatus').textContent,/Not activated/);
+ assert.ok(p.$('setupInstallHome'),'The existing onboarding installation button must remain');
+});
+
+test('push notifications require an explicit click and save choices for this device',async t=>{
  let permissionRequests=0,saved=null;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>true};
