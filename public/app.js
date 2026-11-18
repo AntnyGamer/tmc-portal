@@ -15,7 +15,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
 function clearResourcePreview(){
@@ -140,7 +140,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
- resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
  renderResourcePagination();
@@ -949,7 +949,7 @@ async function loadResources(){
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope,folderId=resources.folderId;
  $('resourcesMessage').textContent='Loading resources…';
- resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
+ resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
  resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
  $('resourcesList').replaceChildren();
  $('resourcesAdmin').classList.add('hidden');
@@ -960,6 +960,7 @@ async function loadResources(){
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.files=Array.isArray(result.files)?result.files:[];
+  for(const file of resources.files)if(!resources.fileById.has(file.id))resources.fileById.set(file.id,file);
   resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
   renderResourcePath();
@@ -985,8 +986,11 @@ async function loadMoreResources(){
   const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
   if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
   if(!result.configured||!Array.isArray(result.files)||result.nextPageToken===cursor)throw Error('Refresh the folder and try again.');
-  const seen=new Set(resources.files.map(file=>file.id));
-  for(const file of result.files)if(!seen.has(file.id)){seen.add(file.id);resources.files.push(file);}
+  // The same index handles deduplication and file actions across pages.
+  // Avoid rebuilding a Set of all prior pages for every continuation.
+  for(const file of result.files)if(!resources.fileById.has(file.id)){
+   resources.fileById.set(file.id,file);resources.files.push(file);
+  }
   resources.nextPageToken=result.nextPageToken||null;
   renderResourceFiles();$('resourcesMessage').textContent='';
   if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
@@ -1080,7 +1084,7 @@ $('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;
  const download=event.target.closest('button[data-resource-download]');
  if(download){
-  const file=resources.files.find(item=>item.id===decodeURIComponent(download.dataset.resourceDownload));
+  const file=resources.fileById.get(decodeURIComponent(download.dataset.resourceDownload));
   if(!file||!RESOURCE_VIDEO_TYPES.has(file.mimeType)||download.disabled)return;
   const version=sessionVersion;download.disabled=true;
   try{
@@ -1095,13 +1099,13 @@ $('resourcesList').addEventListener('click',async event=>{
  }
  const folderButton=event.target.closest('button[data-resource-open]');
  if(folderButton){
-  const folder=resources.files.find(item=>item.id===folderButton.dataset.resourceOpen);
+  const folder=resources.fileById.get(folderButton.dataset.resourceOpen);
   if(folder?.mimeType===RESOURCE_FOLDER_TYPE)void openResourceFolder(folder.id);
   return;
  }
  const button=event.target.closest('button[data-resource-preview]');
  if(!button)return;
- const file=resources.files.find(item=>item.id===decodeURIComponent(button.dataset.resourcePreview));
+ const file=resources.fileById.get(decodeURIComponent(button.dataset.resourcePreview));
  openResourcePreview(file);
 });
 $('resourcesList').addEventListener('error',event=>{
@@ -1165,7 +1169,7 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
  try{
   const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
   if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
-  const file=resources.files.find(item=>item.id===id);
+  const file=resources.fileById.get(id);
   const anchor=document.createElement('a');
   anchor.href=next.downloadUrl;anchor.rel='noreferrer';anchor.download=file?.name||'video';
   document.body.append(anchor);anchor.click();anchor.remove();
@@ -1177,7 +1181,7 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
  if(!button||!authenticated())return;
- const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
+ const id=button.dataset.id,record=resources.fileById.get(decodeURIComponent(id));
  if(!record)return;
  const action=button.dataset.resourceAction;
  if(!state.admin)return;
