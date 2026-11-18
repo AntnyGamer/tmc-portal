@@ -2759,3 +2759,33 @@ test('resource page deduplication reuses the folder ID index and clears it on lo
  p.client.screen('locked');
  assert.equal(ids.size,0,'private folder IDs are cleared on logout');
 });
+
+test('members and volunteers share a private profile-only layout',async t=>{
+ for(const label of ['member','volunteer']){
+  const p=await portal(t);
+  const self={id:'21',name:'Taylor Example',portal_type:'other',other_label:label,participation_mode:'remote',roles:[]};
+  Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'21',personName:self.name,
+   people:[self,{id:'22',name:'Different Account',portal_type:'other',other_label:'member',roles:[]}],
+   tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
+          {id:'42',person_id:'22',title:'Private peer assignment',status:'current'}]});
+  p.client.screen('member');
+  assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
+  assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
+  assert.equal(p.$('profileName').textContent,'Taylor Example');
+  assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
+  assert.equal(p.$('profileParticipation').textContent,'Remote');
+  assert.equal(p.$('profileCurrent').textContent,'1');
+  assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);
+  assert.equal(p.$('leaders').textContent.includes('Private peer assignment'),false);
+  assert.equal(p.$('donationLog').classList.contains('hidden'),true);
+  p.$('profileEditSettings').click();await turn();
+  assert.equal(p.$('settingsDialog').open,true);
+ }
+});
+test('leadership retains the original dashboard',async t=>{
+ const p=await portal(t);
+ p.activate();
+ assert.equal(p.$('personalProfile').classList.contains('hidden'),true);
+ assert.equal(p.$('app').classList.contains('personal-profile-mode'),false);
+ assert.equal(p.$('taskPageTitle').textContent,'Tasks');
+});
