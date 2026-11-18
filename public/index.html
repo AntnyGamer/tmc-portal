@@ -87,7 +87,6 @@
       <p class="profile-eyebrow">My TMC profile</p>
       <h1 id="profileHeading"><span id="profileName"></span></h1>
       <div class="profile-badges"><span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span></div>
-      <p class="profile-welcome">Your personal space for membership information, assignments, and TMC updates.</p>
      </div>
      <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
     </div>
@@ -96,6 +95,7 @@
      <div class="profile-stat"><strong id="profileFuture">0</strong><span>Future assignments</span></div>
      <div class="profile-stat"><strong id="profileOverdue">0</strong><span>Overdue assignments</span></div>
     </div>
+    <div id="profileAssignments" class="profile-assignments"></div>
     <section class="profile-panel" aria-labelledby="profileLinksHeading">
      <div class="profile-panel-heading"><h2 id="profileLinksHeading">Your portal</h2><p>Everything you need, in one place.</p></div>
      <div class="profile-action-grid">
@@ -147,6 +147,7 @@
      <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member rules</a>
     </nav>
    </section>
+   <div id="mainAssignmentsAnchor"><div id="assignmentsWorkspace">
    <div class="page-heading"><h1 id="taskPageTitle">Tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>
    <div class="task-scope" role="group" aria-label="Task scope">
     <button id="mineFilter" class="small-btn" type="button" aria-pressed="true" aria-controls="leaders">My tasks</button>
@@ -162,6 +163,7 @@
    <div id="overviewError" class="overview-error hidden" role="alert"><span>Couldn’t load tasks. Check your connection and try again.</span><button id="retryOverview" class="small-btn" type="button">Retry</button></div>
    <div id="leaders" class="people-list" aria-live="polite"></div>
    <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed tasks <span class="arrow">⌄</span></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <span class="arrow">⌄</span></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <span class="arrow">⌄</span></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
+   </div></div>
   </main>
  </div>
  <dialog id="announcementsDialog" class="modal content-modal" aria-labelledby="announcementsHeading">
