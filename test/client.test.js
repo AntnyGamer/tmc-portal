@@ -41,6 +41,82 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+test('activating an account opens notification setup even without configured email services',async t=>{
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/activate'&&options?.method==='POST')
+   return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
+  if(url==='/api/push')return json({configured:false,publicKey:null});
+ });
+ p.client.screen('activation');
+ p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.$('activationCode').value='123456';
+ p.$('activationPassword').value='mypassword1';
+ p.$('activationConfirm').value='mypassword1';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.$('setupTasksEmail').checked,true);
+ assert.equal(p.$('setupAnnouncementsPush').checked,true);
+ assert.match(p.$('notificationSetupMessage').textContent,/not been configured/);
+});
+
+test('notification setup saves email and device push choices after a user click',async t=>{
+ let requestsForPermission=0,postEmail=null,postPush=null;
+ const endpoint='https://fcm.googleapis.com/fcm/send/onboarding-device';
+ const sub={endpoint};
+ const registration={pushManager:{getSubscription:async()=>null,subscribe:async()=>sub}};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences'&&(!options?.method||options.method==='GET'))
+   return json({configured:true,email:'',enabled:false,pending:''});
+  if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'});
+  if(url==='/api/email-preferences'&&options.method==='POST'){
+   postEmail=JSON.parse(options.body);
+   return json({ok:true,pending:postEmail.email,verified:false});
+  }
+  if(url==='/api/push/subscription'&&options.method==='POST'){
+   postPush=JSON.parse(options.body);return json({subscribed:true});
+  }
+ });
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration)}});
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'default',requestPermission:async()=>{requestsForPermission++;return 'granted';}};
+ p.activate();p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();await turn();
+ assert.equal(requestsForPermission,0,'showing the first-time popup never asks for permission');
+ for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
+  assert.equal(p.$(id).checked,true);
+ p.$('setupEmailAddress').value='member@example.org';
+ p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(requestsForPermission,1,'permission must follow user submission');
+ assert.deepEqual(postEmail,{email:'member@example.org',enabled:true,announcementsEnabled:true});
+ assert.deepEqual(postPush,{endpoint,tasksEnabled:true,announcementsEnabled:true});
+ assert.equal(p.$('notificationSetupDialog').open,false);
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
+});
+
+test('Home Screen button uses a native install prompt or gives device-specific instructions',async t=>{
+ const p=await portal(t);
+ p.activate();
+ p.$('installHomeButton').click();
+ assert.equal(p.$('installHomeDialog').open,true);
+ assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
+ p.$('installHomeDialog').close();
+ let prompted=0;
+ const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
+ event.prompt=()=>{prompted++;};
+ event.userChoice=Promise.resolve({outcome:'dismissed'});
+ p.w.dispatchEvent(event);
+ assert.equal(event.defaultPrevented,true);
+ p.$('setupInstallHome').click();
+ assert.equal(prompted,1);
+ assert.equal(p.$('installHomeDialog').open,false);
+});
+
 test('member and administrator stage checks are exact',async t=>{
  const p=await portal(t);
  for(const stage of ['member','admin'])assert.equal(p.client.isSignedInStage(stage),true);
@@ -1267,26 +1343,32 @@ test('email preferences stay read-only when loading fails',async t=>{
  assert.equal(p.requests.some(r=>r.url==='/api/email-preferences'&&r.options?.method==='POST'),false);
 });
 
-test('account header order, skippable email prompt, and default-enabled form',async t=>{
+test('first-time setup opens a skippable four-option notification form',async t=>{
  let skipped=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
   if(url==='/api/email-preferences')return json({configured:true,email:'',enabled:false,pending:''});
-  if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
+  if(url==='/api/push')return json({configured:false,publicKey:null});
+  if(url==='/api/email-preferences/skip'&&options?.method==='POST'){skipped++;return json({ok:true});}
  });
  p.activate();
  const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
  assert.deepEqual(ids,['signedInName','notifications-area','account-menu-area']);
  p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
- assert.equal(p.$('emailDialog').open,true);
- assert.equal(p.$('emailEnabled').checked,true);
- assert.equal(p.$('emailSkip').classList.contains('hidden'),false);
- assert.equal(p.$('emailSave').disabled,false);
- p.$('emailSkip').click();await turn();await turn();
- assert.equal(skipped,1);assert.equal(p.$('emailDialog').open,false);
- await p.client.reload();await turn();
+ assert.equal(p.$('notificationSetupDialog').open,true);
  assert.equal(p.$('emailDialog').open,false);
+ for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
+  assert.equal(p.$(id).checked,true,id+' must default to selected');
+ assert.equal(p.$('notificationSetupSave').disabled,false);
+ assert.match(p.$('notificationSetupDialog').textContent,/Tasks and Deadlines/);
+ assert.match(p.$('notificationSetupDialog').textContent,/Announcements/);
+ assert.equal(p.$('notificationSetupSkip').classList.contains('hidden'),false);
+ p.$('notificationSetupSkip').click();await turn();await turn();
+ assert.equal(skipped,1);
+ assert.equal(p.$('notificationSetupDialog').open,false);
+ await p.client.reload();await turn();
+ assert.equal(p.$('notificationSetupDialog').open,false);
 });
 
 test('email confirmation closes the prompt and shows a 24-hour reminder instead',async t=>{
@@ -1341,7 +1423,7 @@ test('pending email confirmation can be resent after cooldown and cleared on ver
  assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
 });
 
-test('sign-in shares its email status request with the optional popup',async t=>{
+test('sign-in shares its email status request with the notification setup popup',async t=>{
  let statusReads=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:['President']});
@@ -1349,12 +1431,13 @@ test('sign-in shares its email status request with the optional popup',async t=>
    statusReads++;
    return json({configured:true,email:'',enabled:false,pending:'',prompt:true});
   }
+  if(url==='/api/push')return json({configured:false,publicKey:null});
  });
  p.activate();
  p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
- assert.equal(p.$('emailDialog').open,true);
- assert.equal(statusReads,1,'sign-in and popup should reuse the same request');
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(statusReads,1,'sign-in and setup popup share one request');
 });
 
 test('session checks skip email preference polling when no verification is pending',async t=>{

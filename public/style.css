@@ -25,6 +25,15 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-name-fields input{min-width:0;width:100%;box-sizing:border-box}
 .push-actions{flex-wrap:wrap}
 #pushDialog .admin-checkbox{display:flex;align-items:flex-start;gap:8px;margin:14px 0;font-size:13px;line-height:1.5}
+.notification-setup-intro{font-size:13px;line-height:1.55;margin:0 0 4px}
+.notification-setup-group{border:1px solid #e5ddea;border-radius:9px;margin:8px 0 4px;padding:7px 13px 12px;min-width:0}
+.notification-setup-group legend{font-size:13px;font-weight:700;padding:0 5px;color:#583264}
+.notification-setup-group .admin-checkbox{margin:7px 0!important;gap:10px;font-size:13px;font-weight:500;cursor:pointer}
+.notification-setup-note,.install-home-instructions{font-size:12px;line-height:1.6}
+.notification-setup-install{align-self:flex-start;text-align:left;padding-left:0}
+.notification-setup-actions{flex-wrap:wrap}
+:root[data-theme="dark"] .notification-setup-group{border-color:#61506a}
+:root[data-theme="dark"] .notification-setup-group legend{color:#d5addf}
 .person-details-content #passwordGroup,.person-select-field{display:flex;flex-direction:column;gap:7px}
 .person-details-content #passwordGroup label{margin:0}
 .person-details-content #passwordGroup small{font-size:11px;line-height:1.45}

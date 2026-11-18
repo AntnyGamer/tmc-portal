@@ -401,7 +401,7 @@ async function adminWrite(user,work){
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
-app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt&&emailAvailable())}));
+app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt)}));
 app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
  const gateType=req.body?.entry_type||'leadership';
  if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});

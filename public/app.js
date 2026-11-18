@@ -132,6 +132,9 @@ function clearPrivateData(){
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
+ $('notificationSetupDialog').close();$('notificationSetupForm').reset();
+ $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
+ $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
@@ -640,6 +643,7 @@ $('activationForm').addEventListener('submit',async event=>{
   state.gateType=user.gateType||state.gateType;
   screen(user.admin?'admin':'member');await reload();
   notice('Account activated. Your personal password is now set.');
+  openNotificationSetup();
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;}
 });
@@ -1147,7 +1151,49 @@ async function openEmailPreferences(setupPrompt=false){
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
-let pushPublicKey=null;
+let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false;
+let deferredInstallPrompt=null;
+window.addEventListener('beforeinstallprompt',event=>{
+ event.preventDefault();
+ deferredInstallPrompt=event;
+});
+window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;});
+function isInstalledHome(){
+ return navigator.standalone===true||
+  (typeof window.matchMedia==='function'&&window.matchMedia('(display-mode: standalone)').matches);
+}
+function openInstallHome(){
+ if(!authenticated())return;
+ if(isInstalledHome()){
+  $('installHomeInstructions').textContent='TMC Portal is already running from its installed Home Screen app.';
+  $('installHomeDialog').showModal();
+  return;
+ }
+ if(deferredInstallPrompt){
+  const prompt=deferredInstallPrompt;
+  deferredInstallPrompt=null;
+  try{
+   prompt.prompt();
+   void Promise.resolve(prompt.userChoice).then(choice=>{
+    if(choice?.outcome==='accepted')notice('TMC Portal was added to your device.');
+   }).catch(()=>{});
+   return;
+  }catch{}
+ }
+ let message;
+ if(/iPad|iPhone|iPod/.test(navigator.userAgent)||
+  (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){
+  message='On iPhone or iPad: open this site in Safari, tap the Share button, choose Add to Home Screen, then tap Add. Open the new icon to enable phone notifications.';
+ }else if(/Android/i.test(navigator.userAgent)){
+  message='On Android: open the browser menu (⋮) and choose Add to Home screen or Install app. Confirm, then open TMC Portal from your Home Screen.';
+ }else{
+  message='Open your browser menu and choose Install app, Install this site as an app, or Add to Home screen. Your browser may show an install icon in the address bar.';
+ }
+ $('installHomeInstructions').textContent=message;
+ $('installHomeDialog').showModal();
+}
+$('installHomeButton').addEventListener('click',openInstallHome);
+$('setupInstallHome').addEventListener('click',openInstallHome);
 function pushSupported(){
  return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&
   window.location.protocol==='https:';
@@ -1232,12 +1278,114 @@ $('pushDisable').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
-// A skippable one-time setup prompt only when delivery is configured.
+// Offer both notification channels at first activation or first personal sign-in.
+async function openNotificationSetup(){
+ if(!authenticated()||$('notificationSetupDialog').open)return;
+ emailPromptShownFor=state.personId;
+ const version=sessionVersion;
+ setupPushPublicKey=null;setupEmailAvailable=false;
+ $('notificationSetupForm').reset();
+ for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
+ $('notificationSetupSave').disabled=true;
+ $('notificationSetupMessage').textContent='Checking notification options…';
+ $('notificationSetupDialog').showModal();
+ const [email,push]=await Promise.all([
+  refreshEmailStatus(),
+  api('/api/push').catch(()=>null)
+ ]);
+ if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
+ setupEmailAvailable=Boolean(email?.configured);
+ setupPushPublicKey=push?.configured?push.publicKey:null;
+ $('setupEmailAddress').value=email?.pending||email?.email||'';
+ const warnings=[];
+ if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
+ if(!setupPushPublicKey)warnings.push('Phone push alerts have not been configured yet.');
+ else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
+ $('notificationSetupMessage').textContent=warnings.join(' ')||'Choose your preferred alerts, then save.';
+ $('notificationSetupSave').disabled=false;
+}
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
- emailPromptShownFor=state.personId;
- void openEmailPreferences(true);
+ void openNotificationSetup();
 }
+$('notificationSetupSkip').addEventListener('click',async()=>{
+ if(!authenticated()||$('notificationSetupSkip').disabled)return;
+ const version=sessionVersion,button=$('notificationSetupSkip');button.disabled=true;
+ try{
+  await api('/api/email-preferences/skip',{method:'POST'});
+  if(version!==sessionVersion)return;
+  state.needsEmailPrompt=false;
+  $('notificationSetupDialog').close();
+ }catch(error){
+  if(version===sessionVersion)$('notificationSetupMessage').textContent=error.message;
+ }finally{if(version===sessionVersion)button.disabled=false;}
+});
+$('notificationSetupForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||$('notificationSetupSave').disabled)return;
+ const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked;
+ const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
+ const emailRequested=emailTasks||emailAnnouncements,pushRequested=pushTasks||pushAnnouncements;
+ const address=$('setupEmailAddress').value.trim();
+ if(emailRequested&&setupEmailAvailable&&(!address||!$('setupEmailAddress').checkValidity())){
+  $('notificationSetupMessage').textContent='Enter a valid email address, or uncheck both Email options.';
+  return;
+ }
+ const version=sessionVersion,button=$('notificationSetupSave');
+ button.disabled=true;$('notificationSetupSkip').disabled=true;
+ // Browser permission must be requested directly from this submit gesture.
+ let permissionPromise=Promise.resolve(null);
+ if(pushRequested&&setupPushPublicKey&&pushSupported()){
+  try{
+   permissionPromise=Notification.permission==='granted'?Promise.resolve('granted'):Promise.resolve(Notification.requestPermission()).catch(()=>'denied');
+  }catch{permissionPromise=Promise.resolve('denied');}
+ }
+ $('notificationSetupMessage').textContent='Saving your notification preferences…';
+ const warnings=[];
+ let emailResult=null,emailFailed=false;
+ try{
+  if(emailRequested&&setupEmailAvailable){
+   emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
+    email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements
+   })});
+   emailStatusRevision++;emailStatusRequest=null;
+   showPendingEmail(emailResult);
+  }else{
+   await api('/api/email-preferences/skip',{method:'POST'});
+   if(emailRequested)warnings.push('Email alerts are not configured. Enable them later in Settings.');
+  }
+ }catch(error){emailFailed=true;warnings.push('Email settings: '+error.message);}
+ if(pushRequested){
+  if(!setupPushPublicKey)warnings.push('Push alerts are not configured on the server.');
+  else if(!pushSupported())warnings.push('Push not enabled on this device. Add the portal to your Home Screen and enable it in Settings.');
+  else{
+   try{
+    const permission=await permissionPromise;
+    if(permission!=='granted')warnings.push('Push permission was not granted. Enable it in your browser settings.');
+    else{
+     const {registration,subscription:existing}=await currentPushSubscription();
+     const subscription=existing||await registration.pushManager.subscribe({
+      userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(setupPushPublicKey)
+     });
+     await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
+      endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements
+     })});
+    }
+   }catch(error){warnings.push('Push settings: '+error.message);}
+  }
+ }
+ if(version===sessionVersion){
+  if(emailFailed){
+   $('notificationSetupMessage').textContent=warnings.join(' ');
+  }else{
+   state.needsEmailPrompt=false;
+   $('notificationSetupDialog').close();
+   notice(warnings.join(' ')||(emailResult?.pending?
+    'Notification choices saved. Check your email to verify alerts.':'Notification choices saved.'));
+  }
+  button.disabled=false;$('notificationSetupSkip').disabled=false;
+ }
+});
 $('emailSkip').addEventListener('click',async()=>{
  if(!authenticated())return;
  const version=sessionVersion;const button=$('emailSkip');button.disabled=true;
