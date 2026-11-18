@@ -442,6 +442,9 @@ function render(){
  const profileOnly=state.gateType==='other'&&!state.admin;
  $('app').classList.toggle('personal-profile-mode',profileOnly);
  $('personalProfile').classList.toggle('hidden',!profileOnly);
+ const destination=profileOnly?$('profileAssignments'):$('mainAssignmentsAnchor');
+ const workspace=$('assignmentsWorkspace');
+ if(workspace.parentElement!==destination)destination.append(workspace);
  if(profileOnly)state.mineOnly=true;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
