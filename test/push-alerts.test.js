@@ -29,6 +29,41 @@ test('push VAPID keys are valid and unsupported endpoints cannot reach the serve
   else process.env.VAPID_PRIVATE_KEY=previous[1];
  }
 });
+test('push VAPID key validation is reused until credentials change',()=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ try{
+  const first=generateKeys();
+  process.env.VAPID_PUBLIC_KEY=first.publicKey;
+  process.env.VAPID_PRIVATE_KEY=first.privateKey;
+  const initiallyValidated=vapidKey();
+  assert.ok(initiallyValidated);
+  assert.strictEqual(vapidKey(),initiallyValidated,'unchanged keys must not recreate the crypto key');
+  assert.strictEqual(vapidKey().privateKey,initiallyValidated.privateKey);
+  assert.equal(available(),true);
+  assert.strictEqual(vapidKey(),initiallyValidated,'availability checks reuse the verified key');
+
+  const second=generateKeys();
+  process.env.VAPID_PRIVATE_KEY=second.privateKey;
+  assert.equal(vapidKey(),null,'mismatched rotation must not reuse a stale key');
+  assert.equal(available(),false);
+  process.env.VAPID_PUBLIC_KEY=second.publicKey;
+  const rotated=vapidKey();
+  assert.ok(rotated);
+  assert.notStrictEqual(rotated,initiallyValidated,'new keys are validated and parsed again');
+  assert.strictEqual(vapidKey(),rotated);
+
+  delete process.env.VAPID_PRIVATE_KEY;
+  assert.equal(vapidKey(),null,'unconfigured keys must invalidate the cache');
+  process.env.VAPID_PRIVATE_KEY=second.privateKey;
+  assert.notStrictEqual(vapidKey(),rotated,'restoring keys after removal validates them again');
+ }finally{
+  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
+  else process.env.VAPID_PUBLIC_KEY=previous[0];
+  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
+  else process.env.VAPID_PRIVATE_KEY=previous[1];
+ }
+});
+
 test('VAPID signs a valid empty push request without sending private content',async()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY],oldFetch=global.fetch;
  const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;
