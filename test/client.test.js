@@ -660,6 +660,45 @@ test('a temporary overview failure preserves an authenticated session and retrie
  assert.equal(p.client.state.tasks.length,0);
 });
 
+test('initial dashboard data failure shows an in-page retry without requiring another sign-in',async t=>{
+ let available=false;
+ const p=await portal(t,url=>{
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'});
+  if(url==='/api/overview?active=1')return available?
+   json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],
+    tasks:[{id:'113',person_id:'1',title:'Recovered task',status:'current'}],ranks:['President']}):
+   json({error:'Temporary outage'},503);
+ });
+ assert.equal(p.client.state.stage,'admin');
+ assert.equal(p.$('overviewError').classList.contains('hidden'),false);
+ assert.match(p.$('overviewError').textContent,/Couldn’t load tasks/);
+ available=true;
+ p.$('retryOverview').click();
+ await turn();await turn();
+ assert.equal(p.$('overviewError').classList.contains('hidden'),true);
+ assert.match(p.$('leaders').textContent,/Recovered task/);
+ assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+});
+
+test('name search with overdue filter distinguishes no tasks from no matching people',async t=>{
+ const p=await portal(t);p.activate();
+ const search=p.$('peopleSearch');
+ search.value='Synthetic';search.dispatchEvent(new p.w.Event('input'));
+ p.$('overdueFilter').click();
+ assert.match(p.$('leaders').textContent,/No overdue tasks for matching people/);
+ assert.doesNotMatch(p.$('leaders').textContent,/No people match/);
+ search.value='Nobody';search.dispatchEvent(new p.w.Event('input'));
+ assert.match(p.$('leaders').textContent,/No people match your search/);
+ p.$('overdueFilter').click();
+ search.value='Synthetic Member';search.dispatchEvent(new p.w.Event('input'));
+ assert.match(p.$('leaders').textContent,/Synthetic Member/);
+ p.client.state.people[1].name='Renamed Member';
+ p.client.render();
+ assert.match(p.$('leaders').textContent,/No people match your search/);
+ search.value='Renamed Member';search.dispatchEvent(new p.w.Event('input'));
+ assert.match(p.$('leaders').textContent,/Renamed Member/);
+});
+
 test('a temporary startup failure offers a retry without asking for credentials',async t=>{
  let sessionAvailable=false;
  const p=await portal(t,url=>{
