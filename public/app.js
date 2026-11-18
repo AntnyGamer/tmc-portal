@@ -975,7 +975,6 @@ function renderResourcePagination(){
  const more=$('resourcesMore'),partial=Boolean(resources.nextPageToken);
  more.classList.toggle('hidden',!partial);more.disabled=resources.loadingMore;
  more.textContent=resources.loadingMore?'Loading…':'Show more files';
- $('resourcesPageHint').classList.toggle('hidden',!partial);
  $('resourcesSearch').placeholder=partial?'Search loaded files…':'Search files…';
 }
 async function loadMoreResources(){
