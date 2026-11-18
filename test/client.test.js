@@ -660,6 +660,22 @@ test('a temporary overview failure preserves an authenticated session and retrie
  assert.equal(p.client.state.tasks.length,0);
 });
 
+test('dashboard shows loading rather than an empty people list before its first response',async t=>{
+ let finish;
+ const pending=new Promise(resolve=>{finish=resolve;});
+ const p=await portal(t,url=>{
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'});
+  if(url==='/api/overview?active=1')return pending;
+ });
+ assert.equal(p.client.state.stage,'admin');
+ assert.match(p.$('leaders').textContent,/Loading tasks/);
+ assert.doesNotMatch(p.$('leaders').textContent,/No people added yet/);
+ finish(json({people:[],tasks:[],ranks:[]}));
+ await turn();await turn();
+ assert.match(p.$('leaders').textContent,/No people added yet/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Loading tasks/);
+});
+
 test('initial dashboard data failure shows an in-page retry without requiring another sign-in',async t=>{
  let available=false;
  const p=await portal(t,url=>{
