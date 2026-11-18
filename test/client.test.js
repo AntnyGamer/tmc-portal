@@ -891,6 +891,34 @@ test('failed older activity and trash pages retain rows and recover on retry',as
  assert.equal(p.$('loadTrashMore').textContent,'Show more');
 });
 
+test('older activity pages append without rebuilding displayed entries',async t=>{
+ const event=(id,subject)=>({id,actor_name:'Test Admin',action:'task_edited',subject,detail:'',
+  created_at:'2026-11-15T12:00:00Z'});
+ const p=await portal(t,url=>{
+  if(url==='/api/activity')return json({items:[event('12','Newest activity')],nextCursor:'older'});
+  if(url==='/api/activity?before=older')return json({items:[
+   event('12','Duplicate ignored'),event('11','Older activity')
+  ],nextCursor:'oldest'});
+  if(url==='/api/activity?before=oldest')return json({items:[event('10','Oldest activity')],nextCursor:null});
+ });
+ p.activate();
+ p.$('activityToggle').open=true;
+ p.$('activityToggle').dispatchEvent(new p.w.Event('toggle'));
+ await turn();await turn();
+ const first=p.$('activityEntries').querySelector('article.activity-entry');
+ assert.match(first.textContent,/Newest activity/);
+ p.$('loadActivityMore').click();await turn();await turn();
+ assert.strictEqual(p.$('activityEntries').querySelector('article.activity-entry'),first,
+  'older pages must not rebuild existing activity DOM');
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,2);
+ assert.doesNotMatch(p.$('activityEntries').textContent,/Duplicate ignored/);
+ p.$('loadActivityMore').click();await turn();await turn();
+ assert.strictEqual(p.$('activityEntries').querySelector('article.activity-entry'),first);
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,3);
+ p.client.screen('locked');
+ assert.equal(p.$('activityEntries').textContent,'','logout still clears private history');
+});
+
 test('activity history stays collapsed and administrator-only until opened',async t=>{
  const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
