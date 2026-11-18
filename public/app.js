@@ -539,7 +539,7 @@ function openPerson(p=null){
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
  $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
- $('personStatus').textContent=p?.is_active===false?'Inactive — cannot sign in; history and tasks retained.':p?.has_password===false?'Not activated — issue a one-time code after saving.':'Active account';
+ $('personStatus').textContent=p?.is_active!==false&&p?.has_password===false?'Not activated — issue a one-time code after saving.':'';
 const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' ');
  $('personId').value=p?.id||'';
  $('personFirstName').value=lastSpace<0?personName:personName.slice(0,lastSpace);
@@ -647,7 +647,7 @@ $('activationForm').addEventListener('submit',async event=>{
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;}
 });
-$('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';state.personId=d.personId;state.personName=d.personName;state.gateType=d.gateType||state.gateType;screen(d.admin?'admin':'member');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+$('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';await refreshSession();if(!authenticated())throw Error('Personal sign-in did not establish a session.');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
 $('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);$('donationDialog').showModal();loadDonations();});
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
@@ -1183,7 +1183,7 @@ function openInstallHome(){
  let message;
  if(/iPad|iPhone|iPod/.test(navigator.userAgent)||
   (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){
-  message='On iPhone or iPad: open this site in Safari, tap the Share button, choose Add to Home Screen, then tap Add. Open the new icon to enable phone notifications.';
+  message='On iPhone or iPad: open this site in Safari, tap the Share button, choose Add to Home Screen, then tap Add. Open the new icon to enable push notifications.';
  }else if(/Android/i.test(navigator.userAgent)){
   message='On Android: open the browser menu (⋮) and choose Add to Home screen or Install app. Confirm, then open TMC Portal from your Home Screen.';
  }else{
@@ -1216,7 +1216,7 @@ async function loadPhoneNotifications(){
  try{
   const config=await api('/api/push');
   if(version!==sessionVersion||!$('pushDialog').open)return;
-  if(!config.configured){pushStatus('Phone notifications are not configured on the server yet.');return;}
+  if(!config.configured){pushStatus('Push notifications are not configured on the server yet.');return;}
   pushPublicKey=config.publicKey;
   if(!pushSupported()){pushStatus('This browser does not support push notifications. On iPhone, open the portal from its Home Screen icon.');return;}
   const {subscription}=await currentPushSubscription();
@@ -1259,7 +1259,7 @@ $('pushEnable').addEventListener('click',async()=>{
   if(version!==sessionVersion)return;
   $('pushEnable').textContent='Save notification choices';
   $('pushDisable').classList.remove('hidden');
-  pushStatus('Phone notifications are enabled. You can close the portal.');
+  pushStatus('Push notifications are enabled. You can close the portal.');
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
@@ -1299,9 +1299,9 @@ async function openNotificationSetup(){
  $('setupEmailAddress').value=email?.pending||email?.email||'';
  const warnings=[];
  if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
- if(!setupPushPublicKey)warnings.push('Phone push alerts have not been configured yet.');
+ if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
- $('notificationSetupMessage').textContent=warnings.join(' ')||'Choose your preferred alerts, then save.';
+ $('notificationSetupMessage').textContent=warnings.join(' ');
  $('notificationSetupSave').disabled=false;
 }
 function maybePromptEmail(){

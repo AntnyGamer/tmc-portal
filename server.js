@@ -929,7 +929,7 @@ app.post('/api/push/status',session,requireMember,db,async(req,res,next)=>{try{
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false});
 }catch(error){next(error);}});
 app.post('/api/push/subscription',session,requireMember,db,async(req,res,next)=>{try{
- if(!pushAvailable())return res.status(503).json({error:'Phone notifications are not configured yet.'});
+ if(!pushAvailable())return res.status(503).json({error:'Push notifications are not configured yet.'});
  const {endpoint,tasksEnabled,announcementsEnabled}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean')
   return res.status(400).json({error:'Choose valid device notification settings.'});

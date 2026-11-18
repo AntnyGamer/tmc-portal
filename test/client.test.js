@@ -41,6 +41,58 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+
+test('personal sign-in loads notification setup eligibility from the session',async t=>{
+ let signedIn=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/member'&&options?.method==='POST'){
+   signedIn=true;
+   return json({ok:true,personId:'2',personName:'Fresh Member',gateType:'other',admin:false});
+  }
+  if(url==='/api/session'&&signedIn)return json({
+   stage:'member',admin:false,personId:'2',personName:'Fresh Member',gateType:'other',emailPrompt:true
+  });
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
+  if(url==='/api/push')return json({configured:false,publicKey:null});
+ });
+ p.client.screen('gate');
+ p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
+ p.$('memberSelect').value='2';
+ p.$('memberPassword').value='testpassword';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.needsEmailPrompt,true);
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.$('setupInstallHome').textContent,'Add TMC Portal to Home Screen');
+ assert.equal(p.requests.filter(r=>r.url==='/api/session'&&signedIn).length>=1,true);
+});
+
+test('personal sign-in does not reopen dismissed notification setup',async t=>{
+ let signedIn=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/member'&&options?.method==='POST'){
+   signedIn=true;
+   return json({ok:true,personId:'2',personName:'Returning Member',gateType:'other',admin:false});
+  }
+  if(url==='/api/session'&&signedIn)return json({
+   stage:'member',admin:false,personId:'2',personName:'Returning Member',gateType:'other',emailPrompt:false
+  });
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
+ });
+ p.client.screen('gate');
+ p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
+ p.$('memberSelect').value='2';
+ p.$('memberPassword').value='testpassword';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.needsEmailPrompt,false);
+ assert.equal(p.$('notificationSetupDialog').open,false);
+});
+
 test('activating an account opens notification setup even without configured email services',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/activate'&&options?.method==='POST')
@@ -87,6 +139,7 @@ test('notification setup saves email and device push choices after a user click'
  p.activate();p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
  assert.equal(requestsForPermission,0,'showing the first-time popup never asks for permission');
+ assert.equal(p.$('notificationSetupMessage').textContent,'','Do not display the extra default instructional message');
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
   assert.equal(p.$(id).checked,true);
  p.$('setupEmailAddress').value='member@example.org';
@@ -105,6 +158,10 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  p.$('installHomeButton').click();
  assert.equal(p.$('installHomeDialog').open,true);
  assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
+ assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-intro'),null);
+ assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'Email alerts require confirmation. Push alerts require notification permission. On iPhone, the site must be added to your Home Screen first.');
+ assert.equal(p.$('setupInstallHome').classList.contains('small-btn'),true);
+ assert.equal(p.$('setupInstallHome').classList.contains('text-btn'),false);
  p.$('installHomeDialog').close();
  let prompted=0;
  const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
@@ -207,7 +264,27 @@ test('person editor uses adjacent first and last name fields and recombines the 
  assert.equal(p.$('personLastName').required,true);
 });
 
-test('phone notifications require an explicit click and save choices for this device',async t=>{
+
+test('push controls share one nonwrapping row, use consistent labels, and omit redundant person statuses',async t=>{
+ const p=await portal(t);
+ assert.equal(p.$('pushSettingsButton').textContent,'Push notifications');
+ assert.equal(p.$('pushHeading').textContent,'Push notifications');
+ assert.equal(p.$('pushEnable').parentElement,p.$('pushDisable').parentElement);
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.push-actions\{[^}]*flex-wrap:nowrap/);
+ p.activate();
+ p.client.openPerson({...p.client.state.people[0],is_active:true,has_password:true});
+ assert.equal(p.$('personStatus').textContent,'');
+ p.$('personDialog').close();
+ p.client.openPerson({...p.client.state.people[0],is_active:false,has_password:true});
+ assert.equal(p.$('personStatus').textContent,'');
+ p.$('personDialog').close();
+ p.client.openPerson({...p.client.state.people[0],is_active:true,has_password:false});
+ assert.match(p.$('personStatus').textContent,/Not activated/);
+ assert.ok(p.$('setupInstallHome'),'The existing onboarding installation button must remain');
+});
+
+test('push notifications require an explicit click and save choices for this device',async t=>{
  let permissionRequests=0,saved=null;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>true};
