@@ -2760,6 +2760,9 @@ test('members and volunteers share a private profile-only layout',async t=>{
   p.client.screen('member');
   assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
   assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
+  assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('profileAssignments'));
+  assert.ok(p.$('profileAssignments').compareDocumentPosition(p.$('profileLinksHeading')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(p.w.document.body.textContent.includes('Your personal space for membership information, assignments, and TMC updates.'),false);
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
   assert.equal(p.$('profileParticipation').textContent,'Remote');
@@ -2776,5 +2779,6 @@ test('leadership retains the original dashboard',async t=>{
  p.activate();
  assert.equal(p.$('personalProfile').classList.contains('hidden'),true);
  assert.equal(p.$('app').classList.contains('personal-profile-mode'),false);
+ assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('mainAssignmentsAnchor'));
  assert.equal(p.$('taskPageTitle').textContent,'Tasks');
 });
