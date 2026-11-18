@@ -2096,50 +2096,39 @@ test('resource search preserves thumbnail elements and makes no new Drive reques
 });
 
 
-test('ordinary members start on only their own tasks with easy navigation to team tasks',async t=>{
+test('ordinary members only see their own profile and assignments',async t=>{
  const p=await portal(t);
  p.activate();
  p.client.screen('locked');
  Object.assign(p.client.state,{personId:'2',personName:'Synthetic Member',gateType:'other',
-  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',roles:[]}],
+  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',portal_type:'other',roles:[]}],
   tasks:[{id:'101',person_id:'1',title:'Other person task',status:'current'},
    {id:'102',person_id:'2',title:'My own task',status:'current'}]});
  p.client.screen('member');
  assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
  assert.ok(p.$('leaders').textContent.includes('My own task'));
  assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
  p.$('teamFilter').click();
- assert.equal(p.client.state.mineOnly,false);
- assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
- assert.ok(p.$('leaders').textContent.includes('Other person task'));
+ assert.equal(p.client.state.mineOnly,true,'hidden team control must not unlock a directory');
+ assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
  p.$('shortcutTasks').click();
  assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
 });
-
-test('members can find their visible teammates by name from My tasks',async t=>{
+test('hidden member directory filters cannot reveal another profile',async t=>{
  const p=await portal(t);
  Object.assign(p.client.state,{personId:'1',personName:'Current Member',gateType:'other',
   people:[{id:'1',name:'Current Member',portal_type:'other'},{id:'2',name:'Renée Silva',portal_type:'other'}]});
  p.client.screen('member');
  const names=()=>[...p.$('leaders').querySelectorAll('.person h2')].map(h=>h.textContent.trim());
  assert.deepEqual(names(),['Current Member You']);
- const search=p.$('peopleSearch');
- const requests=p.requests.length;
+ const search=p.$('peopleSearch'),requests=p.requests.length;
  search.focus();search.value='  RENEE   sil  ';search.dispatchEvent(new p.w.Event('input'));
- assert.deepEqual(names(),['Renée Silva']);
- assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
- assert.equal(p.w.document.activeElement,search);
+ assert.deepEqual(names(),[],'another member stays private even if a hidden search is invoked');
+ assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.requests.length,requests);
- search.value='Unknown';search.dispatchEvent(new p.w.Event('input'));
- assert.match(p.$('leaders').textContent,/No people match your search/);
  search.value='';search.dispatchEvent(new p.w.Event('input'));
- assert.deepEqual(names(),['Current Member You','Renée Silva']);
- search.value='Renée';search.dispatchEvent(new p.w.Event('input'));
- p.$('mineFilter').click();
- assert.equal(search.value,'');assert.deepEqual(names(),['Current Member You']);
- search.value='Renée';search.dispatchEvent(new p.w.Event('input'));
+ assert.deepEqual(names(),['Current Member You']);
  await p.client.lockPortal();
  assert.equal(search.value,'');assert.deepEqual(names(),[]);
 });
@@ -2758,4 +2747,42 @@ test('resource page deduplication reuses the folder ID index and clears it on lo
  assert.deepEqual(p.client.resources.files.map(file=>file.name),['First','Second']);
  p.client.screen('locked');
  assert.equal(ids.size,0,'private folder IDs are cleared on logout');
+});
+
+test('members and volunteers share a private profile-only layout',async t=>{
+ for(const label of ['member','volunteer']){
+  const p=await portal(t);
+  const self={id:'21',name:'Taylor Example',portal_type:'other',other_label:label,participation_mode:'remote',roles:[]};
+  Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'21',personName:self.name,
+   people:[self,{id:'22',name:'Different Account',portal_type:'other',other_label:'member',roles:[]}],
+   tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
+          {id:'42',person_id:'22',title:'Private peer assignment',status:'current'},
+          {id:'43',person_id:'21',title:'Upcoming assignment',status:'future'},
+          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'}]});
+  p.client.screen('member');
+  assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
+  assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
+  assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('profileAssignments'));
+  assert.ok(p.$('profileAssignments').compareDocumentPosition(p.$('profileLinksHeading')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(p.w.document.body.textContent.includes('Your personal space for membership information, assignments, and TMC updates.'),false);
+  assert.equal(p.$('profileName').textContent,'Taylor Example');
+  assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
+  assert.equal(p.$('profileParticipation').textContent,'Remote');
+  assert.equal(p.$('profileCurrent').textContent,'2');
+  assert.equal(p.$('profileFuture').textContent,'1');
+  assert.equal(p.$('profileOverdue').textContent,'1');
+  assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);
+  assert.equal(p.$('leaders').textContent.includes('Private peer assignment'),false);
+  assert.equal(p.$('donationLog').classList.contains('hidden'),true);
+  p.$('profileEditSettings').click();await turn();
+  assert.equal(p.$('settingsDialog').open,true);
+ }
+});
+test('leadership retains the original dashboard',async t=>{
+ const p=await portal(t);
+ p.activate();
+ assert.equal(p.$('personalProfile').classList.contains('hidden'),true);
+ assert.equal(p.$('app').classList.contains('personal-profile-mode'),false);
+ assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('mainAssignmentsAnchor'));
+ assert.equal(p.$('taskPageTitle').textContent,'Tasks');
 });

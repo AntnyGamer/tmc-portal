@@ -179,6 +179,7 @@ function clearPrivateData(){
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
  $('entryType').value='leadership';
+ $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
@@ -438,6 +439,13 @@ function taskRow(t,p,isOverdue){
 }
 function render(){
  if(!authenticated())return;
+ const profileOnly=state.gateType==='other'&&!state.admin;
+ $('app').classList.toggle('personal-profile-mode',profileOnly);
+ $('personalProfile').classList.toggle('hidden',!profileOnly);
+ const destination=profileOnly?$('profileAssignments'):$('mainAssignmentsAnchor');
+ const workspace=$('assignmentsWorkspace');
+ if(workspace.parentElement!==destination)destination.append(workspace);
+ if(profileOnly)state.mineOnly=true;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
@@ -460,7 +468,7 @@ function render(){
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
  $('trashToggle').classList.toggle('hidden',!state.admin);
- $('donationLog').classList.remove('hidden');
+ $('donationLog').classList.toggle('hidden',profileOnly);
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
@@ -471,11 +479,33 @@ function render(){
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
+ $('taskPageTitle').textContent=profileOnly?'My assignments':'Tasks';
+ if(profileOnly){
+  const person=state.people.find(p=>same(p.id,state.personId));
+  const name=state.personName||person?.name||'My profile';
+  const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+  const participation=person?.participation_mode;
+  let currentCount=0,futureCount=0,overdueCount=0;
+  for(const task of state.tasks){
+   if(!same(task.person_id,state.personId))continue;
+   if(task.status==='current')currentCount++;
+   if(task.status==='future')futureCount++;
+   if(isOverdue(task))overdueCount++;
+  }
+  $('profileName').textContent=name;
+  $('profileAvatar').textContent=initials;
+  $('profileType').textContent=person?.other_label==='volunteer'?'Volunteer':'Member';
+  $('profileParticipation').textContent=participation==='in_person'?'In-person':participation==='remote'?'Remote':'';
+  $('profileParticipation').classList.toggle('hidden',!participation);
+  $('profileCurrent').textContent=formatNumber(currentCount);
+  $('profileFuture').textContent=formatNumber(futureCount);
+  $('profileOverdue').textContent=formatNumber(overdueCount);
+ }
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const query=personSearchText($('peopleSearch').value);
  let matchedPeople=false;
  const people=state.people.filter(person=>{
-  if(state.mineOnly&&!same(person.id,state.personId))return false;
+  if((state.mineOnly||profileOnly)&&!same(person.id,state.personId))return false;
   if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
   if(query&&!searchablePersonName(person).includes(query))return false;
   matchedPeople=true;
@@ -694,6 +724,11 @@ $('activationForm').addEventListener('submit',async event=>{
  finally{button.disabled=false;}
 });
 $('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';await refreshSession();if(!authenticated())throw Error('Personal sign-in did not establish a session.');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+for(const [button,target] of [
+ ['profileEditSettings','openSettings'],['profileAnnouncements','shortcutUpdates'],
+ ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
+ ['profilePush','pushSettingsButton'],['profileInstall','installHomeButton']
+])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
 $('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);$('donationDialog').showModal();loadDonations();});
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
@@ -1749,7 +1784,7 @@ function showMyTasks(){
  render();
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
-$('teamFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=false;render();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;state.mineOnly=false;render();});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  if($('peopleSearch').value.trim())state.mineOnly=false;

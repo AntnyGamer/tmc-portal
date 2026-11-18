@@ -78,13 +78,14 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,403);
   });
   await t.test('both overview variants and task history enforce group scope',async()=>{
-   for(const [cookie,ids,hidden] of [[other,[otherId,otherTwoId],leadTask],[leader,['1','2'],ownTask]]){
+   for(const [cookie,ids,hidden] of [[other,[otherId],leadTask],[otherTwo,[otherTwoId],ownTask],[leader,['1','2'],ownTask]]){
     for(const endpoint of ['/api/overview','/api/overview?active=1']){
      const r=await request(endpoint,'GET',undefined,cookie);assert.equal(r.status,200);
      assert.deepEqual(r.body.people.map(p=>p.id).sort(),ids.sort());assert.ok(r.body.tasks.every(task=>ids.includes(task.person_id)));
     }
     assert.equal((await request(`/api/tasks/${hidden}/history`,'GET',undefined,cookie)).status,404);
    }
+   assert.equal((await request(`/api/tasks/${ownTask}/history`,'GET',undefined,otherTwo)).status,404,'Volunteer cannot read another member’s task history');
    // Other reads did not advance a Leadership cycle; a Leadership read did.
    const history=await request(`/api/tasks/${repeatTask}/history`,'GET',undefined,leader);assert.equal(history.body.cycles.length,1);assert.equal(history.body.cycles[0].progress_count,3);
   });
@@ -183,7 +184,7 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
   await t.test('in-person and remote labels are optional, persistent, validated, and visible to members',async()=>{
    const created=await request('/api/people','POST',{
     name:'Travel Member',roles:[],portal_type:'other',other_label:'member',
-    is_admin:false,participation_mode:'remote'
+    is_admin:false,password:'OTHER_PERSONAL',participation_mode:'remote'
    },admin);
    assert.equal(created.status,201);
    assert.equal(created.body.participation_mode,'remote');
@@ -194,7 +195,10 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,'remote');
    const otherSession=await login('other',otherId,'OTHER_PERSONAL');
    const overview=await request('/api/overview','GET',undefined,otherSession);
-   assert.equal(overview.body.people.find(p=>p.id===id).participation_mode,'remote');
+   assert.equal(overview.body.people.some(p=>p.id===id),false,'other members cannot see this profile');
+   const selfSession=await login('other',id,'OTHER_PERSONAL');
+   const selfOverview=await request('/api/overview','GET',undefined,selfSession);
+   assert.equal(selfOverview.body.people.find(p=>p.id===id).participation_mode,'remote');
    assert.equal((await request('/api/overview','GET',undefined,leader)).body.people.some(p=>p.id===id),false);
    const base={name:'Travel Member',roles:[],is_admin:false,portal_type:'other',other_label:'member'};
    const changed=await request('/api/people/'+id,'PATCH',{...base,participation_mode:'in_person'},admin);

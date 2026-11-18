@@ -220,8 +220,8 @@ test('the role descriptions page is public without unlocking private API data',(
 test('portal links to the official TMC Member Rules page',()=>withServer(async base=>{
  const response=await fetch(base+'/');assert.equal(response.status,200);
  const html=await response.text();
- assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/member-rules"/g)||[]).length,4,
-  'the sign-in, announcement, and website links must all use the official Wix rules page');
+ assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/member-rules"/g)||[]).length,5,
+  'the sign-in, announcement, website, and personal-profile links must all use the official Wix rules page');
  assert.match(html,/Member Rules/);
  assert.equal((await fetch(base+'/member-rules')).status,404);
 }));
