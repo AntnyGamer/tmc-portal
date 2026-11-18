@@ -493,7 +493,8 @@ test('email verification can enable announcement alerts without task emails',()=
 test('private video endpoints do not expose data when the Worker is unconfigured',()=>withServer(async base=>{
  const id='1saPzq4v1GdKX6T23bYT';
  assert.equal((await request(base,'/api/resources/'+id+'/video-ticket')).status,401);
- const member=await login(base,'2','USER_TWO_PASSWORD');
+ const member=await login(base);
+ assert.equal(member.status,200,'Expected a valid administrator session');
  const disabled=await request(base,'/api/resources/'+id+'/video-ticket','GET',null,member.cookie);
  assert.equal(disabled.status,503);
  assert.match(disabled.json.error,/not configured/);
