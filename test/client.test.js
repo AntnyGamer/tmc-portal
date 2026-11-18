@@ -41,6 +41,58 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+
+test('personal sign-in loads notification setup eligibility from the session',async t=>{
+ let signedIn=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/member'&&options?.method==='POST'){
+   signedIn=true;
+   return json({ok:true,personId:'2',personName:'Fresh Member',gateType:'other',admin:false});
+  }
+  if(url==='/api/session'&&signedIn)return json({
+   stage:'member',admin:false,personId:'2',personName:'Fresh Member',gateType:'other',emailPrompt:true
+  });
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
+  if(url==='/api/push')return json({configured:false,publicKey:null});
+ });
+ p.client.screen('gate');
+ p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
+ p.$('memberSelect').value='2';
+ p.$('memberPassword').value='testpassword';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.needsEmailPrompt,true);
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.$('setupInstallHome').textContent,'Add TMC Portal to Home Screen');
+ assert.equal(p.requests.filter(r=>r.url==='/api/session'&&signedIn).length>=1,true);
+});
+
+test('personal sign-in does not reopen dismissed notification setup',async t=>{
+ let signedIn=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/member'&&options?.method==='POST'){
+   signedIn=true;
+   return json({ok:true,personId:'2',personName:'Returning Member',gateType:'other',admin:false});
+  }
+  if(url==='/api/session'&&signedIn)return json({
+   stage:'member',admin:false,personId:'2',personName:'Returning Member',gateType:'other',emailPrompt:false
+  });
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
+ });
+ p.client.screen('gate');
+ p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
+ p.$('memberSelect').value='2';
+ p.$('memberPassword').value='testpassword';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();await turn();await turn();
+ assert.equal(p.client.state.stage,'member');
+ assert.equal(p.client.state.needsEmailPrompt,false);
+ assert.equal(p.$('notificationSetupDialog').open,false);
+});
+
 test('activating an account opens notification setup even without configured email services',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/activate'&&options?.method==='POST')
