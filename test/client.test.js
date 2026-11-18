@@ -157,6 +157,10 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  p.$('installHomeButton').click();
  assert.equal(p.$('installHomeDialog').open,true);
  assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
+ assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-intro'),null);
+ assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'On iPhone, the site must be added to your Home Screen first.');
+ assert.equal(p.$('setupInstallHome').classList.contains('small-btn'),true);
+ assert.equal(p.$('setupInstallHome').classList.contains('text-btn'),false);
  p.$('installHomeDialog').close();
  let prompted=0;
  const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
