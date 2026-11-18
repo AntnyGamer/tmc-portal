@@ -2272,3 +2272,38 @@ test('failed thumbnails retry images directly and render PDF first pages instead
  assert.ok(cards[1].querySelector('iframe.resource-thumbnail-frame'));
  assert.ok(cards[1].querySelector('button.resource-thumbnail-button'));
 });
+
+test('large private videos use separate playback and direct-download URLs',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',files=[{id,name:'Meeting.mp4',mimeType:'video/mp4',size:1073741824,hasThumbnail:true}];
+ const ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const watchUrl='https://video.example.workers.dev/video/'+id+'?mode=watch&ticket=watch-test';
+ const downloadUrl='https://video.example.workers.dev/video/'+id+'?mode=download&ticket=download-test';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files,canManage:false});
+  if(url===ticketPath)return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ const item=p.$('resourcesList').querySelector('.resource-row');
+ assert.match(item.textContent,/Meeting.mp4/);
+ assert.match(item.textContent,/1024.0 MB/);
+ assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
+ assert.equal(item.querySelector('button[data-resource-download]').textContent,'Download');
+ item.querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');
+ assert.ok(video,'a native HTML5 video player should appear');
+ assert.equal(video.src,watchUrl);
+ assert.equal(video.controls,true);
+ assert.equal(video.preload,'metadata');
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ p.$('resourcePreviewDialog').close();
+ let downloaded=null;
+ p.w.HTMLAnchorElement.prototype.click=function(){downloaded=this.href;};
+ item.querySelector('button[data-resource-download]').click();
+ await turn();await turn();
+ assert.equal(downloaded,downloadUrl);
+ assert.equal(p.requests.filter(x=>x.url===ticketPath).length,2);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
+ assert.equal(p.$('resourcesList').querySelector('video'),null);
+});
