@@ -2405,3 +2405,23 @@ test('expired video previews renew seeks and download buttons request fresh link
  assert.match(downloaded,/ticket=download-3/);
  p.$('resourcePreviewDialog').close();
 });
+
+test('small videos retain the original download route when no Worker is configured',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id,name:'Short.mp4',mimeType:'video/mp4',size:10*1024*1024}],canManage:false});
+  if(url==='/api/resources/'+id+'/video-ticket?scope=member')
+   return json({error:'Video streaming is not configured yet.'},503);
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ assert.equal(card.querySelector('[data-resource-download]'),null);
+ assert.equal(card.querySelector('a[download]').getAttribute('href'),'/api/resources/'+id+'/file?scope=member');
+ card.querySelector('[data-resource-preview]').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),'/api/resources/'+id+'/file?scope=member');
+ assert.equal(p.$('resourcePreviewDownload').dataset.videoId,undefined);
+ assert.match(p.$('resourcePreviewMessage').textContent,/download this file/);
+});
