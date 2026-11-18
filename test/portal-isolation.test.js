@@ -184,7 +184,7 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
   await t.test('in-person and remote labels are optional, persistent, validated, and visible to members',async()=>{
    const created=await request('/api/people','POST',{
     name:'Travel Member',roles:[],portal_type:'other',other_label:'member',
-    is_admin:false,participation_mode:'remote'
+    is_admin:false,password:'OTHER_PERSONAL',participation_mode:'remote'
    },admin);
    assert.equal(created.status,201);
    assert.equal(created.body.participation_mode,'remote');
@@ -195,7 +195,10 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal((await database.query('SELECT participation_mode FROM people WHERE id=$1',[id])).rows[0].participation_mode,'remote');
    const otherSession=await login('other',otherId,'OTHER_PERSONAL');
    const overview=await request('/api/overview','GET',undefined,otherSession);
-   assert.equal(overview.body.people.find(p=>p.id===id).participation_mode,'remote');
+   assert.equal(overview.body.people.some(p=>p.id===id),false,'other members cannot see this profile');
+   const selfSession=await login('other',id,'OTHER_PERSONAL');
+   const selfOverview=await request('/api/overview','GET',undefined,selfSession);
+   assert.equal(selfOverview.body.people.find(p=>p.id===id).participation_mode,'remote');
    assert.equal((await request('/api/overview','GET',undefined,leader)).body.people.some(p=>p.id===id),false);
    const base={name:'Travel Member',roles:[],is_admin:false,portal_type:'other',other_label:'member'};
    const changed=await request('/api/people/'+id,'PATCH',{...base,participation_mode:'in_person'},admin);
