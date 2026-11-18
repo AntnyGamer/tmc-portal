@@ -1,0 +1,122 @@
+'use strict';
+const crypto=require('node:crypto');
+
+const ALLOWED_HOSTS=new Set([
+ 'fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com'
+]);
+const CONTACT='mailto:themoralcoalition@gmail.com';
+let processing=false;
+
+function generateKeys(){
+ const pair=crypto.createECDH('prime256v1');
+ pair.generateKeys();
+ return {publicKey:pair.getPublicKey().toString('base64url'),
+  privateKey:pair.getPrivateKey().toString('base64url')};
+}
+function vapidKey(){
+ const publicKey=process.env.VAPID_PUBLIC_KEY;
+ const privateKey=process.env.VAPID_PRIVATE_KEY;
+ if(!publicKey||!privateKey)return null;
+ try{
+  const pub=Buffer.from(publicKey,'base64url'),priv=Buffer.from(privateKey,'base64url');
+  if(pub.length!==65||pub[0]!==4||priv.length!==32)return null;
+  const pair=crypto.createECDH('prime256v1');
+  pair.setPrivateKey(priv);
+  if(!crypto.timingSafeEqual(pub,pair.getPublicKey()))return null;
+  const jwk={kty:'EC',crv:'P-256',x:pub.subarray(1,33).toString('base64url'),
+   y:pub.subarray(33).toString('base64url'),d:priv.toString('base64url')};
+  return {publicKey,privateKey:crypto.createPrivateKey({key:jwk,format:'jwk'})};
+ }catch{return null;}
+}
+const available=()=>Boolean(vapidKey());
+function validEndpoint(value){
+ if(typeof value!=='string'||value.length>2048)return false;
+ try{
+  const url=new URL(value);
+  const host=url.hostname.toLowerCase();
+  const permitted=ALLOWED_HOSTS.has(host)||host.endsWith('.push.apple.com')||
+   host.endsWith('.push.services.mozilla.com')||
+   host.endsWith('.notify.windows.com')||host.endsWith('.wns.windows.com');
+  return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&!url.hash&&
+   url.pathname.length>1&&permitted;
+ }catch{return false;}
+}
+async function sendPush(endpoint){
+ if(!validEndpoint(endpoint))throw Object.assign(Error('Invalid push endpoint.'),{status:410});
+ const key=vapidKey();
+ if(!key)throw Error('Push notifications not configured.');
+ const audience=new URL(endpoint).origin;
+ const header=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
+ const token=header+'.'+payload;
+ const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+ const response=await fetch(endpoint,{method:'POST',headers:{
+  Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'3600'
+ },redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!response.ok)throw Object.assign(Error('Push provider rejected the request.'),{status:response.status});
+}
+// One generic notification per device per sweep: no private task or announcement
+// content is sent to a third-party push service or shown on a locked device.
+async function sendPendingPushes(pool){
+ if(processing||!available())return;
+ processing=true;
+ try{
+  const {rows}=await pool.query(`SELECT s.id::text,s.person_id::text,s.endpoint,
+   s.tasks_enabled,s.announcements_enabled,s.task_cursor::text,s.announcement_cursor::text,
+   p.portal_type,p.is_admin
+   FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
+    AND (s.tasks_enabled OR s.announcements_enabled)
+    AND (s.retry_after IS NULL OR s.retry_after<=NOW())
+    AND (s.claimed_at IS NULL OR s.claimed_at<NOW()-INTERVAL '2 minutes')
+   ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100`);
+  for(const subscription of rows){
+   const claimed=await pool.query(`UPDATE web_push_subscriptions SET claimed_at=NOW()
+    WHERE id=$1 AND (claimed_at IS NULL OR claimed_at<NOW()-INTERVAL '2 minutes')
+      AND (retry_after IS NULL OR retry_after<=NOW()) RETURNING id`,[subscription.id]);
+   if(!claimed.rowCount)continue;
+   try{
+    let taskId=null,announcementId=null;
+    if(subscription.tasks_enabled){
+     const result=await pool.query(`SELECT n.id::text FROM notification_recipients r
+      JOIN task_notifications n ON n.id=r.notification_id
+      JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
+      WHERE r.person_id=$1 AND n.id>$2::bigint
+       AND ($3::boolean OR owner.portal_type=$4::text OR n.kind='unassigned')
+      ORDER BY n.id DESC LIMIT 1`,
+      [subscription.person_id,subscription.task_cursor,subscription.is_admin,subscription.portal_type]);
+     taskId=result.rows[0]?.id||null;
+    }
+    if(subscription.announcements_enabled){
+     const result=await pool.query(`SELECT id::text FROM portal_announcements
+      WHERE id>$1::bigint AND archived=FALSE
+       AND ($2::boolean OR audience='all' OR audience=$3::text)
+      ORDER BY id DESC LIMIT 1`,
+      [subscription.announcement_cursor,subscription.is_admin,subscription.portal_type]);
+     announcementId=result.rows[0]?.id||null;
+    }
+    if(taskId||announcementId){
+     await sendPush(subscription.endpoint);
+     await pool.query(`UPDATE web_push_subscriptions SET
+      task_cursor=GREATEST(task_cursor,$2::bigint),
+      announcement_cursor=GREATEST(announcement_cursor,$3::bigint),
+      failure_count=0,retry_after=NULL
+      WHERE id=$1`,[subscription.id,taskId||subscription.task_cursor,announcementId||subscription.announcement_cursor]);
+    }
+   }catch(error){
+    if(error.status===404||error.status===410){
+     await pool.query('DELETE FROM web_push_subscriptions WHERE id=$1',[subscription.id]);
+     continue;
+    }
+    console.error('Push delivery failed:',error.code||error.name||'Error');
+    await pool.query(`UPDATE web_push_subscriptions SET failure_count=failure_count+1,
+     retry_after=NOW()+LEAST(3600,POWER(2,LEAST(failure_count,7))*30)*INTERVAL '1 second'
+     WHERE id=$1`,[subscription.id]);
+   }finally{
+    await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1',[subscription.id]);
+   }
+  }
+ }catch(error){console.error('Push queue processing failed:',error.code||error.name||'Error');}
+ finally{processing=false;}
+}
+module.exports={generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes};

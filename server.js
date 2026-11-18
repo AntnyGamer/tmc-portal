@@ -14,6 +14,7 @@ const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
+const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./push-alerts');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -299,6 +300,21 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
  CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
+ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+  id BIGSERIAL PRIMARY KEY,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  endpoint VARCHAR(2048) NOT NULL UNIQUE,
+  tasks_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  task_cursor BIGINT NOT NULL DEFAULT 0,
+  announcement_cursor BIGINT NOT NULL DEFAULT 0,
+  claimed_at TIMESTAMPTZ,
+  retry_after TIMESTAMPTZ,
+  failure_count INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ );
+ CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${FEATURES_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_sessions (
@@ -462,6 +478,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
       activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
       WHERE id=$1`,[req.user.personId]);
     await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+    await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
     await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
    }
   }
@@ -557,7 +574,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
-  if(passwordHash)changes.push('Personal password changed');
+  if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
@@ -574,6 +591,7 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
   await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,email_enabled_at=CASE WHEN $2 THEN email_enabled_at ELSE NULL END,email_announcements_enabled=CASE WHEN $2 THEN email_announcements_enabled ELSE FALSE END,email_announcements_enabled_at=CASE WHEN $2 THEN email_announcements_enabled_at ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
+  if(!active)await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
  });
@@ -895,6 +913,57 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  res.json(page);
 }catch(error){next(error);}});
 // A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
+// Browser Push API: an endpoint belongs to one signed-in person on one device.
+// Subscription endpoints are bearer capabilities, never included in public responses.
+app.get('/api/push',session,requireMember,db,(req,res)=>{
+ const key=vapidKey();
+ res.json({configured:Boolean(key),publicKey:key?.publicKey||null});
+});
+app.post('/api/push/status',session,requireMember,db,async(req,res,next)=>{try{
+ if(!pushAvailable())return res.json({configured:false,subscribed:false});
+ const endpoint=req.body?.endpoint;
+ if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
+ const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled FROM web_push_subscriptions
+  WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
+ res.json({configured:true,subscribed:Boolean(rows.length),
+  tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false});
+}catch(error){next(error);}});
+app.post('/api/push/subscription',session,requireMember,db,async(req,res,next)=>{try{
+ if(!pushAvailable())return res.status(503).json({error:'Phone notifications are not configured yet.'});
+ const {endpoint,tasksEnabled,announcementsEnabled}=req.body||{};
+ if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean')
+  return res.status(400).json({error:'Choose valid device notification settings.'});
+ // New or transferred subscriptions start at the current events, never at
+ // another account's historical task or announcement activity.
+ const {rows:latest}=await pool.query(`SELECT
+  COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
+  COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id`,
+  [req.user.personId]);
+ const {rows:deviceCount}=await pool.query(
+  'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',
+  [req.user.personId,endpoint]);
+ if(deviceCount[0].count>=5)return res.status(400).json({error:'You can enable notifications on up to five devices.'});
+ await pool.query(`INSERT INTO web_push_subscriptions
+  (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor)
+  VALUES($1,$2,$3,$4,$5,$6)
+  ON CONFLICT(endpoint) DO UPDATE SET
+   person_id=EXCLUDED.person_id,
+   tasks_enabled=EXCLUDED.tasks_enabled,announcements_enabled=EXCLUDED.announcements_enabled,
+   task_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.tasks_enabled
+     THEN web_push_subscriptions.task_cursor ELSE EXCLUDED.task_cursor END,
+   announcement_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.announcements_enabled
+     THEN web_push_subscriptions.announcement_cursor ELSE EXCLUDED.announcement_cursor END,
+   retry_after=NULL,failure_count=0,claimed_at=NULL`,
+  [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id]);
+ res.json({subscribed:true,tasksEnabled,announcementsEnabled});
+}catch(error){next(error);}});
+app.delete('/api/push/subscription',session,requireMember,db,async(req,res,next)=>{try{
+ if(!validEndpoint(req.body?.endpoint))return res.status(400).json({error:'Invalid device subscription.'});
+ await pool.query('DELETE FROM web_push_subscriptions WHERE person_id=$1 AND endpoint=$2',
+  [req.user.personId,req.body.endpoint]);
+ res.json({ok:true});
+}catch(error){next(error);}});
+
 app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{
  const client=await pool.connect();
  try{
@@ -1121,13 +1190,29 @@ app.use((err,req,res,next)=>{
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  const emailTimer=emailAvailable()?setInterval(()=>sendPendingEmails(pool),60_000):null;
+ let pushRunning=false;
+ async function pushTick(){
+  if(pushRunning)return;
+  pushRunning=true;
+  try{
+   const {rows}=await pool.query(`SELECT DISTINCT s.person_id::text AS id
+    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+    WHERE s.tasks_enabled=TRUE AND p.is_active=TRUE AND p.password_hash IS NOT NULL`);
+   for(const person of rows)await queueDeadlineReminders(person.id);
+   await sendPendingPushes(pool);
+  }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
+  finally{pushRunning=false;}
+ }
+ const pushTimer=pushAvailable()?setInterval(pushTick,60_000):null;
+ pushTimer?.unref();
+ if(pushAvailable())setTimeout(pushTick,5000).unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(()=>sendPendingEmails(pool),2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

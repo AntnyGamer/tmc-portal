@@ -6,6 +6,8 @@ process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
 // real production Google credentials from Render's build environment.
 delete process.env.GOOGLE_DRIVE_CREDENTIALS_JSON;
 delete process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
+delete process.env.VAPID_PUBLIC_KEY;
+delete process.env.VAPID_PRIVATE_KEY;
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {test}=require('node:test');
@@ -91,6 +93,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   p.credential_version++;
   return {rows:[],rowCount:1};
  }
+ if(q==='DELETE FROM web_push_subscriptions WHERE person_id=$1')return {rows:[],rowCount:0};
  if(q==='DELETE FROM portal_sessions WHERE person_id=$1'){
   for(const [id,s] of sessions)if(s.person_id===String(params[0]))sessions.delete(id);
   return {rows:[],rowCount:1};
@@ -299,6 +302,21 @@ test('members cannot call any administrator mutation',()=>withServer(async base=
  for(const [method,url] of [['POST','/api/people'],['PATCH','/api/people/1'],['DELETE','/api/people/1'],['POST','/api/tasks'],['PATCH','/api/tasks/101'],['DELETE','/api/tasks/101']]){
   assert.equal((await request(base,url,method,{},member.cookie)).status,403,method+' '+url);
  }
+}));
+
+test('phone notification endpoints require personal sign-in and a configured VAPID key',()=>withServer(async base=>{
+ assert.equal((await request(base,'/api/push')).status,401);
+ const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+ assert.equal(gate.status,200);
+ assert.equal((await request(base,'/api/push','GET',null,gate.cookie)).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD');
+ assert.equal((await request(base,'/api/push','GET',null,member.cookie)).json.configured,false);
+ assert.equal((await request(base,'/api/push/subscription','POST',{
+  endpoint:'https://fcm.googleapis.com/fcm/send/example',tasksEnabled:true,announcementsEnabled:true
+ },member.cookie)).status,503);
+ assert.equal((await request(base,'/api/push/status','POST',{
+  endpoint:'https://fcm.googleapis.com/fcm/send/example'
+ },member.cookie)).json.subscribed,false);
 }));
 
 test('Drive resource library enforces portal login and admin-only writes',()=>withServer(async base=>{
