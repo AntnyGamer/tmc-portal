@@ -485,16 +485,21 @@ function render(){
   const name=state.personName||person?.name||'My profile';
   const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
   const participation=person?.participation_mode;
-  const myTasks=state.tasks.filter(t=>same(t.person_id,state.personId));
-  const overdue=overdueAt();
+  let currentCount=0,futureCount=0,overdueCount=0;
+  for(const task of state.tasks){
+   if(!same(task.person_id,state.personId))continue;
+   if(task.status==='current')currentCount++;
+   if(task.status==='future')futureCount++;
+   if(isOverdue(task))overdueCount++;
+  }
   $('profileName').textContent=name;
   $('profileAvatar').textContent=initials;
   $('profileType').textContent=person?.other_label==='volunteer'?'Volunteer':'Member';
   $('profileParticipation').textContent=participation==='in_person'?'In-person':participation==='remote'?'Remote':'';
   $('profileParticipation').classList.toggle('hidden',!participation);
-  $('profileCurrent').textContent=formatNumber(myTasks.filter(t=>t.status==='current').length);
-  $('profileFuture').textContent=formatNumber(myTasks.filter(t=>t.status==='future').length);
-  $('profileOverdue').textContent=formatNumber(myTasks.filter(overdue).length);
+  $('profileCurrent').textContent=formatNumber(currentCount);
+  $('profileFuture').textContent=formatNumber(futureCount);
+  $('profileOverdue').textContent=formatNumber(overdueCount);
  }
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
  const query=personSearchText($('peopleSearch').value);
