@@ -489,3 +489,15 @@ test('email verification can enable announcement alerts without task emails',()=
   assert.ok(person.email_announcements_enabled_at);
  }finally{Object.assign(person,original);}
 }));
+
+test('private video endpoints do not expose data when the Worker is unconfigured',()=>withServer(async base=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ assert.equal((await request(base,'/api/resources/'+id+'/video-ticket')).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD');
+ const disabled=await request(base,'/api/resources/'+id+'/video-ticket','GET',null,member.cookie);
+ assert.equal(disabled.status,503);
+ assert.match(disabled.json.error,/not configured/);
+ const broker=await request(base,'/api/internal/video-authorize','POST',{id,mode:'watch',ticket:'forged'});
+ assert.equal(broker.status,403);
+ assert.equal(JSON.stringify(broker.json).includes('accessToken'),false);
+}));
