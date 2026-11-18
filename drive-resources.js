@@ -241,6 +241,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!result)throw failure('Google Drive did not confirm the upload.');
   return result;
  }
+ async function accessToken(){
+  // Caller must first use lookup() to verify the file's private folder.
+  if(!connected)throw failure('Google Drive is unavailable.');
+  try{
+   const client=await connected;
+   const response=await client.getAccessToken();
+   if(typeof response?.token!=='string'||!response.token)throw Error('No access token');
+   return response.token;
+  }catch{throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');}
+ }
  async function rename(id,name){
   const clean=safeName(name);
   if(!clean)throw failure('Enter a valid file name.',400);
@@ -254,6 +264,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,rename,trash,folderId};
+ return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};
