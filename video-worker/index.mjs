@@ -58,7 +58,7 @@ async function handle(request,env){
  let authorization;
  try{
   authorization=await fetch(base+'/api/internal/video-authorize',{
-   method:'POST',redirect:'error',headers:{
+   method:'POST',redirect:'manual',headers:{
     'Content-Type':'application/json',
     'X-TMC-Worker-Secret':env.VIDEO_WORKER_SHARED_SECRET
    },
