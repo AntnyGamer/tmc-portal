@@ -15,7 +15,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
 function clearResourcePreview(){
@@ -142,7 +142,7 @@ function clearPrivateData(){
  sessionVersion++;
  resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
- resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;
+ resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
  renderResourcePagination();
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
@@ -764,7 +764,8 @@ function renderResourceFiles(){
  // Rebuild once whenever the server returns a new resource collection.
  if(resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length){
  const append=resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
- const added=append?resources.files.slice(resources.renderedCount):resources.files;
+ const previousCount=resources.renderedCount;
+ const added=append?resources.files.slice(previousCount):resources.files;
  const markup=added.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
@@ -798,7 +799,13 @@ function renderResourceFiles(){
   </article>`;
  }).join('');
  if(append){
-  resources.emptyMessage.insertAdjacentHTML('beforebegin',markup);
+  // Keep old thumbnails and card state untouched; parse and append only
+  // this page rather than searching the whole growing DOM after each page.
+  const template=document.createElement('template');
+  template.innerHTML=markup;
+  const newCards=Array.from(template.content.querySelectorAll('article.resource-row'));
+  resources.emptyMessage.before(template.content);
+  resources.cards.push(...newCards);
   resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
  }else{
   list.innerHTML=markup;
@@ -806,19 +813,32 @@ function renderResourceFiles(){
   noMatches.className='resource-search-empty';
   noMatches.textContent='No matching resources.';
   list.append(noMatches);resources.emptyMessage=noMatches;
+  resources.cards=Array.from(list.querySelectorAll('article.resource-row'));
   resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
  }
- resources.cards=list.querySelectorAll('article.resource-row');
  resources.renderedFiles=resources.files;
  resources.renderedCount=resources.files.length;
- }
- let matched=0;
- for(let i=0;i<resources.cards.length;i++){
+ // An unchanged search needs filtering only for the newly appended cards.
+ const incremental=append&&resources.lastSearchQuery===query;
+ let matched=incremental?resources.visibleCount:0;
+ for(let i=incremental?previousCount:0;i<resources.cards.length;i++){
   const visible=!query||resources.searchNames[i].includes(query);
   resources.cards[i].hidden=!visible;
   if(visible)matched++;
  }
- resources.emptyMessage.hidden=matched>0||resources.files.length===0;
+ resources.visibleCount=matched;
+ resources.lastSearchQuery=query;
+ }else if(resources.lastSearchQuery!==query){
+  let matched=0;
+  for(let i=0;i<resources.cards.length;i++){
+   const visible=!query||resources.searchNames[i].includes(query);
+   resources.cards[i].hidden=!visible;
+   if(visible)matched++;
+  }
+  resources.visibleCount=matched;
+  resources.lastSearchQuery=query;
+ }
+ resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
 }
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
@@ -930,7 +950,7 @@ async function loadResources(){
  const scope=resources.scope,folderId=resources.folderId;
  $('resourcesMessage').textContent='Loading resources…';
  resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
- resources.renderedCount=0;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
+ resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
  $('resourcesList').replaceChildren();
  $('resourcesAdmin').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
