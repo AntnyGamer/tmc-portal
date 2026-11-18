@@ -1,11 +1,12 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {handle,parseRange}=await import('../video-worker/index.mjs');
+const worker=import('../video-worker/index.mjs');
 const id='1saPzq4v1GdKX6T23bYT';
 const env={RENDER_ORIGIN:'https://tmc-leadership-portal.onrender.com',VIDEO_WORKER_SHARED_SECRET:'a'.repeat(64)};
 const url='https://video.example.workers.dev/video/'+id+'?ticket=opaque-test&mode=watch';
-test('worker range selection bounds playback chunks and rejects invalid ranges',()=>{
+test('worker range selection bounds playback chunks and rejects invalid ranges',async()=>{
+ const {parseRange}=await worker;
  assert.deepEqual(parseRange(null,1024*1024*1024,true),{start:0,end:8*1024*1024-1,partial:true});
  assert.deepEqual(parseRange('bytes=100-200',1000,true),{start:100,end:200,partial:true});
  assert.deepEqual(parseRange('bytes=-200',1000,true),{start:800,end:999,partial:true});
@@ -14,6 +15,7 @@ test('worker range selection bounds playback chunks and rejects invalid ranges',
  assert.deepEqual(parseRange(null,1024*1024*1024,false),{start:0,end:1024*1024*1024-1,partial:false});
 });
 test('worker streams full downloads and range seeks without disclosing Google tokens',async()=>{
+ const {handle}=await worker;
  const previous=global.fetch;
  const calls=[];
  global.fetch=async(input,opts)=>{
@@ -42,6 +44,7 @@ test('worker streams full downloads and range seeks without disclosing Google to
  }finally{global.fetch=previous;}
 });
 test('worker rejects unconfigured requests and does not fetch any media',async()=>{
+ const {handle}=await worker;
  const original=global.fetch;
  global.fetch=async()=>{throw Error('Should not fetch');};
  try{
