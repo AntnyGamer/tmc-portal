@@ -989,18 +989,22 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  assert.equal(p.$('activityToggle').open,false);
 });
 
-test('My Tasks toggles the list without changing task ownership or the active tab',async t=>{
+test('My tasks and Team tasks change the scope while keeping the active tab',async t=>{
  const p=await portal(t);p.activate();
  assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
- assert.equal(p.$('mineFilter').textContent,'My tasks only');
- p.$('mineFilter').click();assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
- assert.equal(p.$('mineFilter').textContent,'My tasks only');
+ assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
+ p.$('mineFilter').click();
+ assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'false');
  assert.equal(p.$('leaders').querySelectorAll('.person').length,1);
  assert.match(p.$('leaders').textContent,/Synthetic Admin/);assert.doesNotMatch(p.$('leaders').textContent,/Synthetic Member/);
- p.w.document.querySelector('[data-view="future"]').click();
+ const future=p.w.document.querySelector('[data-view="future"]');
+ future.click();
  assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
- p.$('mineFilter').click();assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
- assert.equal(p.$('mineFilter').textContent,'My tasks only');
+ p.$('teamFilter').click();
+ assert.equal(p.$('leaders').querySelectorAll('.person').length,2);
+ assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(future.getAttribute('aria-selected'),'true');
 });
 
 test('blocked assignments show the reason safely and withhold completion and progress actions',async t=>{
@@ -1016,7 +1020,7 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
 });
 
-test('account menu contains Leadership Roles, donation log, and Lock without extra header controls',async t=>{
+test('account menu contains Leadership Roles, donation log, and Sign out without extra header controls',async t=>{
  const p=await portal(t);p.activate();
  const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
  assert.equal(button.getAttribute('aria-label'),'Account menu');
@@ -1028,7 +1032,7 @@ test('account menu contains Leadership Roles, donation log, and Lock without ext
  assert.equal(menu.classList.contains('hidden'),false);
  assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Leadership Roles');
  assert.equal(p.$('donationLog').textContent,'Donation Log');
- assert.equal(p.$('exitButton').textContent.trim(),'Lock');
+ assert.equal(p.$('exitButton').textContent.trim(),'Sign out');
  p.w.document.body.click();
  assert.equal(menu.classList.contains('hidden'),true);
  button.click();
@@ -2047,16 +2051,56 @@ test('ordinary members start on only their own tasks with easy navigation to tea
    {id:'102',person_id:'2',title:'My own task',status:'current'}]});
  p.client.screen('member');
  assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.$('taskPageTitle').textContent,'My tasks');
+ assert.equal(p.$('mineFilter').getAttribute('aria-pressed'),'true');
  assert.ok(p.$('leaders').textContent.includes('My own task'));
  assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
- p.$('mineFilter').click();
+ p.$('teamFilter').click();
  assert.equal(p.client.state.mineOnly,false);
- assert.equal(p.$('taskPageTitle').textContent,'Team tasks');
+ assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
  assert.ok(p.$('leaders').textContent.includes('Other person task'));
  p.$('shortcutTasks').click();
  assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
+});
+
+test('members can find their visible teammates by name from My tasks',async t=>{
+ const p=await portal(t);
+ Object.assign(p.client.state,{personId:'1',personName:'Current Member',gateType:'other',
+  people:[{id:'1',name:'Current Member',portal_type:'other'},{id:'2',name:'Renée Silva',portal_type:'other'}]});
+ p.client.screen('member');
+ const names=()=>[...p.$('leaders').querySelectorAll('.person h2')].map(h=>h.textContent.trim());
+ assert.deepEqual(names(),['Current Member You']);
+ const search=p.$('peopleSearch');
+ const requests=p.requests.length;
+ search.focus();search.value='  RENEE   sil  ';search.dispatchEvent(new p.w.Event('input'));
+ assert.deepEqual(names(),['Renée Silva']);
+ assert.equal(p.$('teamFilter').getAttribute('aria-pressed'),'true');
+ assert.equal(p.w.document.activeElement,search);
+ assert.equal(p.requests.length,requests);
+ search.value='Unknown';search.dispatchEvent(new p.w.Event('input'));
+ assert.match(p.$('leaders').textContent,/No people match your search/);
+ search.value='';search.dispatchEvent(new p.w.Event('input'));
+ assert.deepEqual(names(),['Current Member You','Renée Silva']);
+ search.value='Renée';search.dispatchEvent(new p.w.Event('input'));
+ p.$('mineFilter').click();
+ assert.equal(search.value,'');assert.deepEqual(names(),['Current Member You']);
+ search.value='Renée';search.dispatchEvent(new p.w.Event('input'));
+ await p.client.lockPortal();
+ assert.equal(search.value,'');assert.deepEqual(names(),[]);
+});
+
+test('admin name search combines with the selected people group and My tasks still shows the owner',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.people=[{id:'1',name:'Sam Leader',portal_type:'leadership'},
+  {id:'2',name:'Sam Member',portal_type:'other'},{id:'3',name:'Third Member',portal_type:'other'}];
+ p.client.render();
+ const names=()=>[...p.$('leaders').querySelectorAll('.person h2')].map(h=>h.textContent.trim());
+ const search=p.$('peopleSearch');search.value='sam';search.dispatchEvent(new p.w.Event('input'));
+ assert.deepEqual(names(),['Sam Leader You','Sam Member']);
+ const group=p.$('areaFilter');group.value='other';group.dispatchEvent(new p.w.Event('change'));
+ assert.deepEqual(names(),['Sam Member']);
+ p.$('mineFilter').click();assert.deepEqual(names(),['Sam Leader You']);
+ p.$('teamFilter').click();assert.deepEqual(names(),['Sam Member','Third Member']);
 });
 
 test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{

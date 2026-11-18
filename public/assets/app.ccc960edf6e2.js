@@ -64,6 +64,7 @@ function resetPagedCollection(cache,key='items'){
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
+const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 let rankedRoles=null,rolePositions=new Map();
 function rolePosition(role){
@@ -158,6 +159,7 @@ function clearPrivateData(){
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
@@ -442,18 +444,25 @@ function render(){
  $('trashToggle').classList.toggle('hidden',!state.admin);
  $('donationLog').classList.remove('hidden');
  $('donationOriginal').classList.toggle('hidden',!state.admin);
- $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
- $('taskPageTitle').textContent=state.mineOnly?'My tasks':'Team tasks';
+ $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
  $('downloadBackup').classList.toggle('hidden',!state.admin);
- $('areaFilterGroup').classList.toggle('hidden',!state.admin);
+ $('areaFilterGroup').classList.toggle('hidden',!state.admin||state.mineOnly);
  $('areaFilter').value=state.admin?state.peopleFilter:'all';
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
- const people=state.people.filter(p=>(!state.admin||state.peopleFilter==='all'||p.portal_type===state.peopleFilter)&&(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue))).sort(byRank);
+ const query=personSearchText($('peopleSearch').value);
+ const people=state.people.filter(person=>{
+  if(state.mineOnly&&!same(person.id,state.personId))return false;
+  if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
+  if(query&&!personSearchText(person.name).includes(query))return false;
+  return !state.overdueOnly||tasksFor(person,'current').some(isOverdue);
+ }).sort(byRank);
+ const emptyPeopleMessage=query?'No people match your search.':state.overdueOnly?'No overdue tasks.':
+  state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
@@ -463,7 +472,7 @@ function render(){
   const tasks=state.overdueOnly?assigned.filter(isOverdue):assigned;
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
- }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
+ }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
  for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
  if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
@@ -1713,11 +1722,22 @@ $('archivedTasks').addEventListener('click',async e=>{
  try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
-$('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
+function showMyTasks(){
+ state.mineOnly=true;
+ $('peopleSearch').value='';
+ render();
+}
+$('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=false;render();});
+$('peopleSearch').addEventListener('input',()=>{
+ if(!authenticated())return;
+ if($('peopleSearch').value.trim())state.mineOnly=false;
+ render();
+});
 $('shortcutTasks').addEventListener('click',()=>{
  if(!authenticated())return;
- state.mineOnly=true;state.view='current';state.overdueOnly=false;
- render();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+ state.view='current';state.overdueOnly=false;
+ showMyTasks();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
 });
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});

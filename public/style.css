@@ -73,6 +73,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .account-menu-lock{color:#6a4b6e}
 
 /* Admin-only area filter stays small alongside task controls. */
+.task-scope{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.task-scope .small-btn{min-height:40px}
+.task-scope .small-btn[aria-pressed="true"]{background:#f2e9f6;border-color:#a98bb5;color:#45284f}
+.people-search{flex:1 1 12rem;min-width:0;font-size:13px}
 .area-filter{display:inline-flex;align-items:center;gap:7px;margin-left:auto;font-size:12px;color:#6b6072}.area-filter select{width:auto;min-height:29px;padding:4px 28px 4px 8px;border-radius:6px;border-color:#ded4e3;font-size:12px;color:#563164}
 
 /* Keep the user name first; controls remain aligned at narrow widths. */
@@ -200,6 +204,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] :is(input,textarea)::placeholder{color:#a69baa}
 :root[data-theme="dark"] :is(.small-btn,.portal-shortcut){background:#2b2333;color:#d9b8e6;border-color:#57495f}
 :root[data-theme="dark"] :is(.small-btn,.portal-shortcut):hover{background:#3b2d45}
+:root[data-theme="dark"] .task-scope .small-btn[aria-pressed="true"]{background:#493351;border-color:#a57cb4;color:#fff}
 :root[data-theme="dark"] :is(.primary){background:#7c4a8e;border-color:#9562a6;color:#fff}
 :root[data-theme="dark"] :is(.primary):hover{background:#945caa}
 :root[data-theme="dark"] :is(.header,.person,.archived,.task-extras,.resource-row,.resources-list,.resources-admin,.announcement-row,.settings-account-section,.dashboard-metric,.resources-history,.resources-history-item,.archive-toggle,.cycle-record,.acknowledgment-row,.notification-item,.rules-acknowledgment,.announcements-editor,.acknowledgments-report){border-color:#3f3548}
