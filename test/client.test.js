@@ -272,6 +272,8 @@ test('push controls share one nonwrapping row, use consistent labels, and omit r
  assert.equal(p.$('pushEnable').parentElement,p.$('pushDisable').parentElement);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.push-actions\{[^}]*flex-wrap:nowrap/);
+ assert.match(css,/\.push-actions>button\{[^}]*flex:0 1 auto/);
+ assert.doesNotMatch(css,/\.push-actions>button\{[^}]*flex:1 1 0/);
  p.activate();
  p.client.openPerson({...p.client.state.people[0],is_active:true,has_password:true});
  assert.equal(p.$('personStatus').textContent,'');
@@ -315,6 +317,7 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(saved.tasksEnabled,true);
  assert.equal(saved.announcementsEnabled,true);
  assert.match(p.$('pushMessage').textContent,/enabled/);
+ assert.equal(p.$('pushEnable').textContent,'Save choices');
 });
 
 test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
