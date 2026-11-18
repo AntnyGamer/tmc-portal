@@ -2346,6 +2346,51 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  assert.equal(p.client.resources.nextPageToken,null);assert.equal(p.$('resourcesList').textContent,'');
 });
 
+test('resource pagination filters only new cards until the search changes',async t=>{
+ const firstId='resource_first_12345',secondId='resource_second_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id:firstId,name:'Winter flyer',mimeType:'image/png',hasThumbnail:true}],nextPageToken:'page-two'});
+  if(url==='/api/resources?scope=member&pageToken=page-two')
+   return json({configured:true,files:[
+    {id:firstId,name:'Duplicate ignored',mimeType:'image/png'},
+    {id:secondId,name:'Summer flyer',mimeType:'image/png',hasThumbnail:true}
+   ],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const first=p.$('resourcesList').querySelector('.resource-row');
+ const thumbnail=first.querySelector('img');
+ const descriptor=Object.getOwnPropertyDescriptor(p.w.HTMLElement.prototype,'hidden');
+ let oldCardWrites=0;
+ Object.defineProperty(first,'hidden',{configurable:true,
+  get(){return descriptor.get.call(this);},
+  set(value){oldCardWrites++;descriptor.set.call(this,value);}
+ });
+ p.$('resourcesSearch').value='Summer';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(first.hidden,true);
+ oldCardWrites=0;
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(oldCardWrites,0,'loading a page must not re-filter existing cards');
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,2);
+ assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
+ assert.equal(first.querySelector('img'),thumbnail);
+ const second=p.$('resourcesList').querySelectorAll('.resource-row')[1];
+ assert.equal(second.hidden,false,'new matching card must be visible');
+ p.$('resourcesSearch').value='Winter';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.ok(oldCardWrites>0,'changing search must re-filter old cards');
+ assert.equal(first.hidden,false);
+ assert.equal(second.hidden,true);
+ p.$('resourcesSearch').value='Nothing matches';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,false);
+ p.$('resourcesSearch').value='';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(first.hidden,false);
+ assert.equal(second.hidden,false);
+});
+
 test('a pending resource page cannot appear in a different folder or after logout',async t=>{
  let finish;
  const folder='nested_folder_12345';
