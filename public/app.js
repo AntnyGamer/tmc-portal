@@ -824,7 +824,8 @@ async function openResourcePreview(file){
  const stage=$('resourcePreviewStage');
  clearResourcePreview();
  $('resourcePreviewHeading').textContent=file.name;
- $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+ $('resourcePreviewDownload').dataset.videoId=visual.preview==='video'?file.id:'';
+ $('resourcePreviewDownload').href=visual.preview==='video'?'#':resourcePath('/'+id+'/file');
  $('resourcePreviewMessage').textContent='';
  if(visual.preview==='video'){
   stage.textContent='Loading video…';
@@ -836,9 +837,37 @@ async function openResourcePreview(file){
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
    video.src=result.watchUrl;
+   let expiry=result.expiresAt,renewing=false;
+   // Short-lived links must renew when a native player seeks after expiry.
+   // Preserve the playback position without buffering video data in the page.
+   async function renew(){
+    if(renewing||requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+    renewing=true;
+    const position=video.currentTime||0,playing=!video.paused;
+    try{
+     const next=await api(resourcePath('/'+id+'/video-ticket'));
+     if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+     expiry=next.expiresAt;
+     video.src=next.watchUrl;
+     video.load();
+     $('resourcePreviewDownload').href=next.downloadUrl;
+     video.addEventListener('loadedmetadata',()=>{
+      if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+      if(position>0&&Number.isFinite(video.duration)&&position<video.duration)video.currentTime=position;
+      if(playing)void video.play().catch(()=>{});
+     },{once:true});
+    }catch(error){
+     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open)
+      $('resourcePreviewMessage').textContent='Unable to renew video access: '+error.message;
+    }finally{renewing=false;}
+   }
+   video.addEventListener('seeking',()=>{
+    if(Date.now()>=expiry-30000)void renew();
+   });
    video.addEventListener('error',()=>{
-    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open&&video.isConnected)
-     $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
+    if(Date.now()>=expiry-30000){void renew();return;}
+    $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
    });
    stage.replaceChildren(video);
    $('resourcePreviewDownload').href=result.downloadUrl;
@@ -1092,6 +1121,29 @@ $('resourcePreviewDialog').addEventListener('close',()=>{
  videoPreviewRequest++;
  clearResourcePreview();
  $('resourcePreviewDownload').removeAttribute('href');
+ delete $('resourcePreviewDownload').dataset.videoId;
+});
+$('resourcePreviewDownload').addEventListener('click',async event=>{
+ const id=$('resourcePreviewDownload').dataset.videoId;
+ if(!id)return;
+ // Generate a fresh download link when clicked, even if preview has been
+ // open for longer than the signed media URL's lifetime.
+ event.preventDefault();
+ const button=$('resourcePreviewDownload');
+ if(!authenticated()||button.dataset.loading==='true')return;
+ const version=sessionVersion,requestNumber=videoPreviewRequest;
+ button.dataset.loading='true';
+ try{
+  const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
+  if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
+  const file=resources.files.find(item=>item.id===id);
+  const anchor=document.createElement('a');
+  anchor.href=next.downloadUrl;anchor.rel='noreferrer';anchor.download=file?.name||'video';
+  document.body.append(anchor);anchor.click();anchor.remove();
+ }catch(error){
+  if(version===sessionVersion&&requestNumber===videoPreviewRequest)
+   $('resourcePreviewMessage').textContent=error.message;
+ }finally{delete button.dataset.loading;}
 });
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
