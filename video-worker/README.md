@@ -1,0 +1,151 @@
+# Private video streaming for TMC Portal
+
+This Cloudflare Worker streams private Google Drive videos to signed-in portal members.
+It never sends Google OAuth credentials or Drive access tokens to a member's browser.
+It uses per-file tickets and checks the portal session on every new stream/range request.
+
+## Deployment
+
+Deployment is not authorized by this document. PR #32 must stay unmerged and
+the production portal must not be deployed without the owner's explicit permission.
+Use an isolated staging portal/database and staging Worker for verification first.
+No Worker has been deployed as part of the code review.
+
+1. Sign in to the Cloudflare account that will host the Worker.
+   Select the intended Free plan and confirm account billing, quotas and alerts.
+   For staging, override `RENDER_ORIGIN` to the staging portal's HTTPS origin;
+   never point a test Worker at production by accident.
+2. From `video-worker`, run `npx wrangler secret put VIDEO_WORKER_SHARED_SECRET` with
+   a long random value (at least 32 characters).
+3. Deploy using `npx wrangler deploy`.
+4. In Render, set `VIDEO_WORKER_ORIGIN` to the Worker's HTTPS origin,
+   such as `https://tmc-private-video.<your-subdomain>.workers.dev`.
+5. Set `VIDEO_WORKER_SHARED_SECRET` on Render to the same random secret.
+6. Configure and test the staging portal. Obtain explicit permission before any
+   production portal deployment or merge.
+
+Keep the existing Google Drive credentials on Render only.
+Upload large MP4/WebM/MOV files via the TMC-owned Google Drive account,
+into the already configured Shared or Admin-only resources folder.
+
+## Security and limitations
+
+- Do not enable public Google Drive sharing.
+- Never commit the shared secret or OAuth credentials.
+- Each ticket expires after ten minutes and is also invalidated by ending the
+  original portal session, changing the account credentials, or disabling access.
+- The portal rechecks session expiry, active status, credential version, portal
+  group, current admin status for Admin-only scope, file MIME/size and Drive
+  ancestry before every new GET, HEAD, seek or resumed download. Grants are not cached.
+- A copied signed URL can potentially be reused while the original session
+  remains active by someone imitating the original browser; this is not DRM.
+  A recipient needs no portal cookie. User-Agent binding is spoofable. Tickets
+  contain readable session/account identifiers; treat the complete URL as private.
+  Ten minutes is the maximum ticket lifetime, not a promise of one-time use. The player renews links when seeking after expiry, and Download buttons obtain new tickets.
+- Revocation affects subsequent requests. Bytes already downloaded, buffered or
+  flowing in an authorized response cannot be recalled. An active full download
+  or playback response can finish after logout or ticket expiry. The portal resets
+  its own video element when closed/locked; external copies cannot be controlled.
+- Video file bytes bypass Render, but authorization requests still hit Render.
+- The Worker honors complete single HTTP byte ranges, including suffix ranges,
+  for playback and downloads. GET without Range returns the full file with 200;
+  a valid Range returns 206; an unsatisfiable Range returns 416. HEAD returns
+  metadata only. Multiple ranges are unsupported. If-Range falls back to a full
+  200 because the proxy does not publish a strong version validator.
+- Responses use `private, no-store`. A Cloudflare `FixedLengthStream` enforces the exact byte length without buffering the video and forwards client cancellation.
+  No media cache or grant cache is enabled. Full ranges avoid forcing an extra
+  broker and Drive request for every 8 MB of playback.
+- Existing provider quotas still apply. No unlimited free allowance is guaranteed.
+- Google Drive must support HTTP Range on the requested file; one validated Googleusercontent redirect can be followed without credentials.
+- Portal uploads remain capped at 25 MB. Upload large videos through Google Drive
+  as the TMC owner; watch and download them through the portal.
+- Resource folders have no application item-count limit. Browse 100-item pages
+  using Show more files. Each page revalidates portal scope and folder ancestry;
+  search covers loaded files, and partial dashboard counts show a `+` suffix.
+
+## Credentials and least privilege
+
+The Worker shared secret authenticates the server-to-server broker; portal
+`SESSION_KEY` signs the file/mode/scope/session tickets and stays on Render.
+Google client secrets and refresh tokens stay on Render. Only the short-lived
+Google access token crosses the authenticated HTTPS broker connection to the
+trusted Worker, which uses it only at the fixed Google Drive API URL. Google
+a single HTTPS Googleusercontent media redirect is allowed with the OAuth token omitted; other redirects, errors, and upstream headers are never relayed verbatim.
+
+The access token retains the scopes of the existing owner authorization. It is
+**not** cryptographically confined to the requested folder or file. The portal's
+folder allowlist is an application boundary; the Worker and its account must be
+trusted. Keep Shared and Admin-only roots distinct, with neither inside the other,
+and never configure the broader TMC Files parent or donor folder as either root.
+Use a separate Drive OAuth client/grant from Sheets where feasible. Google
+recommends `drive.file` for individually app-authorized files, but changing the
+existing grant blindly can break discovery of files uploaded directly to Drive.
+A true reduction needs an inventory and explicit app authorization of existing
+and future files, preserving portal document uploads/rename/trash. Do not change
+scopes or Drive permissions as part of deployment without verifying that flow.
+
+Do not log broker request/response bodies, `Authorization`, the shared-secret
+header or full signed URLs. Wrangler disables persisted Worker invocation logs,
+Logpush and traces. Review any account-level logs, Tail consumers, analytics,
+error reporting and reverse proxies separately; redact query strings and secret
+headers before temporarily enabling diagnostics. The app itself logs no Google
+error bodies or ticket URLs. Account-level logging has not been inspected here.
+
+Official references: [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth),
+[Drive downloads and ranges](https://developers.google.com/workspace/drive/api/guides/manage-downloads),
+[Wrangler observability](https://developers.cloudflare.com/workers/wrangler/configuration/#observability).
+
+## Quotas and cost controls
+
+Cloudflare currently documents 100,000 requests/day on Workers Free, 10 ms CPU
+per HTTP request and 128 MB memory. Streaming HTTP responses have no enforced
+body-size limit and can continue while the client remains connected. Each seek,
+HEAD, retry or resumed download still consumes requests; every authorized media
+request also uses Render/DB resources and Google API quota. Stream disconnections,
+runtime updates and provider restrictions can still interrupt a transfer.
+
+Check the actual Google Cloud project quotas, download/egress allowance and
+billing status before launch. Google documents request quotas separately from
+download/egress limits and evolving billing thresholds. Drive may throttle a
+popular file or the shared organization account. The proxy fails closed on
+upstream errors and does not create an automatic retry loop. Start on Free,
+confirm any paid-plan settings, set usage/budget alerts, and inspect usage during
+staging; neither provider has been configured or billed by this review.
+
+References checked November 18, 2026:
+[Cloudflare limits](https://developers.cloudflare.com/workers/platform/limits/),
+[Drive usage limits](https://developers.google.com/workspace/drive/api/guides/limits).
+
+## Required staging acceptance test
+
+Automated tests use mocked Google I/O and a generated 1 GiB byte stream with
+size/SHA-256 checks. They do not establish real Drive or browser compatibility.
+Native controls/inline playback are wired, but codec support depends on the
+browser: test an MP4 containing H.264/AAC, including its actual metadata layout.
+MOV/WebM support varies; unsupported codecs should show the download fallback.
+
+Before calling this production-ready, record results for a real, private ~1 GB
+MP4 in each resource scope:
+
+1. Log in as member and admin; verify discovery, playback past the former 8 MB
+   boundary, seeks near the beginning/middle/end and fullscreen.
+2. Test current desktop Chrome/Edge, Firefox and Safari, Android Chrome and iOS
+   Safari, including inline/fullscreen transitions. Confirm media request
+   User-Agent remains compatible with ticket binding (native players may vary).
+3. Download the entire original. Compare byte size and SHA-256 with the owner
+   copy. Interrupt and resume; if the file changed or If-Range is present, expect
+   a complete 200 restart rather than blindly appending to an old copy.
+4. Check missing/invalid/expired tickets, no login and member/Admin-only isolation.
+   Retry a copied URL with the matching User-Agent to confirm the documented
+   bearer limitation; logout, deactivate, demote, change portal group/password,
+   move/trash the file, then confirm *new* requests are denied as appropriate.
+5. Throttle bandwidth and go offline/reconnect. Confirm seeking/retry works and
+   closing the player cancels the request. Reopen for a fresh ticket after expiry.
+6. Confirm network media responses come from the Worker, not Render. Render
+   should transfer only metadata and broker JSON for these video flows. Inspect
+   responses and sanitized diagnostics for absence of OAuth credentials.
+7. Compare Worker request/CPU counts, Google quota/egress and Render traffic
+   before/after testing. Verify account alerts and absence of unexpected charges.
+
+Do not merge or deploy production until those results are reviewed and the owner
+explicitly authorizes it.

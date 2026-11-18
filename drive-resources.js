@@ -93,15 +93,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   path.unshift({id:folderId,name:'Resources'});
   return path;
  }
- async function browse(id=folderId){
+ async function browse(id=folderId,{pageToken}={}){
+  if(pageToken!==undefined&&(typeof pageToken!=='string'||!pageToken||pageToken.length>8192||/[\u0000-\u0020\u007f]/.test(pageToken)))
+   throw failure('Invalid resource page. Refresh the folder and try again.',400);
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
    q:`'${parent}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
-   pageSize:100,orderBy:'name',supportsAllDrives:true
+   pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
-  if(data.nextPageToken)throw failure('Too many items in this resources folder. Organize it into a smaller collection.');
-  return {files:(data.files||[]).map(safeFile).filter(Boolean),path};
+  return {files:(data.files||[]).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
  async function checkedMetadata(id,fields=''){
@@ -241,6 +242,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!result)throw failure('Google Drive did not confirm the upload.');
   return result;
  }
+ async function accessToken(){
+  // Caller must first use lookup() to verify the file's private folder.
+  if(!connected)throw failure('Google Drive is unavailable.');
+  try{
+   const client=await connected;
+   const response=await client.getAccessToken();
+   if(typeof response?.token!=='string'||!response.token)throw Error('No access token');
+   return response.token;
+  }catch{throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');}
+ }
  async function rename(id,name){
   const clean=safeName(name);
   if(!clean)throw failure('Enter a valid file name.',400);
@@ -254,6 +265,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,rename,trash,folderId};
+ return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};

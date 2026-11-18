@@ -16,6 +16,26 @@ test('resources are unavailable without authorized Google credentials',async()=>
  assert.equal(safeName('quarterly-report.pdf'),'quarterly-report.pdf');
 });
 
+test('large folders expose bounded pages without an item limit, including empty continuation pages',async()=>{
+ const calls=[],entries=Array.from({length:103},(_,i)=>({id:'resource_file_'+String(i).padStart(5,'0'),name:'File '+i,mimeType:'video/mp4',size:'1073741824'}));
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(!opts.params.pageToken)return {data:{files:entries.slice(0,100),nextPageToken:'next-page'}};
+  if(opts.params.pageToken==='next-page')return {data:{files:[],nextPageToken:'last-page'}};
+  assert.equal(opts.params.pageToken,'last-page');return {data:{files:entries.slice(100)}};
+ }});
+ const first=await drive.browse(),empty=await drive.browse(undefined,{pageToken:first.nextPageToken});
+ const last=await drive.browse(undefined,{pageToken:empty.nextPageToken});
+ assert.equal(first.files.length,100);assert.equal(empty.files.length,0);assert.equal(last.files.length,3);
+ assert.equal(last.nextPageToken,null);
+ assert.equal(new Set([...first.files,...last.files].map(file=>file.id)).size,103);
+ for(const call of calls){assert.equal(call.params.pageSize,100);assert.equal(call.params.q,"'"+FOLDER+"' in parents and trashed = false");}
+ const before=calls.length;
+ for(const pageToken of ['',[],{},'a'.repeat(8193),'bad\npage'])
+  await assert.rejects(drive.browse(undefined,{pageToken}),{status:400});
+ assert.equal(calls.length,before,'malformed cursors fail before Drive access');
+});
+
 test('the reader lists direct files and folders, but never Drive shortcuts',async()=>{
  let sent;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{

@@ -12,6 +12,7 @@ const {completeTask,saveTaskProgress}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
+const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket}=require('./video-tickets');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
 const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./push-alerts');
@@ -25,6 +26,8 @@ const RANKS = Object.freeze([
 ]);
 const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
 const validParticipationMode=value=>value===null||value==='in_person'||value==='remote';
+const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
+const VIDEO_WORKER_SHARED_SECRET=process.env.VIDEO_WORKER_SHARED_SECRET||'';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -33,7 +36,7 @@ app.use((req,res,next)=>{
  res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
- res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; media-src 'self'"+(VIDEO_WORKER_ORIGIN?' '+VIDEO_WORKER_ORIGIN:'')+"; frame-ancestors 'none'");
  if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
@@ -1091,8 +1094,8 @@ async function logResourceEvent(user,action,name,scope){
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
- const {files,path}=await drive.browse(req.query.folder);
- res.json({configured:true,files,path,canManage:req.user.level==='admin',scope});
+ const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
+ res.json({configured:true,files,path,nextPageToken,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
@@ -1117,6 +1120,54 @@ async function sendResourceStream(req,res,next,mode){
   await pipeline(file.stream,limit,res);
  }catch(error){if(res.headersSent)res.destroy();else next(error);}
 }
+// Only members with a live personal session can create a video link.
+// Google Drive remains private: no Google account permissions or OAuth tokens
+// are ever put into a browser response.
+app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res,next)=>{try{
+ if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET))
+  return res.status(503).json({error:'Video streaming is not configured yet.'});
+ const {scope,drive}=resourceContext(req);
+ const file=await drive.lookup(req.params.id);
+ if(!isVideo(file))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+ const options={file,scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
+ const watch=signTicket({...options,mode:'watch'});
+ const download=signTicket({...options,mode:'download'});
+ const path=VIDEO_WORKER_ORIGIN+'/video/'+encodeURIComponent(file.id);
+ res.json({
+  watchUrl:path+'?mode=watch&ticket='+encodeURIComponent(watch.ticket),
+  downloadUrl:path+'?mode=download&ticket='+encodeURIComponent(download.ticket),
+  expiresAt:watch.expiresAt
+ });
+}catch(error){next(error);}});
+
+// This endpoint accepts only authenticated Worker-to-Render requests. It
+// rechecks the original portal session and Drive folder for every new range.
+app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
+ const received=req.get('x-tmc-worker-secret')||'';
+ const expected=Buffer.from(VIDEO_WORKER_SHARED_SECRET);
+ const actual=Buffer.from(received);
+ if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET)||
+  actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))
+  return res.status(403).json({error:'Unauthorized video service.'});
+ const claim=verifyTicket(req.body?.ticket,SESSION_KEY,req.body?.userAgent);
+ if(!claim||req.body?.id!==claim.id||req.body?.mode!==claim.mode)
+  return res.status(403).json({error:'Video link expired or invalid.'});
+ await initDb();
+ const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.credential_version,p.portal_type,p.is_active,p.is_admin
+  FROM portal_sessions s JOIN people p ON p.id=s.person_id
+  WHERE s.id=$1 AND s.expires_at>NOW()`,[claim.sid]);
+ const person=rows[0];
+ if(!person||person.is_active===false||!sameId(person.person_id,claim.personId)||
+  person.credential_version!==claim.version||person.portal_type!==claim.gateType||
+  (claim.scope==='admin'&&!person.is_admin))
+  return res.status(403).json({error:'Portal session expired or access revoked.'});
+ const drive=resourceDrives[claim.scope];
+ const file=await drive.lookup(claim.id);
+ if(!isVideo(file))return res.status(415).json({error:'Video no longer available.'});
+ const accessToken=await drive.accessToken();
+ res.json({accessToken,name:file.name,mimeType:file.mimeType,size:file.size});
+}catch(error){next(error);}});
+
 app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
 app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
 app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));

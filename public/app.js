@@ -8,13 +8,24 @@ let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStat
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
 // Reuse the formatters when a page contains dozens of task deadlines.
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
+const numberFormatter=new Intl.NumberFormat();
+const formatNumber=value=>numberFormatter.format(Number(value));
 const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
+let videoPreviewRequest=0;
+function clearResourcePreview(){
+ // Removing a playing element alone may leave its media fetch running.
+ // Reset the source first so closing, replacing or locking releases it.
+ for(const video of $('resourcePreviewStage').querySelectorAll('video')){
+  video.pause();video.removeAttribute('src');video.load();
+ }
+ $('resourcePreviewStage').replaceChildren();
+}
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
 // private folder contents after it completes or after the portal is locked.
@@ -33,7 +44,7 @@ let indexedTasks=null,indexedTaskCount=0;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
+const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:'',refreshError:''};
 const taskActions=new Set();
 const donations={page:null,cell:null,loading:false,saving:false,revision:0};
@@ -127,15 +138,18 @@ function notice(msg,undoId=null){
 }
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
+ videoPreviewRequest++;
  sessionVersion++;
- resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
+ resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
+ renderResourcePagination();
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
- $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
+ $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
@@ -378,7 +392,7 @@ function taskProgress(t){
  const goal=Number(t.goal_count),count=Number(t.progress_count)||0;
  if(!(goal>0))return '';
  const percent=Math.min(100,Math.round(count/goal*100));
- return `<div class="task-progress"><div class="progress-count"><span>${count.toLocaleString()} of ${goal.toLocaleString()}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
+ return `<div class="task-progress"><div class="progress-count"><span>${formatNumber(count)} of ${formatNumber(goal)}</span><span>${percent}%</span></div><progress value="${Math.min(count,goal)}" max="${goal}" aria-label="${escapeHtml(t.title)} progress">${percent}%</progress></div>`;
 }
 function taskRow(t,p,isOverdue){
  const taskId=escapeHtml(t.id),taskTitle=escapeHtml(t.title);
@@ -493,7 +507,7 @@ function renderArchive(){
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
    const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
    const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
-   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${Number(t.progress_count||0).toLocaleString()} of ${Number(t.goal_count).toLocaleString()}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty">No completed tasks.</p>';
   archive.rendered=content;
  }
@@ -609,7 +623,7 @@ function openTask(t=null,personId=null){if(!state.people.length){notice('Add a p
 function openProgress(t){
  if(!same(t.person_id,state.personId)||!t.goal_count)return;
  $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
- $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+Number(t.goal_count).toLocaleString();
+ $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+formatNumber(t.goal_count);
  $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
  if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
 }
@@ -728,10 +742,12 @@ function openResourceFolder(folderId){
  return loadResources();
 }
 const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
+const RESOURCE_VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
 function resourceVisual(file){
  const mime=file.mimeType||'';
  if(mime===RESOURCE_FOLDER_TYPE)return {icon:'📁',label:'Folder',preview:'folder'};
  if(RESOURCE_IMAGE_TYPES.has(mime))return {icon:'🖼️',label:'Image',preview:'image'};
+ if(RESOURCE_VIDEO_TYPES.has(mime))return {icon:'🎬',label:'Video',preview:'video'};
  if(mime==='application/pdf')return {icon:'📕',label:'PDF',preview:'document'};
  if(mime.startsWith('application/vnd.google-apps.'))return {icon:'📄',label:'Google file',preview:'document'};
  if(mime.includes('presentation'))return {icon:'📽️',label:'Presentation',preview:'thumbnail'};
@@ -746,8 +762,11 @@ function renderResourceFiles(){
  const list=$('resourcesList');
  // A search should only hide cards, not destroy and reload their images.
  // Rebuild once whenever the server returns a new resource collection.
- if(resources.renderedFiles!==resources.files){
- list.innerHTML=resources.files.map(file=>{
+ if(resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length){
+ const append=resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
+ const previousCount=resources.renderedCount;
+ const added=append?resources.files.slice(previousCount):resources.files;
+ const markup=added.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
   const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
@@ -757,7 +776,11 @@ function renderResourceFiles(){
    title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+  // Keep the existing 50 MB Render download route for small videos. Larger
+  // videos use the separate Worker and never pass their bytes through Render.
+  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
   const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
+  largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
    `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
   return `<article class="resource-row">
    <div class="resource-thumbnail-area">
@@ -775,31 +798,117 @@ function renderResourceFiles(){
    </div>
   </article>`;
  }).join('');
- const noMatches=document.createElement('p');
- noMatches.className='resource-search-empty';
- noMatches.textContent='No matching resources.';
- list.append(noMatches);
- resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
- resources.cards=list.querySelectorAll('article.resource-row');
- resources.emptyMessage=noMatches;
- resources.renderedFiles=resources.files;
+ if(append){
+  // Keep old thumbnails and card state untouched; parse and append only
+  // this page rather than searching the whole growing DOM after each page.
+  const template=document.createElement('template');
+  template.innerHTML=markup;
+  const newCards=Array.from(template.content.querySelectorAll('article.resource-row'));
+  resources.emptyMessage.before(template.content);
+  resources.cards.push(...newCards);
+  resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
+ }else{
+  list.innerHTML=markup;
+  const noMatches=document.createElement('p');
+  noMatches.className='resource-search-empty';
+  noMatches.textContent='No matching resources.';
+  list.append(noMatches);resources.emptyMessage=noMatches;
+  resources.cards=Array.from(list.querySelectorAll('article.resource-row'));
+  resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
  }
- let matched=0;
- for(let i=0;i<resources.cards.length;i++){
+ resources.renderedFiles=resources.files;
+ resources.renderedCount=resources.files.length;
+ // An unchanged search needs filtering only for the newly appended cards.
+ const incremental=append&&resources.lastSearchQuery===query;
+ let matched=incremental?resources.visibleCount:0;
+ for(let i=incremental?previousCount:0;i<resources.cards.length;i++){
   const visible=!query||resources.searchNames[i].includes(query);
   resources.cards[i].hidden=!visible;
   if(visible)matched++;
  }
- resources.emptyMessage.hidden=matched>0||resources.files.length===0;
+ resources.visibleCount=matched;
+ resources.lastSearchQuery=query;
+ }else if(resources.lastSearchQuery!==query){
+  let matched=0;
+  for(let i=0;i<resources.cards.length;i++){
+   const visible=!query||resources.searchNames[i].includes(query);
+   resources.cards[i].hidden=!visible;
+   if(visible)matched++;
+  }
+  resources.visibleCount=matched;
+  resources.lastSearchQuery=query;
+ }
+ resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
 }
-function openResourcePreview(file){
+async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
+ const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
- stage.replaceChildren();
+ clearResourcePreview();
  $('resourcePreviewHeading').textContent=file.name;
- $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+ $('resourcePreviewDownload').dataset.videoId=visual.preview==='video'?file.id:'';
+ $('resourcePreviewDownload').href=visual.preview==='video'?'#':resourcePath('/'+id+'/file');
  $('resourcePreviewMessage').textContent='';
+ if(visual.preview==='video'){
+  stage.textContent='Loading video…';
+  dialog.showModal();
+  try{
+   const result=await api(resourcePath('/'+id+'/video-ticket'));
+   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated())return;
+   const video=document.createElement('video');
+   video.className='resource-preview-video';
+   video.controls=true;video.playsInline=true;video.preload='metadata';
+   video.src=result.watchUrl;
+   let expiry=result.expiresAt,renewing=false;
+   // Short-lived links must renew when a native player seeks after expiry.
+   // Preserve the playback position without buffering video data in the page.
+   async function renew(){
+    if(renewing||requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+    renewing=true;
+    const position=video.currentTime||0,playing=!video.paused;
+    try{
+     const next=await api(resourcePath('/'+id+'/video-ticket'));
+     if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+     expiry=next.expiresAt;
+     video.src=next.watchUrl;
+     video.load();
+     $('resourcePreviewDownload').href=next.downloadUrl;
+     video.addEventListener('loadedmetadata',()=>{
+      if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+      if(position>0&&Number.isFinite(video.duration)&&position<video.duration)video.currentTime=position;
+      if(playing)void video.play().catch(()=>{});
+     },{once:true});
+    }catch(error){
+     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open)
+      $('resourcePreviewMessage').textContent='Unable to renew video access: '+error.message;
+    }finally{renewing=false;}
+   }
+   video.addEventListener('seeking',()=>{
+    if(Date.now()>=expiry-30000)void renew();
+   });
+   video.addEventListener('error',()=>{
+    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
+    if(Date.now()>=expiry-30000){void renew();return;}
+    $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+   });
+   stage.replaceChildren(video);
+   $('resourcePreviewDownload').href=result.downloadUrl;
+   $('resourcePreviewMessage').textContent='Use the video controls to play, pause, seek or go fullscreen.';
+  }catch(error){
+   if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
+    stage.textContent='Video unavailable.';
+    if(Number(file.size)>0&&Number(file.size)<=50*1024*1024){
+     // Video playback needs the Worker; retain the pre-existing small-file
+     // download when the Worker is unavailable.
+     $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+     delete $('resourcePreviewDownload').dataset.videoId;
+     $('resourcePreviewMessage').textContent='Video preview is unavailable. You can still download this file.';
+    }else $('resourcePreviewMessage').textContent=error.message;
+   }
+  }
+  return;
+ }
  if(visual.preview==='image'){
   const img=document.createElement('img');
   img.src=resourcePath('/'+id+'/preview');
@@ -840,7 +949,8 @@ async function loadResources(){
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope,folderId=resources.folderId;
  $('resourcesMessage').textContent='Loading resources…';
- resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
+ resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
+ resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
  $('resourcesList').replaceChildren();
  $('resourcesAdmin').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
@@ -850,14 +960,42 @@ async function loadResources(){
   $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.files=Array.isArray(result.files)?result.files:[];
+  for(const file of resources.files)if(!resources.fileById.has(file.id))resources.fileById.set(file.id,file);
+  resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
   renderResourcePath();
-  $('resourcesMessage').textContent=resources.files.length?'':folderId?'This folder is empty.':'No resources have been added yet.';
+  $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
   renderResourceFiles();
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true);
+  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
+}
+function renderResourcePagination(){
+ const more=$('resourcesMore'),partial=Boolean(resources.nextPageToken);
+ more.classList.toggle('hidden',!partial);more.disabled=resources.loadingMore;
+ more.textContent=resources.loadingMore?'Loading…':'Show more files';
+ $('resourcesPageHint').classList.toggle('hidden',!partial);
+ $('resourcesSearch').placeholder=partial?'Search loaded files…':'Search files…';
+}
+async function loadMoreResources(){
+ if(!authenticated()||!$('resourcesDialog').open||resources.loadingMore||!resources.nextPageToken)return;
+ const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId,cursor=resources.nextPageToken;
+ resources.loadingMore=true;renderResourcePagination();
+ try{
+  const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
+  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
+  if(!result.configured||!Array.isArray(result.files)||result.nextPageToken===cursor)throw Error('Refresh the folder and try again.');
+  // The same index handles deduplication and file actions across pages.
+  // Avoid rebuilding a Set of all prior pages for every continuation.
+  for(const file of result.files)if(!resources.fileById.has(file.id)){
+   resources.fileById.set(file.id,file);resources.files.push(file);
+  }
+  resources.nextPageToken=result.nextPageToken||null;
+  renderResourceFiles();$('resourcesMessage').textContent='';
+  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+ }catch(error){if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;}
+ finally{if(version===sessionVersion&&revision===resources.revision){resources.loadingMore=false;renderResourcePagination();}}
 }
 async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
@@ -923,6 +1061,7 @@ $('resourcesPath').addEventListener('click',event=>{
 });
 $('resourcesSearch').addEventListener('input',renderResourceFiles);
 $('resourcesRefresh').addEventListener('click',loadResources);
+$('resourcesMore').addEventListener('click',loadMoreResources);
 $('resourcesHistoryPanel').addEventListener('toggle',()=>{
  if($('resourcesHistoryPanel').open&&!resources.historyLoaded)loadResourceActivity();
 });
@@ -941,17 +1080,32 @@ $('resourcesUpload').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
-$('resourcesList').addEventListener('click',event=>{
+$('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;
+ const download=event.target.closest('button[data-resource-download]');
+ if(download){
+  const file=resources.fileById.get(decodeURIComponent(download.dataset.resourceDownload));
+  if(!file||!RESOURCE_VIDEO_TYPES.has(file.mimeType)||download.disabled)return;
+  const version=sessionVersion;download.disabled=true;
+  try{
+   const result=await api(resourcePath('/'+encodeURIComponent(file.id)+'/video-ticket'));
+   if(version!==sessionVersion||!authenticated())return;
+   const link=document.createElement('a');
+   link.href=result.downloadUrl;link.rel='noreferrer';link.download=file.name;
+   document.body.append(link);link.click();link.remove();
+  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+  finally{download.disabled=false;}
+  return;
+ }
  const folderButton=event.target.closest('button[data-resource-open]');
  if(folderButton){
-  const folder=resources.files.find(item=>item.id===folderButton.dataset.resourceOpen);
+  const folder=resources.fileById.get(folderButton.dataset.resourceOpen);
   if(folder?.mimeType===RESOURCE_FOLDER_TYPE)void openResourceFolder(folder.id);
   return;
  }
  const button=event.target.closest('button[data-resource-preview]');
  if(!button)return;
- const file=resources.files.find(item=>item.id===decodeURIComponent(button.dataset.resourcePreview));
+ const file=resources.fileById.get(decodeURIComponent(button.dataset.resourcePreview));
  openResourcePreview(file);
 });
 $('resourcesList').addEventListener('error',event=>{
@@ -997,13 +1151,37 @@ $('resourcesDialog').addEventListener('close',()=>{
  $('resourcePreviewDialog').close();
 });
 $('resourcePreviewDialog').addEventListener('close',()=>{
- $('resourcePreviewStage').replaceChildren();
+ videoPreviewRequest++;
+ clearResourcePreview();
  $('resourcePreviewDownload').removeAttribute('href');
+ delete $('resourcePreviewDownload').dataset.videoId;
+});
+$('resourcePreviewDownload').addEventListener('click',async event=>{
+ const id=$('resourcePreviewDownload').dataset.videoId;
+ if(!id)return;
+ // Generate a fresh download link when clicked, even if preview has been
+ // open for longer than the signed media URL's lifetime.
+ event.preventDefault();
+ const button=$('resourcePreviewDownload');
+ if(!authenticated()||button.dataset.loading==='true')return;
+ const version=sessionVersion,requestNumber=videoPreviewRequest;
+ button.dataset.loading='true';
+ try{
+  const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
+  if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
+  const file=resources.fileById.get(id);
+  const anchor=document.createElement('a');
+  anchor.href=next.downloadUrl;anchor.rel='noreferrer';anchor.download=file?.name||'video';
+  document.body.append(anchor);anchor.click();anchor.remove();
+ }catch(error){
+  if(version===sessionVersion&&requestNumber===videoPreviewRequest)
+   $('resourcePreviewMessage').textContent=error.message;
+ }finally{delete button.dataset.loading;}
 });
 $('resourcesList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-resource-action]');
  if(!button||!authenticated())return;
- const id=button.dataset.id,record=resources.files.find(file=>file.id===decodeURIComponent(id));
+ const id=button.dataset.id,record=resources.fileById.get(decodeURIComponent(id));
  if(!record)return;
  const action=button.dataset.resourceAction;
  if(!state.admin)return;
@@ -1474,7 +1652,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${Number(c.progress_count).toLocaleString()} of ${Number(c.goal_count).toLocaleString()}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});
@@ -1482,15 +1660,30 @@ async function loadActivity(){
  if(!state.admin||!authenticated()||activity.loading||(activity.loaded&&!activity.nextCursor))return;
  const version=sessionVersion,revision=activity.revision;
  activity.loading=true;$('loadActivityMore').disabled=true;
- if(!activity.loaded)$('activityEntries').textContent='Loading activity…';
+ if(!activity.loaded){
+  activity.renderedCount=0;activity.renderDateFormat=null;activity.renderTimeFormat=null;
+  $('activityEntries').textContent='Loading activity…';
+ }
  try{
   const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
   if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
   if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid activity response.');
   const seen=new Set(activity.items.map(item=>item.id));
-  activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
+  const added=data.items.filter(item=>!seen.has(item.id));
+  activity.items.push(...added);
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
-  $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
+  const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
+  const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&
+   activity.renderDateFormat===displaySettings.dateFormat&&activity.renderTimeFormat===displaySettings.timeFormat;
+  if(append){
+   // Previously rendered entries keep their DOM nodes; only new entries need
+   // formatting and parsing. A display-format change still rebuilds all rows.
+   if(added.length)$('activityEntries').insertAdjacentHTML('beforeend',added.map(itemMarkup).join(''));
+  }else{
+   $('activityEntries').innerHTML=activity.items.length?activity.items.map(itemMarkup).join(''):'<p class="archive-empty">No activity yet.</p>';
+  }
+  activity.renderedCount=activity.items.length;
+  activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;
   $('loadActivityMore').textContent='Show more';$('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
  }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin){if(!activity.loaded)$('activityEntries').textContent=error.message;else notice(error.message);$('loadActivityMore').textContent='Retry';$('loadActivityMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}

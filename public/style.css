@@ -254,6 +254,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resource-preview-stage{display:flex;justify-content:center;align-items:center;height:min(64vh,660px);min-height:220px;overflow:auto;background:#f6f3f8;border:1px solid #e6e0ea;border-radius:9px}
 .resource-preview-image{display:block;max-width:100%;max-height:100%;object-fit:contain}
 .resource-preview-frame{border:0;display:block;width:100%;height:100%;background:white}
+.resource-preview-video{display:block;max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;background:#111}
 .resource-preview-glyph{font-size:84px}
 .resource-preview-message{font-size:12px;line-height:1.5;margin:10px 0 14px}
 .resource-preview-download{display:inline-block;text-decoration:none}

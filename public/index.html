@@ -10,9 +10,9 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.76955aa3ad1b.css">
- <script defer src="/assets/app.74da0dbf8956.js"></script>
- <script defer src="/content-features.js?v=a56002651591"></script>
+ <link rel="stylesheet" href="/assets/style.4aa5e2e342bd.css">
+ <script defer src="/assets/app.9862d9c07976.js"></script>
+ <script defer src="/content-features.js?v=7eab94e52854"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><span class="muted">Loading…</span></div>
@@ -154,12 +154,14 @@
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
   <p id="resourcesMessage" class="muted" role="status"></p>
   <div id="resourcesList" class="resources-list" aria-live="polite"></div>
+  <p id="resourcesPageHint" class="muted hidden">Search covers loaded files. Show more to include the rest.</p>
+  <button id="resourcesMore" class="text-btn hidden" type="button">Show more files</button>
   <div id="resourcesHistory" class="resources-history hidden">
    <details id="resourcesHistoryPanel"><summary>Resource activity history</summary><div id="resourcesHistoryList"></div><button id="resourcesHistoryMore" class="text-btn hidden" type="button">Show older activity</button></details>
   </div>
   <div id="resourcesAdmin" class="resources-admin hidden"><label for="resourcesFile">Upload a resource (25 MB max)</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
-   <p class="muted">PDF, images, text, CSV and Office files. Deleting moves a file to Google Drive's trash.</p>
+   <p class="muted">PDF, images, text, CSV and Office files. For large videos, upload MP4, WebM or MOV directly to the connected Google Drive folder. Deleting moves a file to Google Drive's trash.</p>
   </div>
  </dialog>
  <dialog id="resourcePreviewDialog" class="modal resource-preview-dialog" aria-labelledby="resourcePreviewHeading">

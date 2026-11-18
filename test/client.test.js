@@ -891,6 +891,34 @@ test('failed older activity and trash pages retain rows and recover on retry',as
  assert.equal(p.$('loadTrashMore').textContent,'Show more');
 });
 
+test('older activity pages append without rebuilding displayed entries',async t=>{
+ const event=(id,subject)=>({id,actor_name:'Test Admin',action:'task_edited',subject,detail:'',
+  created_at:'2026-11-15T12:00:00Z'});
+ const p=await portal(t,url=>{
+  if(url==='/api/activity')return json({items:[event('12','Newest activity')],nextCursor:'older'});
+  if(url==='/api/activity?before=older')return json({items:[
+   event('12','Duplicate ignored'),event('11','Older activity')
+  ],nextCursor:'oldest'});
+  if(url==='/api/activity?before=oldest')return json({items:[event('10','Oldest activity')],nextCursor:null});
+ });
+ p.activate();
+ p.$('activityToggle').open=true;
+ p.$('activityToggle').dispatchEvent(new p.w.Event('toggle'));
+ await turn();await turn();
+ const first=p.$('activityEntries').querySelector('article.activity-entry');
+ assert.match(first.textContent,/Newest activity/);
+ p.$('loadActivityMore').click();await turn();await turn();
+ assert.strictEqual(p.$('activityEntries').querySelector('article.activity-entry'),first,
+  'older pages must not rebuild existing activity DOM');
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,2);
+ assert.doesNotMatch(p.$('activityEntries').textContent,/Duplicate ignored/);
+ p.$('loadActivityMore').click();await turn();await turn();
+ assert.strictEqual(p.$('activityEntries').querySelector('article.activity-entry'),first);
+ assert.equal(p.$('activityEntries').querySelectorAll('article.activity-entry').length,3);
+ p.client.screen('locked');
+ assert.equal(p.$('activityEntries').textContent,'','logout still clears private history');
+});
+
 test('activity history stays collapsed and administrator-only until opened',async t=>{
  const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
@@ -2271,4 +2299,305 @@ test('failed thumbnails retry images directly and render PDF first pages instead
  assert.equal(cards[1].querySelector('img.resource-thumbnail'),null);
  assert.ok(cards[1].querySelector('iframe.resource-thumbnail-frame'));
  assert.ok(cards[1].querySelector('button.resource-thumbnail-button'));
+});
+
+test('large private videos use separate playback and direct-download URLs',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',files=[{id,name:'Meeting.mp4',mimeType:'video/mp4',size:1073741824,hasThumbnail:true}];
+ const ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const watchUrl='https://video.example.workers.dev/video/'+id+'?mode=watch&ticket=watch-test';
+ const downloadUrl='https://video.example.workers.dev/video/'+id+'?mode=download&ticket=download-test';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files,canManage:false});
+  if(url===ticketPath)return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ const item=p.$('resourcesList').querySelector('.resource-row');
+ assert.match(item.textContent,/Meeting.mp4/);
+ assert.match(item.textContent,/1024.0 MB/);
+ assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
+ assert.equal(item.querySelector('button[data-resource-download]').textContent,'Download');
+ item.querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');
+ assert.ok(video,'a native HTML5 video player should appear');
+ assert.equal(video.src,watchUrl);
+ assert.equal(video.controls,true);
+ assert.equal(video.preload,'metadata');
+ assert.equal(video.playsInline,true);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ let paused=0,released=0;
+ video.pause=()=>{paused++;};video.load=()=>{released++;};
+ p.$('resourcePreviewDialog').close();
+ assert.equal(paused,1);
+ assert.equal(released,1);
+ assert.equal(video.getAttribute('src'),null,'closing the player releases its media source');
+ let downloaded=null;
+ p.w.HTMLAnchorElement.prototype.click=function(){downloaded=this.href;};
+ item.querySelector('button[data-resource-download]').click();
+ await turn();await turn();
+ assert.equal(downloaded,downloadUrl);
+ assert.equal(p.requests.filter(x=>x.url===ticketPath).length,2);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
+ assert.equal(p.$('resourcesList').querySelector('video'),null);
+});
+
+test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{
+ const files=Array.from({length:100},(_,i)=>({id:'resource_file_'+i,name:'Guide '+i,mimeType:'application/pdf',hasThumbnail:true}));
+ let resolveMore,attempts=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files,nextPageToken:'page-two'});
+  if(url==='/api/resources?scope=member&pageToken=page-two')return new Promise(resolve=>{resolveMore=resolve;});
+  if(url==='/api/resources?scope=member&pageToken=page-three')return ++attempts===1?json({error:'Try again'},503):json({configured:true,files:[],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,100);
+ const fileIndex=p.client.resources.fileById;
+ assert.equal(fileIndex.size,100);
+ const first=p.$('resourcesList').querySelector('.resource-row'),thumbnail=first.querySelector('img');
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),false);
+ assert.match(p.$('resourcesPageHint').textContent,/loaded files/);
+ p.$('resourcesSearch').value='Final file';p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ p.$('resourcesMore').click();p.$('resourcesMore').click();await turn();
+ assert.equal(p.requests.filter(r=>r.url.includes('pageToken=page-two')).length,1);
+ resolveMore(json({configured:true,files:[files[0],{id:'last_file_12345',name:'Final file',mimeType:'video/mp4',size:1073741824}],nextPageToken:'page-three'}));
+ await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
+ assert.equal(p.client.resources.fileById,fileIndex,'continuation pages must reuse the same index');
+ assert.equal(fileIndex.size,101,'duplicate page entries must not overwrite existing records');
+ assert.equal(fileIndex.get(files[0].id).name,files[0].name);
+ assert.equal(fileIndex.get('last_file_12345').name,'Final file');
+ assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
+ assert.equal(first.querySelector('img'),thumbnail,'loading a page must not refetch earlier thumbnails');
+ assert.equal(first.hidden,true);assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,1);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.match(p.$('resourcesMessage').textContent,/Try again/);
+ assert.equal(p.$('resourcesMore').disabled,false);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+ p.client.screen('locked');
+ assert.equal(fileIndex.size,0,'locking clears the index of private file metadata');
+ assert.equal(p.client.resources.nextPageToken,null);assert.equal(p.$('resourcesList').textContent,'');
+});
+
+test('resource pagination filters only new cards until the search changes',async t=>{
+ const firstId='resource_first_12345',secondId='resource_second_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id:firstId,name:'Winter flyer',mimeType:'image/png',hasThumbnail:true}],nextPageToken:'page-two'});
+  if(url==='/api/resources?scope=member&pageToken=page-two')
+   return json({configured:true,files:[
+    {id:firstId,name:'Duplicate ignored',mimeType:'image/png'},
+    {id:secondId,name:'Summer flyer',mimeType:'image/png',hasThumbnail:true}
+   ],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const first=p.$('resourcesList').querySelector('.resource-row');
+ const thumbnail=first.querySelector('img');
+ const descriptor=Object.getOwnPropertyDescriptor(p.w.HTMLElement.prototype,'hidden');
+ let oldCardWrites=0;
+ Object.defineProperty(first,'hidden',{configurable:true,
+  get(){return descriptor.get.call(this);},
+  set(value){oldCardWrites++;descriptor.set.call(this,value);}
+ });
+ p.$('resourcesSearch').value='Summer';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(first.hidden,true);
+ oldCardWrites=0;
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(oldCardWrites,0,'loading a page must not re-filter existing cards');
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,2);
+ assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
+ assert.equal(first.querySelector('img'),thumbnail);
+ const second=p.$('resourcesList').querySelectorAll('.resource-row')[1];
+ assert.equal(second.hidden,false,'new matching card must be visible');
+ p.$('resourcesSearch').value='Winter';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.ok(oldCardWrites>0,'changing search must re-filter old cards');
+ assert.equal(first.hidden,false);
+ assert.equal(second.hidden,true);
+ p.$('resourcesSearch').value='Nothing matches';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(p.$('resourcesList').querySelector('.resource-search-empty').hidden,false);
+ p.$('resourcesSearch').value='';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(first.hidden,false);
+ assert.equal(second.hidden,false);
+});
+
+test('a pending resource page cannot appear in a different folder or after logout',async t=>{
+ let finish;
+ const folder='nested_folder_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:folder,name:'Folder',mimeType:'application/vnd.google-apps.folder'}],nextPageToken:'next'});
+  if(url==='/api/resources?scope=member&pageToken=next')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/resources?scope=member&folder='+folder)return json({configured:true,files:[],path:[{id:folder,name:'Folder'}]});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesMore').click();await turn();
+ p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
+ finish(json({configured:true,files:[{id:'stale_file_12345',name:'Old scope file'}]}));await turn();await turn();
+ assert.equal(p.$('resourcesList').textContent.includes('Old scope file'),false);
+ p.client.screen('locked');
+ assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+});
+
+test('resource lookup index is replaced on folder navigation without stale entries',async t=>{
+ const folder='nested_folder_12345',outer='outer_file_12345',inner='inner_file_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[
+    {id:folder,name:'Subfolder',mimeType:'application/vnd.google-apps.folder'},
+    {id:outer,name:'Outside.pdf',mimeType:'application/pdf'}
+   ],path:[{id:'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',name:'Resources'}]});
+  if(url==='/api/resources?scope=member&folder='+folder)
+   return json({configured:true,files:[{id:inner,name:'Inside.pdf',mimeType:'application/pdf'}],
+    path:[{id:'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',name:'Resources'},{id:folder,name:'Subfolder'}]});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const index=p.client.resources.fileById;
+ assert.equal(index.size,2);
+ p.$('resourcesList').querySelector('[data-resource-open]').click();
+ await turn();await turn();
+ assert.equal(p.client.resources.fileById,index);
+ assert.equal(index.size,1);
+ assert.equal(index.has(outer),false);
+ assert.equal(index.has(folder),false);
+ assert.equal(index.get(inner).name,'Inside.pdf');
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ card.querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewHeading').textContent,'Inside.pdf');
+ p.client.screen('locked');
+ assert.equal(index.size,0);
+});
+
+test('dashboard marks a paginated resource count as a lower bound until all pages load',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});p.activate();
+ const files=[{id:'recent_file_12345',name:'Recent',createdTime:new Date().toISOString(),mimeType:'video/mp4'}];
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1+');
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+});
+
+test('expired video previews renew seeks and download buttons request fresh links',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ let tickets=0,downloaded=null;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3}],canManage:false});
+  if(url===ticketPath){
+   tickets++;
+   return json({
+    watchUrl:'https://video.example/video/'+id+'?mode=watch&ticket=watch-'+tickets,
+    downloadUrl:'https://video.example/video/'+id+'?mode=download&ticket=download-'+tickets,
+    expiresAt:Date.now()+1000
+   });
+  }
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');
+ assert.ok(video);
+ assert.equal(tickets,1);
+ video.load=()=>{};
+ video.dispatchEvent(new p.w.Event('seeking'));
+ await turn();await turn();
+ assert.equal(tickets,2);
+ assert.match(video.src,/ticket=watch-2/);
+ p.w.HTMLAnchorElement.prototype.click=function(){downloaded=this.href;};
+ p.$('resourcePreviewDownload').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(tickets,3);
+ assert.match(downloaded,/ticket=download-3/);
+ p.$('resourcePreviewDialog').close();
+});
+
+test('small videos retain the original download route when no Worker is configured',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id,name:'Short.mp4',mimeType:'video/mp4',size:10*1024*1024}],canManage:false});
+  if(url==='/api/resources/'+id+'/video-ticket?scope=member')
+   return json({error:'Video streaming is not configured yet.'},503);
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ assert.equal(card.querySelector('[data-resource-download]'),null);
+ assert.equal(card.querySelector('a[download]').getAttribute('href'),'/api/resources/'+id+'/file?scope=member');
+ card.querySelector('[data-resource-preview]').click();
+ await turn();await turn();
+ assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),'/api/resources/'+id+'/file?scope=member');
+ assert.equal(p.$('resourcePreviewDownload').dataset.videoId,undefined);
+ assert.match(p.$('resourcePreviewMessage').textContent,/download this file/);
+});
+
+test('dashboard new-file count scans only appended resources and recounts expired files',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const week=7*86400000,base=Date.parse('2026-11-18T18:00:00.000Z');
+ const priorNow=p.w.Date.now,priorParse=p.w.Date.parse;
+ let now=base,parsed=0;
+ p.w.Date.now=()=>now;
+ p.w.Date.parse=function(date){parsed++;return priorParse.call(this,date);};
+ t.after(()=>{p.w.Date.now=priorNow;p.w.Date.parse=priorParse;});
+ const files=[
+  {id:'recent123456',mimeType:'video/mp4',createdTime:new Date(base-week+1000).toISOString()},
+  {id:'oldfile123456',mimeType:'image/png',createdTime:new Date(base-week-1000).toISOString()},
+  {id:'folder123456',mimeType:'application/vnd.google-apps.folder',createdTime:new Date(base).toISOString()}
+ ];
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1+');
+ assert.equal(parsed,2);
+ files.push({id:'newfile123456',mimeType:'video/mp4',createdTime:new Date(base).toISOString()});
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(parsed,1,'an appended page must not re-parse older files');
+ assert.equal(p.$('dashboardNewFiles').textContent,'2+');
+
+ now=base+2000;
+ files.push({id:'newfile654321',mimeType:'video/mp4',createdTime:new Date(now).toISOString()});
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(parsed,4,'a seven-day expiration must cause a full recount');
+ assert.equal(p.$('dashboardNewFiles').textContent,'2');
+
+ files[1].createdTime=new Date(now).toISOString();
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(parsed,4,'an unchanged-length collection must be fully reevaluated');
+ assert.equal(p.$('dashboardNewFiles').textContent,'3');
+ p.client.screen('locked');
+ assert.equal(p.$('dashboardNewFiles').textContent,'3');
+ p.activate();
+ const replacement=[{id:'different123456',mimeType:'video/mp4',createdTime:new Date(now).toISOString()}];
+ parsed=0;
+ p.w.TMCContent.onResources(replacement,true,false);
+ assert.equal(parsed,1,'new sessions and arrays must not reuse previous counts');
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+});
+
+test('resource page deduplication reuses the folder ID index and clears it on logout',async t=>{
+ const first='resource_first_12345',second='resource_second_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id:first,name:'First',mimeType:'text/plain'}],nextPageToken:'next-page'});
+  if(url==='/api/resources?scope=member&pageToken=next-page')
+   return json({configured:true,files:[
+    {id:first,name:'Duplicate first',mimeType:'text/plain'},
+    {id:second,name:'Second',mimeType:'text/plain'}
+   ],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const ids=p.client.resources.fileById;
+ assert.deepEqual([...ids.keys()],[first]);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.client.resources.fileById,ids,'existing ID index remains in use for new pages');
+ assert.deepEqual([...ids.keys()],[first,second]);
+ assert.deepEqual(p.client.resources.files.map(file=>file.name),['First','Second']);
+ p.client.screen('locked');
+ assert.equal(ids.size,0,'private folder IDs are cleared on logout');
 });
