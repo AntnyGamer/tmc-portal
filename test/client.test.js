@@ -2371,3 +2371,37 @@ test('dashboard marks a paginated resource count as a lower bound until all page
  p.w.TMCContent.onResources(files,true,false);
  assert.equal(p.$('dashboardNewFiles').textContent,'1');
 });
+
+test('expired video previews renew seeks and download buttons request fresh links',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ let tickets=0,downloaded=null;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3}],canManage:false});
+  if(url===ticketPath){
+   tickets++;
+   return json({
+    watchUrl:'https://video.example/video/'+id+'?mode=watch&ticket=watch-'+tickets,
+    downloadUrl:'https://video.example/video/'+id+'?mode=download&ticket=download-'+tickets,
+    expiresAt:Date.now()+1000
+   });
+  }
+ });
+ p.activate();
+ p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();
+ await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');
+ assert.ok(video);
+ assert.equal(tickets,1);
+ video.load=()=>{};
+ video.dispatchEvent(new p.w.Event('seeking'));
+ await turn();await turn();
+ assert.equal(tickets,2);
+ assert.match(video.src,/ticket=watch-2/);
+ p.w.HTMLAnchorElement.prototype.click=function(){downloaded=this.href;};
+ p.$('resourcePreviewDownload').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(tickets,3);
+ assert.match(downloaded,/ticket=download-3/);
+ p.$('resourcePreviewDialog').close();
+});
