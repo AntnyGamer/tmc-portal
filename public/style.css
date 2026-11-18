@@ -213,6 +213,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 /* Resource gallery: real thumbnails when Drive provides them, file tiles otherwise. */
 .resources-modal{width:min(95vw,820px)}
+.resources-path{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:8px 0;font-size:12px}
+.resources-path .text-btn{font-size:12px;padding:3px 4px}
+.resources-path [aria-current="location"]{font-weight:700;cursor:default}
+.resources-path .separator{color:#8c8290}
 .resources-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;max-height:55vh;overflow:auto;border:0;padding:3px 2px 6px}
 .resource-row[hidden],.resource-search-empty[hidden]{display:none!important}
 .resource-search-empty{grid-column:1/-1;padding:14px 5px;color:#76697d;font-size:13px}

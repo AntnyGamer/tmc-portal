@@ -10,9 +10,9 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.b4c52b198443.css">
- <script defer src="/assets/app.099bd0ed9534.js"></script>
- <script defer src="/content-features.js?v=308864b17f6e"></script>
+ <link rel="stylesheet" href="/assets/style.c6694f21f201.css">
+ <script defer src="/assets/app.dd923685b301.js"></script>
+ <script defer src="/content-features.js?v=a56002651591"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><span class="muted">Loading…</span></div>
@@ -147,10 +147,11 @@
  </dialog>
  <dialog id="resourcesDialog" class="modal resources-modal" aria-labelledby="resourcesHeading">
   <div class="dialog-heading"><h2 id="resourcesHeading">Member resources</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
-  <p class="muted resources-help">Browse visual previews of shared files. Select a resource to see it larger, or download it. Only administrators can change files.</p>
+  <p class="muted resources-help">Browse shared files and folders. Select a file to preview or download it. Only administrators can make changes.</p>
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
+  <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
   <p id="resourcesMessage" class="muted" role="status"></p>
   <div id="resourcesList" class="resources-list" aria-live="polite"></div>
   <div id="resourcesHistory" class="resources-history hidden">

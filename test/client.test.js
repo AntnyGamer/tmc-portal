@@ -1591,6 +1591,42 @@ test('dashboard resource summary and an immediate folder opening share one in-fl
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
 });
 
+test('resource folders open nested files, preserve navigation, and reset when scope changes',async t=>{
+ const folder='1TnC38wNAd8PPkn9eXYz';
+ const file='1saPzq4v1GdKX6T23bYT';
+ const root={configured:true,canManage:true,path:[{id:'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',name:'Resources'}],
+  files:[{id:folder,name:'Promotions',mimeType:'application/vnd.google-apps.folder'},
+   {id:file,name:'Handbook.pdf',mimeType:'application/pdf'}]};
+ const nested={configured:true,canManage:true,path:[...root.path,{id:folder,name:'Promotions'}],
+  files:[{id:file,name:'Flyer.pdf',mimeType:'application/pdf'}]};
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json(root);
+  if(url==='/api/resources?scope=member&folder='+folder)return json(nested);
+  if(url==='/api/resources?scope=admin')return json({configured:true,canManage:true,files:[],path:[]});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const folderCard=[...p.$('resourcesList').querySelectorAll('article')].find(el=>el.textContent.includes('Promotions'));
+ assert.ok(folderCard);
+ assert.equal(folderCard.querySelector('a[download]'),null,'Folders must not be downloaded as files');
+ assert.equal(folderCard.querySelector('[data-resource-preview]'),null,'Folders must not open the file preview');
+ folderCard.querySelector('[data-resource-open]').click();await turn();await turn();
+ assert.equal(p.client.resources.folderId,folder);
+ assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
+ assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
+ const uploaded=p.$('resourcesList').querySelector('a[download]');
+ assert.match(uploaded.href,/scope=member/);
+ p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
+ assert.equal(p.client.resources.folderId,null);
+ assert.match(p.$('resourcesList').textContent,/Handbook.pdf/);
+ p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
+ p.$('resourcesScope').value='admin';p.$('resourcesScope').dispatchEvent(new p.w.Event('change'));
+ await turn();await turn();
+ assert.equal(p.client.resources.folderId,null);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
+ assert.ok(!p.requests.some(request=>request.url==='/api/resources?scope=admin&folder='+folder));
+});
+
 test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
  const items=[
   {id:'1saPzq4v1GdKX6T23bYT',name:'Fundraising Flyer.png',mimeType:'image/png',hasThumbnail:true,size:1048},

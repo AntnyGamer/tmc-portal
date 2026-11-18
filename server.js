@@ -1022,8 +1022,8 @@ async function logResourceEvent(user,action,name,scope){
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
- const files=await drive.list();
- res.json({configured:true,files,canManage:req.user.level==='admin',scope});
+ const {files,path}=await drive.browse(req.query.folder);
+ res.json({configured:true,files,path,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
@@ -1058,7 +1058,7 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
  catch{return res.status(400).json({error:'Invalid file name.'});}
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
  const {scope,drive}=resourceContext(req);
- const file=await drive.upload({name,buffer:req.body});
+ const file=await drive.upload({name,buffer:req.body,folder:req.query.folder});
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){next(error);}});
