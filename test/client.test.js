@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -105,6 +105,63 @@ test('navigation uses clear labels without changing login-area values or destina
  p.$('announcementsDialog').close();
  p.$('shortcutResources').click();await turn();
  assert.equal(p.$('resourcesDialog').open,true,'Resources shortcut opens the existing dialog');
+});
+
+test('person editor uses adjacent first and last name fields and recombines the full name',async t=>{
+ let submitted=null;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people/1'&&options?.method==='PATCH'){
+   submitted=JSON.parse(options.body);
+   return new Promise(()=>{});
+  }
+ });
+ p.activate();
+ p.client.openPerson({...p.client.state.people[0],name:'Mary Jane Watson'});
+ assert.equal(p.$('personFirstName').value,'Mary Jane');
+ assert.equal(p.$('personLastName').value,'Watson');
+ assert.ok(p.$('personFirstName').closest('.person-name-fields'));
+ assert.equal(p.$('personFirstName').closest('.person-name-fields'),
+  p.$('personLastName').closest('.person-name-fields'));
+ p.$('personFirstName').value='Mary';
+ p.$('personLastName').value='Watson';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ assert.equal(submitted.name,'Mary Watson');
+ assert.equal(p.$('personFirstName').required,true);
+ assert.equal(p.$('personLastName').required,true);
+});
+
+test('phone notifications require an explicit click and save choices for this device',async t=>{
+ let permissionRequests=0,saved=null;
+ const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
+ const subscription={endpoint,unsubscribe:async()=>true};
+ const registration={pushManager:{
+  getSubscription:async()=>saved?subscription:null,
+  subscribe:async()=>subscription
+ }};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'}); 
+  if(url==='/api/push/subscription'&&options?.method==='POST'){
+   saved=JSON.parse(options.body);return json({subscribed:true});
+  }
+  if(url==='/api/push/status')return json({configured:true,subscribed:!!saved,
+   tasksEnabled:true,announcementsEnabled:false});
+  return undefined;
+ });
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'default',requestPermission:async()=>{permissionRequests++;return 'granted';}};
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration)}});
+ p.activate();
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(permissionRequests,0);
+ assert.equal(p.$('pushEnable').disabled,false);
+ p.$('pushAnnouncements').checked=true;
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.equal(permissionRequests,1);
+ assert.equal(saved.endpoint,endpoint);
+ assert.equal(saved.tasksEnabled,true);
+ assert.equal(saved.announcementsEnabled,true);
+ assert.match(p.$('pushMessage').textContent,/enabled/);
 });
 
 test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
@@ -224,11 +281,11 @@ test('Other account labels appear only in Other edit form and survive saving',as
  p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
- p.$('personName').value='New helper';p.$('personOtherLabel').value='volunteer';
+ p.$('personFirstName').value='New';p.$('personLastName').value='helper';p.$('personOtherLabel').value='volunteer';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.equal(requests[0].body.portal_type,'other');assert.equal(requests[0].body.other_label,'volunteer');assert.deepEqual(requests[0].body.roles,[]);
  p.$('addPerson').click();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
- p.$('personName').value='New leader';
+ p.$('personFirstName').value='New';p.$('personLastName').value='leader';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.equal(requests[1].body.other_label,null);
 });
@@ -285,7 +342,7 @@ test('person label saves with account type and displays consistently after refre
   });
  });
  p.activate();p.$('addPerson').click();
- p.$('personName').value='New remote member';
+ p.$('personFirstName').value='New';p.$('personLastName').value='remote member';
  p.$('personPortalType').value='other';
  p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  p.$('personParticipationMode').value='remote';
@@ -299,6 +356,8 @@ test('person label saves with account type and displays consistently after refre
  const edit=p.$('leaders').querySelector('section[data-person-id="2"] button[data-action="editperson"]');
  edit.click();
  assert.equal(p.$('personParticipationMode').value,'in_person');
+ assert.equal(p.$('personFirstName').value,'Helper');
+ assert.equal(p.$('personLastName').required,false,'Legacy single-word names stay editable');
  p.$('personParticipationMode').value='';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();

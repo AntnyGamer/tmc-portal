@@ -131,6 +131,7 @@ function clearPrivateData(){
  resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('resourcePreviewDialog').close();$('resourcePreviewStage').replaceChildren();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
@@ -536,7 +537,12 @@ function openPerson(p=null){
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
  $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
  $('personStatus').textContent=p?.is_active===false?'Inactive — cannot sign in; history and tasks retained.':p?.has_password===false?'Not activated — issue a one-time code after saving.':'Active account';
-$('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
+const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' ');
+ $('personId').value=p?.id||'';
+ $('personFirstName').value=lastSpace<0?personName:personName.slice(0,lastSpace);
+ $('personLastName').value=lastSpace<0?'':personName.slice(lastSpace+1);
+ $('personLastName').required=!p||lastSpace>=0;
+ $('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
  $('passwordOptional').textContent='(optional)';$('personPassword').required=false;
  $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Changing it signs the person out.':'Leave blank to activate the account with a one-time code later.';
  $('personAdmin').checked=Boolean(p?.is_admin);
@@ -556,7 +562,7 @@ $('personId').value=p?.id||'';$('personName').value=p?.name||'';$('personError')
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
- personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personName').focus();
+ personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personFirstName').focus();
 }
 function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);$('otherLabelFields').classList.toggle('hidden',!other);}
 function updatePersonRolesSummary(){
@@ -1141,6 +1147,91 @@ async function openEmailPreferences(setupPrompt=false){
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
+let pushPublicKey=null;
+function pushSupported(){
+ return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&
+  window.location.protocol==='https:';
+}
+function pushStatus(text){$('pushMessage').textContent=text;}
+function pushSubscriptionKey(value){
+ const padded=value.replace(/-/g,'+').replace(/_/g,'/');
+ const binary=atob(padded.padEnd(Math.ceil(padded.length/4)*4,'='));
+ return Uint8Array.from(binary,ch=>ch.charCodeAt(0));
+}
+async function currentPushSubscription(){
+ const registration=await navigator.serviceWorker.ready;
+ return {registration,subscription:await registration.pushManager.getSubscription()};
+}
+async function loadPhoneNotifications(){
+ if(!authenticated())return;
+ const version=sessionVersion;
+ $('pushEnable').disabled=true;$('pushDisable').classList.add('hidden');
+ pushStatus('Checking this device…');
+ try{
+  const config=await api('/api/push');
+  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!config.configured){pushStatus('Phone notifications are not configured on the server yet.');return;}
+  pushPublicKey=config.publicKey;
+  if(!pushSupported()){pushStatus('This browser does not support push notifications. On iPhone, open the portal from its Home Screen icon.');return;}
+  const {subscription}=await currentPushSubscription();
+  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(Notification.permission==='denied'){pushStatus('Notifications are blocked. Allow them in your phone or browser settings.');return;}
+  if(!subscription){pushStatus('Notifications are off on this device.');$('pushEnable').disabled=false;return;}
+  const status=await api('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:subscription.endpoint})});
+  if(version!==sessionVersion||!$('pushDialog').open)return;
+  $('pushTasks').checked=status.tasksEnabled??true;
+  $('pushAnnouncements').checked=status.announcementsEnabled??false;
+  $('pushEnable').textContent=status.subscribed?'Save notification choices':'Enable notifications';
+  $('pushDisable').classList.toggle('hidden',!status.subscribed);
+  $('pushEnable').disabled=false;
+  pushStatus(status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
+ }catch(error){if(version===sessionVersion&&$('pushDialog').open)pushStatus(error.message);}
+}
+$('pushSettingsButton').addEventListener('click',()=>{
+ if(!authenticated())return;
+ pushPublicKey=null;
+ $('pushEnable').textContent='Enable notifications';
+ $('pushTasks').checked=true;$('pushAnnouncements').checked=false;
+ $('pushDialog').showModal();void loadPhoneNotifications();
+});
+$('pushEnable').addEventListener('click',async()=>{
+ if(!authenticated()||!pushSupported()||!pushPublicKey)return;
+ const version=sessionVersion,button=$('pushEnable');button.disabled=true;
+ try{
+  // Invoke permission directly from the user's click (required on iOS).
+  const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+  if(permission!=='granted')throw Error('Allow notifications in your browser settings to enable alerts.');
+  pushStatus('Saving notification choices…');
+  const {registration,subscription:existing}=await currentPushSubscription();
+  const subscription=existing||await registration.pushManager.subscribe({
+   userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(pushPublicKey)
+  });
+  await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
+   endpoint:subscription.endpoint,tasksEnabled:$('pushTasks').checked,
+   announcementsEnabled:$('pushAnnouncements').checked
+  })});
+  if(version!==sessionVersion)return;
+  $('pushEnable').textContent='Save notification choices';
+  $('pushDisable').classList.remove('hidden');
+  pushStatus('Phone notifications are enabled. You can close the portal.');
+ }catch(error){if(version===sessionVersion)pushStatus(error.message);}
+ finally{if(version===sessionVersion)button.disabled=false;}
+});
+$('pushDisable').addEventListener('click',async()=>{
+ if(!authenticated()||!pushSupported())return;
+ const version=sessionVersion,button=$('pushDisable');button.disabled=true;
+ try{
+  const {subscription}=await currentPushSubscription();
+  if(subscription){
+   await api('/api/push/subscription',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});
+   await subscription.unsubscribe();
+  }
+  if(version!==sessionVersion)return;
+  $('pushDisable').classList.add('hidden');$('pushEnable').textContent='Enable notifications';
+  pushStatus('Notifications are off on this device.');
+ }catch(error){if(version===sessionVersion)pushStatus(error.message);}
+ finally{if(version===sessionVersion)button.disabled=false;}
+});
 // A skippable one-time setup prompt only when delivery is configured.
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
@@ -1179,7 +1270,9 @@ $('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const body={name:$('personName').value,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated())await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const name=[$('personFirstName').value.trim(),$('personLastName').value.trim()].join(' ');
+ if(name.length>100||!$('personFirstName').value.trim()||(!$('personLastName').value.trim()&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
+ const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated())await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
