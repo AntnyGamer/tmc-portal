@@ -44,7 +44,7 @@ let indexedTasks=null,indexedTaskCount=0;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
-const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
+const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
 const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:'',refreshError:''};
 const taskActions=new Set();
 const donations={page:null,cell:null,loading:false,saving:false,revision:0};
@@ -1660,15 +1660,30 @@ async function loadActivity(){
  if(!state.admin||!authenticated()||activity.loading||(activity.loaded&&!activity.nextCursor))return;
  const version=sessionVersion,revision=activity.revision;
  activity.loading=true;$('loadActivityMore').disabled=true;
- if(!activity.loaded)$('activityEntries').textContent='Loading activity…';
+ if(!activity.loaded){
+  activity.renderedCount=0;activity.renderDateFormat=null;activity.renderTimeFormat=null;
+  $('activityEntries').textContent='Loading activity…';
+ }
  try{
   const data=await api('/api/activity'+(activity.nextCursor?'?before='+encodeURIComponent(activity.nextCursor):''));
   if(version!==sessionVersion||revision!==activity.revision||!state.admin)return;
   if(!Array.isArray(data.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string'))throw Error('Invalid activity response.');
   const seen=new Set(activity.items.map(item=>item.id));
-  activity.items.push(...data.items.filter(item=>!seen.has(item.id)));
+  const added=data.items.filter(item=>!seen.has(item.id));
+  activity.items.push(...added);
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
-  $('activityEntries').innerHTML=activity.items.length?activity.items.map(item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="archive-empty">No activity yet.</p>';
+  const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
+  const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&
+   activity.renderDateFormat===displaySettings.dateFormat&&activity.renderTimeFormat===displaySettings.timeFormat;
+  if(append){
+   // Previously rendered entries keep their DOM nodes; only new entries need
+   // formatting and parsing. A display-format change still rebuilds all rows.
+   if(added.length)$('activityEntries').insertAdjacentHTML('beforeend',added.map(itemMarkup).join(''));
+  }else{
+   $('activityEntries').innerHTML=activity.items.length?activity.items.map(itemMarkup).join(''):'<p class="archive-empty">No activity yet.</p>';
+  }
+  activity.renderedCount=activity.items.length;
+  activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;
   $('loadActivityMore').textContent='Show more';$('loadActivityMore').classList.toggle('hidden',!activity.nextCursor);
  }catch(error){if(version===sessionVersion&&revision===activity.revision&&state.admin){if(!activity.loaded)$('activityEntries').textContent=error.message;else notice(error.message);$('loadActivityMore').textContent='Retry';$('loadActivityMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===activity.revision){activity.loading=false;$('loadActivityMore').disabled=false;}}
