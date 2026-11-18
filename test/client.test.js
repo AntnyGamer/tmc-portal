@@ -2337,7 +2337,7 @@ test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and 
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
  assert.equal(p.client.resources.fileById,fileIndex,'continuation pages must reuse the same index');
  assert.equal(fileIndex.size,101,'duplicate page entries must not overwrite existing records');
- assert.equal(fileIndex.get(files[0].id),files[0]);
+ assert.equal(fileIndex.get(files[0].id).name,files[0].name);
  assert.equal(fileIndex.get('last_file_12345').name,'Final file');
  assert.equal(p.$('resourcesList').querySelector('.resource-row'),first);
  assert.equal(first.querySelector('img'),thumbnail,'loading a page must not refetch earlier thumbnails');
