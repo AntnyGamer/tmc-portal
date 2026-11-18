@@ -1227,7 +1227,7 @@ async function loadPhoneNotifications(){
   if(version!==sessionVersion||!$('pushDialog').open)return;
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
-  $('pushEnable').textContent=status.subscribed?'Save notification choices':'Enable notifications';
+  $('pushEnable').textContent=status.subscribed?'Save choices':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
   pushStatus(status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
@@ -1257,7 +1257,7 @@ $('pushEnable').addEventListener('click',async()=>{
    announcementsEnabled:$('pushAnnouncements').checked
   })});
   if(version!==sessionVersion)return;
-  $('pushEnable').textContent='Save notification choices';
+  $('pushEnable').textContent='Save choices';
   $('pushDisable').classList.remove('hidden');
   pushStatus('Push notifications are enabled. You can close the portal.');
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
