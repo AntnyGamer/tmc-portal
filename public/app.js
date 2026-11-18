@@ -775,8 +775,11 @@ function renderResourceFiles(){
    title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+  // Keep the existing 50 MB Render download route for small videos. Larger
+  // videos use the separate Worker and never pass their bytes through Render.
+  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
   const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
-  kind==='video'?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
+  largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
    `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
   return `<article class="resource-row">
    <div class="resource-thumbnail-area">
@@ -875,7 +878,13 @@ async function openResourcePreview(file){
   }catch(error){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
-    $('resourcePreviewMessage').textContent=error.message;
+    if(Number(file.size)>0&&Number(file.size)<=50*1024*1024){
+     // Video playback needs the Worker; retain the pre-existing small-file
+     // download when the Worker is unavailable.
+     $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
+     delete $('resourcePreviewDownload').dataset.videoId;
+     $('resourcePreviewMessage').textContent='Video preview is unavailable. You can still download this file.';
+    }else $('resourcePreviewMessage').textContent=error.message;
    }
   }
   return;
