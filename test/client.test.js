@@ -2506,3 +2506,48 @@ test('small videos retain the original download route when no Worker is configur
  assert.equal(p.$('resourcePreviewDownload').dataset.videoId,undefined);
  assert.match(p.$('resourcePreviewMessage').textContent,/download this file/);
 });
+
+test('dashboard new-file count scans only appended resources and recounts expired files',async t=>{
+ const p=await portal(t,()=>undefined,{withContent:true});
+ p.activate();
+ const week=7*86400000,base=Date.parse('2026-11-18T18:00:00.000Z');
+ const priorNow=p.w.Date.now,priorParse=p.w.Date.parse;
+ let now=base,parsed=0;
+ p.w.Date.now=()=>now;
+ p.w.Date.parse=function(date){parsed++;return priorParse.call(this,date);};
+ t.after(()=>{p.w.Date.now=priorNow;p.w.Date.parse=priorParse;});
+ const files=[
+  {id:'recent123456',mimeType:'video/mp4',createdTime:new Date(base-week+1000).toISOString()},
+  {id:'oldfile123456',mimeType:'image/png',createdTime:new Date(base-week-1000).toISOString()},
+  {id:'folder123456',mimeType:'application/vnd.google-apps.folder',createdTime:new Date(base).toISOString()}
+ ];
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(p.$('dashboardNewFiles').textContent,'1+');
+ assert.equal(parsed,2);
+ files.push({id:'newfile123456',mimeType:'video/mp4',createdTime:new Date(base).toISOString()});
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,true);
+ assert.equal(parsed,1,'an appended page must not re-parse older files');
+ assert.equal(p.$('dashboardNewFiles').textContent,'2+');
+
+ now=base+2000;
+ files.push({id:'newfile654321',mimeType:'video/mp4',createdTime:new Date(now).toISOString()});
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(parsed,4,'a seven-day expiration must cause a full recount');
+ assert.equal(p.$('dashboardNewFiles').textContent,'2');
+
+ files[1].createdTime=new Date(now).toISOString();
+ parsed=0;
+ p.w.TMCContent.onResources(files,true,false);
+ assert.equal(parsed,4,'an unchanged-length collection must be fully reevaluated');
+ assert.equal(p.$('dashboardNewFiles').textContent,'3');
+ p.client.screen('locked');
+ assert.equal(p.$('dashboardNewFiles').textContent,'3');
+ p.activate();
+ const replacement=[{id:'different123456',mimeType:'video/mp4',createdTime:new Date(now).toISOString()}];
+ parsed=0;
+ p.w.TMCContent.onResources(replacement,true,false);
+ assert.equal(parsed,1,'new sessions and arrays must not reuse previous counts');
+ assert.equal(p.$('dashboardNewFiles').textContent,'1');
+});
