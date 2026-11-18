@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-let sessionVersion=0,overviewRevision=0,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
 // Reuse the formatters when a page contains dozens of task deadlines.
@@ -64,6 +64,15 @@ function resetPagedCollection(cache,key='items'){
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const same=(a,b)=>String(a)===String(b);
+const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
+const normalizedPersonNames=new WeakMap();
+function searchablePersonName(person){
+ const cached=normalizedPersonNames.get(person);
+ if(cached?.name===person.name)return cached.text;
+ const text=personSearchText(person.name);
+ normalizedPersonNames.set(person,{name:person.name,text});
+ return text;
+}
 const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 let rankedRoles=null,rolePositions=new Map();
 function rolePosition(role){
@@ -158,6 +167,8 @@ function clearPrivateData(){
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ overviewLoaded=false;$('overviewError').classList.add('hidden');
+ $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
@@ -233,14 +244,15 @@ async function api(path,options={}){
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
   }
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
-  if(r.status===401){
-   if(!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
-    screen('locked');
-    try{await refreshSession();}catch{}
-   }
-   throw Error(data.error||'Your session has ended. Please sign in again.');
+  if(r.status===401&&!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
+   screen('locked');
+   try{await refreshSession();}catch{}
   }
-  if(!r.ok){const error=Error(data.error||'Couldn’t save. Try again.');error.status=r.status;throw error;}
+  if(!r.ok){
+   const error=Error(data.error||(r.status===401?'Your session has ended. Please sign in again.':'Couldn’t save. Try again.'));
+   error.status=r.status;
+   throw error;
+  }
   return data;
  }catch(error){
   if(timedOut)throw Error('Request timed out. Check your connection before trying again.');
@@ -270,9 +282,18 @@ function refreshDeadlines(){
  if(filterChanged&&state.overdueOnly)render();
 }
 async function reload({background=false}={}){
- const version=sessionVersion,revision=++overviewRevision,d=await api('/api/overview?active=1');
- if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
- if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ const version=sessionVersion,revision=++overviewRevision;
+ let d;
+ try{
+  d=await api('/api/overview?active=1');
+  if(version!==sessionVersion||revision!==overviewRevision||!authenticated())return;
+  if(!Array.isArray(d.people)||!Array.isArray(d.tasks)||!Array.isArray(d.ranks))throw Error('Invalid portal response.');
+ }catch(error){
+  if(version===sessionVersion&&revision===overviewRevision&&authenticated()&&!overviewLoaded&&!state.people.length&&!state.tasks.length)
+   $('overviewError').classList.remove('hidden');
+  throw error;
+ }
+ overviewLoaded=true;$('overviewError').classList.add('hidden');
  const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
  if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
   refreshDeadlines();return;
@@ -441,18 +462,28 @@ function render(){
  $('trashToggle').classList.toggle('hidden',!state.admin);
  $('donationLog').classList.remove('hidden');
  $('donationOriginal').classList.toggle('hidden',!state.admin);
- $('mineFilter').classList.toggle('selected',state.mineOnly);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
- $('taskPageTitle').textContent=state.mineOnly?'My tasks':'Team tasks';
+ $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
  $('downloadBackup').classList.toggle('hidden',!state.admin);
- $('areaFilterGroup').classList.toggle('hidden',!state.admin);
+ $('areaFilterGroup').classList.toggle('hidden',!state.admin||state.mineOnly);
  $('areaFilter').value=state.admin?state.peopleFilter:'all';
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  document.querySelectorAll('.tab').forEach(b=>{const selected=b.dataset.view===state.view;b.classList.toggle('selected',selected);b.setAttribute('aria-selected',String(selected));});
- const people=state.people.filter(p=>(!state.admin||state.peopleFilter==='all'||p.portal_type===state.peopleFilter)&&(!state.mineOnly||same(p.id,state.personId))&&(!state.overdueOnly||tasksFor(p,'current').some(isOverdue))).sort(byRank);
+ const query=personSearchText($('peopleSearch').value);
+ let matchedPeople=false;
+ const people=state.people.filter(person=>{
+  if(state.mineOnly&&!same(person.id,state.personId))return false;
+  if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
+  if(query&&!searchablePersonName(person).includes(query))return false;
+  matchedPeople=true;
+  return !state.overdueOnly||tasksFor(person,'current').some(isOverdue);
+ }).sort(byRank);
+ const emptyPeopleMessage=!overviewLoaded&&!state.people.length&&!state.tasks.length?'Loading tasks…':
+  query&&!matchedPeople?'No people match your search.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
+  state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
@@ -462,7 +493,7 @@ function render(){
   const tasks=state.overdueOnly?assigned.filter(isOverdue):assigned;
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
- }).join(''):`<p class="no-people">${state.overdueOnly?'No overdue tasks.':state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.'}</p>`;
+ }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
  for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
  if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
@@ -975,7 +1006,6 @@ function renderResourcePagination(){
  const more=$('resourcesMore'),partial=Boolean(resources.nextPageToken);
  more.classList.toggle('hidden',!partial);more.disabled=resources.loadingMore;
  more.textContent=resources.loadingMore?'Loading…':'Show more files';
- $('resourcesPageHint').classList.toggle('hidden',!partial);
  $('resourcesSearch').placeholder=partial?'Search loaded files…':'Search files…';
 }
 async function loadMoreResources(){
@@ -1713,11 +1743,22 @@ $('archivedTasks').addEventListener('click',async e=>{
  try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
-$('mineFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=!state.mineOnly;render();});
+function showMyTasks(){
+ state.mineOnly=true;
+ $('peopleSearch').value='';
+ render();
+}
+$('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated())return;state.mineOnly=false;render();});
+$('peopleSearch').addEventListener('input',()=>{
+ if(!authenticated())return;
+ if($('peopleSearch').value.trim())state.mineOnly=false;
+ render();
+});
 $('shortcutTasks').addEventListener('click',()=>{
  if(!authenticated())return;
- state.mineOnly=true;state.view='current';state.overdueOnly=false;
- render();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+ state.view='current';state.overdueOnly=false;
+ showMyTasks();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
 });
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
@@ -1749,16 +1790,51 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){
+ sessionCheck=(async()=>{
+  try{
+   await refreshSession();
+   if(!authenticated())return;
    await reload({background:true});
    // Poll only while another tab/device could complete pending verification.
    if(emailPendingState?.pending)await refreshEmailStatus();
-  }}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+  }catch(error){
+   if(version!==sessionVersion||!authenticated())return;
+   if(error.status===401)screen('locked');
+   else notice('Couldn’t refresh the portal. Retrying automatically.');
+  }finally{sessionCheck=null;}
+ })();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
 window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
-async function restorePortal(){const version=sessionVersion;try{const r=await refreshSession();if(version===sessionVersion&&(r.stage==='member'||r.stage==='admin'))await reload();}catch{if(version===sessionVersion){screen('locked');notice('Unable to load portal. Try again.');}}}
+$('retryPortal').addEventListener('click',restorePortal);
+$('retryOverview').addEventListener('click',async()=>{
+ const button=$('retryOverview');
+ if(!authenticated()||button.disabled)return;
+ button.disabled=true;
+ try{await reload();}catch(error){if(authenticated())notice(error.message);}
+ finally{button.disabled=false;}
+});
+async function restorePortal(){
+ if(lockPending)return;
+ const version=sessionVersion;
+ $('retryPortal').classList.add('hidden');
+ $('loadingMessage').textContent='Loading…';
+ try{
+  await refreshSession();
+  if(authenticated())await reload();
+ }catch(error){
+  if(version!==sessionVersion)return;
+  if(error.status===401){screen('locked');return;}
+  if(authenticated()){
+   notice(overviewLoaded?'Couldn’t refresh portal data. Retrying automatically.':'Couldn’t load portal data. Try again.');
+   return;
+  }
+  screen('loading');
+  $('loadingMessage').textContent='Couldn’t connect to the portal.';
+  $('retryPortal').classList.remove('hidden');
+ }
+}
 restorePortal();

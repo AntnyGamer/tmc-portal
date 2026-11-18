@@ -2,12 +2,14 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='local-only-session-key-for-automated-tests';
 process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
-// This test intentionally exercises the unconfigured Drive state. Never inherit
-// real production Google credentials from Render's build environment.
+// These tests exercise unconfigured integrations. Keep Render's production
+// credentials and Worker settings out of the test server.
 delete process.env.GOOGLE_DRIVE_CREDENTIALS_JSON;
 delete process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 delete process.env.VAPID_PUBLIC_KEY;
 delete process.env.VAPID_PRIVATE_KEY;
+delete process.env.VIDEO_WORKER_ORIGIN;
+delete process.env.VIDEO_WORKER_SHARED_SECRET;
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {test}=require('node:test');

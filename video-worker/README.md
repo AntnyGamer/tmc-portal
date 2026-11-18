@@ -6,23 +6,24 @@ It uses per-file tickets and checks the portal session on every new stream/range
 
 ## Deployment
 
-Deployment is not authorized by this document. PR #32 must stay unmerged and
-the production portal must not be deployed without the owner's explicit permission.
-Use an isolated staging portal/database and staging Worker for verification first.
-No Worker has been deployed as part of the code review.
-
-1. Sign in to the Cloudflare account that will host the Worker.
-   Select the intended Free plan and confirm account billing, quotas and alerts.
-   For staging, override `RENDER_ORIGIN` to the staging portal's HTTPS origin;
-   never point a test Worker at production by accident.
-2. From `video-worker`, run `npx wrangler secret put VIDEO_WORKER_SHARED_SECRET` with
-   a long random value (at least 32 characters).
-3. Deploy using `npx wrangler deploy`.
-4. In Render, set `VIDEO_WORKER_ORIGIN` to the Worker's HTTPS origin,
-   such as `https://tmc-private-video.<your-subdomain>.workers.dev`.
-5. Set `VIDEO_WORKER_SHARED_SECRET` on Render to the same random secret.
-6. Configure and test the staging portal. Obtain explicit permission before any
-   production portal deployment or merge.
+1. From `video-worker`, run `npx --yes wrangler@4.164.0 whoami` to verify the
+   target Cloudflare account. Use the Workers Free plan. For staging, use a
+   distinct Worker name and set `RENDER_ORIGIN` to the staging portal's HTTPS
+   origin. `wrangler.toml` targets the production Render service.
+2. Run `npx --yes wrangler@4.164.0 deploy --dry-run` to validate the bundle and
+   bindings. When ready to deploy to the chosen environment, run
+   `npx --yes wrangler@4.164.0 deploy` and record the `workers.dev` URL.
+3. Generate a random 32-byte secret. Set it with
+   `npx --yes wrangler@4.164.0 secret put VIDEO_WORKER_SHARED_SECRET`. Use a
+   distinct secret for each environment.
+4. Set `VIDEO_WORKER_ORIGIN` on the matching Render service to the Worker's
+   HTTPS origin, such as `https://tmc-private-video.<your-subdomain>.workers.dev`.
+   Set `VIDEO_WORKER_SHARED_SECRET` to the same secret and deploy the Render
+   configuration. Verify that the portal's `media-src` policy includes the
+   exact Worker origin.
+5. Check that a Worker request with no ticket returns `400` and one with an
+   invalid ticket returns `403`. Complete the authenticated playback and
+   download checks below before calling the integration verified.
 
 Keep the existing Google Drive credentials on Render only.
 Upload large MP4/WebM/MOV files via the TMC-owned Google Drive account,
@@ -88,8 +89,8 @@ Do not log broker request/response bodies, `Authorization`, the shared-secret
 header or full signed URLs. Wrangler disables persisted Worker invocation logs,
 Logpush and traces. Review any account-level logs, Tail consumers, analytics,
 error reporting and reverse proxies separately; redact query strings and secret
-headers before temporarily enabling diagnostics. The app itself logs no Google
-error bodies or ticket URLs. Account-level logging has not been inspected here.
+headers before temporarily enabling diagnostics. Wrangler also disables public
+version URLs. The app itself logs no Google error bodies or ticket URLs.
 
 Official references: [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth),
 [Drive downloads and ranges](https://developers.google.com/workspace/drive/api/guides/manage-downloads),

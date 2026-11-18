@@ -22,6 +22,9 @@ jobs:
         run: npx --yes wrangler@4.164.0 deploy --dry-run --config video-worker/wrangler.toml
       - name: Verify Render production installation
         run: npm ci --omit=dev --no-audit --no-fund
+        env:
+          VIDEO_WORKER_ORIGIN: https://video.example
+          VIDEO_WORKER_SHARED_SECRET: synthetic-video-worker-key-for-install-tests
       - name: Verify immutable frontend assets
         run: |
           node - <<'NODE'
