@@ -139,6 +139,7 @@ test('notification setup saves email and device push choices after a user click'
  p.activate();p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
  assert.equal(requestsForPermission,0,'showing the first-time popup never asks for permission');
+ assert.equal(p.$('notificationSetupMessage').textContent,'','Do not display the extra default instructional message');
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
   assert.equal(p.$(id).checked,true);
  p.$('setupEmailAddress').value='member@example.org';
@@ -158,7 +159,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  assert.equal(p.$('installHomeDialog').open,true);
  assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
  assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-intro'),null);
- assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'On iPhone, the site must be added to your Home Screen first.');
+ assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'Email alerts require confirmation. Push alerts require notification permission. On iPhone, the site must be added to your Home Screen first.');
  assert.equal(p.$('setupInstallHome').classList.contains('small-btn'),true);
  assert.equal(p.$('setupInstallHome').classList.contains('text-btn'),false);
  p.$('installHomeDialog').close();

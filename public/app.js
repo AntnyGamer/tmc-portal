@@ -1301,7 +1301,7 @@ async function openNotificationSetup(){
  if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
- $('notificationSetupMessage').textContent=warnings.join(' ')||'Choose your preferred alerts, then save.';
+ $('notificationSetupMessage').textContent=warnings.join(' ');
  $('notificationSetupSave').disabled=false;
 }
 function maybePromptEmail(){
