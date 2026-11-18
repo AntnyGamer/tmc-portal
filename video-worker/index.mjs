@@ -95,8 +95,23 @@ async function handle(request,env){
  try{
   upstream=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(match[1])+'?alt=media',
    {headers:upstreamHeaders,redirect:'manual',cache:'no-store',signal:request.signal});
+  // Google's media endpoint may redirect to a signed Google content host.
+  // Follow at most one HTTPS Googleusercontent redirect, without forwarding
+  // the bearer token to the redirected server.
+  if([301,302,303,307,308].includes(upstream.status)){
+   let target;
+   try{target=new URL(upstream.headers.get('Location'));}catch{}
+   if(!target||target.protocol!=='https:'||
+    !/^[a-z0-9.-]+\.googleusercontent\.com$/i.test(target.hostname)||
+    target.username||target.password||target.port)
+    return response('Google Drive returned an unsafe redirect.',502);
+   await upstream.body?.cancel().catch(()=>{});
+   const redirectedHeaders={'Accept-Encoding':'identity'};
+   if(parsed.partial)redirectedHeaders.Range=upstreamHeaders.Range;
+   upstream=await fetch(target.href,{headers:redirectedHeaders,redirect:'manual',cache:'no-store',signal:request.signal});
+  }
  }catch{return response('Google Drive is temporarily unavailable.',503);}
- // Never redirect members or their Google authorization to third-party hosts.
+ // Never forward Google redirects, authentication, or upstream headers to clients.
  if(upstream.status!==200&&upstream.status!==206){
   await upstream.body?.cancel().catch(()=>{});
   return response('Google Drive could not deliver this video.',upstream.status===404?404:upstream.status===429?429:502);
@@ -122,6 +137,15 @@ async function handle(request,env){
    return response('Google Drive returned an unexpected response.',502);
   }
   fileHeaders['Content-Length']=String(size);
+ }
+ // Cloudflare ignores Content-Length on an ordinary ReadableStream response.
+ // FixedLengthStream preserves the declared size and rejects truncated or
+ // oversized upstream bodies while streaming without buffering the video.
+ // Node's native test runner lacks this Cloudflare API.
+ if(typeof FixedLengthStream==='function'){
+  const {readable,writable}=new FixedLengthStream(expectedLength);
+  void upstream.body.pipeTo(writable,{signal:request.signal}).catch(()=>{});
+  return new Response(readable,{status:parsed.partial?206:200,headers:fileHeaders});
  }
  return new Response(upstream.body,{status:parsed.partial?206:200,headers:fileHeaders});
 }
