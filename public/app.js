@@ -15,6 +15,7 @@ const timeFormatters=Object.freeze({
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
 const resources={files:[],path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 let memberResourcesRequest=null;
+let videoPreviewRequest=0;
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
 // private folder contents after it completes or after the portal is locked.
@@ -127,6 +128,7 @@ function notice(msg,undoId=null){
 }
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
+ videoPreviewRequest++;
  sessionVersion++;
  resources.revision++;resources.files=[];resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
@@ -728,10 +730,12 @@ function openResourceFolder(folderId){
  return loadResources();
 }
 const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
+const RESOURCE_VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
 function resourceVisual(file){
  const mime=file.mimeType||'';
  if(mime===RESOURCE_FOLDER_TYPE)return {icon:'📁',label:'Folder',preview:'folder'};
  if(RESOURCE_IMAGE_TYPES.has(mime))return {icon:'🖼️',label:'Image',preview:'image'};
+ if(RESOURCE_VIDEO_TYPES.has(mime))return {icon:'🎬',label:'Video',preview:'video'};
  if(mime==='application/pdf')return {icon:'📕',label:'PDF',preview:'document'};
  if(mime.startsWith('application/vnd.google-apps.'))return {icon:'📄',label:'Google file',preview:'document'};
  if(mime.includes('presentation'))return {icon:'📽️',label:'Presentation',preview:'thumbnail'};
@@ -758,6 +762,7 @@ function renderResourceFiles(){
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
   const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
+  kind==='video'?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
    `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
   return `<article class="resource-row">
    <div class="resource-thumbnail-area">
@@ -792,14 +797,39 @@ function renderResourceFiles(){
  }
  resources.emptyMessage.hidden=matched>0||resources.files.length===0;
 }
-function openResourcePreview(file){
+async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
+ const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
  stage.replaceChildren();
  $('resourcePreviewHeading').textContent=file.name;
  $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
  $('resourcePreviewMessage').textContent='';
+ if(visual.preview==='video'){
+  stage.textContent='Loading video…';
+  dialog.showModal();
+  try{
+   const result=await api(resourcePath('/'+id+'/video-ticket'));
+   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated())return;
+   const video=document.createElement('video');
+   video.className='resource-preview-video';
+   video.controls=true;video.playsInline=true;video.preload='metadata';
+   video.src=result.watchUrl;
+   video.addEventListener('error',()=>{
+    if(dialog.open)$('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+   });
+   stage.replaceChildren(video);
+   $('resourcePreviewDownload').href=result.downloadUrl;
+   $('resourcePreviewMessage').textContent='Use the video controls to play, pause, seek or go fullscreen.';
+  }catch(error){
+   if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
+    stage.textContent='Video unavailable.';
+    $('resourcePreviewMessage').textContent=error.message;
+   }
+  }
+  return;
+ }
  if(visual.preview==='image'){
   const img=document.createElement('img');
   img.src=resourcePath('/'+id+'/preview');
@@ -941,8 +971,23 @@ $('resourcesUpload').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
-$('resourcesList').addEventListener('click',event=>{
+$('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;
+ const download=event.target.closest('button[data-resource-download]');
+ if(download){
+  const file=resources.files.find(item=>item.id===decodeURIComponent(download.dataset.resourceDownload));
+  if(!file||!RESOURCE_VIDEO_TYPES.has(file.mimeType)||download.disabled)return;
+  const version=sessionVersion;download.disabled=true;
+  try{
+   const result=await api(resourcePath('/'+encodeURIComponent(file.id)+'/video-ticket'));
+   if(version!==sessionVersion||!authenticated())return;
+   const link=document.createElement('a');
+   link.href=result.downloadUrl;link.rel='noreferrer';link.download=file.name;
+   document.body.append(link);link.click();link.remove();
+  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+  finally{download.disabled=false;}
+  return;
+ }
  const folderButton=event.target.closest('button[data-resource-open]');
  if(folderButton){
   const folder=resources.files.find(item=>item.id===folderButton.dataset.resourceOpen);
@@ -997,6 +1042,7 @@ $('resourcesDialog').addEventListener('close',()=>{
  $('resourcePreviewDialog').close();
 });
 $('resourcePreviewDialog').addEventListener('close',()=>{
+ videoPreviewRequest++;
  $('resourcePreviewStage').replaceChildren();
  $('resourcePreviewDownload').removeAttribute('href');
 });
