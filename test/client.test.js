@@ -2756,7 +2756,9 @@ test('members and volunteers share a private profile-only layout',async t=>{
   Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'21',personName:self.name,
    people:[self,{id:'22',name:'Different Account',portal_type:'other',other_label:'member',roles:[]}],
    tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
-          {id:'42',person_id:'22',title:'Private peer assignment',status:'current'}]});
+          {id:'42',person_id:'22',title:'Private peer assignment',status:'current'},
+          {id:'43',person_id:'21',title:'Upcoming assignment',status:'future'},
+          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'}]});
   p.client.screen('member');
   assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
   assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
@@ -2766,7 +2768,9 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
   assert.equal(p.$('profileParticipation').textContent,'Remote');
-  assert.equal(p.$('profileCurrent').textContent,'1');
+  assert.equal(p.$('profileCurrent').textContent,'2');
+  assert.equal(p.$('profileFuture').textContent,'1');
+  assert.equal(p.$('profileOverdue').textContent,'1');
   assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);
   assert.equal(p.$('leaders').textContent.includes('Private peer assignment'),false);
   assert.equal(p.$('donationLog').classList.contains('hidden'),true);
