@@ -416,8 +416,9 @@ function render(){
    const key=String(task.person_id);
    let statuses=tasksByPerson.get(key);
    if(!statuses){statuses=new Map();tasksByPerson.set(key,statuses);}
-   if(!statuses.has(task.status))statuses.set(task.status,[]);
-   statuses.get(task.status).push(task);
+   let grouped=statuses.get(task.status);
+   if(!grouped){grouped=[];statuses.set(task.status,grouped);}
+   grouped.push(task);
   }
   indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
  }
@@ -1133,7 +1134,6 @@ $('emailPendingResend').addEventListener('click',async()=>{
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
 async function openEmailPreferences(setupPrompt=false){
- $('settingsDialog').close();
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;

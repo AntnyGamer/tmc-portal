@@ -270,6 +270,8 @@ test('push controls share one nonwrapping row, use consistent labels, and omit r
  assert.equal(p.$('pushSettingsButton').textContent,'Push notifications');
  assert.equal(p.$('pushHeading').textContent,'Push notifications');
  assert.equal(p.$('pushEnable').parentElement,p.$('pushDisable').parentElement);
+ assert.equal(p.$('pushEnable').parentElement.firstElementChild,p.$('pushDisable'),'Disable appears on the left');
+ assert.equal(p.$('pushEnable').parentElement.lastElementChild,p.$('pushEnable'),'Save appears on the right');
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.push-actions\{[^}]*flex-wrap:nowrap/);
  assert.match(css,/\.push-actions>button\{[^}]*flex:0 1 auto/);
@@ -630,6 +632,9 @@ test('the task index preserves person and status grouping and escapes text',asyn
  const first=p.$('leaders').querySelector('[data-person-id="1"]');const second=p.$('leaders').querySelector('[data-person-id="2"]');
  assert.match(first.textContent,/Private task/);assert.doesNotMatch(first.textContent,/Future task/);
  assert.match(second.textContent,/<img src=x/);assert.equal(second.querySelector('.task-copy img'),null);
+ p.client.state.view='future';p.client.render();
+ assert.match(p.$('leaders').querySelector('[data-person-id="1"]').textContent,/Future task/);
+ assert.doesNotMatch(p.$('leaders').querySelector('[data-person-id="2"]').textContent,/<img src=x/);
 });
 
 test('completed tasks load only on demand and append a second page',async t=>{
@@ -1179,7 +1184,7 @@ test('Restore cannot be submitted twice while the first restore is pending',asyn
 });
 
 test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
- const p=await portal(t);
+ const p=await portal(t,url=>url==='/api/push'?json({configured:false,publicKey:null}):undefined);
  p.activate();p.client.render();
  assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
  assert.equal(p.$('accountMenu').firstElementChild,p.$('openSettings'),'Settings should be the first three-dot menu option');
@@ -1198,8 +1203,17 @@ test('Settings is in the account menu and contains email and administrator backu
  p.$('openSettings').click();await turn();await turn();
  assert.equal(p.$('settingsDialog').open,true);
  p.$('emailSettingsButton').click();await turn();await turn();
- assert.equal(p.$('settingsDialog').open,false);
+ assert.equal(p.$('settingsDialog').open,true,'Settings must remain open beneath Email alerts');
  assert.equal(p.$('emailDialog').open,true);
+ p.$('emailDialog').querySelector('button[data-close]').click();
+ assert.equal(p.$('emailDialog').open,false);
+ assert.equal(p.$('settingsDialog').open,true,'Closing Email alerts should return to Settings');
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushDialog').open,true);
+ assert.equal(p.$('settingsDialog').open,true);
+ p.$('pushDialog').querySelector('button[data-close]').click();
+ assert.equal(p.$('pushDialog').open,false);
+ assert.equal(p.$('settingsDialog').open,true,'Closing Push notifications should also return to Settings');
 });
 
 test('Save settings is left aligned while other dialogs keep their button alignment',async t=>{
