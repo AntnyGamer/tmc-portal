@@ -2551,3 +2551,25 @@ test('dashboard new-file count scans only appended resources and recounts expire
  assert.equal(parsed,1,'new sessions and arrays must not reuse previous counts');
  assert.equal(p.$('dashboardNewFiles').textContent,'1');
 });
+
+test('resource page deduplication reuses the folder ID index and clears it on logout',async t=>{
+ const first='resource_first_12345',second='resource_second_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')
+   return json({configured:true,files:[{id:first,name:'First',mimeType:'text/plain'}],nextPageToken:'next-page'});
+  if(url==='/api/resources?scope=member&pageToken=next-page')
+   return json({configured:true,files:[
+    {id:first,name:'Duplicate first',mimeType:'text/plain'},
+    {id:second,name:'Second',mimeType:'text/plain'}
+   ],nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const ids=p.client.resources.fileIds;
+ assert.deepEqual([...ids],[first]);
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.client.resources.fileIds,ids,'existing ID index remains in use for new pages');
+ assert.deepEqual([...ids],[first,second]);
+ assert.deepEqual(p.client.resources.files.map(file=>file.name),['First','Second']);
+ p.client.screen('locked');
+ assert.equal(ids.size,0,'private folder IDs are cleared on logout');
+});
