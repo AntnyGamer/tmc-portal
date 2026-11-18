@@ -32,7 +32,7 @@ into the already configured Shared or Admin-only resources folder.
 
 - Do not enable public Google Drive sharing.
 - Never commit the shared secret or OAuth credentials.
-- Each ticket expires after four hours and is also invalidated by ending the
+- Each ticket expires after ten minutes and is also invalidated by ending the
   original portal session, changing the account credentials, or disabling access.
 - The portal rechecks session expiry, active status, credential version, portal
   group, current admin status for Admin-only scope, file MIME/size and Drive
@@ -41,7 +41,7 @@ into the already configured Shared or Admin-only resources folder.
   remains active by someone imitating the original browser; this is not DRM.
   A recipient needs no portal cookie. User-Agent binding is spoofable. Tickets
   contain readable session/account identifiers; treat the complete URL as private.
-  Four hours is the maximum ticket lifetime, not a promise of one-time use.
+  Ten minutes is the maximum ticket lifetime, not a promise of one-time use. The player renews links when seeking after expiry, and Download buttons obtain new tickets.
 - Revocation affects subsequent requests. Bytes already downloaded, buffered or
   flowing in an authorized response cannot be recalled. An active full download
   or playback response can finish after logout or ticket expiry. The portal resets
@@ -52,13 +52,11 @@ into the already configured Shared or Admin-only resources folder.
   a valid Range returns 206; an unsatisfiable Range returns 416. HEAD returns
   metadata only. Multiple ranges are unsupported. If-Range falls back to a full
   200 because the proxy does not publish a strong version validator.
-- Responses use `private, no-store`. The Worker passes the Drive body directly
-  through without loading the file into memory and forwards client cancellation.
+- Responses use `private, no-store`. A Cloudflare `FixedLengthStream` enforces the exact byte length without buffering the video and forwards client cancellation.
   No media cache or grant cache is enabled. Full ranges avoid forcing an extra
   broker and Drive request for every 8 MB of playback.
 - Existing provider quotas still apply. No unlimited free allowance is guaranteed.
-- Google Drive must support HTTP Range on the requested file; upstream redirects
-  are intentionally not followed with private credentials.
+- Google Drive must support HTTP Range on the requested file; one validated Googleusercontent redirect can be followed without credentials.
 - Portal uploads remain capped at 25 MB. Upload large videos through Google Drive
   as the TMC owner; watch and download them through the portal.
 - Resource folders have no application item-count limit. Browse 100-item pages
@@ -72,7 +70,7 @@ The Worker shared secret authenticates the server-to-server broker; portal
 Google client secrets and refresh tokens stay on Render. Only the short-lived
 Google access token crosses the authenticated HTTPS broker connection to the
 trusted Worker, which uses it only at the fixed Google Drive API URL. Google
-redirects are rejected; upstream errors and headers are never relayed verbatim.
+a single HTTPS Googleusercontent media redirect is allowed with the OAuth token omitted; other redirects, errors, and upstream headers are never relayed verbatim.
 
 The access token retains the scopes of the existing owner authorization. It is
 **not** cryptographically confined to the requested folder or file. The portal's
