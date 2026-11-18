@@ -2,6 +2,7 @@ name = "tmc-private-video"
 main = "index.mjs"
 compatibility_date = "2026-11-18"
 workers_dev = true
+preview_urls = false
 logpush = false
 
 # Request URLs contain bearer tickets. Do not persist invocation logs or traces.

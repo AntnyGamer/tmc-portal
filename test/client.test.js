@@ -621,6 +621,62 @@ test('session expiry closes private dialogs and clears sensitive input',async t=
  assert.equal(p.client.state.stage,'locked');assert.equal(p.$('personDialog').open,false);assert.equal(p.$('personPassword').value,'');
 });
 
+test('a failed background session check retries while confirmed unauthorized access locks',async t=>{
+ let sessionFailure;
+ const p=await portal(t,(url,options,w)=>{
+  if(url!=='/api/session')return;
+  if(sessionFailure==='network')throw new w.TypeError('Network unavailable');
+  if(sessionFailure===503)return new Response('<html>Service unavailable</html>',{status:503,headers:{'Content-Type':'text/html'}});
+  if(sessionFailure===401)return json({error:'Expired'},401);
+ });
+ p.activate();
+ for(const failure of ['network',503]){
+  sessionFailure=failure;
+  await p.client.checkVisibleSession();
+  assert.equal(p.client.state.stage,'admin');
+  assert.match(p.$('leaders').textContent,/Private task/);
+  assert.match(p.$('notice').textContent,/Retrying automatically/);
+ }
+ sessionFailure=401;
+ await p.client.checkVisibleSession();
+ assert.equal(p.client.state.stage,'locked');
+ assert.equal(p.$('leaders').textContent,'');
+});
+
+test('a temporary overview failure preserves an authenticated session and retries the data',async t=>{
+ let active=false,overviewAvailable=false;
+ const p=await portal(t,url=>{
+  if(url==='/api/session'&&active)return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'});
+  if(url==='/api/overview?active=1')return overviewAvailable?
+   json({people:[],tasks:[],ranks:[]}):json({error:'Database temporarily unavailable.'},503);
+ });
+ p.activate();active=true;
+ await p.client.checkVisibleSession();
+ assert.equal(p.client.state.stage,'admin');
+ assert.match(p.$('leaders').textContent,/Private task/);
+ overviewAvailable=true;
+ await p.client.checkVisibleSession();
+ assert.equal(p.client.state.stage,'admin');
+ assert.equal(p.client.state.tasks.length,0);
+});
+
+test('a temporary startup failure offers a retry without asking for credentials',async t=>{
+ let sessionAvailable=false;
+ const p=await portal(t,url=>{
+  if(url==='/api/session')return sessionAvailable?
+   json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):json({error:'Try again.'},503);
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+ });
+ assert.equal(p.$('login').classList.contains('hidden'),true);
+ assert.equal(p.$('retryPortal').classList.contains('hidden'),false);
+ sessionAvailable=true;
+ p.$('retryPortal').click();
+ await turn();await turn();
+ assert.equal(p.client.state.stage,'admin');
+ assert.equal(p.$('app').classList.contains('hidden'),false);
+ assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+});
+
 test('closing the person dialog clears the password field',async t=>{
  const p=await portal(t);p.$('personDialog').showModal();p.$('personPassword').value='synthetic-password';p.$('personDialog').close();
  assert.equal(p.$('personPassword').value,'');

@@ -233,14 +233,15 @@ async function api(path,options={}){
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
   }
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
-  if(r.status===401){
-   if(!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
-    screen('locked');
-    try{await refreshSession();}catch{}
-   }
-   throw Error(data.error||'Your session has ended. Please sign in again.');
+  if(r.status===401&&!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
+   screen('locked');
+   try{await refreshSession();}catch{}
   }
-  if(!r.ok){const error=Error(data.error||'Couldn’t save. Try again.');error.status=r.status;throw error;}
+  if(!r.ok){
+   const error=Error(data.error||(r.status===401?'Your session has ended. Please sign in again.':'Couldn’t save. Try again.'));
+   error.status=r.status;
+   throw error;
+  }
   return data;
  }catch(error){
   if(timedOut)throw Error('Request timed out. Check your connection before trying again.');
@@ -1748,16 +1749,44 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
 async function checkVisibleSession(){
  if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{try{await refreshSession();if(authenticated()){
+ sessionCheck=(async()=>{
+  try{
+   await refreshSession();
+   if(!authenticated())return;
    await reload({background:true});
    // Poll only while another tab/device could complete pending verification.
    if(emailPendingState?.pending)await refreshEmailStatus();
-  }}catch{if(version===sessionVersion){screen('locked');notice('Your session couldn’t be checked. Sign in again.');}}finally{sessionCheck=null;}})();
+  }catch(error){
+   if(version!==sessionVersion||!authenticated())return;
+   if(error.status===401)screen('locked');
+   else notice('Couldn’t refresh the portal. Retrying automatically.');
+  }finally{sessionCheck=null;}
+ })();
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
 window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
-async function restorePortal(){const version=sessionVersion;try{const r=await refreshSession();if(version===sessionVersion&&(r.stage==='member'||r.stage==='admin'))await reload();}catch{if(version===sessionVersion){screen('locked');notice('Unable to load portal. Try again.');}}}
+$('retryPortal').addEventListener('click',restorePortal);
+async function restorePortal(){
+ if(lockPending)return;
+ const version=sessionVersion;
+ $('retryPortal').classList.add('hidden');
+ $('loadingMessage').textContent='Loading…';
+ try{
+  await refreshSession();
+  if(authenticated())await reload();
+ }catch(error){
+  if(version!==sessionVersion)return;
+  if(error.status===401){screen('locked');return;}
+  if(authenticated()){
+   notice('Couldn’t load portal data. Retrying automatically.');
+   return;
+  }
+  screen('loading');
+  $('loadingMessage').textContent='Couldn’t connect to the portal.';
+  $('retryPortal').classList.remove('hidden');
+ }
+}
 restorePortal();
