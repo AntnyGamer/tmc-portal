@@ -1904,7 +1904,7 @@ test('dashboard, announcements, rules and recently added Drive files stay person
   if(url==='/api/announcements')return json({items:[{id,title:'Important update',body:'Attend the next meeting.',audience:'all',
    pinned:true,requires_ack:true,revision:1,is_read:state.read,is_acknowledged:state.ack,created_at:new Date().toISOString()}]});
   if(url==='/api/rules')return json({acknowledged:false,version:'1'});
-  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'New guide',createdTime:new Date().toISOString()}]});
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:1});
   if(url==='/api/announcements/'+id+'/read'){state.read=true;return json({ok:true});}
   if(url==='/api/announcements/'+id+'/acknowledge'){state.ack=true;state.read=true;return json({ok:true});}
   return undefined;
@@ -1991,27 +1991,28 @@ test('dashboard uses the indexed current-person tasks and falls back before rein
   'a dashboard update before reindexing must use the new task array');
 });
 
-test('dashboard resource summary and an immediate folder opening share one in-flight Drive request',async t=>{
+test('dashboard gets a complete file count independently of the resource folder listing',async t=>{
  let finishResources;
  const pending=new Promise(resolve=>{finishResources=resolve;});
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return pending;
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:43});
   if(url==='/api/announcements')return json({items:[]});
   if(url==='/api/rules')return json({acknowledged:true,version:'1'});
  },{withContent:true});
- p.activate();await turn();
+ p.activate();await turn();await turn();
+ assert.equal(p.$('dashboardNewFiles').textContent,'43');
  p.$('shortcutResources').click();await turn();
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,1);
- finishResources(json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Flyer.png',
-  mimeType:'image/png',createdTime:new Date().toISOString()}],canManage:true}));
+ finishResources(json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Folder',
+  mimeType:'application/vnd.google-apps.folder',createdTime:new Date().toISOString()}],canManage:true}));
  await turn();await turn();await turn();
- assert.match(p.$('resourcesList').textContent,/Flyer.png/);
- assert.equal(p.$('dashboardNewFiles').textContent,'1');
- // Once the in-flight request finishes, a later explicit refresh is fresh.
+ assert.match(p.$('resourcesList').textContent,/Folder/);
+ assert.equal(p.$('dashboardNewFiles').textContent,'43',
+  'root category folders must not overwrite the total from their descendants');
  p.$('resourcesRefresh').click();await turn();await turn();
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
 });
-
 test('resource folders open nested files, preserve navigation, and reset when scope changes',async t=>{
  const folder='1TnC38wNAd8PPkn9eXYz';
  const file='1saPzq4v1GdKX6T23bYT';
@@ -2770,15 +2771,24 @@ test('resource lookup index is replaced on folder navigation without stale entri
  assert.equal(index.size,0);
 });
 
-test('dashboard marks a paginated resource count as a lower bound until all pages load',async t=>{
- const p=await portal(t,()=>undefined,{withContent:true});p.activate();
- const files=[{id:'recent_file_12345',name:'Recent',createdTime:new Date().toISOString(),mimeType:'video/mp4'}];
- p.w.TMCContent.onResources(files,true,true);
- assert.equal(p.$('dashboardNewFiles').textContent,'1+');
- p.w.TMCContent.onResources(files,true,false);
- assert.equal(p.$('dashboardNewFiles').textContent,'1');
+test('resource pagination does not issue extra dashboard count requests',async t=>{
+ const folderId='recent_folder_12345';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:24});
+  if(url==='/api/resources?scope=member')return json({configured:true,canManage:false,
+   files:[{id:folderId,name:'Graphics',mimeType:'application/vnd.google-apps.folder'}],
+   nextPageToken:'more-files'});
+  if(url==='/api/resources?scope=member&pageToken=more-files')return json({configured:true,canManage:false,
+   files:[{id:'other_folder_12345',name:'Footage',mimeType:'application/vnd.google-apps.folder'}]});
+ },{withContent:true});
+ p.activate();await turn();await turn();await turn();
+ assert.equal(p.$('dashboardNewFiles').textContent,'24');
+ p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.$('dashboardNewFiles').textContent,'24');
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources/recent-count?scope=member').length,1,
+  'loading more folders must not need another count from Google Drive');
 });
-
 test('expired video previews renew seeks and download buttons request fresh links',async t=>{
  const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
  let tickets=0,downloaded=null;
@@ -2833,51 +2843,24 @@ test('small videos retain the original download route when no Worker is configur
  assert.match(p.$('resourcePreviewMessage').textContent,/download this file/);
 });
 
-test('dashboard new-file count scans only appended resources and recounts expired files',async t=>{
- const p=await portal(t,()=>undefined,{withContent:true});
- p.activate();
- const week=7*86400000,base=Date.parse('2026-11-18T18:00:00.000Z');
- const priorNow=p.w.Date.now,priorParse=p.w.Date.parse;
- let now=base,parsed=0;
- p.w.Date.now=()=>now;
- p.w.Date.parse=function(date){parsed++;return priorParse.call(this,date);};
- t.after(()=>{p.w.Date.now=priorNow;p.w.Date.parse=priorParse;});
- const files=[
-  {id:'recent123456',mimeType:'video/mp4',createdTime:new Date(base-week+1000).toISOString()},
-  {id:'oldfile123456',mimeType:'image/png',createdTime:new Date(base-week-1000).toISOString()},
-  {id:'folder123456',mimeType:'application/vnd.google-apps.folder',createdTime:new Date(base).toISOString()}
- ];
- p.w.TMCContent.onResources(files,true,true);
- assert.equal(p.$('dashboardNewFiles').textContent,'1+');
- assert.equal(parsed,2);
- files.push({id:'newfile123456',mimeType:'video/mp4',createdTime:new Date(base).toISOString()});
- parsed=0;
- p.w.TMCContent.onResources(files,true,true);
- assert.equal(parsed,1,'an appended page must not re-parse older files');
- assert.equal(p.$('dashboardNewFiles').textContent,'2+');
-
- now=base+2000;
- files.push({id:'newfile654321',mimeType:'video/mp4',createdTime:new Date(now).toISOString()});
- parsed=0;
- p.w.TMCContent.onResources(files,true,false);
- assert.equal(parsed,4,'a seven-day expiration must cause a full recount');
+test('dashboard refreshes the server count when the resource directory is refreshed',async t=>{
+ let count=2;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count});
+  if(url==='/api/resources?scope=member')return json({configured:true,canManage:true,
+   files:[{id:'folder_resources_12345',name:'Graphics',mimeType:'application/vnd.google-apps.folder'}]});
+ },{withContent:true});
+ p.activate();await turn();await turn();await turn();
  assert.equal(p.$('dashboardNewFiles').textContent,'2');
-
- files[1].createdTime=new Date(now).toISOString();
- parsed=0;
- p.w.TMCContent.onResources(files,true,false);
- assert.equal(parsed,4,'an unchanged-length collection must be fully reevaluated');
+ p.$('shortcutResources').click();await turn();await turn();
+ count=3;
+ p.$('resourcesRefresh').click();await turn();await turn();await turn();
  assert.equal(p.$('dashboardNewFiles').textContent,'3');
  p.client.screen('locked');
  assert.equal(p.$('dashboardNewFiles').textContent,'3');
- p.activate();
- const replacement=[{id:'different123456',mimeType:'video/mp4',createdTime:new Date(now).toISOString()}];
- parsed=0;
- p.w.TMCContent.onResources(replacement,true,false);
- assert.equal(parsed,1,'new sessions and arrays must not reuse previous counts');
- assert.equal(p.$('dashboardNewFiles').textContent,'1');
+ p.activate();await turn();await turn();
+ assert.equal(p.$('dashboardNewFiles').textContent,'3');
 });
-
 test('resource page deduplication reuses the folder ID index and clears it on logout',async t=>{
  const first='resource_first_12345',second='resource_second_12345';
  const p=await portal(t,url=>{
