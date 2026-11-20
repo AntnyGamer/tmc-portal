@@ -40,6 +40,7 @@ function clearResourcePreview(){
   video.pause();video.removeAttribute('src');video.load();
  }
  $('resourcePreviewStage').replaceChildren();
+ $('resourcePreviewStage').classList.remove('resource-alpha');
 }
 // A dashboard summary and a just-opened Resources dialog may request the
 // same folder simultaneously. Share only the in-flight read; never retain
@@ -895,6 +896,7 @@ function openResourceFolder(folderId){
  return loadResources();
 }
 const RESOURCE_IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp']);
+const RESOURCE_ALPHA_TYPES=new Set(['image/png','image/webp']);
 const RESOURCE_VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
 function resourceVisual(file){
  const mime=file.mimeType||'';
@@ -936,7 +938,7 @@ function renderResourceFiles(){
   largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
    `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
   return `<article class="resource-row">
-   <div class="resource-thumbnail-area">
+   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
     <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
     ${thumbnail}
     <button class="resource-thumbnail-button" type="button" ${interaction}="${id}" aria-label="${folder?'Open':'Preview'} ${name}"></button>
@@ -1179,6 +1181,7 @@ async function openResourcePreview(file){
   return;
  }
  if(visual.preview==='image'){
+  stage.classList.toggle('resource-alpha',RESOURCE_ALPHA_TYPES.has(file.mimeType));
   const img=document.createElement('img');
   img.src=resourcePath('/'+id+'/preview');
   img.alt=file.name;
@@ -1420,7 +1423,9 @@ $('resourcesList').addEventListener('error',event=>{
   img.replaceWith(frame);
   return;
  }
- const fallback=img.closest?.('.resource-thumbnail-area')?.querySelector('.resource-thumbnail-fallback');
+ const area=img.closest?.('.resource-thumbnail-area');
+ const fallback=area?.querySelector('.resource-thumbnail-fallback');
+ area?.classList.remove('resource-alpha');
  img.remove();
  if(fallback)fallback.querySelector('span:last-child').textContent=kind==='video'?'Play video':'Preview unavailable';
 },true);
