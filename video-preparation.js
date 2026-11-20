@@ -51,21 +51,31 @@ async function prepareVideo(source,{download,publish}){
  }finally{await rm(directory,{recursive:true,force:true});}
 }
 
+// Keep processing isolated to one encode and prevent any account from flooding the queue.
 function createVideoPreparationQueue(){
- const active=new Set(),failures=new Map();
+ const active=new Map(),failures=new Map(),limits=new Map();
  let tail=Promise.resolve();
- return function requestPreparation(key,work){
+ return function requestPreparation(key,owner,work,onSettled=()=>{}){
   const now=Date.now();
   for(const [id,retryAt] of failures)if(retryAt<=now)failures.delete(id);
+  for(const [id,record] of limits)if(record.until<=now)limits.delete(id);
   if(failures.has(key))return 'failed';
-  if(active.has(key)||active.size>=8)return 'pending';
-  active.add(key);
-  // Run at most one encode at a time, even when several people open videos together.
+  if(active.has(key))return 'pending';
+  const ownerKey=String(owner);
+  if(active.size>=3||[...active.values()].some(value=>value===ownerKey))return 'busy';
+  const limit=limits.get(ownerKey)||{count:0,until:now+60*60_000};
+  if(limit.count>=6)return 'limited';
+  limit.count++;limits.set(ownerKey,limit);
+  active.set(key,ownerKey);
+  // All conversions share a single sequential worker; failures cannot stop later jobs.
   tail=tail.then(work).catch(error=>{
    if(failures.size>=32)failures.delete(failures.keys().next().value);
    failures.set(key,Date.now()+RETRY_DELAY);
    console.error('Video preparation failed:',error.code||error.name);
-  }).finally(()=>active.delete(key));
+  }).finally(()=>{
+   active.delete(key);
+   try{onSettled();}catch(error){console.error('Video preparation cleanup failed:',error.code||error.name);}
+  });
   return 'pending';
  };
 }
