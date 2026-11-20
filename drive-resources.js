@@ -152,16 +152,28 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const parent=source.parents[0];
   const names=['mp4','jpg'].map(ext=>previewAssetName(source.id,source.md5Checksum,ext));
   if(names.some(name=>!name))return {playback:null,poster:null};
-  const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and (name = '${names[0]}' or name = '${names[1]}')`,
-   fields:'files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true
-  }});
-  const matches=(mimeType,index)=>safeFile((data.files||[]).find(file=>
-   file?.name===names[index]&&file.mimeType===mimeType&&
-   file.parents?.length===1&&file.parents[0]===parent&&
-   validId(file.id)&&Number(file.size)>0));
-  const playback=matches('video/mp4',0);
-  return {playback,poster:matches('image/jpeg',1)};
+  const types=['video/mp4','image/jpeg'];
+  const found=[null,null];
+  let pageToken;
+  // Drive may return fewer than pageSize items and still supply a next page.
+  // Include MIME filters to avoid unrelated files with duplicate names.
+  for(let page=0;page<20;page++){
+   const {data}=await request({method:'GET',url:API,params:{
+    q:`'${parent}' in parents and trashed = false and ((name = '${names[0]}' and mimeType = '${types[0]}') or (name = '${names[1]}' and mimeType = '${types[1]}'))`,
+    fields:'nextPageToken,files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true,
+    ...(pageToken?{pageToken}:{})
+   }});
+   for(const file of data.files||[]){
+    const index=names.indexOf(file?.name);
+    if(index<0||found[index]||file.mimeType!==types[index]||
+     file.parents?.length!==1||file.parents[0]!==parent||
+     !validId(file.id)||!Number.isFinite(Number(file.size))||Number(file.size)<=0)continue;
+    found[index]=safeFile(file);
+   }
+   pageToken=data.nextPageToken||null;
+   if(!pageToken||found.every(Boolean))break;
+  }
+  return {playback:found[0],poster:found[1]};
  }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
