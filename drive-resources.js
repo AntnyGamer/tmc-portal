@@ -271,7 +271,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   let token,checked=0,deleted=0;
   do{
    const {data}=await request({method:'GET',url:API,params:{
-    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false`,
+    // Google Drive can filter by creation date. Avoid downloading pages of
+    // recent previews that local checks would discard as too young anyway.
+    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false and createdTime < '${new Date(olderThan).toISOString()}'`,
     fields:'nextPageToken,files(id,name,parents,createdTime,mimeType)',
     pageSize:100,supportsAllDrives:true,...(token?{pageToken:token}:{})
    }});
