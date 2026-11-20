@@ -10,15 +10,15 @@ test('temporary prepared video assets disappear only after the last active viewe
  const removed=[];
  const drive={deletePreparedVideoAssets:async file=>{removed.push(file.id);}};
  const registry=createVideoViewRegistry();
- const first=await registry.remember('member',drive,source,'session-a','first-view-1234');
- await registry.remember('member',drive,source,'session-b','second-view-123');
+ const first=await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ await registry.remember('member',drive,source,'session-b','bbbbbbbbbbbb');
  assert.equal(first,'member:'+source.id+':'+source.md5Checksum);
  assert.equal(registry.isActive('member',source.id,source.md5Checksum),true);
- assert.equal(registry.close('member',source.id,'session-a','first-view-1234'),true);
+ assert.equal(registry.close('member',source.id,'session-a','aaaaaaaaaaaa'),true);
  await tick();
  assert.equal(removed.length,0,'another viewer holds the MP4 and poster');
- assert.equal(registry.keepAlive('member',source.id,'session-b','second-view-123'),true);
- assert.equal(registry.close('member',source.id,'session-b','second-view-123'),true);
+ assert.equal(registry.keepAlive('member',source.id,'session-b','bbbbbbbbbbbb'),true);
+ assert.equal(registry.close('member',source.id,'session-b','bbbbbbbbbbbb'),true);
  await tick();
  assert.deepEqual(removed,[source.id]);
  assert.equal(registry.isActive('member',source.id,source.md5Checksum),false);
@@ -27,9 +27,9 @@ test('temporary prepared video assets disappear only after the last active viewe
 test('background conversions finish before temporary copies are deleted',async()=>{
  const removed=[],drive={deletePreparedVideoAssets:async file=>removed.push(file.id)};
  const registry=createVideoViewRegistry();
- const key=await registry.remember('admin',drive,source,'admin-session','active-view-123');
+ const key=await registry.remember('admin',drive,source,'admin-session','cccccccccccc');
  registry.startWork(key);
- registry.close('admin',source.id,'admin-session','active-view-123');
+ registry.close('admin',source.id,'admin-session','cccccccccccc');
  await tick();assert.deepEqual(removed,[]);
  registry.finishWork(key);
  await tick();assert.deepEqual(removed,[source.id]);
@@ -39,8 +39,8 @@ test('failed permanent deletion is retried on a later sweep',async()=>{
  let attempts=0;
  const drive={deletePreparedVideoAssets:async()=>{if(++attempts===1)throw Error('Drive unavailable');}};
  const registry=createVideoViewRegistry();
- await registry.remember('member',drive,source,'session-a','first-view-1234');
- registry.close('member',source.id,'session-a','first-view-1234');
+ await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ registry.close('member',source.id,'session-a','aaaaaaaaaaaa');
  await tick();
  assert.equal(attempts,1);
  registry.sweep();
