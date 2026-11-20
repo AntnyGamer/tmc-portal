@@ -44,4 +44,27 @@ async function saveTaskProgress(database,id,personId,count,version){
 )`+delivery,[count,id,personId,version]);
 }
 
-module.exports={completeTask,saveTaskProgress};
+async function queueDeadlineReminders(database,personId=null){
+ // Browser polls check one assignee. The push timer checks all eligible assignees in one statement.
+ // Insert in task order so concurrent checks acquire conflicting reminder keys in the same order.
+ const audience=personId===null?`p.is_active=TRUE AND p.password_hash IS NOT NULL
+  AND EXISTS(SELECT 1 FROM web_push_subscriptions s WHERE s.person_id=p.id AND s.tasks_enabled=TRUE)`:
+  't.person_id=$1::bigint';
+ return database.query(`WITH due AS (
+  SELECT t.id,p.id AS person_id,p.name,t.title,d.deadline FROM tasks t JOIN people p ON p.id=t.person_id
+  CROSS JOIN LATERAL (
+   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York',t.repeat_at) AS deadline
+  ) d
+  WHERE ${audience} AND t.status='current' AND t.deleted_at IS NULL
+   AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
+   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
+ ), added AS (
+  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
+  SELECT due.id,due.person_id,due.name,due.title,'reminder',due.deadline::text||':'||due.person_id::text
+  FROM due ORDER BY due.id
+  ON CONFLICT DO NOTHING RETURNING id,actor_id
+ ) INSERT INTO notification_recipients(notification_id,person_id)
+ SELECT id,actor_id FROM added`,personId===null?[]:[personId]);
+}
+
+module.exports={completeTask,saveTaskProgress,queueDeadlineReminders};

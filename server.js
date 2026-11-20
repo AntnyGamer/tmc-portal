@@ -8,7 +8,7 @@ const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {advanceTaskCycles}=require('./task-cycles');
-const {completeTask,saveTaskProgress}=require('./task-notifications');
+const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
@@ -49,10 +49,15 @@ app.use('/api',restrictOrigin,(req,res,next)=>{
  next();
 });
 app.use(express.json({limit:'12kb'}));
-app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
+const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
-}}));
+}});
+app.use((req,res,next)=>{
+ const pathname=req.path;
+ if(pathname==='/api'||pathname.startsWith('/api/'))return next();
+ servePublic(req,res,next);
+});
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
 const HOUR=60*60_000;
@@ -873,55 +878,43 @@ app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(re
  res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 
-async function queueDeadlineReminders(personId){
- // Lazy server-side delivery: one notice for each assignee and exact deadline,
- // created during their ordinary notification polling (no external scheduler).
- await pool.query(`WITH due AS (
-  SELECT t.id,t.person_id,t.title,d.deadline FROM tasks t
-  CROSS JOIN LATERAL (
-   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York',t.repeat_at) AS deadline
-  ) d
-  WHERE t.person_id=$1::bigint AND t.status='current' AND t.deleted_at IS NULL
-   AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
-   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
- ), added AS (
-  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
-  SELECT due.id,p.id,p.name,due.title,'reminder',
-   due.deadline::text||':'||due.person_id::text
-  FROM due JOIN people p ON p.id=due.person_id
-  ON CONFLICT DO NOTHING RETURNING id
- ) INSERT INTO notification_recipients(notification_id,person_id)
- SELECT id,$1::bigint FROM added`,[personId]);
-}
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
  // Only the newest-page poll needs to generate deadline reminders or count unread items.
- if(before===undefined)await queueDeadlineReminders(req.user.personId);
+ if(before===undefined)await queueDeadlineReminders(pool,req.user.personId);
  const group=visibleGroup(req.user);
+ const scoped=group!==null;
  // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
- const unreadCountQuery=group===null
-  ? 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL'
-  : `SELECT COUNT(*)::int FROM notification_recipients unread
+ const unreadCountQuery=scoped
+  ? `SELECT COUNT(*)::int FROM notification_recipients unread
      JOIN task_notifications event ON event.id=unread.notification_id
      JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
-       AND (assignee.portal_type=$2 OR event.kind='unassigned')`;
- const result=await pool.query(`WITH latest AS MATERIALIZED (
-   SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
-    CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
-    n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
+       AND (assignee.portal_type=$3 OR event.kind='unassigned')`
+  : 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL';
+ const fields='n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
+ // Administrators can select the page from the recipient index first. Members must filter by area first.
+ const latest=scoped?`
+   SELECT n.id::text,CASE WHEN actor.portal_type=$3 THEN n.actor_id::text ELSE NULL END AS actor_id,
+    CASE WHEN actor.portal_type=$3 THEN n.actor_name ELSE 'Administrator' END AS actor_name,${fields}
    FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
-   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2 OR n.kind='unassigned')
-     AND ($3::bigint IS NULL OR n.id<$3::bigint)
-   ORDER BY n.id DESC LIMIT 16
-  ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   CASE WHEN $3::bigint IS NOT NULL THEN 0
+   WHERE r.person_id=$1 AND (assignee.portal_type=$3 OR n.kind='unassigned') AND ($2::bigint IS NULL OR n.id<$2)
+   ORDER BY n.id DESC LIMIT 16`:`
+   SELECT r.notification_id::text AS id,n.actor_id::text,n.actor_name,${fields}
+   FROM (
+    SELECT notification_id,read_at FROM notification_recipients
+    WHERE person_id=$1 AND ($2::bigint IS NULL OR notification_id<$2)
+    ORDER BY notification_id DESC LIMIT 16
+   ) r JOIN task_notifications n ON n.id=r.notification_id`;
+ const result=await pool.query(`WITH latest AS MATERIALIZED (${latest})
+  SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
+   CASE WHEN $2::bigint IS NOT NULL THEN 0
     WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
     ELSE (${unreadCountQuery})
-   END AS unread_count FROM latest`,[req.user.personId,group,before??null]);
+   END AS unread_count FROM latest`,[req.user.personId,before??null,...(scoped?[group]:[])]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
  if(before===undefined)page.unread_count=result.rows[0].unread_count;
@@ -1297,10 +1290,7 @@ if(require.main===module)initDb().then(()=>{
   if(pushRunning)return;
   pushRunning=true;
   try{
-   const {rows}=await pool.query(`SELECT DISTINCT s.person_id::text AS id
-    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-    WHERE s.tasks_enabled=TRUE AND p.is_active=TRUE AND p.password_hash IS NOT NULL`);
-   for(const person of rows)await queueDeadlineReminders(person.id);
+   await queueDeadlineReminders(pool);
    await sendPendingPushes(pool);
   }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
   finally{pushRunning=false;}

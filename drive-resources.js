@@ -115,7 +115,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
- async function checkedMetadata(id,fields='',allowPreviewAsset=false){
+ async function readMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
    fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
@@ -124,6 +124,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(data?.id!==id||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!safeFile(data)||
    (!allowPreviewAsset&&reservedName(data.name)))
    throw failure('Resource not found.',404);
+  return data;
+ }
+ async function checkedMetadata(id,fields=''){
+  const data=await readMetadata(id,fields);
   await folderPath(data.parents[0]);
   return data;
  }
@@ -218,15 +222,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   });
  }
  async function videoForTicket(id,mode){
-  const file=await checkedMetadata(id,'',true);
+  const file=await readMetadata(id,'',true);
   if(reservedName(file.name)){
    const marker=previewAssetSource(file.name);
    if(mode!=='watch'||marker?.extension!=='mp4'||file.mimeType!=='video/mp4')throw failure('Resource not found.',404);
-   const source=await checkedMetadata(marker.id,',md5Checksum');
-   // Recheck the current original and its revision on every Worker request.
+   const source=await readMetadata(marker.id,',md5Checksum');
+   // Check the current revision and shared parent before verifying its ancestry.
    if(!isVideo(source)||source.md5Checksum!==marker.checksum||source.parents[0]!==file.parents[0])
     throw failure('Resource not found.',404);
   }
+  await folderPath(file.parents[0]);
   return safeFile(file);
  }
  async function thumbnail(id){

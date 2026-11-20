@@ -17,6 +17,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword}=require('../server');
+const {queueDeadlineReminders}=require('../task-notifications');
 
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
@@ -204,6 +205,32 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    const changed=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Timed reminder scenario',status:'current',due_at:new Date(Date.now()+7*3600_000).toISOString()},admin);
    assert.equal(changed.status,200);await notices();
    assert.equal(Number((await database.query("SELECT COUNT(*) AS n FROM task_notifications WHERE task_id=$1 AND kind='reminder'",[taskId])).rows[0].n),2);
+  });
+  await t.test('the push reminder batch checks eligible assignees once even with multiple devices',async()=>{
+   const {rows:fixtures}=await database.query(`INSERT INTO people(name,rank,is_active,password_hash) VALUES
+    ('Push eligible','Leadership',TRUE,'fixture'),
+    ('Push announcements only','Leadership',TRUE,'fixture'),
+    ('Push inactive','Leadership',FALSE,'fixture'),
+    ('Push unactivated','Leadership',TRUE,NULL) RETURNING id::text`);
+   const ids=fixtures.map(row=>row.id);
+   try{
+    await database.query(`INSERT INTO web_push_subscriptions(person_id,endpoint,tasks_enabled)
+     SELECT id,'https://fcm.googleapis.com/fcm/send/fixture-'||id,id<>$2::bigint
+     FROM people WHERE id=ANY($1::bigint[])
+     UNION ALL SELECT $3::bigint,'https://fcm.googleapis.com/fcm/send/fixture-second-device',TRUE`,[ids,ids[1],ids[0]]);
+    await database.query(`INSERT INTO tasks(person_id,title,status,due_at)
+     SELECT id,'Batch reminder fixture','current',NOW()+INTERVAL '6 hours' FROM people WHERE id=ANY($1::bigint[])`,[ids]);
+    await Promise.all([queueDeadlineReminders(database),queueDeadlineReminders(database,ids[0])]);
+    await queueDeadlineReminders(database);
+    const recipients=async()=>(await database.query(`SELECT r.person_id::text FROM notification_recipients r
+     JOIN task_notifications n ON n.id=r.notification_id WHERE n.kind='reminder' AND n.task_title='Batch reminder fixture'
+     ORDER BY r.person_id`)).rows.map(row=>row.person_id);
+    assert.deepEqual(await recipients(),[ids[0]]);
+    await queueDeadlineReminders(database,ids[1]);
+    assert.deepEqual(await recipients(),ids.slice(0,2),'turning off task push does not disable in-portal reminders');
+   }finally{
+    await database.query('DELETE FROM people WHERE id=ANY($1::bigint[])',[ids]);
+   }
   });
   await t.test('only assignees may mark tasks blocked and unblock before completion',async()=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Blocked scenario',status:'current'},admin);
