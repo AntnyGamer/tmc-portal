@@ -613,7 +613,8 @@ test('simultaneous recent-count calls share one scan and ignore results invalida
  const c=drive.recentCount();
  assert.equal(requests,2,'an invalidation launches a new scan instead of waiting for stale data');
  release({data:{files:[firstFile]}});
- assert.deepEqual(await Promise.all([a,b,c]),[2,1,2]);
+ assert.deepEqual(await Promise.all([a,b,c]),[2,2,2],
+  'every caller must use the post-invalidation result, even if sharing an old scan');
  assert.equal(await drive.recentCount(),2);
  assert.equal(requests,2);
 });
