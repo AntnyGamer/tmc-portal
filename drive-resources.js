@@ -441,8 +441,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return {...(safeFile(data)||{id,name:clean}),previousName:original.name};
  }
  async function trash(id){
-  const original=await lookup(id);
+  const original=await checkedMetadata(id,',md5Checksum');
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
+  // Original files remain in Google Drive Trash. Unlike originals, generated
+  // playback files and posters are disposable and must never linger after removal.
+  if(isVideo(original)&&/^[a-f0-9]{32}$/.test(original.md5Checksum||'')){
+   try{await deletePreparedVideoAssets(original);}
+   catch(error){console.error('Video preview cleanup after trash failed:',error.code||error.name);}
+  }
   return {ok:true,previousName:original.name};
  }
  return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
