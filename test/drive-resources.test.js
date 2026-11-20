@@ -295,7 +295,7 @@ test('raster images without Google thumbnails can be displayed through the priva
  assert.deepEqual(Buffer.concat(parts.map(p=>Buffer.from(p))),validPng);
 });
 
-test('raster images fall back to original bytes when Google rejects its thumbnail URL',async()=>{
+test('WebP thumbnails read original bytes without contacting Google-generated thumbnails',async()=>{
  const calls=[],validWebp=Buffer.from('524946460000000057454250','hex');
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
@@ -307,8 +307,8 @@ test('raster images fall back to original bytes when Google rejects its thumbnai
  }});
  const preview=await drive.thumbnail(FILE);
  assert.equal(preview.mimeType,'image/webp');
- assert.equal(calls.length,3);
- assert.equal(calls[2].params.alt,'media');
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].params.alt,'media');
  const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
  assert.deepEqual(Buffer.concat(chunks.map(c=>Buffer.from(c))),validWebp);
  const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
@@ -524,4 +524,32 @@ test('video asset lookup follows partial Drive pages and ignores mismatched meta
  assert.equal(result.playback.id,mp4.id);
  assert.equal(result.poster.id,poster.id);
  assert.equal(pages,2,'the first partial page must not hide the valid poster');
+});
+
+test('PNG and WebP thumbnails preserve original transparency-capable bytes',async()=>{
+ const samples=[
+  {mimeType:'image/png',bytes:Buffer.from('89504e470d0a1a0a0000000000000000','hex')},
+  {mimeType:'image/webp',bytes:Buffer.from('52494646080000005745425056503820','hex')}
+ ];
+ for(const sample of samples){
+  const calls=[];
+  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+   calls.push(opts);
+   if(opts.url.endsWith('/'+FILE)&&!opts.params?.alt)
+    return {data:{id:FILE,name:'Transparent artwork',mimeType:sample.mimeType,
+     size:String(sample.bytes.length),parents:[FOLDER],
+     thumbnailLink:'https://lh3.googleusercontent.com/flattened-preview'}};
+   if(opts.params?.alt==='media')return {data:Readable.from([sample.bytes]),
+    headers:new Headers({'content-type':'application/octet-stream'})};
+   throw Error('Unexpected Drive request for alpha-capable image: '+opts.url);
+  }});
+  const preview=await drive.thumbnail(FILE);
+  assert.equal(preview.mimeType,sample.mimeType);
+  const received=[];
+  for await(const bytes of preview.stream)received.push(bytes);
+  assert.deepEqual(Buffer.concat(received),sample.bytes);
+  assert.equal(calls.filter(call=>call.params?.alt==='media').length,1);
+  assert.equal(calls.some(call=>call.url.includes('googleusercontent.com')),false,
+   'Google-generated thumbnails may replace transparency with an opaque background');
+ }
 });

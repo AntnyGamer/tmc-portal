@@ -2937,3 +2937,36 @@ test('leadership retains the original dashboard',async t=>{
  assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('mainAssignmentsAnchor'));
  assert.equal(p.$('taskPageTitle').textContent,'Tasks');
 });
+
+test('transparent PNG and WebP keep alpha styling in tiles and full preview',async t=>{
+ const images=[
+  {id:'1saPzq4v1GdKX6T23bYT',name:'Transparent PNG',mimeType:'image/png',size:2000},
+  {id:'1TnC38wNAd8PPkn9eXYz',name:'Transparent WebP',mimeType:'image/webp',size:2000},
+  {id:'18cf67M28ph2QdkJ99L',name:'Ordinary JPEG',mimeType:'image/jpeg',size:2000}
+ ];
+ const p=await portal(t,url=>url==='/api/resources?scope=member'?
+  json({configured:true,files:images,canManage:false}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const cards=[...p.$('resourcesList').querySelectorAll('.resource-row')];
+ assert.equal(cards.length,3);
+ assert.equal(cards[0].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),true);
+ assert.equal(cards[1].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),true);
+ assert.equal(cards[2].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),false);
+ cards[0].querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),true);
+ assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
+  '/api/resources/'+images[0].id+'/preview?scope=member');
+ p.$('resourcePreviewDialog').close();
+ assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),false);
+ cards[2].querySelector('[data-resource-preview]').click();
+ assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),false);
+ p.$('resourcePreviewDialog').close();
+ const broken=cards[1].querySelector('img.resource-thumbnail');
+ broken.dispatchEvent(new p.w.Event('error'));
+ broken.dispatchEvent(new p.w.Event('error'));
+ assert.equal(cards[1].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),false);
+ assert.equal(cards[1].querySelector('.resource-thumbnail-fallback').textContent.includes('Preview unavailable'),true);
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.resource-thumbnail-area\.resource-alpha \.resource-thumbnail\{background:transparent\}/);
+ assert.match(css,/\.resource-preview-stage\.resource-alpha/);
+});

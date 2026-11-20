@@ -378,6 +378,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
    }catch(error){stream.destroy?.();throw error;}
   };
+  // Drive-generated thumbnails may flatten a PNG or WebP's transparent
+  // pixels against white. Prefer verified original bytes so alpha survives.
+  // The existing 25 MB image limit avoids turning huge files into thumbnails.
+  if(['image/png','image/webp'].includes(meta.mimeType)&&Number(meta.size)>0&&Number(meta.size)<=MAX_BYTES)
+   return original();
   if(!meta.thumbnailLink)return original();
   let url;
   try{url=new URL(meta.thumbnailLink);}
