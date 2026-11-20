@@ -52,6 +52,27 @@ async function prepareVideo(source,{download,publish}){
 }
 
 // Keep processing isolated to one encode and prevent any account from flooding the queue.
+// Regenerate a missing poster from the already converted MP4; never encode
+// the original a second time just because a thumbnail step failed.
+async function preparePoster(copy,{download,publish}){
+ const directory=await mkdtemp(path.join(os.tmpdir(),'tmc-poster-'));
+ const input=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
+ const signal=AbortSignal.timeout(PREPARATION_TIMEOUT);
+ try{
+  const stream=await download(signal);
+  let bytes=0;
+  await pipeline(stream,new Transform({transform(chunk,encoding,done){
+   bytes+=chunk.length;
+   if(bytes>Number(copy.size))return done(Error('The playable copy changed during poster generation.'));
+   done(null,chunk);
+  }}),createWriteStream(input,{flags:'wx'}),{signal});
+  if(bytes!==Number(copy.size))throw Error('The playable copy is incomplete.');
+  await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1','-threads','1','-i',input,'-an',
+   '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
+  await publish(poster,'jpg',signal);
+ }finally{await rm(directory,{recursive:true,force:true});}
+}
+
 function createVideoPreparationQueue(){
  const active=new Map(),failures=new Map(),limits=new Map();
  let tail=Promise.resolve();
@@ -80,4 +101,4 @@ function createVideoPreparationQueue(){
  };
 }
 
-module.exports={MAX_SOURCE_BYTES,prepareVideo,createVideoPreparationQueue};
+module.exports={MAX_SOURCE_BYTES,prepareVideo,preparePoster,createVideoPreparationQueue};
