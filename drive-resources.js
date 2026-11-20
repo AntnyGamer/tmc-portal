@@ -209,35 +209,29 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     throw failure('The original video changed during preparation.',409);
    return source;
   }
+  async function downloadForPreparation(file,message,signal){
+   const response=await serveVideo(new Request('https://portal.invalid/',{signal}),file.id,'watch',
+    {...file,accessToken:await accessToken()});
+   if(!response.ok||!response.body){await discard(response.body);throw failure(message);}
+   return response.body;
+  }
+  async function publishPreparedAsset(localPath,extension,signal){
+   const current=await currentSource();
+   if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
+  }
   const source=await currentSource();
   const prior=await findVideoAsset(source,'mp4');
   if(prior){
    if(await findVideoAsset(source,'jpg'))return;
    await preparePoster(prior,{
-    async download(signal){
-     const response=await serveVideo(new Request('https://portal.invalid/',{signal}),prior.id,'watch',
-      {...prior,accessToken:await accessToken()});
-     if(!response.ok||!response.body){await discard(response.body);throw failure('The playable copy cannot be read.');}
-     return response.body;
-    },
-    async publish(localPath,extension,signal){
-     const current=await currentSource();
-     if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
-    }
+    download:signal=>downloadForPreparation(prior,'The playable copy cannot be read.',signal),
+    publish:publishPreparedAsset
    });
    return;
   }
   await prepareVideo(source,{
-   async download(signal){
-    const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
-     {...source,accessToken:await accessToken()});
-    if(!response.ok||!response.body){await discard(response.body);throw failure('Google Drive could not deliver the original video.');}
-    return response.body;
-   },
-   async publish(localPath,extension,signal){
-    const current=await currentSource();
-    if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
-   }
+   download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
+   publish:publishPreparedAsset
   });
  }
  // The original Drive file remains untouched. Preview copies are permanently
