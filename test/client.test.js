@@ -2505,7 +2505,7 @@ test('large private videos use separate playback and direct-download URLs',async
  const downloadUrl='https://video.example.workers.dev/video/'+id+'?mode=download&ticket=download-test';
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files,canManage:false});
-  if(url===ticketPath)return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
+  if(url.startsWith(ticketPath))return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
  });
  p.activate();
  p.$('shortcutResources').click();await turn();await turn();
@@ -2533,7 +2533,7 @@ test('large private videos use separate playback and direct-download URLs',async
  item.querySelector('button[data-resource-download]').click();
  await turn();await turn();
  assert.equal(downloaded,downloadUrl);
- assert.equal(p.requests.filter(x=>x.url===ticketPath).length,2);
+ assert.equal(p.requests.filter(x=>x.url.startsWith(ticketPath)).length,2);
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
  assert.equal(p.$('resourcesList').querySelector('video'),null);
@@ -2546,7 +2546,7 @@ test('a video with audio-only metadata switches to the compatible copy and keeps
  const downloadUrl='https://video.example/video/original-download';
  const p=await portal(t,(url,options)=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3,hasThumbnail:false}]});
-  if(url===ticketPath||url===preparePath){
+  if(url.startsWith(ticketPath)||url===preparePath){
    if(url===preparePath)assert.equal(options.method,'POST');
    return json({watchUrl:url===preparePath?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
   }
@@ -2574,7 +2574,7 @@ test('a high-bitrate video shows preparation without loading or playing the orig
  let finishPreparation;
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'4K recording.mp4',mimeType:'video/mp4',size:46000000}]});
-  if(url===base+'/video-ticket?scope=member')return json({watchUrl:original,downloadUrl,expiresAt:Date.now()+60000,prepareFirst:true});
+  if(url.startsWith(base+'/video-ticket?scope=member'))return json({watchUrl:original,downloadUrl,expiresAt:Date.now()+60000,prepareFirst:true});
   if(url===base+'/video-compatible?scope=member')return new Promise(resolve=>{finishPreparation=resolve;});
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
@@ -2596,7 +2596,7 @@ test('a failed Worker video automatically retries the signed-in portal stream',a
  const directWatchUrl='/api/resources/'+id+'/video-stream?scope=member&mode=watch';
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:128}]});
-  if(url===ticketPath)return json({watchUrl,directWatchUrl,downloadUrl:'https://video.example/download',expiresAt:Date.now()+60000});
+  if(url.startsWith(ticketPath))return json({watchUrl,directWatchUrl,downloadUrl:'https://video.example/download',expiresAt:Date.now()+60000});
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  p.$('resourcesList').querySelector('[data-resource-preview]').click();await turn();await turn();
@@ -2784,7 +2784,7 @@ test('expired video previews renew seeks and download buttons request fresh link
  let tickets=0,downloaded=null;
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3}],canManage:false});
-  if(url===ticketPath){
+  if(url.startsWith(ticketPath)){
    tickets++;
    return json({
     watchUrl:'https://video.example/video/'+id+'?mode=watch&ticket=watch-'+tickets,
@@ -2818,7 +2818,7 @@ test('small videos retain the original download route when no Worker is configur
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')
    return json({configured:true,files:[{id,name:'Short.mp4',mimeType:'video/mp4',size:10*1024*1024}],canManage:false});
-  if(url==='/api/resources/'+id+'/video-ticket?scope=member')
+  if(url.startsWith('/api/resources/'+id+'/video-ticket?scope=member'))
    return json({error:'Video streaming is not configured yet.'},503);
  });
  p.activate();
