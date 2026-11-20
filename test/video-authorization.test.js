@@ -49,13 +49,13 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   ['unrelated_root_12345',{id:'unrelated_root_12345',mimeType:'application/vnd.google-apps.folder',parents:[]}]
  ]);
  let metadataReads=0,tokenReads=0,providerFailure=false;
- let preparedCopy,uploadForTest;
+ let preparedCopy,preparedPoster,uploadForTest;
  t.mock.method(UserRefreshClient.prototype,'request',async opts=>{
   if(opts.url.endsWith('/userinfo'))return {data:{email:'themoralcoalition@gmail.com',email_verified:true}};
   if(providerFailure)throw Error('Provider leaked '+accessToken+' synthetic-refresh-token');
   if(uploadForTest&&opts.url.startsWith('https://www.googleapis.com/upload/drive/v3/files'))return uploadForTest(opts);
   if(opts.params?.q){
-   if(opts.params.q.includes('name ='))return {data:{files:preparedCopy?[preparedCopy]:[]}};
+   if(opts.params.q.includes('name ='))return {data:{files:[preparedCopy,preparedPoster].filter(Boolean)}};
    assert.equal(opts.params.q,`'${shared}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
    const listed=[files.get(sharedId),preparedCopy].filter(Boolean);
    return {data:{files:listed,...(opts.params.pageToken?{}:{nextPageToken:'next-page'})}};
@@ -163,7 +163,9 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   const source=files.get(sharedId),copyId='compatible_video_12345',checksum='a'.repeat(32);
   source.md5Checksum=checksum;
   preparedCopy={id:copyId,name:previewAssetName(sharedId,checksum,'mp4'),mimeType:'video/mp4',size:'21000',parents:[shared]};
-  files.set(copyId,preparedCopy);
+  preparedPoster={id:'compatible_poster_1234',name:previewAssetName(sharedId,checksum,'jpg'),
+   mimeType:'image/jpeg',size:'200',parents:[shared]};
+  files.set(copyId,preparedCopy);files.set(preparedPoster.id,preparedPoster);
   const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
   try{
    const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
@@ -178,7 +180,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    source.parents=[shared];source.trashed=true;assert.equal((await readCopy()).status,404);
   }finally{
    source.parents=[shared];source.trashed=false;delete source.md5Checksum;
-   files.delete(copyId);preparedCopy=undefined;
+   files.delete(copyId);files.delete(preparedPoster?.id);preparedCopy=undefined;preparedPoster=undefined;
   }
  });
 
@@ -215,7 +217,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
     assert.equal(opts.headers['Content-Range'],`bytes 0-${Number(file.size)-1}/${file.size}`);
     assert.equal(opts.data.length,Number(file.size));
     if(id===copyId)preparedCopy=file;
-    else assert.equal(opts.data.subarray(0,2).toString('hex'),'ffd8');
+    else{preparedPoster=file;assert.equal(opts.data.subarray(0,2).toString('hex'),'ffd8');}
     files.set(id,file);
     return {status:201,data:file};
    };
@@ -234,7 +236,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    assert.equal(cached.body.watchUrl,ready.body.watchUrl);
    assert.ok(files.has(posterId));assert.equal(originals.length,1,'polling does not enqueue another conversion');
   }finally{
-   uploadForTest=undefined;preparedCopy=undefined;files.delete(posterId);files.delete(copyId);
+   uploadForTest=undefined;preparedCopy=undefined;preparedPoster=undefined;files.delete(posterId);files.delete(copyId);
    source.size=originalSize;delete source.md5Checksum;delete source.videoMediaMetadata;
    await rm(directory,{recursive:true,force:true});
   }
