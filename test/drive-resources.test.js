@@ -389,6 +389,8 @@ test('prepared MP4 and JPG are hidden from resources and hard-deleted without de
  assert.deepEqual(listed.files.map(f=>f.id),[FILE]);
  await drive.deletePreparedVideoAssets(source);
  assert.deepEqual(deleted,[OTHER,posterId]);
+ assert.equal(calls.filter(call=>call.params?.q?.includes('name =')).length,1,
+  'one scoped lookup should identify both preview files');
  assert.ok(!deleted.includes(FILE),'the original must never be permanently deleted');
 
  deleted.length=0;
@@ -459,4 +461,35 @@ test('compatible video and poster share one Drive lookup without trusting mismat
  assert.equal(result.poster.id,poster.id);
  assert.equal(metadataCount,1);
  assert.equal(lookupCount,1,'both prepared assets should be discovered in one list request');
+});
+
+test('cleanup also deletes a standalone poster after its MP4 was already removed',async()=>{
+ const checksum='e'.repeat(32);
+ const source={id:FILE,name:'Original.mp4',size:'4096',mimeType:'video/mp4',
+  parents:[FOLDER],md5Checksum:checksum};
+ const poster={id:'orphan_poster_12345',name:previewAssetName(FILE,checksum,'jpg'),
+  mimeType:'image/jpeg',parents:[FOLDER],size:'1024'};
+ const calls=[],deleted=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='DELETE'){deleted.push(opts.url.split('/').at(-1));return {data:null};}
+  if(opts.params?.q)return {data:{files:[poster]}};
+  throw Error('Unexpected Drive operation');
+ }});
+ await drive.deletePreparedVideoAssets(source);
+ assert.deepEqual(deleted,[poster.id]);
+ assert.equal(calls.filter(call=>call.params?.q).length,1);
+});
+
+test('stale preview searches exclude young files before downloading Drive result pages',async()=>{
+ const cutoff=Date.now()-2*60*60_000;
+ let query=null;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url,'https://www.googleapis.com/drive/v3/files');
+  query=opts.params.q;
+  return {data:{files:[]}};
+ }});
+ assert.equal(await drive.purgeStaleVideoAssets(()=>false,'member',cutoff),0);
+ assert.ok(query.includes("name contains '"+PREVIEW_ASSET_PREFIX+"'"));
+ assert.ok(query.includes("createdTime < '"+new Date(cutoff).toISOString()+"'"));
 });
