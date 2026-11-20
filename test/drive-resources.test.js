@@ -389,6 +389,8 @@ test('prepared MP4 and JPG are hidden from resources and hard-deleted without de
  assert.deepEqual(listed.files.map(f=>f.id),[FILE]);
  await drive.deletePreparedVideoAssets(source);
  assert.deepEqual(deleted,[OTHER,posterId]);
+ assert.equal(calls.filter(call=>call.params?.q?.includes('name =')).length,1,
+  'one scoped lookup should identify both preview files');
  assert.ok(!deleted.includes(FILE),'the original must never be permanently deleted');
 
  deleted.length=0;
@@ -426,6 +428,102 @@ test('orphan cleanup removes old matching media only within the authorized resou
  assert.ok(!deleted.includes(wrongType.id));
  assert.ok(!deleted.includes(fresh.id));
  assert.ok(!deleted.includes(outOfScope.id));
+});
+
+test('compatible video and poster share one Drive lookup without trusting mismatched files',async()=>{
+ const checksum='b'.repeat(32),source={
+  id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
+  md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
+ };
+ const copy={id:OTHER,name:previewAssetName(FILE,checksum,'mp4'),
+  mimeType:'video/mp4',parents:[FOLDER],size:'2500000'};
+ const poster={id:'poster_preview_12345',name:previewAssetName(FILE,checksum,'jpg'),
+  mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
+ const wrongParent={...poster,id:'bad_parent_123456',parents:['outside_folder_12345']};
+ const wrongType={...poster,id:'bad_type_1234567',mimeType:'application/pdf'};
+ let lookupCount=0,metadataCount=0;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/'+FILE)){
+   metadataCount++;return {data:source};
+  }
+  if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
+   lookupCount++;
+   assert.ok(opts.params.q.includes("'"+FOLDER+"' in parents and trashed = false"));
+   assert.ok(opts.params.q.includes("name = '"+copy.name+"'"));
+   assert.ok(opts.params.q.includes("name = '"+poster.name+"'"));
+   assert.ok(opts.params.q.includes("mimeType = 'video/mp4'"));
+   assert.ok(opts.params.q.includes("mimeType = 'image/jpeg'"));
+   return {data:{files:[wrongParent,wrongType,copy,poster]}};
+  }
+  throw Error('Unexpected Drive request');
+ }});
+ const result=await drive.videoPreviewInfo(FILE);
+ assert.equal(result.preferCompatible,true);
+ assert.equal(result.playback.id,OTHER);
+ assert.equal(result.poster.id,poster.id);
+ assert.equal(metadataCount,1);
+ assert.equal(lookupCount,1,'both prepared assets should be discovered in one list request');
+});
+
+test('cleanup also deletes a standalone poster after its MP4 was already removed',async()=>{
+ const checksum='e'.repeat(32);
+ const source={id:FILE,name:'Original.mp4',size:'4096',mimeType:'video/mp4',
+  parents:[FOLDER],md5Checksum:checksum};
+ const poster={id:'orphan_poster_12345',name:previewAssetName(FILE,checksum,'jpg'),
+  mimeType:'image/jpeg',parents:[FOLDER],size:'1024'};
+ const calls=[],deleted=[];
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='DELETE'){deleted.push(opts.url.split('/').at(-1));return {data:null};}
+  if(opts.params?.q)return {data:{files:[poster]}};
+  throw Error('Unexpected Drive operation');
+ }});
+ await drive.deletePreparedVideoAssets(source);
+ assert.deepEqual(deleted,[poster.id]);
+ assert.equal(calls.filter(call=>call.params?.q).length,1);
+});
+
+test('stale preview searches exclude young files before downloading Drive result pages',async()=>{
+ const cutoff=Date.now()-2*60*60_000;
+ let query=null;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  assert.equal(opts.url,'https://www.googleapis.com/drive/v3/files');
+  query=opts.params.q;
+  return {data:{files:[]}};
+ }});
+ assert.equal(await drive.purgeStaleVideoAssets(()=>false,'member',cutoff),0);
+ assert.ok(query.includes("name contains '"+PREVIEW_ASSET_PREFIX+"'"));
+ assert.ok(query.includes("createdTime < '"+new Date(cutoff).toISOString()+"'"));
+});
+
+test('video asset lookup follows partial Drive pages and ignores mismatched metadata',async()=>{
+ const checksum='f'.repeat(32),source={
+  id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
+  md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
+ };
+ const mp4={id:OTHER,name:previewAssetName(FILE,checksum,'mp4'),
+  mimeType:'video/mp4',parents:[FOLDER],size:'2500000'};
+ const poster={id:'poster_preview_12346',name:previewAssetName(FILE,checksum,'jpg'),
+  mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
+ let pages=0;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:source};
+  if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
+   assert.ok(opts.params.fields.includes('nextPageToken'));
+   if(!opts.params.pageToken){
+    pages++;
+    return {data:{files:[mp4,{...poster,parents:['outside_parent_12345']}],nextPageToken:'more-previews'}};
+   }
+   assert.equal(opts.params.pageToken,'more-previews');
+   pages++;
+   return {data:{files:[poster]}};
+  }
+  throw Error('Unexpected Drive request');
+ }});
+ const result=await drive.videoPreviewInfo(FILE);
+ assert.equal(result.playback.id,mp4.id);
+ assert.equal(result.poster.id,poster.id);
+ assert.equal(pages,2,'the first partial page must not hide the valid poster');
 });
 
 test('PNG and WebP thumbnails preserve original transparency-capable bytes',async()=>{

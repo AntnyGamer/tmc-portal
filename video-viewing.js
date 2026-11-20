@@ -12,7 +12,6 @@ function createVideoViewRegistry(){
  const entries=new Map();
  const key=(scope,id,checksum)=>scope+':'+id+':'+checksum;
  const viewer=(sid,id)=>sid+':'+id;
- function entry(scope,source){return entries.get(key(scope,source.id,source.md5Checksum));}
  async function remember(scope,drive,source,sid,viewId){
   const id=validViewId(viewId);
   if(!id){const error=Error('Invalid video view identifier.');error.status=400;throw error;}

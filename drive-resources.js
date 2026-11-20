@@ -146,15 +146,43 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
    file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
  }
+ // Read both prepared assets with one scoped Drive search. The results are
+ // still checked locally for exact names, types, parent and nonempty sizes.
+ async function findVideoPreviewAssets(source){
+  const parent=source.parents[0];
+  const names=['mp4','jpg'].map(ext=>previewAssetName(source.id,source.md5Checksum,ext));
+  if(names.some(name=>!name))return {playback:null,poster:null};
+  const types=['video/mp4','image/jpeg'];
+  const found=[null,null];
+  let pageToken;
+  // Drive may return fewer than pageSize items and still supply a next page.
+  // Include MIME filters to avoid unrelated files with duplicate names.
+  for(let page=0;page<20;page++){
+   const {data}=await request({method:'GET',url:API,params:{
+    q:`'${parent}' in parents and trashed = false and ((name = '${names[0]}' and mimeType = '${types[0]}') or (name = '${names[1]}' and mimeType = '${types[1]}'))`,
+    fields:'nextPageToken,files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true,
+    ...(pageToken?{pageToken}:{})
+   }});
+   for(const file of data.files||[]){
+    const index=names.indexOf(file?.name);
+    if(index<0||found[index]||file.mimeType!==types[index]||
+     file.parents?.length!==1||file.parents[0]!==parent||
+     !validId(file.id)||!Number.isFinite(Number(file.size))||Number(file.size)<=0)continue;
+    found[index]=safeFile(file);
+   }
+   pageToken=data.nextPageToken||null;
+   if(!pageToken||found.every(Boolean))break;
+  }
+  return {playback:found[0],poster:found[1]};
+ }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
   const duration=Number(source.videoMediaMetadata?.durationMillis);
   const preferCompatible=isVideo(source)&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
   const playable=isVideo(source)&&(forceCompatible||preferCompatible);
-  const playback=playable?await findVideoAsset(source,'mp4'):null;
-  const poster=playback?await findVideoAsset(source,'jpg'):null;
-  return {source,preferCompatible,playback,poster};
+  const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
+  return {source,preferCompatible,playback,poster:playback?poster:null};
  }
  async function uploadVideoAsset(source,localPath,extension,signal){
   const name=previewAssetName(source.id,source.md5Checksum,extension);
@@ -175,14 +203,17 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const uploadOptions={method:'PUT',url:url.href,signal,redirect:'manual',timeout:60_000,
     validateStatus:status=>status===200||status===201||status===308};
    let offset=0,retries=0;
+   // Drive acknowledges each chunk before the next is sent, so one 4 MiB
+   // buffer can be reused instead of allocating one for every upload part.
+   const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size));
    while(offset<size){
-    const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size-offset));
-    const {bytesRead}=await input.read(buffer,0,buffer.length,offset);
-    if(bytesRead!==buffer.length)throw failure('The prepared file could not be read.');
+    const chunk=buffer.subarray(0,Math.min(buffer.length,size-offset));
+    const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
+    if(bytesRead!==chunk.length)throw failure('The prepared file could not be read.');
     let result;
     try{
-     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(buffer.length),
-      'Content-Range':`bytes ${offset}-${offset+buffer.length-1}/${size}`},data:buffer});
+     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(chunk.length),
+      'Content-Range':`bytes ${offset}-${offset+chunk.length-1}/${size}`},data:chunk});
     }catch(error){
      if(signal.aborted||retries>=2)throw error;
      result=await request({...uploadOptions,headers:{'Content-Length':'0','Content-Range':'bytes */'+size},data:Buffer.alloc(0)});
@@ -194,7 +225,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     const range=responseHeader(result,'range');
     const progress=range?/^bytes=0-(\d+)$/.exec(range):null;
     const next=range?(progress?Number(progress[1])+1:NaN):0;
-    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+buffer.length)
+    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+chunk.length)
      throw failure('Google Drive reported unexpected upload progress.');
     retries=next===offset?retries+1:0;
     if(retries>2)throw failure('The upload stopped making progress.');
@@ -209,42 +240,38 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     throw failure('The original video changed during preparation.',409);
    return source;
   }
+  async function downloadForPreparation(file,message,signal){
+   const response=await serveVideo(new Request('https://portal.invalid/',{signal}),file.id,'watch',
+    {...file,accessToken:await accessToken()});
+   if(!response.ok||!response.body){await discard(response.body);throw failure(message);}
+   return response.body;
+  }
+  async function publishPreparedAsset(localPath,extension,signal){
+   const current=await currentSource();
+   if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
+  }
   const source=await currentSource();
-  const prior=await findVideoAsset(source,'mp4');
+  const {playback:prior,poster}=await findVideoPreviewAssets(source);
   if(prior){
-   if(await findVideoAsset(source,'jpg'))return;
+   if(poster)return;
    await preparePoster(prior,{
-    async download(signal){
-     const response=await serveVideo(new Request('https://portal.invalid/',{signal}),prior.id,'watch',
-      {...prior,accessToken:await accessToken()});
-     if(!response.ok||!response.body){await discard(response.body);throw failure('The playable copy cannot be read.');}
-     return response.body;
-    },
-    async publish(localPath,extension,signal){
-     const current=await currentSource();
-     if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
-    }
+    download:signal=>downloadForPreparation(prior,'The playable copy cannot be read.',signal),
+    publish:publishPreparedAsset
    });
    return;
   }
   await prepareVideo(source,{
-   async download(signal){
-    const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
-     {...source,accessToken:await accessToken()});
-    if(!response.ok||!response.body){await discard(response.body);throw failure('Google Drive could not deliver the original video.');}
-    return response.body;
-   },
-   async publish(localPath,extension,signal){
-    const current=await currentSource();
-    if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
-   }
+   download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
+   publish:publishPreparedAsset
   });
  }
  // The original Drive file remains untouched. Preview copies are permanently
  // deleted (not moved to Trash) when no viewer holds the temporary lease.
  async function deletePreparedVideoAssets(source){
-  for(const extension of ['mp4','jpg']){
-   const prepared=await findVideoAsset(source,extension);
+  // One Drive lookup locates both temporary assets. Delete a poster even if
+  // its MP4 was already removed by a prior partial cleanup attempt.
+  const {playback,poster}=await findVideoPreviewAssets(source);
+  for(const prepared of [playback,poster]){
    if(!prepared)continue;
    await request({method:'DELETE',url:API+'/'+encodeURIComponent(prepared.id),
     params:{supportsAllDrives:true}});
@@ -256,7 +283,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   let token,checked=0,deleted=0;
   do{
    const {data}=await request({method:'GET',url:API,params:{
-    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false`,
+    // Google Drive can filter by creation date. Avoid downloading pages of
+    // recent previews that local checks would discard as too young anyway.
+    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false and createdTime < '${new Date(olderThan).toISOString()}'`,
     fields:'nextPageToken,files(id,name,parents,createdTime,mimeType)',
     pageSize:100,supportsAllDrives:true,...(token?{pageToken:token}:{})
    }});
