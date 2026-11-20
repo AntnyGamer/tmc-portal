@@ -5,6 +5,13 @@ const crypto=require('node:crypto');
 const {generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes}=require('../push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
+// Restore both environment values, including unset keys, after each test.
+function restoreVapidKeys(previous){
+ if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
+ else process.env.VAPID_PUBLIC_KEY=previous[0];
+ if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
+ else process.env.VAPID_PRIVATE_KEY=previous[1];
+}
 test('push VAPID keys are valid and unsupported endpoints cannot reach the server',()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
@@ -23,10 +30,7 @@ test('push VAPID keys are valid and unsupported endpoints cannot reach the serve
   process.env.VAPID_PRIVATE_KEY=generateKeys().privateKey;
   assert.equal(available(),false,'Mismatched keys must not activate push delivery');
  }finally{
-  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
-  else process.env.VAPID_PUBLIC_KEY=previous[0];
-  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
-  else process.env.VAPID_PRIVATE_KEY=previous[1];
+  restoreVapidKeys(previous);
  }
 });
 test('push VAPID key validation is reused until credentials change',()=>{
@@ -57,10 +61,7 @@ test('push VAPID key validation is reused until credentials change',()=>{
   process.env.VAPID_PRIVATE_KEY=second.privateKey;
   assert.notStrictEqual(vapidKey(),rotated,'restoring keys after removal validates them again');
  }finally{
-  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
-  else process.env.VAPID_PUBLIC_KEY=previous[0];
-  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
-  else process.env.VAPID_PRIVATE_KEY=previous[1];
+  restoreVapidKeys(previous);
  }
 });
 
@@ -95,10 +96,7 @@ test('VAPID signs a valid empty push request without sending private content',as
   assert.equal(seen,1);
  }finally{
   global.fetch=oldFetch;
-  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
-  else process.env.VAPID_PUBLIC_KEY=previous[0];
-  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
-  else process.env.VAPID_PRIVATE_KEY=previous[1];
+  restoreVapidKeys(previous);
  }
 });
 test('push queue advances both event cursors only after accepted delivery',async()=>{
@@ -132,9 +130,6 @@ test('push queue advances both event cursors only after accepted delivery',async
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
  }finally{
   global.fetch=oldFetch;
-  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
-  else process.env.VAPID_PUBLIC_KEY=previous[0];
-  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
-  else process.env.VAPID_PRIVATE_KEY=previous[1];
+  restoreVapidKeys(previous);
  }
 });

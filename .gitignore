@@ -4,6 +4,7 @@ node_modules/
 !.env.example
 *.log
 
-# Deterministically generated from public/app.js and public/style.css.
+# Versioned bundles are regenerated from public/app.js and public/style.css at build time;
+# historical bundles must not be committed.
 /public/assets/app.*.js
 /public/assets/style.*.css
