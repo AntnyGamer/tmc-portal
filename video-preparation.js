@@ -40,7 +40,7 @@ async function prepareVideo(source,{download,publish}){
   await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1',...inputFormat,'-threads','1','-i',input,
    '-map','0:v:0','-map','0:a:0?',
    '-vf','scale=w=min(iw\\,1280):h=min(ih\\,1280):force_original_aspect_ratio=decrease:force_divisible_by=2',
-   '-c:v','libx264','-threads','1','-preset','veryfast','-crf','21','-maxrate','4M','-bufsize','8M','-pix_fmt','yuv420p',
+   '-c:v','libx264','-threads','1','-preset','veryfast','-crf','21','-fpsmax','30','-maxrate','2500k','-bufsize','5M','-pix_fmt','yuv420p',
    '-c:a','aac','-b:a','128k','-movflags','+faststart',video],signal);
   await publish(video,'mp4',signal);
   try{

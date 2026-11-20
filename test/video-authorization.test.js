@@ -167,10 +167,10 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
   try{
    const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
-   assert.equal(new URL(alternate.body.watchUrl).pathname,'/video/'+copyId);
+   assert.equal(alternate.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
    assert.equal(new URL(alternate.body.downloadUrl).pathname,'/video/'+sharedId);
-   const readCopy=()=>broker(ticketFrom(alternate),copyId);
-   assert.equal((await readCopy()).body.size,21000);
+   const readCopy=()=>fetch(base+alternate.body.watchUrl,{method:'HEAD',headers:{Cookie:cookie('member')}});
+   const preview=await readCopy();assert.equal(preview.status,200);assert.equal(preview.headers.get('content-length'),'21000');
    assert.equal((await issue('member','member',copyId)).status,404);
    assert.equal((await request('/api/resources?scope=member',{cookie:cookie('member')})).body.files.length,1);
    source.md5Checksum='b'.repeat(32);assert.equal((await readCopy()).status,404);
@@ -196,6 +196,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
     '-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','libx264','-threads','1','-c:a','aac',input]);
    const original=await readFile(input);
    source.md5Checksum=createHash('md5').update(original).digest('hex');source.size=String(original.length);
+   source.videoMediaMetadata={durationMillis:'1'};
    t.mock.method(global,'fetch',async(input,options)=>{
     if(String(input)!=='https://www.googleapis.com/drive/v3/files/'+sharedId+'?alt=media')return originalFetch(input,options);
     originals.push(input);
@@ -219,6 +220,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
     return {status:201,data:file};
    };
    const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
+   const originalLinks=await issue();assert.equal(originalLinks.body.prepareFirst,true);
    const first=await fallback();assert.equal(first.status,202);assert.equal(first.body.preparing,true);
    let ready;
    for(let i=0;i<60;i++){
@@ -226,12 +228,14 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
     if(ready.status!==202&&files.has(posterId))break;
    }
    assert.equal(ready?.status,200);
-   assert.equal(new URL(ready.body.watchUrl).pathname,'/video/'+copyId);
+   assert.equal(ready.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
    assert.equal(new URL(ready.body.downloadUrl).pathname,'/video/'+sharedId);
+   const cached=await issue();assert.equal(cached.body.prepareFirst,false);assert.equal(cached.body.compatible,true);
+   assert.equal(cached.body.watchUrl,ready.body.watchUrl);
    assert.ok(files.has(posterId));assert.equal(originals.length,1,'polling does not enqueue another conversion');
   }finally{
    uploadForTest=undefined;preparedCopy=undefined;files.delete(posterId);files.delete(copyId);
-   source.size=originalSize;delete source.md5Checksum;
+   source.size=originalSize;delete source.md5Checksum;delete source.videoMediaMetadata;
    await rm(directory,{recursive:true,force:true});
   }
  });

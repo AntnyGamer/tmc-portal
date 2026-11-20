@@ -17,7 +17,8 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
 function clearResourcePreview(){
@@ -155,7 +156,7 @@ function clearPrivateData(){
  memberResourcesRequest=null;
  resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
  renderResourcePagination();
- $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
@@ -936,6 +937,7 @@ function renderResourceFiles(){
   resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
  }else{
   list.innerHTML=markup;
+  resources.renderedOrder='name-asc';
   const noMatches=document.createElement('p');
   noMatches.className='resource-search-empty';
   noMatches.textContent='No matching resources.';
@@ -967,6 +969,29 @@ function renderResourceFiles(){
  }
  resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
 }
+function sortResourceCards(){
+ const order=$('resourcesSort').value;
+ if(resources.nextPageToken||resources.renderedOrder===order||!resources.emptyMessage)return;
+ const indexes=resources.files.map((file,i)=>i);
+ if(order!=='name-asc')indexes.sort((i,j)=>{
+  const a=resources.files[i],b=resources.files[j],name=resourceNameOrder.compare(a.name,b.name);
+  if(order==='name-desc')return -name;
+  const aSized=Number.isFinite(a.size),bSized=Number.isFinite(b.size);
+  if(aSized!==bSized)return aSized?-1:1;
+  return (aSized?(order==='size-asc'?a.size-b.size:b.size-a.size):0)||name;
+ });
+ const list=$('resourcesList');
+ let next=resources.emptyMessage;
+ for(let i=indexes.length-1;i>=0;i--){
+  const card=resources.cards[indexes[i]];
+  if(card.nextElementSibling!==next){
+   if(typeof list.moveBefore==='function')list.moveBefore(card,next);
+   else list.insertBefore(card,next);
+  }
+  next=card;
+ }
+ resources.renderedOrder=order;
+}
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
@@ -988,15 +1013,20 @@ async function openResourcePreview(file){
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
    const message=$('resourcePreviewMessage');
-   const directPath=resourcePath('/'+id+'/video-compatible');
+   const preparationPath=resourcePath('/'+id+'/video-compatible');
+   const placeholder=document.createElement('div'),preparationLabel=document.createElement('p'),retry=document.createElement('button');
+   placeholder.className='resource-video-preparation hidden';
+   preparationLabel.className='muted';preparationLabel.setAttribute('role','status');
+   retry.type='button';retry.className='small-btn hidden';retry.textContent='Retry playback';
+   placeholder.append(preparationLabel,retry);
    let expiry=result.expiresAt,directWatchUrl=result.directWatchUrl;
-   let renewing=false,compatible=false,triedCompatible=false,usingDirect=result.watchUrl.startsWith('/');
+   let renewing=false,compatible=Boolean(result.compatible),triedCompatible=compatible,usingDirect=result.watchUrl.startsWith('/');
    let restorePosition=0,resumePlayback=false,loadTimer;
    const current=()=>requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open&&video.isConnected;
    const expired=()=>!usingDirect&&Number.isFinite(expiry)&&Date.now()>=expiry-30000;
-   function playSource(url){
+   function playSource(url,fromBeginning=false){
     clearTimeout(loadTimer);
-    restorePosition=video.currentTime||0;resumePlayback=!video.paused;
+    restorePosition=fromBeginning?0:video.currentTime||0;resumePlayback=fromBeginning||!video.paused;
     const replacing=video.hasAttribute('src');
     video.src=url;
     if(replacing)video.load();
@@ -1004,7 +1034,8 @@ async function openResourcePreview(file){
    }
    function switchToDirect(){
     if(usingDirect||!directWatchUrl||renewing)return false;
-    usingDirect=true;message.textContent='Retrying video playback…';playSource(directWatchUrl);
+    usingDirect=true;message.textContent='Retrying video playback…';
+    playSource(directWatchUrl,!placeholder.classList.contains('hidden'));
     return true;
    }
    async function renew(useCompatible=compatible){
@@ -1012,41 +1043,52 @@ async function openResourcePreview(file){
     renewing=true;
     try{
      const deadline=Date.now()+22*60_000;
-     let next=useCompatible?await api(directPath,{method:'POST'}):await api(ticketPath);
+     let next=useCompatible?await api(preparationPath,{method:'POST'}):await api(ticketPath);
      while(next.preparing&&current()){
-      message.textContent='Preparing this video for your browser. The player will switch automatically.';
+      preparationLabel.textContent='Preparing a playable version…';
       if(Date.now()>=deadline)throw Error('This video is still being prepared. Open it again shortly.');
       await new Promise(resolve=>setTimeout(resolve,3000));
       if(!current())return;
-      next=await api(directPath,{method:'POST'});
+      next=await api(preparationPath,{method:'POST'});
      }
      if(!current())return;
-     const switched=useCompatible&&!compatible;
-     compatible=useCompatible;
+     const switched=(useCompatible||next.compatible)&&!compatible;
+     compatible=useCompatible||Boolean(next.compatible);
      expiry=next.expiresAt;
      directWatchUrl=next.directWatchUrl;
      $('resourcePreviewDownload').href=next.downloadUrl;
-     if(switched)message.textContent='Playing the compatible copy. Download file saves the original.';
+     if(switched)preparationLabel.textContent='Loading playable video…';
      if(next.watchUrl.startsWith('/'))usingDirect=true;
-     playSource(usingDirect&&directWatchUrl?directWatchUrl:next.watchUrl);
+     playSource(usingDirect&&directWatchUrl?directWatchUrl:next.watchUrl,switched);
     }catch(error){
-     if(current())message.textContent=error.message+' You can still download the original.';
+     if(current()){
+      if(!placeholder.classList.contains('hidden')){preparationLabel.textContent=error.message;retry.classList.remove('hidden');}
+      else message.textContent=error.message+' You can still download the original.';
+     }
     }finally{renewing=false;}
+   }
+   function showPreparation(status,failed=false){
+    clearTimeout(loadTimer);
+    video.classList.add('hidden');placeholder.classList.remove('hidden');retry.classList.toggle('hidden',!failed);
+    preparationLabel.textContent=status;message.textContent='';
+    if(video.hasAttribute('src')){video.pause();video.removeAttribute('src');video.load();}
    }
    function tryCompatible(){
     if(triedCompatible||renewing)return false;
     triedCompatible=true;
-    message.textContent='Loading a compatible playback copy…';
+    showPreparation('Preparing a playable version…');
     void renew(true);
     return true;
    }
+   retry.addEventListener('click',()=>{if(current()){triedCompatible=false;compatible=false;tryCompatible();}});
    video.addEventListener('loadedmetadata',()=>{
     if(!current())return;
     clearTimeout(loadTimer);
     if(!video.videoWidth){
-     if(!switchToDirect()&&!tryCompatible()&&compatible)message.textContent='This browser couldn’t display the video. You can still download the original.';
+     if(!tryCompatible()&&compatible)showPreparation('This browser couldn’t display the video.',true);
      return;
     }
+    video.classList.remove('hidden');placeholder.classList.add('hidden');
     if(restorePosition>0&&Number.isFinite(video.duration)&&restorePosition<video.duration)video.currentTime=restorePosition;
     if(resumePlayback)void video.play().catch(()=>{});
     message.textContent=compatible?'Playing the compatible copy. Download file saves the original.':
@@ -1063,15 +1105,19 @@ async function openResourcePreview(file){
     },8000);
    });
    video.addEventListener('error',()=>{
-    if(!current()||renewing)return;
+    if(!current()||renewing||!video.hasAttribute('src'))return;
     clearTimeout(loadTimer);
     if(expired()){void renew();return;}
-    if(!switchToDirect()&&!tryCompatible())message.textContent='Video playback was interrupted. You can still download the original.';
+    if(!switchToDirect()&&!tryCompatible()){
+     if(compatible)showPreparation('Video playback was interrupted.',true);
+     else message.textContent='Video playback was interrupted. You can still download the original.';
+    }
    });
-   stage.replaceChildren(video);
+   stage.replaceChildren(video,placeholder);
    $('resourcePreviewDownload').href=result.downloadUrl;
    message.textContent='Use the video controls to play, pause, seek or go fullscreen.';
-   playSource(result.watchUrl);
+   if(result.prepareFirst)tryCompatible();
+   else playSource(result.watchUrl);
   }catch(error){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
@@ -1144,6 +1190,8 @@ async function loadResources(){
   $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
   renderResourceFiles();
   if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+  if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
+  else sortResourceCards();
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
@@ -1156,22 +1204,35 @@ function renderResourcePagination(){
 }
 async function loadMoreResources(){
  if(!authenticated()||!$('resourcesDialog').open||resources.loadingMore||!resources.nextPageToken)return;
- const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId,cursor=resources.nextPageToken;
+ const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId;
+ const current=()=>version===sessionVersion&&revision===resources.revision&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
+ const visited=new Set();
+ let loaded=false;
  resources.loadingMore=true;renderResourcePagination();
+ if($('resourcesSort').value!=='name-asc')$('resourcesMessage').textContent='Loading all files to sort…';
  try{
-  const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
-  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
-  if(!result.configured||!Array.isArray(result.files)||result.nextPageToken===cursor)throw Error('Refresh the folder and try again.');
-  // The same index handles deduplication and file actions across pages.
-  // Avoid rebuilding a Set of all prior pages for every continuation.
-  for(const file of result.files)if(!resources.fileById.has(file.id)){
-   resources.fileById.set(file.id,file);resources.files.push(file);
+  do{
+   const cursor=resources.nextPageToken;
+   visited.add(cursor);
+   const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
+   if(!current())return;
+   if(!result.configured||!Array.isArray(result.files)||visited.has(result.nextPageToken))throw Error('Refresh the folder and try again.');
+   for(const file of result.files)if(!resources.fileById.has(file.id)){
+    resources.fileById.set(file.id,file);resources.files.push(file);
+   }
+   resources.nextPageToken=result.nextPageToken||null;loaded=true;
+  }while(resources.nextPageToken&&$('resourcesSort').value!=='name-asc');
+  $('resourcesMessage').textContent='';
+ }catch(error){if(current())$('resourcesMessage').textContent=error.message;}
+ finally{
+  if(current()){
+   resources.loadingMore=false;renderResourcePagination();
+   if(loaded){
+    renderResourceFiles();sortResourceCards();
+    if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+   }
   }
-  resources.nextPageToken=result.nextPageToken||null;
-  renderResourceFiles();$('resourcesMessage').textContent='';
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
- }catch(error){if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;}
- finally{if(version===sessionVersion&&revision===resources.revision){resources.loadingMore=false;renderResourcePagination();}}
+ }
 }
 async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
@@ -1236,6 +1297,10 @@ $('resourcesPath').addEventListener('click',event=>{
  void openResourceFolder(id);
 });
 $('resourcesSearch').addEventListener('input',renderResourceFiles);
+$('resourcesSort').addEventListener('change',()=>{
+ if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
+ else sortResourceCards();
+});
 $('resourcesRefresh').addEventListener('click',loadResources);
 $('resourcesMore').addEventListener('click',loadMoreResources);
 $('resourcesHistoryPanel').addEventListener('toggle',()=>{

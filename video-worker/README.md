@@ -72,12 +72,13 @@ the browser cannot load its metadata. The portal relay supports the same byte
 ranges and checks the same Drive folder permissions. If the Worker is unavailable,
 the portal uses the same-origin route from the start.
 
-When the browser cannot decode the image from the original, the portal queues a
-conversion to H.264 and AAC. The player checks for completion and switches to the
-playable copy automatically. The first play may take time, especially for large
-recordings. Render's native runtime provides FFmpeg. The portal runs one conversion
-at a time and caps automatic conversion at a 2 GiB source and 20 minutes of
-processing. The original can be downloaded separately.
+The portal queues conversion to H.264 and AAC for high-bitrate originals and when
+the browser cannot decode an original's video. It stops the original stream during
+preparation and loads the playable copy directly through the signed-in portal.
+The first play may take time, especially for large recordings. Render's native
+runtime provides FFmpeg. The portal runs one conversion at a time and caps
+automatic conversion at a 2 GiB source and 20 minutes of processing. The original
+can be downloaded separately.
 
 The portal writes the playback copy and poster to the original's private Drive
 folder and hides them from the Resources list. It checks the original's current

@@ -2557,14 +2557,37 @@ test('a video with audio-only metadata switches to the compatible copy and keeps
  assert.equal(thumbnail.getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
  thumbnail.dispatchEvent(new p.w.Event('error'));assert.match(card.textContent,/Play video/);
  card.querySelector('[data-resource-preview]').click();await turn();await turn();
- const video=p.$('resourcePreviewStage').querySelector('video');video.load=()=>{};
+ const video=p.$('resourcePreviewStage').querySelector('video');let pauses=0;video.load=()=>{};video.pause=()=>{pauses++;};video.play=()=>Promise.resolve();
  assert.equal(video.src,original);
  video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();await turn();
+ assert.equal(pauses,1,'the audio-only source stops before preparation');
  assert.equal(video.src,compatible);
  assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
  Object.defineProperty(video,'videoWidth',{value:320});
  video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();
  assert.equal(p.requests.filter(request=>request.url===preparePath).length,1);
+});
+
+test('a high-bitrate video shows preparation without loading or playing the original',async t=>{
+ const id='resource_video_high',base='/api/resources/'+id,original='https://video.example/original';
+ const playback='https://video.example/playback',downloadUrl='https://video.example/download';
+ let finishPreparation;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'4K recording.mp4',mimeType:'video/mp4',size:46000000}]});
+  if(url===base+'/video-ticket?scope=member')return json({watchUrl:original,downloadUrl,expiresAt:Date.now()+60000,prepareFirst:true});
+  if(url===base+'/video-compatible?scope=member')return new Promise(resolve=>{finishPreparation=resolve;});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();await turn();await turn();
+ const stage=p.$('resourcePreviewStage'),video=stage.querySelector('video');
+ assert.equal(video.getAttribute('src'),null);assert.ok(video.classList.contains('hidden'));
+ assert.match(stage.textContent,/Preparing a playable version/);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ finishPreparation(json({watchUrl:playback,downloadUrl,expiresAt:Date.now()+60000}));await turn();await turn();
+ assert.equal(video.src,playback);
+ let playCalls=0;video.play=()=>{playCalls++;return Promise.resolve();};
+ Object.defineProperty(video,'videoWidth',{value:1280});video.dispatchEvent(new p.w.Event('loadedmetadata'));
+ assert.equal(video.classList.contains('hidden'),false);assert.equal(playCalls,1);
 });
 
 test('a failed Worker video automatically retries the signed-in portal stream',async t=>{
@@ -2584,6 +2607,34 @@ test('a failed Worker video automatically retries the signed-in portal stream',a
  Object.defineProperty(video,'videoWidth',{value:320});
  video.dispatchEvent(new p.w.Event('loadedmetadata'));
  assert.equal(p.requests.some(request=>request.url.includes('/video-compatible')),false);
+});
+
+test('resource name and size sorts use every page and preserve search and cards',async t=>{
+ const files=[
+  {id:'resource_alpha',name:'Alpha report.pdf',mimeType:'application/pdf',size:60,hasThumbnail:true},
+  {id:'resource_bravo',name:'Bravo report.pdf',mimeType:'application/pdf',size:300,hasThumbnail:true},
+  {id:'resource_charlie',name:'Charlie report.pdf',mimeType:'application/pdf',size:10,hasThumbnail:true},
+  {id:'resource_delta',name:'Delta folder',mimeType:'application/vnd.google-apps.folder',size:null}
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:files.slice(0,2),nextPageToken:'second'});
+  if(url==='/api/resources?scope=member&pageToken=second')return json({configured:true,files:files.slice(2),nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const original=p.$('resourcesList').querySelector('img');
+ const search=p.$('resourcesSearch'),sort=p.$('resourcesSort');
+ const names=()=>[...p.$('resourcesList').querySelectorAll('.resource-row:not([hidden]) .resource-title')].map(b=>b.textContent);
+ const change=order=>{sort.value=order;sort.dispatchEvent(new p.w.Event('change'));};
+ search.value='report';search.dispatchEvent(new p.w.Event('input'));
+ change('size-asc');await turn();await turn();
+ assert.deepEqual(names(),['Charlie report.pdf','Alpha report.pdf','Bravo report.pdf']);
+ assert.equal(p.$('resourcesList').querySelector("[data-resource-preview='resource_alpha']").closest('.resource-row').querySelector('img'),original);
+ assert.equal(search.value,'report');
+ search.value='';search.dispatchEvent(new p.w.Event('input'));
+ change('size-desc');assert.deepEqual(names(),['Bravo report.pdf','Alpha report.pdf','Charlie report.pdf','Delta folder']);
+ change('name-desc');assert.deepEqual(names(),['Delta folder','Charlie report.pdf','Bravo report.pdf','Alpha report.pdf']);
+ change('name-asc');assert.deepEqual(names(),files.map(file=>file.name));
+ assert.equal(p.requests.filter(r=>r.url.includes('pageToken=second')).length,1);
 });
 
 test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{

@@ -5,7 +5,7 @@ const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('./video-tickets');
 const {serveVideo}=require('./video-worker/index.mjs');
-const {prepareVideo}=require('./video-preparation');
+const {MAX_SOURCE_BYTES,prepareVideo}=require('./video-preparation');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -142,9 +142,12 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
    file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
  }
- async function videoPreviewInfo(id){
-  const source=await checkedMetadata(id,',md5Checksum');
-  return {source,playback:isVideo(source)?await findVideoAsset(source,'mp4'):null};
+ async function videoPreviewInfo(id,forceCompatible=false){
+  const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
+  const duration=Number(source.videoMediaMetadata?.durationMillis);
+  const preferCompatible=isVideo(source)&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
+   Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
+  return {source,preferCompatible,playback:isVideo(source)&&(forceCompatible||preferCompatible)?await findVideoAsset(source,'mp4'):null};
  }
  async function uploadVideoAsset(source,localPath,extension,signal){
   const name=previewAssetName(source.id,source.md5Checksum,extension);

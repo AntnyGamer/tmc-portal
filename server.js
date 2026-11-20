@@ -1135,33 +1135,35 @@ async function sendResourceStream(req,res,next,mode){
 // Only members with a live personal session can create a video link.
 // Google Drive remains private: no Google account permissions or OAuth tokens
 // are ever put into a browser response.
-function issueVideoLinks(req,res,scope,file,playback){
+function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false){
  const relative=(id,mode)=>'/api/resources/'+encodeURIComponent(id)+'/video-stream?scope='+scope+'&mode='+mode;
  const directWatchUrl=relative(playback.id,'watch');
+ const compatibility={compatible:playback.id!==file.id,prepareFirst};
  if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET))
-  return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null});
+  return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
- const watch=signTicket({...options,file:playback,mode:'watch'});
  const download=signTicket({...options,file,mode:'download'});
  const workerPath=VIDEO_WORKER_ORIGIN+'/video/';
+ // A prepared copy is smaller and can start without repeating a failed Worker request.
+ const watch=compatibility.compatible?null:signTicket({...options,file:playback,mode:'watch'});
  res.json({
-  watchUrl:workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket),
+  watchUrl:watch?workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket):directWatchUrl,
   directWatchUrl,
   downloadUrl:workerPath+encodeURIComponent(file.id)+'?mode=download&ticket='+encodeURIComponent(download.ticket),
-  expiresAt:watch.expiresAt
+  expiresAt:watch?.expiresAt??null,...compatibility
  });
 }
 app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
- const file=await drive.lookup(req.params.id);
- if(!isVideo(file))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- issueVideoLinks(req,res,scope,file,file);
+ const {source,playback,preferCompatible}=await drive.videoPreviewInfo(req.params.id);
+ if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+ issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&!playback);
 }catch(error){next(error);}});
 
 const requestVideoPreparation=createVideoPreparationQueue();
 app.post('/api/resources/:id/video-compatible',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
- const {source,playback}=await drive.videoPreviewInfo(req.params.id);
+ const {source,playback}=await drive.videoPreviewInfo(req.params.id,true);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
  if(playback)return issueVideoLinks(req,res,scope,source,playback);
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});

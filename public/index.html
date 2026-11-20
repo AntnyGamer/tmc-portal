@@ -10,8 +10,8 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.399807663464.css">
- <script defer src="/assets/app.685778ddd67b.js"></script>
+ <link rel="stylesheet" href="/assets/style.8ca630bff1ce.css">
+ <script defer src="/assets/app.172704471ea6.js"></script>
  <script defer src="/content-features.js?v=7eab94e52854"></script>
 </head>
 <body>
@@ -208,6 +208,7 @@
   <p class="muted resources-help">Browse shared files and folders. Select a file to preview or download it. Only administrators can make changes.</p>
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
+   <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
   <p id="resourcesMessage" class="muted" role="status"></p>
