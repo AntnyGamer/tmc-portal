@@ -1361,10 +1361,12 @@ $('resourcesUpload').addEventListener('click',async()=>{
  const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
  if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
  if(file.size>25*1024*1024){$('resourcesMessage').textContent='Choose a file up to 25 MB.';return;}
- const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Uploading…';
+ const version=sessionVersion,refreshNestedCount=resources.scope==='member'&&Boolean(resources.folderId);
+ button.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
   await api(resourcePath('',true),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
   if(version!==sessionVersion)return;
+  if(refreshNestedCount)window.TMCContent?.onResources();
   $('resourcesFile').value='';await loadResources();
   if(resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
@@ -1483,12 +1485,16 @@ $('resourcesList').addEventListener('click',async event=>{
  }else if(action==='remove'){
   if(!window.confirm(record.mimeType===RESOURCE_FOLDER_TYPE?'Move folder "'+record.name+'" and all its contents to Google Drive trash?':'Move "'+record.name+'" to Google Drive trash?'))return;
  }
- const version=sessionVersion;button.disabled=true;$('resourcesMessage').textContent='Saving…';
+ const version=sessionVersion,refreshNestedCount=resources.scope==='member'&&Boolean(resources.folderId)&&action==='remove';
+ button.disabled=true;$('resourcesMessage').textContent='Saving…';
  try{
   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
   else return;
-  if(version===sessionVersion)await loadResources();
+  if(version===sessionVersion){
+   if(refreshNestedCount)window.TMCContent?.onResources();
+   await loadResources();
+  }
   if(state.admin&&resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
