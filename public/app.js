@@ -21,7 +21,19 @@ const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
+let activeVideoView=null,videoViewHeartbeat=null;
+function closeVideoView(){
+ const view=activeVideoView;
+ activeVideoView=null;
+ clearInterval(videoViewHeartbeat);videoViewHeartbeat=null;
+ if(!view)return;
+ // keepalive lets this cleanup request finish even while the page closes.
+ const url='/api/resources/'+encodeURIComponent(view.id)+'/video-close?scope='+view.scope;
+ void fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({view_id:view.viewId})}).catch(()=>{});
+}
 function clearResourcePreview(){
+ closeVideoView();
  // Removing a playing element alone may leave its media fetch running.
  // Reset the source first so closing, replacing or locking releases it.
  for(const video of $('resourcePreviewStage').querySelectorAll('video')){
@@ -1019,12 +1031,31 @@ async function openResourcePreview(file){
   stage.textContent='Loading video…';
   dialog.showModal();
   try{
-   const ticketPath=resourcePath('/'+id+'/video-ticket');
+   const viewId=window.crypto?.randomUUID?.()||
+    Date.now().toString(16)+'-'+Math.random().toString(16).slice(2,18);
+   const view={id:file.id,scope:resources.scope,viewId};
+   activeVideoView=view;
+   const ticketPath=resourcePath('/'+id+'/video-ticket')+'&view='+encodeURIComponent(viewId);
    const result=await api(ticketPath);
-   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated())return;
+   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated()){
+    // If the close request raced the initial ticket, release the late lease too.
+    if(activeVideoView===view)closeVideoView();
+    else void fetch('/api/resources/'+id+'/video-close?scope='+view.scope,{method:'POST',
+     credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({view_id:viewId})}).catch(()=>{});
+    return;
+   }
+   videoViewHeartbeat=setInterval(()=>{
+    if(activeVideoView!==view)return;
+    void fetch(resourcePath('/'+id+'/video-keepalive'),{
+     method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({view_id:viewId})
+    }).catch(()=>{});
+   },60_000);
    const video=document.createElement('video');
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
+   if(result.posterUrl)video.poster=result.posterUrl;
    const message=$('resourcePreviewMessage');
    const preparationPath=resourcePath('/'+id+'/video-compatible');
    const placeholder=document.createElement('div'),preparationLabel=document.createElement('p'),retry=document.createElement('button');
@@ -1056,19 +1087,21 @@ async function openResourcePreview(file){
     renewing=true;
     try{
      const deadline=Date.now()+22*60_000;
-     let next=useCompatible?await api(preparationPath,{method:'POST'}):await api(ticketPath);
+     const compatibleOptions={method:'POST',body:JSON.stringify({view_id:viewId})};
+     let next=useCompatible?await api(preparationPath,compatibleOptions):await api(ticketPath);
      while(next.preparing&&current()){
       preparationLabel.textContent='Preparing a playable version…';
       if(Date.now()>=deadline)throw Error('This video is still being prepared. Open it again shortly.');
       await new Promise(resolve=>setTimeout(resolve,3000));
       if(!current())return;
-      next=await api(preparationPath,{method:'POST'});
+      next=await api(preparationPath,compatibleOptions);
      }
      if(!current())return;
      const switched=(useCompatible||next.compatible)&&!compatible;
      compatible=useCompatible||Boolean(next.compatible);
      expiry=next.expiresAt;
      directWatchUrl=next.directWatchUrl;
+     if(next.posterUrl)video.poster=next.posterUrl;
      $('resourcePreviewDownload').href=next.downloadUrl;
      if(switched)preparationLabel.textContent='Loading playable video…';
      if(next.watchUrl.startsWith('/'))usingDirect=true;
@@ -1391,6 +1424,7 @@ $('resourcesList').addEventListener('error',event=>{
  img.remove();
  if(fallback)fallback.querySelector('span:last-child').textContent=kind==='video'?'Play video':'Preview unavailable';
 },true);
+window.addEventListener('pagehide',closeVideoView);
 $('resourcesDialog').addEventListener('close',()=>{
  // A response started in an earlier dialog session must not populate a newly
  // opened activity list or block its next page request.
