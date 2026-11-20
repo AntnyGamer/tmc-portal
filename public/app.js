@@ -910,6 +910,15 @@ function resourceVisual(file){
   return {icon:'📝',label:'Document',preview:mime==='text/plain'?'document':'thumbnail'};
  return {icon:'📎',label:'File',preview:'thumbnail'};
 }
+function filterResourceCards(query,start=0,matched=0){
+ for(let i=start;i<resources.cards.length;i++){
+  const visible=!query||resources.searchNames[i].includes(query);
+  resources.cards[i].hidden=!visible;
+  if(visible)matched++;
+ }
+ resources.visibleCount=matched;
+ resources.lastSearchQuery=query;
+}
 function renderResourceFiles(){
  const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
  const list=$('resourcesList');
@@ -972,25 +981,11 @@ function renderResourceFiles(){
  }
  resources.renderedFiles=resources.files;
  resources.renderedCount=resources.files.length;
- // An unchanged search needs filtering only for the newly appended cards.
+ // An unchanged search filters only newly appended cards.
  const incremental=append&&resources.lastSearchQuery===query;
- let matched=incremental?resources.visibleCount:0;
- for(let i=incremental?previousCount:0;i<resources.cards.length;i++){
-  const visible=!query||resources.searchNames[i].includes(query);
-  resources.cards[i].hidden=!visible;
-  if(visible)matched++;
- }
- resources.visibleCount=matched;
- resources.lastSearchQuery=query;
+ filterResourceCards(query,incremental?previousCount:0,incremental?resources.visibleCount:0);
  }else if(resources.lastSearchQuery!==query){
-  let matched=0;
-  for(let i=0;i<resources.cards.length;i++){
-   const visible=!query||resources.searchNames[i].includes(query);
-   resources.cards[i].hidden=!visible;
-   if(visible)matched++;
-  }
-  resources.visibleCount=matched;
-  resources.lastSearchQuery=query;
+  filterResourceCards(query);
  }
  resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
 }
