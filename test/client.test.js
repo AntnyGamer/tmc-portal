@@ -338,6 +338,8 @@ test('the member and volunteer button opens searchable names with letter filters
  const search=query=>{p.$('memberNameSearch').value=query;p.$('memberNameSearch').dispatchEvent(new p.w.Event('input'));};
  assert.deepEqual(listed(),people.map(person=>person.name));
  filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
+ const firstOption=p.$('memberSelect').options[1];
+ search('r');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
  search('rice');assert.deepEqual(listed(),['Álvaro Rice']);
  p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
  search('alvaro');assert.equal(p.$('memberSelect').value,'4');

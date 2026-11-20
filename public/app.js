@@ -4,7 +4,7 @@ const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
-let signInPeople=null;
+let signInPeople=null,renderedSignInMatches=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
@@ -180,7 +180,7 @@ function clearPrivateData(){
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
- signInPeople=null;
+ signInPeople=null;renderedSignInMatches=null;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
@@ -268,21 +268,27 @@ function renderSignInNames(){
  if(!signInPeople)return;
  const select=$('memberSelect'),selected=select.value;
  const query=personSearchText($('memberNameSearch').value),range=$('memberNameRange').value;
- const matches=signInPeople.filter(person=>{
+ const matches=!query&&!range?signInPeople:signInPeople.filter(person=>{
   const name=searchablePersonName(person),initial=name[0]||'';
   if(!name.includes(query))return false;
   if(range==='other')return !/^[a-z]$/.test(initial);
   return !range||(initial>=range[0]&&initial<=range[2]);
  });
+ // Keep the current options and selection intact when extra typing doesn't narrow the matches.
+ if(renderedSignInMatches?.length===matches.length&&matches.every((person,i)=>person===renderedSignInMatches[i]))return;
+ renderedSignInMatches=matches;
  const placeholder=matches.length?'Select your name':'No matching names';
  select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(person.name,person.id)));
  select.disabled=!matches.length;
- if(matches.some(person=>person.id===selected))select.value=selected;
- else if(selected)$('memberPassword').value='';
+ if(selected){
+  if(matches.some(person=>person.id===selected))select.value=selected;
+  else $('memberPassword').value='';
+ }
 }
 async function loadNames(){
  const version=sessionVersion,select=$('memberSelect'),retry=$('retryNames');
  retry.classList.add('hidden');$('memberError').textContent='';
+ signInPeople=null;renderedSignInMatches=null;
  select.disabled=true;select.replaceChildren(new Option('Loading names…',''));
  try{
   const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));

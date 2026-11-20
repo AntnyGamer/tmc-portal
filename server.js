@@ -897,6 +897,15 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
   return res.status(400).json({error:'Invalid notification cursor.'});
  // Only the newest-page poll needs to generate deadline reminders or count unread items.
  if(before===undefined)await queueDeadlineReminders(req.user.personId);
+ const group=visibleGroup(req.user);
+ // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
+ const unreadCountQuery=group===null
+  ? 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL'
+  : `SELECT COUNT(*)::int FROM notification_recipients unread
+     JOIN task_notifications event ON event.id=unread.notification_id
+     JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
+     WHERE unread.person_id=$1 AND unread.read_at IS NULL
+       AND (assignee.portal_type=$2 OR event.kind='unassigned')`;
  const result=await pool.query(`WITH latest AS MATERIALIZED (
    SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
     CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
@@ -909,12 +918,8 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
   ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
    CASE WHEN $3::bigint IS NOT NULL THEN 0
     WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
-    ELSE (SELECT COUNT(*)::int FROM notification_recipients unread
-     JOIN task_notifications event ON event.id=unread.notification_id
-     JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
-     WHERE unread.person_id=$1 AND unread.read_at IS NULL
-       AND ($2::text IS NULL OR assignee.portal_type=$2 OR event.kind='unassigned'))
-   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user),before??null]);
+    ELSE (${unreadCountQuery})
+   END AS unread_count FROM latest`,[req.user.personId,group,before??null]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
  if(before===undefined)page.unread_count=result.rows[0].unread_count;
