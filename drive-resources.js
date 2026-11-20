@@ -191,14 +191,17 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const uploadOptions={method:'PUT',url:url.href,signal,redirect:'manual',timeout:60_000,
     validateStatus:status=>status===200||status===201||status===308};
    let offset=0,retries=0;
+   // Drive acknowledges each chunk before the next is sent, so one 4 MiB
+   // buffer can be reused instead of allocating one for every upload part.
+   const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size));
    while(offset<size){
-    const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size-offset));
-    const {bytesRead}=await input.read(buffer,0,buffer.length,offset);
-    if(bytesRead!==buffer.length)throw failure('The prepared file could not be read.');
+    const chunk=buffer.subarray(0,Math.min(buffer.length,size-offset));
+    const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
+    if(bytesRead!==chunk.length)throw failure('The prepared file could not be read.');
     let result;
     try{
-     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(buffer.length),
-      'Content-Range':`bytes ${offset}-${offset+buffer.length-1}/${size}`},data:buffer});
+     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(chunk.length),
+      'Content-Range':`bytes ${offset}-${offset+chunk.length-1}/${size}`},data:chunk});
     }catch(error){
      if(signal.aborted||retries>=2)throw error;
      result=await request({...uploadOptions,headers:{'Content-Length':'0','Content-Range':'bytes */'+size},data:Buffer.alloc(0)});
@@ -210,7 +213,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     const range=responseHeader(result,'range');
     const progress=range?/^bytes=0-(\d+)$/.exec(range):null;
     const next=range?(progress?Number(progress[1])+1:NaN):0;
-    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+buffer.length)
+    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+chunk.length)
      throw failure('Google Drive reported unexpected upload progress.');
     retries=next===offset?retries+1:0;
     if(retries>2)throw failure('The upload stopped making progress.');
