@@ -97,7 +97,7 @@ function createVideoPreparationQueue(){
    active.delete(key);
    try{onSettled();}catch(error){console.error('Video preparation cleanup failed:',error.code||error.name);}
   });
-  return 'pending';
+  return 'queued';
  };
 }
 
