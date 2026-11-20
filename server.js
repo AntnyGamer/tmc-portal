@@ -1104,6 +1104,13 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
  res.json({configured:true,files,path,nextPageToken,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
+// The member dashboard needs a recent-file total across nested resource
+// folders; loading the root list alone returns category folders, not files.
+app.get('/api/resources/recent-count',session,requireMember,db,async(req,res,next)=>{try{
+ const {drive}=resourceContext(req);
+ if(!drive.enabled())return res.json({configured:false,count:null});
+ res.json({configured:true,count:await drive.recentCount()});
+}catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
   const {drive}=resourceContext(req);
@@ -1268,6 +1275,7 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
  const {scope,drive}=resourceContext(req);
  const file=await drive.upload({name,buffer:req.body,folder:req.query.folder});
+ drive.invalidateRecentCount();
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){next(error);}});
@@ -1280,6 +1288,7 @@ app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,r
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
+ drive.invalidateRecentCount();
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});
 }catch(error){next(error);}});

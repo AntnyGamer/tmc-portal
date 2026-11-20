@@ -1,8 +1,7 @@
 'use strict';
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
-  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesPartial:false,
-  newFilesSource:null,newFilesCount:0,newFilesLast:null,newFilesNextExpiry:Infinity};
+  announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesRequest:null};
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
  function renderDashboard(){
@@ -26,8 +25,8 @@
   $('dashboardCurrent').textContent=String(current);
   $('dashboardUpcoming').textContent=String(upcoming);
   $('dashboardUnread').textContent=f.unread==null?'—':String(f.unread);
-  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles)+(f.newFilesPartial?'+':'');
-  $('dashboardNewFiles').title=f.newFilesPartial?'Recent files among loaded resources. Show more files for the complete count.':'';
+  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles);
+  $('dashboardNewFiles').title='Includes files in all nested member resource folders.';
   const bits=[];
   if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
@@ -96,37 +95,28 @@
  }
  async function updateNewResourceCount(){
   if(!authenticated())return;
+  if(f.newFilesRequest)return f.newFilesRequest;
   const version=sessionVersion,serial=f.serial;
-  try{
-   const resources=await getMemberResources();
-   if(version!==sessionVersion||serial!==f.serial)return;
-   if(!resources.configured){f.newFiles=null;f.newFilesSource=null;renderDashboard();return;}
-   onResources(resources.files||[],true,Boolean(resources.nextPageToken));
-  }catch{if(version===sessionVersion&&serial===f.serial){f.newFiles=null;f.newFilesSource=null;renderDashboard();}}
+  const pending=(async()=>{
+   try{
+    // The root directory contains categories, not the resources inside them.
+    // Get an authenticated total from the server's scoped folder traversal.
+    const result=await api('/api/resources/recent-count?scope=member');
+    if(version!==sessionVersion||serial!==f.serial)return;
+    f.newFiles=result.configured&&Number.isSafeInteger(result.count)&&result.count>=0?result.count:null;
+   }catch{if(version!==sessionVersion||serial!==f.serial)return;f.newFiles=null;}
+   renderDashboard();
+  })();
+  f.newFilesRequest=pending;
+  const clear=()=>{if(f.newFilesRequest===pending)f.newFilesRequest=null;};
+  void pending.then(clear,clear);
+  return pending;
  }
- function onResources(files,configured,hasMore=false){
-  if(!configured)return;
-  const now=Date.now(),week=7*86400000,cutoff=now-week;
-  // Resource pages only append to the existing array. Revisit old files if
-  // the collection changes or a previously recent file ages past seven days.
-  const appended=f.newFilesSource===files&&files.length>f.newFilesCount&&
-   f.newFilesCount>0&&files[f.newFilesCount-1]===f.newFilesLast&&
-   Number.isSafeInteger(f.newFiles)&&now<=f.newFilesNextExpiry;
-  let recent=appended?f.newFiles:0;
-  let nextExpiry=appended?f.newFilesNextExpiry:Infinity;
-  for(let i=appended?f.newFilesCount:0;i<files.length;i++){
-   const file=files[i];
-   if(file.mimeType==='application/vnd.google-apps.folder'||!file.createdTime)continue;
-   const created=Date.parse(file.createdTime);
-   if(created>=cutoff){
-    recent++;
-    nextExpiry=Math.min(nextExpiry,created+week);
-   }
-  }
-  f.newFiles=recent;f.newFilesPartial=hasMore;
-  f.newFilesSource=files;f.newFilesCount=files.length;f.newFilesLast=files.at(-1)||null;
-  f.newFilesNextExpiry=nextExpiry;
+ function onResources(){
+  // Reload the cached tree total when members refresh the resource directory;
+  // a single page (or the first 100 alphabetical results) is not a total.
   renderDashboard();
+  void updateNewResourceCount();
  }
  function renderAnnouncements(force=false){
   const signature=JSON.stringify([state.admin,f.items]);
@@ -195,8 +185,7 @@
   }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
  function onLock(){
-  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesPartial=false;
-  f.newFilesSource=null;f.newFilesCount=0;f.newFilesLast=null;f.newFilesNextExpiry=Infinity;f.pending=0;
+  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesRequest=null;f.pending=0;
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsMessage').textContent='';
