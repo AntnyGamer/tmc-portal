@@ -56,7 +56,7 @@ test('personal sign-in loads notification setup eligibility from the session',as
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
- p.client.screen('gate');
+ p.client.screen('identity');
  p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
  p.$('memberSelect').value='2';
  p.$('memberPassword').value='testpassword';
@@ -82,7 +82,7 @@ test('personal sign-in does not reopen dismissed notification setup',async t=>{
   if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
  });
- p.client.screen('gate');
+ p.client.screen('identity');
  p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
  p.$('memberSelect').value='2';
  p.$('memberPassword').value='testpassword';
@@ -177,7 +177,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
 test('member and administrator stage checks are exact',async t=>{
  const p=await portal(t);
  for(const stage of ['member','admin'])assert.equal(p.client.isSignedInStage(stage),true);
- for(const stage of ['locked','gate','activation','loading','member-extra',null])
+ for(const stage of ['locked','identity','activation','loading','member-extra',null])
   assert.equal(p.client.isSignedInStage(stage),false);
 });
 
@@ -187,7 +187,7 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('entryMissingNameHelp').textContent,expected);
  assert.equal(p.$('identityMissingNameHelp').textContent,expected);
  assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
- assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
+ assert.ok(p.$('identityMissingNameHelp').previousElementSibling?.contains(p.$('memberSelect')));
 });
 
 test('content feature cache URL changes with its source bytes',()=>{
@@ -212,14 +212,14 @@ test('portal headings and metadata match current access and features',async t=>{
  assert.match(p.w.document.querySelector('#announcementsDialog .content-intro').textContent,/confirm you've read them/);
 });
 
-test('navigation uses clear labels without changing login-area values or destinations',async t=>{
+test('navigation and login-area buttons use clear labels',async t=>{
  const p=await portal(t,url=>
   url==='/api/announcements'?json({items:[]}):
   url==='/api/rules'?json({acknowledged:true,version:'1'}):
   url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined,
   {withContent:true});
  p.activate();
- assert.deepEqual([...p.$('entryType').options].map(o=>[o.value,o.textContent.trim()]),[
+ assert.deepEqual([...p.$('login').querySelectorAll('[data-entry-type]')].map(b=>[b.dataset.entryType,b.textContent.trim()]),[
   ['leadership','Leadership'],['other','Members & volunteers']
  ]);
  assert.equal(p.$('shortcutTasks').textContent.trim(),'My Tasks');
@@ -322,22 +322,61 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').textContent,'Save choices');
 });
 
-test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
- const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
- assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
- assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
+test('the member and volunteer button opens the name and letter dropdowns side by side',async t=>{
+ const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
+  {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
+ const p=await portal(t,url=>{
+  if(url==='/api/people-options?entry_type=other')return json({people});
+  if(url==='/api/member')return json({error:'Incorrect personal password.'},401);
+ });
+ assert.equal(p.$('login').querySelector('input[type="password"]'),null);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
+ assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
+ assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
+ assert.equal(p.$('memberForm').querySelector('input[type="search"]'),null);
+ const letterLabel=p.$('memberNameRange').labels[0];
+ assert.equal(letterLabel.firstElementChild.textContent,'Letter');
+ assert.equal(p.$('memberSelect').labels[0].nextElementSibling,letterLabel);
+ const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent);
+ const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
+ assert.deepEqual(listed(),people.map(person=>person.name));
+ filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
+ const firstOption=p.$('memberSelect').options[1];
+ p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
+ filter('a-c');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
+ assert.equal(p.$('memberSelect').value,'4');
+ filter('d-f');assert.deepEqual(listed(),['Drew Álvaro']);
+ assert.equal(p.$('memberSelect').value,'');assert.equal(p.$('memberPassword').value,'');
+ filter('g-i');assert.deepEqual(listed(),['Grace Lee']);
+ filter('j-l');assert.match(p.$('memberSelect').textContent,/No matching names/);
+ filter('other');assert.deepEqual(listed(),['李明']);
+ filter('y-z');assert.deepEqual(listed(),['Zoe Reed']);
+ p.$('memberSelect').value='8';p.$('memberPassword').value='synthetic-password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ const attempt=p.requests.find(request=>request.url==='/api/member');
+ assert.deepEqual(JSON.parse(attempt.options.body),{entry_type:'other',person_id:'8',password:'synthetic-password'});
+ assert.equal(p.client.state.stage,'identity');assert.match(p.$('memberError').textContent,/Incorrect personal password/);
 });
 
-test('switching from a signed-in session to Other gate retains the Other login area',async t=>{
- const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):
-  url==='/api/people-options'?json({people:[{id:'4',name:'Other volunteer'}]}):undefined);
- p.activate();
- assert.equal(p.client.state.stage,'admin');
- await p.client.refreshSession();
- assert.equal(p.client.state.stage,'gate');
- assert.equal(p.client.state.gateType,'other','Screen cleanup must not reset the selected login area');
- assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');
- assert.match(p.$('memberSelect').textContent,/Other volunteer/);
+test('going back clears the filter and ignores a late name list from the previous area',async t=>{
+ let finishLeadership,attempts=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/people-options?entry_type=leadership')return new Promise(resolve=>{finishLeadership=resolve;});
+  if(url==='/api/people-options?entry_type=other')return ++attempts===1?
+   json({error:'Names are temporarily unavailable.'},503):json({people:[{id:'4',name:'Other Volunteer'}]});
+ });
+ const leadership=p.$('login').querySelector('[data-entry-type="leadership"]');
+ leadership.click();assert.equal(p.$('identityHeading').textContent,'Leadership sign-in');
+ p.$('memberNameRange').value='j-l';
+ p.$('identityBack').click();assert.equal(p.w.document.activeElement,leadership);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
+ assert.equal(p.$('memberNameRange').value,'');
+ assert.match(p.$('memberError').textContent,/temporarily unavailable/);
+ p.$('retryNames').click();await turn();
+ finishLeadership(json({people:[{id:'1',name:'Late Leader'}]}));await turn();
+ assert.match(p.$('memberSelect').textContent,/Other Volunteer/);
+ assert.doesNotMatch(p.$('memberSelect').textContent,/Late Leader/);
+ assert.equal(p.requests.some(request=>request.url==='/api/lock'),false);
 });
 
 test('administrators can filter people by area and reset the filter on Lock',async t=>{
@@ -568,12 +607,14 @@ test('Lock clears private data and forms even when server logout fails, and retr
  assert.equal(p.client.state.people.length,0);assert.equal(p.client.state.tasks.length,0);
  assert.equal(p.$('leaders').innerHTML,'');assert.equal(p.$('archivedTasks').innerHTML,'');
  assert.equal(p.$('personPassword').value,'');assert.equal(p.$('memberPassword').value,'');
- assert.equal(p.$('personDialog').open,false);assert.equal(p.$('viewerPassword').disabled,true);
+ assert.equal(p.$('personDialog').open,false);
+ assert.ok([...p.$('login').querySelectorAll('[data-entry-type]')].every(button=>button.disabled));
  assert.equal(p.$('retryLock').classList.contains('hidden'),false);
  assert.match(p.$('loginError').textContent,/Couldn’t finish signing out/);
- await assert.rejects(p.client.api('/api/login',{method:'POST',body:'{}'}),/retry sign out/);
+ await assert.rejects(p.client.api('/api/member',{method:'POST',body:'{}'}),/retry sign out/);
  offline=false;await p.client.lockPortal();
- assert.equal(p.client.getLockPending(),false);assert.equal(p.$('viewerPassword').disabled,false);
+ assert.equal(p.client.getLockPending(),false);
+ assert.ok([...p.$('login').querySelectorAll('[data-entry-type]')].every(button=>!button.disabled));
  assert.equal(p.$('retryLock').classList.contains('hidden'),true);
 });
 
@@ -612,7 +653,8 @@ test('logout in one tab clears private content in another tab',async t=>{
  const bus=[];const first=await portal(t,()=>undefined,{bus});const second=await portal(t,()=>undefined,{bus});
  first.activate();second.activate();await first.client.lockPortal();await turn();
  assert.equal(second.client.state.stage,'locked');assert.equal(second.client.state.people.length,0);
- assert.equal(second.$('leaders').innerHTML,'');assert.equal(second.$('viewerPassword').disabled,false);
+ assert.equal(second.$('leaders').innerHTML,'');
+ assert.ok([...second.$('login').querySelectorAll('[data-entry-type]')].every(button=>!button.disabled));
 });
 
 test('session expiry closes private dialogs and clears sensitive input',async t=>{
@@ -693,7 +735,7 @@ test('initial dashboard data failure shows an in-page retry without requiring an
  await turn();await turn();
  assert.equal(p.$('overviewError').classList.contains('hidden'),true);
  assert.match(p.$('leaders').textContent,/Recovered task/);
- assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+ assert.equal(p.requests.some(r=>r.url==='/api/member'),false);
 });
 
 test('name search with overdue filter distinguishes no tasks from no matching people',async t=>{
@@ -729,7 +771,7 @@ test('a temporary startup failure offers a retry without asking for credentials'
  await turn();await turn();
  assert.equal(p.client.state.stage,'admin');
  assert.equal(p.$('app').classList.contains('hidden'),false);
- assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+ assert.equal(p.requests.some(r=>r.url==='/api/member'),false);
 });
 
 test('closing the person dialog clears the password field',async t=>{
@@ -2148,17 +2190,22 @@ test('admin name search combines with the selected people group and My tasks sti
 });
 
 test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{
+ let submitted;
  const p=await portal(t,(url,opts)=>{
-  if(url==='/api/activate')return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/activate'){
+   submitted=JSON.parse(opts.body);
+   if(submitted.code!=='123456')return json({error:'Invalid activation code.'},401);
+   return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  }
   if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
   return undefined;
  });
  p.client.state.gateType='other';
  p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
- p.client.screen('gate');p.$('showActivation').click();
+ p.client.screen('identity');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
  assert.ok(p.$('activationName').textContent.includes('New Member'));
- p.$('activationCode').value='A'.repeat(32);
+ p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
  p.$('activationConfirm').value='PASSWORD_DIFFERENT';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
@@ -2167,10 +2214,16 @@ test('first-time member can activate account using a one-time code without an ad
  assert.equal(p.requests.some(x=>x.url==='/api/activate'),false);
  p.$('activationConfirm').value='PASSWORD_ONE';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.client.state.stage,'activation');
+ assert.match(p.$('activationError').textContent,/Invalid activation code/);
+ p.$('activationCode').value='123456';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
  assert.equal(p.client.state.stage,'member');
  assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,1);
+ assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,2);
+ assert.equal(submitted.entry_type,'other');
  assert.equal(p.$('activationPassword').value,'');
 });
 
@@ -2452,7 +2505,7 @@ test('large private videos use separate playback and direct-download URLs',async
  const downloadUrl='https://video.example.workers.dev/video/'+id+'?mode=download&ticket=download-test';
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files,canManage:false});
-  if(url===ticketPath)return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
+  if(url.startsWith(ticketPath))return json({watchUrl,downloadUrl,expiresAt:Date.now()+60000});
  });
  p.activate();
  p.$('shortcutResources').click();await turn();await turn();
@@ -2480,10 +2533,108 @@ test('large private videos use separate playback and direct-download URLs',async
  item.querySelector('button[data-resource-download]').click();
  await turn();await turn();
  assert.equal(downloaded,downloadUrl);
- assert.equal(p.requests.filter(x=>x.url===ticketPath).length,2);
+ assert.equal(p.requests.filter(x=>x.url.startsWith(ticketPath)).length,2);
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
  assert.equal(p.$('resourcesList').querySelector('video'),null);
+});
+
+test('a video with audio-only metadata switches to the compatible copy and keeps the original download',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const preparePath='/api/resources/'+id+'/video-compatible?scope=member';
+ const original='https://video.example/video/original',compatible='https://video.example/video/compatible';
+ const downloadUrl='https://video.example/video/original-download';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3,hasThumbnail:false}]});
+  if(url.startsWith(ticketPath)||url===preparePath){
+   if(url===preparePath)assert.equal(options.method,'POST');
+   return json({watchUrl:url===preparePath?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
+  }
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ const thumbnail=card.querySelector('img.resource-thumbnail');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));assert.match(card.textContent,/Play video/);
+ card.querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');let pauses=0;video.load=()=>{};video.pause=()=>{pauses++;};video.play=()=>Promise.resolve();
+ assert.equal(video.src,original);
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();await turn();
+ assert.equal(pauses,1,'the audio-only source stops before preparation');
+ assert.equal(video.src,compatible);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ Object.defineProperty(video,'videoWidth',{value:320});
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();
+ assert.equal(p.requests.filter(request=>request.url===preparePath).length,1);
+});
+
+test('a high-bitrate video shows preparation without loading or playing the original',async t=>{
+ const id='resource_video_high',base='/api/resources/'+id,original='https://video.example/original';
+ const playback='https://video.example/playback',downloadUrl='https://video.example/download';
+ let finishPreparation;
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'4K recording.mp4',mimeType:'video/mp4',size:46000000}]});
+  if(url.startsWith(base+'/video-ticket?scope=member'))return json({watchUrl:original,downloadUrl,expiresAt:Date.now()+60000,prepareFirst:true});
+  if(url===base+'/video-compatible?scope=member')return new Promise(resolve=>{finishPreparation=resolve;});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();await turn();await turn();
+ const stage=p.$('resourcePreviewStage'),video=stage.querySelector('video');
+ assert.equal(video.getAttribute('src'),null);assert.ok(video.classList.contains('hidden'));
+ assert.match(stage.textContent,/Preparing a playable version/);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ finishPreparation(json({watchUrl:playback,downloadUrl,expiresAt:Date.now()+60000}));await turn();await turn();
+ assert.equal(video.src,playback);
+ let playCalls=0;video.play=()=>{playCalls++;return Promise.resolve();};
+ Object.defineProperty(video,'videoWidth',{value:1280});video.dispatchEvent(new p.w.Event('loadedmetadata'));
+ assert.equal(video.classList.contains('hidden'),false);assert.equal(playCalls,1);
+});
+
+test('a failed Worker video automatically retries the signed-in portal stream',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const watchUrl='https://video.example/video/original';
+ const directWatchUrl='/api/resources/'+id+'/video-stream?scope=member&mode=watch';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:128}]});
+  if(url.startsWith(ticketPath))return json({watchUrl,directWatchUrl,downloadUrl:'https://video.example/download',expiresAt:Date.now()+60000});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');video.load=()=>{};
+ assert.equal(video.src,watchUrl);
+ video.dispatchEvent(new p.w.Event('error'));
+ assert.equal(video.src,'https://portal.example'+directWatchUrl);
+ Object.defineProperty(video,'videoWidth',{value:320});
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));
+ assert.equal(p.requests.some(request=>request.url.includes('/video-compatible')),false);
+});
+
+test('resource name and size sorts use every page and preserve search and cards',async t=>{
+ const files=[
+  {id:'resource_alpha',name:'Alpha report.pdf',mimeType:'application/pdf',size:60,hasThumbnail:true},
+  {id:'resource_bravo',name:'Bravo report.pdf',mimeType:'application/pdf',size:300,hasThumbnail:true},
+  {id:'resource_charlie',name:'Charlie report.pdf',mimeType:'application/pdf',size:10,hasThumbnail:true},
+  {id:'resource_delta',name:'Delta folder',mimeType:'application/vnd.google-apps.folder',size:null}
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:files.slice(0,2),nextPageToken:'second'});
+  if(url==='/api/resources?scope=member&pageToken=second')return json({configured:true,files:files.slice(2),nextPageToken:null});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const original=p.$('resourcesList').querySelector('img');
+ const search=p.$('resourcesSearch'),sort=p.$('resourcesSort');
+ const names=()=>[...p.$('resourcesList').querySelectorAll('.resource-row:not([hidden]) .resource-title')].map(b=>b.textContent);
+ const change=order=>{sort.value=order;sort.dispatchEvent(new p.w.Event('change'));};
+ search.value='report';search.dispatchEvent(new p.w.Event('input'));
+ change('size-asc');await turn();await turn();
+ assert.deepEqual(names(),['Charlie report.pdf','Alpha report.pdf','Bravo report.pdf']);
+ assert.equal(p.$('resourcesList').querySelector("[data-resource-preview='resource_alpha']").closest('.resource-row').querySelector('img'),original);
+ assert.equal(search.value,'report');
+ search.value='';search.dispatchEvent(new p.w.Event('input'));
+ change('size-desc');assert.deepEqual(names(),['Bravo report.pdf','Alpha report.pdf','Charlie report.pdf','Delta folder']);
+ change('name-desc');assert.deepEqual(names(),['Delta folder','Charlie report.pdf','Bravo report.pdf','Alpha report.pdf']);
+ change('name-asc');assert.deepEqual(names(),files.map(file=>file.name));
+ assert.equal(p.requests.filter(r=>r.url.includes('pageToken=second')).length,1);
 });
 
 test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{
@@ -2633,7 +2784,7 @@ test('expired video previews renew seeks and download buttons request fresh link
  let tickets=0,downloaded=null;
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3}],canManage:false});
-  if(url===ticketPath){
+  if(url.startsWith(ticketPath)){
    tickets++;
    return json({
     watchUrl:'https://video.example/video/'+id+'?mode=watch&ticket=watch-'+tickets,
@@ -2667,7 +2818,7 @@ test('small videos retain the original download route when no Worker is configur
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')
    return json({configured:true,files:[{id,name:'Short.mp4',mimeType:'video/mp4',size:10*1024*1024}],canManage:false});
-  if(url==='/api/resources/'+id+'/video-ticket?scope=member')
+  if(url.startsWith('/api/resources/'+id+'/video-ticket?scope=member'))
    return json({error:'Video streaming is not configured yet.'},503);
  });
  p.activate();

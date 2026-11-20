@@ -8,11 +8,15 @@ const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {advanceTaskCycles}=require('./task-cycles');
-const {completeTask,saveTaskProgress}=require('./task-notifications');
+const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./task-notifications');
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket}=require('./video-tickets');
+const {serveVideo}=require('./video-worker/index.mjs');
+const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./video-preparation');
+const {createVideoViewRegistry,validViewId}=require('./video-viewing');
+const {previewAssetSource}=require('./video-tickets');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
 const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./push-alerts');
@@ -47,24 +51,28 @@ app.use('/api',restrictOrigin,(req,res,next)=>{
  next();
 });
 app.use(express.json({limit:'12kb'}));
-app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
+const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
-}}));
+}});
+app.use((req,res,next)=>{
+ const pathname=req.path;
+ if(pathname==='/api'||pathname.startsWith('/api/'))return next();
+ servePublic(req,res,next);
+});
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
+const HOUR=60*60_000;
+const PERSONAL_SESSION_DURATION=7*24*HOUR;
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 const resourceDrives=Object.freeze({
  member:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
  admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
-const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
-// Leadership and Other use distinct shared-entry passwords.
-const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
-if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!OTHER_PASSWORD_HASH||!DATABASE_URL)){
+if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
  console.error('Missing a required secret or DATABASE_URL');process.exit(1);
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
@@ -91,25 +99,24 @@ function unsign(token){try{
  const want=crypto.createHmac('sha256',SESSION_KEY).update(raw).digest();
  const got=Buffer.from(sig,'base64url');if(got.length!==want.length||!crypto.timingSafeEqual(got,want))return null;
  const p=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
- if(!['gate','member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
+ if(!['member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
  if(!/^[a-f0-9]{64}$/.test(p.sid||''))return null;
  if(!validPortalType(p.gateType))return null;
- if(p.level!=='gate'&&(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version)))return null;
+ if(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version))return null;
  return p;
 }catch{return null;}}
-async function setSession(res,level,personId=null,version=null,previousId=null,requirePrevious=false,gateType=null){
- const duration=level==='admin'?8*60*60_000:level==='member'?24*60*60_000:60*60_000;
- const payload={level,exp:Date.now()+duration,sid:crypto.randomBytes(32).toString('hex')};
- if(level!=='gate'){payload.personId=String(personId);payload.version=version;}
- payload.gateType=gateType||'leadership';
- await initDb();
- const result=await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1 RETURNING id)
- INSERT INTO portal_sessions(id,person_id,expires_at)
- SELECT $2,$3,$4 WHERE $5::boolean=FALSE OR EXISTS(SELECT 1 FROM previous) RETURNING id`,
- [previousId,payload.sid,personId,new Date(payload.exp),requirePrevious]);
- if(!result.rowCount){clearSession(res);const error=Error('Your session has ended. Enter the shared password again.');error.status=401;throw error;}
+async function setSession(req,res,person){
+ const payload={level:person.is_admin?'admin':'member',exp:Date.now()+PERSONAL_SESSION_DURATION,
+  sid:crypto.randomBytes(32).toString('hex'),personId:person.id,version:person.credential_version,gateType:person.portal_type};
+ await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1)
+ INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
+ [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
+ writeSessionCookie(res,payload);
+}
+function writeSessionCookie(res,payload){
  const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';
- res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(duration/1000)}${secure}`);
+ const maxAge=Math.max(0,Math.ceil((payload.exp-Date.now())/1000));
+ res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
@@ -338,13 +345,23 @@ async function session(req,res,next){
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
-  if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
-  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){
+   const newExpiry=Date.now()+PERSONAL_SESSION_DURATION;
+   // Renew at most hourly during normal use. Keep the same database row so sign-out still revokes every copy.
+   if(u.exp<=newExpiry-HOUR){
+    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2)
+     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry)]);
+    if(!renewed){clearSession(res);req.user=null;return next();}
+    u.exp=renewed.expires_at.getTime();
+    writeSessionCookie(res,u);
+   }
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   return next();
+  }
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
-function requireGate(req,res,next){if(!req.user)return res.status(401).json({error:'Enter the shared password first.'});next();}
-function requireMember(req,res,next){if(!req.user||req.user.level==='gate')return res.status(401).json({error:'Please select your name and sign in.'});next();}
+function requireMember(req,res,next){if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});next();}
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
@@ -406,29 +423,24 @@ async function adminWrite(user,work){
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
 app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt)}));
-app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
- const gateType=req.body?.entry_type||'leadership';
- if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});
- const gateHash={leadership:PASSWORD_HASH,other:OTHER_PASSWORD_HASH}[gateType];
- if(!await verifyPassword(req.body?.password,gateHash))return res.status(401).json({error:'Incorrect entry password.'});
- await setSession(res,'gate',null,null,currentUser(req)?.sid||null,false,gateType);
- correctLogin(req);res.json({ok:true});
- }catch(error){next(error);}
-});
-app.get('/api/people-options',session,requireGate,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[req.user.gateType]);res.json({people:rows});
+app.get('/api/people-options',db,async(req,res,next)=>{try{
+ const area=req.query.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
+ const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
+ res.json({people:rows});
 }catch(err){next(err);}});
-app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
- if(req.user.level!=='gate')return res.status(403).json({error:'Enter the shared password again to switch accounts.'});
+app.post('/api/member',throttle('member'),db,async(req,res,next)=>{try{
+ const area=req.body?.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const personId=safeId(req.body?.person_id),password=req.body?.password;
  if(!personId||typeof password!=='string')return res.status(400).json({error:'Select your name and enter your personal password.'});
  const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1',[personId]);
  const p=rows[0];
- if(!p||p.portal_type!==req.user.gateType||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
+ if(!p||p.portal_type!==area||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
   return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
  }
- await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
+ await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
 // Display preferences belong to the individual account and are shared across devices.
@@ -620,8 +632,9 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,asyn
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req,res,next)=>{try{
- if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
+app.post('/api/activate',throttle('activation'),db,async(req,res,next)=>{try{
+ const area=req.body?.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
  if(!id||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
  const digest=activationDigest(code);
@@ -629,10 +642,10 @@ app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req
  const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
-   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,req.user.gateType,hash,digest]);
+   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
  if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
  const person=rows[0];
- await setSession(res,person.is_admin?'admin':'member',person.id,person.credential_version,req.user.sid,true,person.portal_type);
+ await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
 }catch(error){next(error);}});
@@ -867,50 +880,43 @@ app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(re
  res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 
-async function queueDeadlineReminders(personId){
- // Lazy server-side delivery: one notice for each assignee and exact deadline,
- // created during their ordinary notification polling (no external scheduler).
- await pool.query(`WITH due AS (
-  SELECT t.id,t.person_id,t.title,d.deadline FROM tasks t
-  CROSS JOIN LATERAL (
-   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York',t.repeat_at) AS deadline
-  ) d
-  WHERE t.person_id=$1::bigint AND t.status='current' AND t.deleted_at IS NULL
-   AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
-   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
- ), added AS (
-  INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
-  SELECT due.id,p.id,p.name,due.title,'reminder',
-   due.deadline::text||':'||due.person_id::text
-  FROM due JOIN people p ON p.id=due.person_id
-  ON CONFLICT DO NOTHING RETURNING id
- ) INSERT INTO notification_recipients(notification_id,person_id)
- SELECT id,$1::bigint FROM added`,[personId]);
-}
 app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
  // Only the newest-page poll needs to generate deadline reminders or count unread items.
- if(before===undefined)await queueDeadlineReminders(req.user.personId);
- const result=await pool.query(`WITH latest AS MATERIALIZED (
-   SELECT n.id::text,CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_id::text ELSE NULL END AS actor_id,
-    CASE WHEN $2::text IS NULL OR actor.portal_type=$2 THEN n.actor_name ELSE 'Administrator' END AS actor_name,
-    n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at
-   FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
-   JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
-   WHERE r.person_id=$1 AND ($2::text IS NULL OR assignee.portal_type=$2 OR n.kind='unassigned')
-     AND ($3::bigint IS NULL OR n.id<$3::bigint)
-   ORDER BY n.id DESC LIMIT 16
-  ) SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
-   CASE WHEN $3::bigint IS NOT NULL THEN 0
-    WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
-    ELSE (SELECT COUNT(*)::int FROM notification_recipients unread
+ if(before===undefined)await queueDeadlineReminders(pool,req.user.personId);
+ const group=visibleGroup(req.user);
+ const scoped=group!==null;
+ // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
+ const unreadCountQuery=scoped
+  ? `SELECT COUNT(*)::int FROM notification_recipients unread
      JOIN task_notifications event ON event.id=unread.notification_id
      JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
-       AND ($2::text IS NULL OR assignee.portal_type=$2 OR event.kind='unassigned'))
-   END AS unread_count FROM latest`,[req.user.personId,visibleGroup(req.user),before??null]);
+       AND (assignee.portal_type=$3 OR event.kind='unassigned')`
+  : 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL';
+ const fields='n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
+ // Administrators can select the page from the recipient index first. Members must filter by area first.
+ const latest=scoped?`
+   SELECT n.id::text,CASE WHEN actor.portal_type=$3 THEN n.actor_id::text ELSE NULL END AS actor_id,
+    CASE WHEN actor.portal_type=$3 THEN n.actor_name ELSE 'Administrator' END AS actor_name,${fields}
+   FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
+   JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
+   WHERE r.person_id=$1 AND (assignee.portal_type=$3 OR n.kind='unassigned') AND ($2::bigint IS NULL OR n.id<$2)
+   ORDER BY n.id DESC LIMIT 16`:`
+   SELECT r.notification_id::text AS id,n.actor_id::text,n.actor_name,${fields}
+   FROM (
+    SELECT notification_id,read_at FROM notification_recipients
+    WHERE person_id=$1 AND ($2::bigint IS NULL OR notification_id<$2)
+    ORDER BY notification_id DESC LIMIT 16
+   ) r JOIN task_notifications n ON n.id=r.notification_id`;
+ const result=await pool.query(`WITH latest AS MATERIALIZED (${latest})
+  SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
+   CASE WHEN $2::bigint IS NOT NULL THEN 0
+    WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
+    ELSE (${unreadCountQuery})
+   END AS unread_count FROM latest`,[req.user.personId,before??null,...(scoped?[group]:[])]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
  if(before===undefined)page.unread_count=result.rows[0].unread_count;
@@ -1124,23 +1130,105 @@ async function sendResourceStream(req,res,next,mode){
 // Only members with a live personal session can create a video link.
 // Google Drive remains private: no Google account permissions or OAuth tokens
 // are ever put into a browser response.
-app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res,next)=>{try{
+function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='legacy',hasPoster=false){
+ const relative=(id,mode)=>'/api/resources/'+encodeURIComponent(id)+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+encodeURIComponent(viewId));
+ const directWatchUrl=relative(playback.id,'watch');
+ const compatibility={compatible:playback.id!==file.id,prepareFirst,
+  ...(hasPoster?{posterUrl:'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
  if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET))
-  return res.status(503).json({error:'Video streaming is not configured yet.'});
- const {scope,drive}=resourceContext(req);
- const file=await drive.lookup(req.params.id);
- if(!isVideo(file))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- const options={file,scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
- const watch=signTicket({...options,mode:'watch'});
- const download=signTicket({...options,mode:'download'});
- const path=VIDEO_WORKER_ORIGIN+'/video/'+encodeURIComponent(file.id);
+  return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
+ const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
+ const download=signTicket({...options,file,mode:'download'});
+ const workerPath=VIDEO_WORKER_ORIGIN+'/video/';
+ // A prepared copy is smaller and can start without repeating a failed Worker request.
+ const watch=compatibility.compatible?null:signTicket({...options,file:playback,mode:'watch'});
  res.json({
-  watchUrl:path+'?mode=watch&ticket='+encodeURIComponent(watch.ticket),
-  downloadUrl:path+'?mode=download&ticket='+encodeURIComponent(download.ticket),
-  expiresAt:watch.expiresAt
+  watchUrl:watch?workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket):directWatchUrl,
+  directWatchUrl,
+  downloadUrl:workerPath+encodeURIComponent(file.id)+'?mode=download&ticket='+encodeURIComponent(download.ticket),
+  expiresAt:watch?.expiresAt??null,...compatibility
  });
+}
+const requestVideoPreparation=createVideoPreparationQueue();
+const videoViews=createVideoViewRegistry();
+let orphanPurgeAt=0;
+async function purgeOldVideoAssets(){
+ const now=Date.now();
+ if(now<orphanPurgeAt)return;
+ orphanPurgeAt=now+15*60_000;
+ for(const [scope,drive] of Object.entries(resourceDrives)){
+  if(!drive.enabled())continue;
+  try{await drive.purgeStaleVideoAssets(videoViews.isActive,scope,now-videoViews.ORPHAN_AGE_MS);}
+  catch(error){console.error('Stale video cleanup failed:',error.code||error.name);}
+ }
+}
+const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();},15*60_000);
+staleVideoTimer.unref?.();
+
+app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res,next)=>{try{
+ const viewId=validViewId(req.query.view);
+ if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
+ const {scope,drive}=resourceContext(req);
+ const {source,playback,poster,preferCompatible}=await drive.videoPreviewInfo(req.params.id);
+ if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+ await videoViews.remember(scope,drive,source,req.user.sid,viewId);
+ // A prior server crash can leave orphaned copies. Clean them opportunistically.
+ void purgeOldVideoAssets();
+ issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&(!playback||!poster),viewId,Boolean(poster));
 }catch(error){next(error);}});
 
+app.post('/api/resources/:id/video-compatible',session,requireMember,db,async(req,res,next)=>{try{
+ const viewId=validViewId(req.body?.view_id);
+ if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
+ const {scope,drive}=resourceContext(req);
+ const {source,playback,poster}=await drive.videoPreviewInfo(req.params.id,true);
+ if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+ const key=await videoViews.remember(scope,drive,source,req.user.sid,viewId);
+ if(playback&&poster)return issueVideoLinks(req,res,scope,source,playback,false,viewId,true);
+ if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
+ if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
+ const state=requestVideoPreparation(key,String(req.user.personId),
+  ()=>drive.prepareVideoCopy(source),()=>videoViews.finishWork(key));
+ if(state==='queued')videoViews.startWork(key);
+ if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
+ if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
+  .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
+ res.status(202).set('Retry-After','3').json({preparing:true});
+}catch(error){next(error);}});
+
+app.post('/api/resources/:id/video-keepalive',session,requireMember,db,(req,res)=>{try{
+ const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
+ if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
+ if(!videoViews.keepAlive(scope,req.params.id,req.user.sid,viewId))return res.status(404).json({error:'Video preview expired.'});
+ res.json({ok:true});
+}catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
+app.post('/api/resources/:id/video-close',session,requireMember,db,(req,res)=>{try{
+ const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
+ if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
+ videoViews.close(scope,req.params.id,req.user.sid,viewId);
+ res.json({ok:true});
+}catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
+
+app.get('/api/resources/:id/video-stream',session,requireMember,db,async(req,res,next)=>{try{
+ const {scope,drive}=resourceContext(req);
+ const mode=req.query.mode;
+ if(!['watch','download'].includes(mode))return res.status(400).json({error:'Invalid video mode.'});
+ const file=await drive.videoForTicket(req.params.id,mode);
+ if(!isVideo(file))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+ const generated=previewAssetSource(file.name);
+ if(generated&&!videoViews.touch(scope,generated.id,generated.checksum,req.user.sid,req.query.view))
+  return res.status(404).json({error:'This temporary video preview has expired.'});
+ const controller=new AbortController();
+ res.once('close',()=>controller.abort());
+ const headers=new Headers();
+ for(const name of ['range','if-range'])if(req.get(name))headers.set(name,req.get(name));
+ const mediaRequest=new Request('https://portal.invalid/',{method:req.method,headers,signal:controller.signal});
+ const accessToken=await drive.accessToken();
+ const media=await serveVideo(mediaRequest,file.id,mode,{...file,accessToken});
+ res.status(media.status).set(Object.fromEntries(media.headers));
+ if(media.body)await pipeline(media.body,res);
+ else res.end();
+}catch(error){if(res.headersSent)res.destroy();else next(error);}});
 // This endpoint accepts only authenticated Worker-to-Render requests. It
 // rechecks the original portal session and Drive folder for every new range.
 app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
@@ -1163,7 +1251,7 @@ app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
   (claim.scope==='admin'&&!person.is_admin))
   return res.status(403).json({error:'Portal session expired or access revoked.'});
  const drive=resourceDrives[claim.scope];
- const file=await drive.lookup(claim.id);
+ const file=await drive.videoForTicket(claim.id,claim.mode);
  if(!isVideo(file))return res.status(415).json({error:'Video no longer available.'});
  const accessToken=await drive.accessToken();
  res.json({accessToken,name:file.name,mimeType:file.mimeType,size:file.size});
@@ -1247,10 +1335,7 @@ if(require.main===module)initDb().then(()=>{
   if(pushRunning)return;
   pushRunning=true;
   try{
-   const {rows}=await pool.query(`SELECT DISTINCT s.person_id::text AS id
-    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-    WHERE s.tasks_enabled=TRUE AND p.is_active=TRUE AND p.password_hash IS NOT NULL`);
-   for(const person of rows)await queueDeadlineReminders(person.id);
+   await queueDeadlineReminders(pool);
    await sendPendingPushes(pool);
   }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
   finally{pushRunning=false;}

@@ -79,6 +79,13 @@ async function handle(request,env){
  }
  let grant;
  try{grant=await authorization.json();}catch{return response('Video authorization failed.',502);}
+ return serveVideo(request,match[1],mode,grant);
+}
+
+// Shared by the Worker and the portal's authenticated same-origin relay.
+async function serveVideo(request,id,mode,grant){
+ const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
+ if(rangeHeader&&rangeHeader.length>128)return response('Invalid byte range.',416);
  const size=Number(grant?.size),mime=grant?.mimeType,token=grant?.accessToken;
  if(!Number.isSafeInteger(size)||size<1||!['video/mp4','video/webm','video/quicktime'].includes(mime)||
   typeof token!=='string'||token.length<10)return response('Video authorization failed.',502);
@@ -93,7 +100,7 @@ async function handle(request,env){
  if(parsed.partial)upstreamHeaders.Range='bytes='+parsed.start+'-'+parsed.end;
  let upstream;
  try{
-  upstream=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(match[1])+'?alt=media',
+  upstream=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media',
    {headers:upstreamHeaders,redirect:'manual',cache:'no-store',signal:request.signal});
   // Google's media endpoint may redirect to a signed Google content host.
   // Follow at most one HTTPS Googleusercontent redirect, without forwarding
@@ -152,4 +159,4 @@ async function handle(request,env){
  return new Response(upstream.body,{status:parsed.partial?206:200,headers:fileHeaders});
 }
 export default {fetch:handle};
-export {handle,parseRange};
+export {handle,parseRange,serveVideo};

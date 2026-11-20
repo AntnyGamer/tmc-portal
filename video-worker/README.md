@@ -47,7 +47,8 @@ into the already configured Shared or Admin-only resources folder.
   flowing in an authorized response cannot be recalled. An active full download
   or playback response can finish after logout or ticket expiry. The portal resets
   its own video element when closed/locked; external copies cannot be controlled.
-- Video file bytes bypass Render, but authorization requests still hit Render.
+- Worker playback streams directly from Drive. Render handles authorization,
+  same-origin retries, and preparation of compatible copies.
 - The Worker honors complete single HTTP byte ranges, including suffix ranges,
   for playback and downloads. GET without Range returns the full file with 200;
   a valid Range returns 206; an unsatisfiable Range returns 416. HEAD returns
@@ -63,6 +64,34 @@ into the already configured Shared or Admin-only resources folder.
 - Resource folders have no application item-count limit. Browse 100-item pages
   using Show more files. Each page revalidates portal scope and folder ancestry;
   search covers loaded files, and partial dashboard counts show a `+` suffix.
+
+## Playback recovery
+
+The player retries through the signed-in portal when the Worker stream fails or
+the browser cannot load its metadata. The portal relay supports the same byte
+ranges and checks the same Drive folder permissions. If the Worker is unavailable,
+the portal uses the same-origin route from the start.
+
+The portal queues conversion to H.264 and AAC for high-bitrate originals and when
+the browser cannot decode an original's video. It stops the original stream during
+preparation and loads the playable copy directly through the signed-in portal.
+The first play may take time, especially for large recordings. Render's native
+runtime provides FFmpeg. The portal runs one conversion at a time and caps
+automatic conversion at a 2 GiB source and 20 minutes of processing. The original
+can be downloaded separately.
+
+The portal writes the playback copy and poster to the original's private Drive
+folder and hides both from the Resources list. They exist only while a signed-in
+viewer has the preview open: closing the final preview permanently deletes both
+copies through Drive's DELETE API, rather than moving them to Trash. Multiple
+viewers share one prepared copy and deletion waits until encoding has finished.
+Heartbeat leases expire after five minutes of inactivity, and a periodic orphan
+cleanup deletes stale copies after two hours in case the portal restarts or
+the browser crashes. The original remains untouched. Missing posters are
+regenerated from the existing playable MP4. The conversion queue permits at
+most one request per account, three pending jobs globally, and six new jobs per
+account per hour. The converter still needs sufficient disk and CPU; on free
+Render, especially large videos may not finish.
 
 ## Credentials and least privilege
 

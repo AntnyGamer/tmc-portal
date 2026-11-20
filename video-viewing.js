@@ -1,0 +1,99 @@
+'use strict';
+
+// Short-lived, session-scoped viewers. A generated MP4 and JPG are never
+// treated as permanent resources; close and idle expiry schedule hard deletion.
+const VIEW_IDLE_MS=5*60_000;
+const ORPHAN_AGE_MS=2*60*60_000;
+function validViewId(value){
+ return value===undefined||value===null||value===''||value==='legacy'?'legacy':
+  typeof value==='string'&&/^[a-f0-9-]{12,64}$/i.test(value)?value:null;
+}
+function createVideoViewRegistry(){
+ const entries=new Map();
+ const key=(scope,id,checksum)=>scope+':'+id+':'+checksum;
+ const viewer=(sid,id)=>sid+':'+id;
+ function entry(scope,source){return entries.get(key(scope,source.id,source.md5Checksum));}
+ async function remember(scope,drive,source,sid,viewId){
+  const id=validViewId(viewId);
+  if(!id){const error=Error('Invalid video view identifier.');error.status=400;throw error;}
+  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return null;
+  const idKey=key(scope,source.id,source.md5Checksum);
+  let slot=entries.get(idKey);
+  if(slot?.deleting){await slot.deleting;slot=entries.get(idKey);}
+  if(!slot){
+   slot={key:idKey,scope,source,drive,viewers:new Map(),jobs:0,deleting:null};
+   entries.set(idKey,slot);
+  }
+  slot.viewers.set(viewer(sid,id),Date.now()+VIEW_IDLE_MS);
+  return idKey;
+ }
+ function touch(scope,sourceId,checksum,sid,viewId){
+  const id=validViewId(viewId);
+  if(!id)return false;
+  const slot=entries.get(key(scope,sourceId,checksum)),owner=viewer(sid,id);
+  const expiry=slot?.viewers.get(owner);
+  if(!expiry||expiry<=Date.now()){if(expiry)slot.viewers.delete(owner);return false;}
+  slot.viewers.set(owner,Date.now()+VIEW_IDLE_MS);
+  return true;
+ }
+ function cleanup(slot){
+  if(slot.viewers.size||slot.jobs||slot.deleting)return slot.deleting;
+  slot.deleting=(async()=>{
+   let cleaned=false;
+   try{await slot.drive.deletePreparedVideoAssets(slot.source);cleaned=true;}
+   catch(error){console.error('Temporary video cleanup failed:',error.code||error.name);}
+   finally{
+    slot.deleting=null;
+    if(cleaned&&entries.get(slot.key)===slot&&!slot.viewers.size&&!slot.jobs)
+     entries.delete(slot.key);
+   }
+  })();
+  return slot.deleting;
+ }
+ function finishWork(idKey){
+  const slot=entries.get(idKey);
+  if(!slot)return;
+  slot.jobs=Math.max(0,slot.jobs-1);
+  void cleanup(slot);
+ }
+ function startWork(idKey){
+  const slot=entries.get(idKey);
+  if(slot)slot.jobs++;
+ }
+ function keepAlive(scope,sourceId,sid,viewId){
+  const id=validViewId(viewId);
+  if(!id)return false;
+  let found=false;
+  for(const slot of entries.values()){
+   if(slot.scope===scope&&slot.source.id===sourceId)
+    found=touch(scope,sourceId,slot.source.md5Checksum,sid,id)||found;
+  }
+  return found;
+ }
+ function close(scope,sourceId,sid,viewId){
+  const id=validViewId(viewId);
+  if(!id)return false;
+  let removed=false;
+  for(const slot of entries.values()){
+   if(slot.scope!==scope||slot.source.id!==sourceId)continue;
+   removed=slot.viewers.delete(viewer(sid,id))||removed;
+   void cleanup(slot);
+  }
+  return removed;
+ }
+ function sweep(){
+  const now=Date.now();
+  for(const slot of entries.values()){
+   for(const [id,expiry] of slot.viewers)if(expiry<=now)slot.viewers.delete(id);
+   void cleanup(slot);
+  }
+ }
+ function isActive(scope,id,checksum){
+  const slot=entries.get(key(scope,id,checksum));
+  return Boolean(slot&&(slot.viewers.size||slot.jobs||slot.deleting));
+ }
+ const timer=setInterval(sweep,60_000);
+ timer.unref?.();
+ return {remember,touch,keepAlive,close,startWork,finishWork,sweep,isActive,ORPHAN_AGE_MS};
+}
+module.exports={createVideoViewRegistry,validViewId};

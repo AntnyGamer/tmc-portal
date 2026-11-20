@@ -83,25 +83,24 @@ async function sendPendingPushes(pool){
       AND (retry_after IS NULL OR retry_after<=NOW()) RETURNING id`,[subscription.id]);
    if(!claimed.rowCount)continue;
    try{
-    let taskId=null,announcementId=null;
-    if(subscription.tasks_enabled){
-     const result=await pool.query(`SELECT n.id::text FROM notification_recipients r
+    const latestTask=subscription.is_admin?`
+      SELECT r.notification_id::text FROM notification_recipients r
+      WHERE r.person_id=$1 AND r.notification_id>$2::bigint
+      ORDER BY r.notification_id DESC LIMIT 1`:`
+      SELECT n.id::text FROM notification_recipients r
       JOIN task_notifications n ON n.id=r.notification_id
       JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
-      WHERE r.person_id=$1 AND n.id>$2::bigint
-       AND ($3::boolean OR owner.portal_type=$4::text OR n.kind='unassigned')
-      ORDER BY n.id DESC LIMIT 1`,
-      [subscription.person_id,subscription.task_cursor,subscription.is_admin,subscription.portal_type]);
-     taskId=result.rows[0]?.id||null;
-    }
-    if(subscription.announcements_enabled){
-     const result=await pool.query(`SELECT id::text FROM portal_announcements
-      WHERE id>$1::bigint AND archived=FALSE
-       AND ($2::boolean OR audience='all' OR audience=$3::text)
-      ORDER BY id DESC LIMIT 1`,
-      [subscription.announcement_cursor,subscription.is_admin,subscription.portal_type]);
-     announcementId=result.rows[0]?.id||null;
-    }
+      WHERE r.person_id=$1 AND n.id>$2::bigint AND (owner.portal_type=$5::text OR n.kind='unassigned')
+      ORDER BY n.id DESC LIMIT 1`;
+    // Read both cursors in one round trip. Disabled categories skip their subqueries.
+    const {rows:[{task_id:taskId,announcement_id:announcementId}]}=await pool.query(`SELECT
+     CASE WHEN $6::boolean THEN (${latestTask}) END AS task_id,
+     CASE WHEN $7::boolean THEN (
+      SELECT id::text FROM portal_announcements WHERE id>$3::bigint AND archived=FALSE
+       AND ($4::boolean OR audience='all' OR audience=$5::text)
+      ORDER BY id DESC LIMIT 1
+     ) END AS announcement_id`,[subscription.person_id,subscription.task_cursor,subscription.announcement_cursor,
+     subscription.is_admin,subscription.portal_type,subscription.tasks_enabled,subscription.announcements_enabled]);
     if(taskId||announcementId){
      await sendPush(subscription.endpoint);
      await pool.query(`UPDATE web_push_subscriptions SET

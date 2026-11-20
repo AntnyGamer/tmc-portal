@@ -1,11 +1,22 @@
 'use strict';
 const crypto=require('node:crypto');
 const VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
+const PREVIEW_ASSET_PREFIX='.tmc-preview-';
+const PREVIEW_ASSET=/^\.tmc-preview-([A-Za-z0-9_-]{10,120})-([a-f0-9]{32})\.(mp4|jpg)$/;
 // Keep reusable media links short-lived; the player renews them when needed.
 const TICKET_LIFETIME=10*60*1000;
 
 function isVideo(file){
  return Boolean(file&&VIDEO_TYPES.has(file.mimeType)&&Number.isSafeInteger(Number(file.size))&&Number(file.size)>0);
+}
+function previewAssetName(id,checksum,extension){
+ if(typeof id!=='string'||typeof checksum!=='string')return null;
+ const name=PREVIEW_ASSET_PREFIX+id+'-'+checksum+'.'+extension;
+ return PREVIEW_ASSET.test(name)?name:null;
+}
+function previewAssetSource(name){
+ const match=PREVIEW_ASSET.exec(String(name||''));
+ return match?{id:match[1],checksum:match[2],extension:match[3]}:null;
 }
 function workerOrigin(raw){
  try{
@@ -47,4 +58,4 @@ function verifyTicket(ticket,secret,userAgent='',now=Date.now()){
   return payload;
  }catch{return null;}
 }
-module.exports={isVideo,workerOrigin,ready,signTicket,verifyTicket,TICKET_LIFETIME};
+module.exports={isVideo,workerOrigin,ready,signTicket,verifyTicket,TICKET_LIFETIME,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource};

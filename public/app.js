@@ -3,6 +3,8 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
+const entryButtons=document.querySelectorAll('#login [data-entry-type]');
+let signInPeople=null,renderedSignInMatches=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
@@ -15,10 +17,23 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
+let activeVideoView=null,videoViewHeartbeat=null;
+function closeVideoView(){
+ const view=activeVideoView;
+ activeVideoView=null;
+ clearInterval(videoViewHeartbeat);videoViewHeartbeat=null;
+ if(!view)return;
+ // keepalive lets this cleanup request finish even while the page closes.
+ const url='/api/resources/'+encodeURIComponent(view.id)+'/video-close?scope='+view.scope;
+ void fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({view_id:view.viewId})}).catch(()=>{});
+}
 function clearResourcePreview(){
+ closeVideoView();
  // Removing a playing element alone may leave its media fetch running.
  // Reset the source first so closing, replacing or locking releases it.
  for(const video of $('resourcePreviewStage').querySelectorAll('video')){
@@ -90,11 +105,14 @@ function formattedDate(s,withTime=false){
  if(!s)return '';
  const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
- const pad=n=>String(n).padStart(2,'0'),m=pad(date.getMonth()+1),d=pad(date.getDate()),y=date.getFullYear();
- let shown=displaySettings.dateFormat==='short'?shortDateFormatter.format(date):
-  displaySettings.dateFormat==='dmy'?d+'/'+m+'/'+y:
-  displaySettings.dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
- if(withTime)shown+=' · '+timeFormatters[displaySettings.timeFormat].format(date);
+ const {dateFormat,timeFormat}=displaySettings;
+ let shown;
+ if(dateFormat==='short')shown=shortDateFormatter.format(date);
+ else{
+  const m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0'),y=date.getFullYear();
+  shown=dateFormat==='dmy'?d+'/'+m+'/'+y:dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
+ }
+ if(withTime)shown+=' · '+timeFormatters[timeFormat].format(date);
  return shown;
 }
 const dateString=s=>formattedDate(s);
@@ -153,7 +171,7 @@ function clearPrivateData(){
  memberResourcesRequest=null;
  resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
  renderResourcePagination();
- $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
@@ -177,8 +195,8 @@ function clearPrivateData(){
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
- for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
- $('entryType').value='leadership';
+ for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
+ signInPeople=null;renderedSignInMatches=null;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
@@ -204,13 +222,12 @@ function screen(stage){
  state.stage=stage;
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
- $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
+ $(stage==='locked'?'login':stage==='identity'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
  if(authenticated()){render();window.TMCContent?.onRender();}
 }
 function lockStatus(message,retry=false){
  $('loginError').textContent=message;
- $('viewerPassword').disabled=lockPending;
- $('loginForm').querySelector('button[type="submit"]').disabled=lockPending;
+ for(const button of entryButtons)button.disabled=lockPending;
  $('retryLock').classList.toggle('hidden',!retry);
 }
 function broadcastSession(type){sessionChannel?.postMessage({type});}
@@ -245,7 +262,7 @@ async function api(path,options={}){
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
   }
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
-  if(r.status===401&&!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
+  if(r.status===401&&!['/api/member','/api/activate','/api/session','/api/lock'].includes(path)){
    screen('locked');
    try{await refreshSession();}catch{}
   }
@@ -262,8 +279,42 @@ async function api(path,options={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);state.gateType=r.gateType||'leadership';if(r.stage==='gate')await loadNames();return r;}
-async function loadNames(){$('identityHeading').textContent=(state.gateType==='other'?'Member / Volunteer':'Leadership')+' sign-in';const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
+async function refreshSession(){const r=await api('/api/session');if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+function renderSignInNames(){
+ if(!signInPeople)return;
+ const select=$('memberSelect'),selected=select.value;
+ const range=$('memberNameRange').value;
+ const matches=range?signInPeople.filter(person=>{
+  const initial=searchablePersonName(person)[0]||'';
+  if(range==='other')return !/^[a-z]$/.test(initial);
+  return initial>=range[0]&&initial<=range[2];
+ }):signInPeople;
+ // Keep the options and selection intact when the filter returns the same people.
+ if(renderedSignInMatches?.length===matches.length&&matches.every((person,i)=>person===renderedSignInMatches[i]))return;
+ renderedSignInMatches=matches;
+ const placeholder=matches.length?'Select your name':'No matching names';
+ select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(person.name,person.id)));
+ select.disabled=!matches.length;
+ if(selected){
+  if(matches.some(person=>person.id===selected))select.value=selected;
+  else $('memberPassword').value='';
+ }
+}
+async function loadNames(){
+ const version=sessionVersion,select=$('memberSelect'),retry=$('retryNames');
+ retry.classList.add('hidden');$('memberError').textContent='';
+ signInPeople=null;renderedSignInMatches=null;
+ select.disabled=true;select.replaceChildren(new Option('Loading names…',''));
+ try{
+  const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));
+  if(!Array.isArray(people)||people.some(person=>typeof person?.id!=='string'||typeof person?.name!=='string'))throw Error('Couldn’t load names.');
+  signInPeople=people;renderSignInNames();
+ }catch(error){
+  if(version!==sessionVersion)return;
+  select.replaceChildren(new Option('Names unavailable',''));
+  showError('memberError',error);retry.classList.remove('hidden');
+ }
+}
 function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now(),today=localDateParts(new Date(now)).date;
@@ -524,7 +575,17 @@ function render(){
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
- for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
+ if(histories.size){
+  for(const details of leaders.querySelectorAll('.cycle-history')){
+   const saved=histories.get(details.dataset.taskId);
+   if(!saved)continue;
+   if(saved.loaded&&saved.cycle===details.dataset.cycle){
+    details.dataset.loaded='true';
+    details.querySelector('.cycle-history-list').innerHTML=saved.html;
+   }
+   details.open=true;
+  }
+ }
  if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
@@ -692,7 +753,19 @@ function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d)return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
+for(const button of entryButtons)button.addEventListener('click',()=>{
+ if(lockPending||state.stage!=='locked')return;
+ state.gateType=button.dataset.entryType;
+ $('identityHeading').textContent=button.textContent.trim()+' sign-in';
+ screen('identity');$('memberNameRange').focus();void loadNames();
+});
+$('memberNameRange').addEventListener('change',renderSignInNames);
+$('retryNames').addEventListener('click',loadNames);
+$('identityBack').addEventListener('click',()=>{
+ const area=state.gateType;
+ screen('locked');
+ for(const button of entryButtons)if(button.dataset.entryType===area)button.focus();
+});
 $('showActivation').addEventListener('click',()=>{
  const selected=$('memberSelect').selectedOptions?.[0];
  if(!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
@@ -702,7 +775,7 @@ $('showActivation').addEventListener('click',()=>{
 });
 $('activationBack').addEventListener('click',()=>{
  $('activationForm').reset();$('activationError').textContent='';
- screen('gate');
+ screen('identity');$('showActivation').focus();
 });
 $('activationForm').addEventListener('submit',async event=>{
  event.preventDefault();if(!state.personId&&state.stage!=='activation')return;
@@ -710,10 +783,10 @@ $('activationForm').addEventListener('submit',async event=>{
  if(button.disabled)return;
  const password=$('activationPassword').value;
  if(password!==$('activationConfirm').value){showError('activationError',Error('Passwords do not match.'));return;}
- button.disabled=true;$('activationError').textContent='';
+ button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
+   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
   state.gateType=user.gateType||state.gateType;
@@ -721,9 +794,23 @@ $('activationForm').addEventListener('submit',async event=>{
   notice('Account activated. Your personal password is now set.');
   openNotificationSetup();
  }catch(error){showError('activationError',error);}
- finally{button.disabled=false;}
+ finally{button.disabled=false;$('activationBack').disabled=false;}
 });
-$('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';await refreshSession();if(!authenticated())throw Error('Personal sign-in did not establish a session.');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+$('memberForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
+ const personId=$('memberSelect').value;
+ if(button.disabled||state.stage!=='identity'||!personId)return;
+ button.disabled=true;$('identityBack').disabled=true;$('showActivation').disabled=true;
+ $('memberError').textContent='';
+ try{
+  await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
+  $('memberPassword').value='';await refreshSession();
+  if(!authenticated())throw Error('Personal sign-in did not establish a session.');
+  await reload();
+ }catch(error){showError('memberError',error);}
+ finally{button.disabled=false;$('identityBack').disabled=false;$('showActivation').disabled=false;}
+});
 for(const [button,target] of [
  ['profileEditSettings','openSettings'],['profileAnnouncements','shortcutUpdates'],
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
@@ -837,7 +924,7 @@ function renderResourceFiles(){
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
   const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
   // Only construct an embedded PDF preview for files that actually need it.
-  const thumbnail=!folder&&(file.hasThumbnail||kind==='image')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
+  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
    alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
    title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
@@ -875,6 +962,7 @@ function renderResourceFiles(){
   resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
  }else{
   list.innerHTML=markup;
+  resources.renderedOrder='name-asc';
   const noMatches=document.createElement('p');
   noMatches.className='resource-search-empty';
   noMatches.textContent='No matching resources.';
@@ -906,6 +994,29 @@ function renderResourceFiles(){
  }
  resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
 }
+function sortResourceCards(){
+ const order=$('resourcesSort').value;
+ if(resources.nextPageToken||resources.renderedOrder===order||!resources.emptyMessage)return;
+ const indexes=resources.files.map((file,i)=>i);
+ if(order!=='name-asc')indexes.sort((i,j)=>{
+  const a=resources.files[i],b=resources.files[j],name=resourceNameOrder.compare(a.name,b.name);
+  if(order==='name-desc')return -name;
+  const aSized=Number.isFinite(a.size),bSized=Number.isFinite(b.size);
+  if(aSized!==bSized)return aSized?-1:1;
+  return (aSized?(order==='size-asc'?a.size-b.size:b.size-a.size):0)||name;
+ });
+ const list=$('resourcesList');
+ let next=resources.emptyMessage;
+ for(let i=indexes.length-1;i>=0;i--){
+  const card=resources.cards[indexes[i]];
+  if(card.nextElementSibling!==next){
+   if(typeof list.moveBefore==='function')list.moveBefore(card,next);
+   else list.insertBefore(card,next);
+  }
+  next=card;
+ }
+ resources.renderedOrder=order;
+}
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
@@ -920,47 +1031,139 @@ async function openResourcePreview(file){
   stage.textContent='Loading video…';
   dialog.showModal();
   try{
-   const result=await api(resourcePath('/'+id+'/video-ticket'));
-   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated())return;
+   const viewId=window.crypto?.randomUUID?.()||
+    Date.now().toString(16)+'-'+Math.random().toString(16).slice(2,18);
+   const view={id:file.id,scope:resources.scope,viewId};
+   activeVideoView=view;
+   const ticketPath=resourcePath('/'+id+'/video-ticket')+'&view='+encodeURIComponent(viewId);
+   const result=await api(ticketPath);
+   if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated()){
+    // If the close request raced the initial ticket, release the late lease too.
+    if(activeVideoView===view)closeVideoView();
+    else void fetch('/api/resources/'+id+'/video-close?scope='+view.scope,{method:'POST',
+     credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({view_id:viewId})}).catch(()=>{});
+    return;
+   }
+   videoViewHeartbeat=setInterval(()=>{
+    if(activeVideoView!==view)return;
+    void fetch(resourcePath('/'+id+'/video-keepalive'),{
+     method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({view_id:viewId})
+    }).catch(()=>{});
+   },60_000);
    const video=document.createElement('video');
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
-   video.src=result.watchUrl;
-   let expiry=result.expiresAt,renewing=false;
-   // Short-lived links must renew when a native player seeks after expiry.
-   // Preserve the playback position without buffering video data in the page.
-   async function renew(){
-    if(renewing||requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+   if(result.posterUrl)video.poster=result.posterUrl;
+   const message=$('resourcePreviewMessage');
+   const preparationPath=resourcePath('/'+id+'/video-compatible');
+   const placeholder=document.createElement('div'),preparationLabel=document.createElement('p'),retry=document.createElement('button');
+   placeholder.className='resource-video-preparation hidden';
+   preparationLabel.className='muted';preparationLabel.setAttribute('role','status');
+   retry.type='button';retry.className='small-btn hidden';retry.textContent='Retry playback';
+   placeholder.append(preparationLabel,retry);
+   let expiry=result.expiresAt,directWatchUrl=result.directWatchUrl;
+   let renewing=false,compatible=Boolean(result.compatible),triedCompatible=compatible,usingDirect=result.watchUrl.startsWith('/');
+   let restorePosition=0,resumePlayback=false,loadTimer;
+   const current=()=>requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open&&video.isConnected;
+   const expired=()=>!usingDirect&&Number.isFinite(expiry)&&Date.now()>=expiry-30000;
+   function playSource(url,fromBeginning=false){
+    clearTimeout(loadTimer);
+    restorePosition=fromBeginning?0:video.currentTime||0;resumePlayback=fromBeginning||!video.paused;
+    const replacing=video.hasAttribute('src');
+    video.src=url;
+    if(replacing)video.load();
+    if(!usingDirect&&directWatchUrl)loadTimer=setTimeout(()=>{if(current()&&video.readyState===0)switchToDirect();},8000);
+   }
+   function switchToDirect(){
+    if(usingDirect||!directWatchUrl||renewing)return false;
+    usingDirect=true;message.textContent='Retrying video playback…';
+    playSource(directWatchUrl,!placeholder.classList.contains('hidden'));
+    return true;
+   }
+   async function renew(useCompatible=compatible){
+    if(renewing||!current())return;
     renewing=true;
-    const position=video.currentTime||0,playing=!video.paused;
     try{
-     const next=await api(resourcePath('/'+id+'/video-ticket'));
-     if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+     const deadline=Date.now()+22*60_000;
+     const compatibleOptions={method:'POST',body:JSON.stringify({view_id:viewId})};
+     let next=useCompatible?await api(preparationPath,compatibleOptions):await api(ticketPath);
+     while(next.preparing&&current()){
+      preparationLabel.textContent='Preparing a playable version…';
+      if(Date.now()>=deadline)throw Error('This video is still being prepared. Open it again shortly.');
+      await new Promise(resolve=>setTimeout(resolve,3000));
+      if(!current())return;
+      next=await api(preparationPath,compatibleOptions);
+     }
+     if(!current())return;
+     const switched=(useCompatible||next.compatible)&&!compatible;
+     compatible=useCompatible||Boolean(next.compatible);
      expiry=next.expiresAt;
-     video.src=next.watchUrl;
-     video.load();
+     directWatchUrl=next.directWatchUrl;
+     if(next.posterUrl)video.poster=next.posterUrl;
      $('resourcePreviewDownload').href=next.downloadUrl;
-     video.addEventListener('loadedmetadata',()=>{
-      if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
-      if(position>0&&Number.isFinite(video.duration)&&position<video.duration)video.currentTime=position;
-      if(playing)void video.play().catch(()=>{});
-     },{once:true});
+     if(switched)preparationLabel.textContent='Loading playable video…';
+     if(next.watchUrl.startsWith('/'))usingDirect=true;
+     playSource(usingDirect&&directWatchUrl?directWatchUrl:next.watchUrl,switched);
     }catch(error){
-     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open)
-      $('resourcePreviewMessage').textContent='Unable to renew video access: '+error.message;
+     if(current()){
+      if(!placeholder.classList.contains('hidden')){preparationLabel.textContent=error.message;retry.classList.remove('hidden');}
+      else message.textContent=error.message+' You can still download the original.';
+     }
     }finally{renewing=false;}
    }
+   function showPreparation(status,failed=false){
+    clearTimeout(loadTimer);
+    video.classList.add('hidden');placeholder.classList.remove('hidden');retry.classList.toggle('hidden',!failed);
+    preparationLabel.textContent=status;message.textContent='';
+    if(video.hasAttribute('src')){video.pause();video.removeAttribute('src');video.load();}
+   }
+   function tryCompatible(){
+    if(triedCompatible||renewing)return false;
+    triedCompatible=true;
+    showPreparation('Preparing a playable version…');
+    void renew(true);
+    return true;
+   }
+   retry.addEventListener('click',()=>{if(current()){triedCompatible=false;compatible=false;tryCompatible();}});
+   video.addEventListener('loadedmetadata',()=>{
+    if(!current())return;
+    clearTimeout(loadTimer);
+    if(!video.videoWidth){
+     if(!tryCompatible()&&compatible)showPreparation('This browser couldn’t display the video.',true);
+     return;
+    }
+    video.classList.remove('hidden');placeholder.classList.add('hidden');
+    if(restorePosition>0&&Number.isFinite(video.duration)&&restorePosition<video.duration)video.currentTime=restorePosition;
+    if(resumePlayback)void video.play().catch(()=>{});
+    message.textContent=compatible?'Playing the compatible copy. Download file saves the original.':
+     'Use the video controls to play, pause, seek or go fullscreen.';
+   });
    video.addEventListener('seeking',()=>{
-    if(Date.now()>=expiry-30000)void renew();
+    if(expired())void renew();
+   });
+   video.addEventListener('stalled',()=>{
+    if(!current()||usingDirect||!directWatchUrl)return;
+    clearTimeout(loadTimer);
+    loadTimer=setTimeout(()=>{
+     if(current()&&video.readyState<3&&(!video.paused||video.readyState===0))switchToDirect();
+    },8000);
    });
    video.addEventListener('error',()=>{
-    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
-    if(Date.now()>=expiry-30000){void renew();return;}
-    $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+    if(!current()||renewing||!video.hasAttribute('src'))return;
+    clearTimeout(loadTimer);
+    if(expired()){void renew();return;}
+    if(!switchToDirect()&&!tryCompatible()){
+     if(compatible)showPreparation('Video playback was interrupted.',true);
+     else message.textContent='Video playback was interrupted. You can still download the original.';
+    }
    });
-   stage.replaceChildren(video);
+   stage.replaceChildren(video,placeholder);
    $('resourcePreviewDownload').href=result.downloadUrl;
-   $('resourcePreviewMessage').textContent='Use the video controls to play, pause, seek or go fullscreen.';
+   message.textContent='Use the video controls to play, pause, seek or go fullscreen.';
+   if(result.prepareFirst)tryCompatible();
+   else playSource(result.watchUrl);
   }catch(error){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
@@ -1033,6 +1236,8 @@ async function loadResources(){
   $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
   renderResourceFiles();
   if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+  if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
+  else sortResourceCards();
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
@@ -1045,22 +1250,35 @@ function renderResourcePagination(){
 }
 async function loadMoreResources(){
  if(!authenticated()||!$('resourcesDialog').open||resources.loadingMore||!resources.nextPageToken)return;
- const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId,cursor=resources.nextPageToken;
+ const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId;
+ const current=()=>version===sessionVersion&&revision===resources.revision&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
+ const visited=new Set();
+ let loaded=false;
  resources.loadingMore=true;renderResourcePagination();
+ if($('resourcesSort').value!=='name-asc')$('resourcesMessage').textContent='Loading all files to sort…';
  try{
-  const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
-  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
-  if(!result.configured||!Array.isArray(result.files)||result.nextPageToken===cursor)throw Error('Refresh the folder and try again.');
-  // The same index handles deduplication and file actions across pages.
-  // Avoid rebuilding a Set of all prior pages for every continuation.
-  for(const file of result.files)if(!resources.fileById.has(file.id)){
-   resources.fileById.set(file.id,file);resources.files.push(file);
+  do{
+   const cursor=resources.nextPageToken;
+   visited.add(cursor);
+   const result=await api(resourcePath('',true)+'&pageToken='+encodeURIComponent(cursor));
+   if(!current())return;
+   if(!result.configured||!Array.isArray(result.files)||visited.has(result.nextPageToken))throw Error('Refresh the folder and try again.');
+   for(const file of result.files)if(!resources.fileById.has(file.id)){
+    resources.fileById.set(file.id,file);resources.files.push(file);
+   }
+   resources.nextPageToken=result.nextPageToken||null;loaded=true;
+  }while(resources.nextPageToken&&$('resourcesSort').value!=='name-asc');
+  $('resourcesMessage').textContent='';
+ }catch(error){if(current())$('resourcesMessage').textContent=error.message;}
+ finally{
+  if(current()){
+   resources.loadingMore=false;renderResourcePagination();
+   if(loaded){
+    renderResourceFiles();sortResourceCards();
+    if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+   }
   }
-  resources.nextPageToken=result.nextPageToken||null;
-  renderResourceFiles();$('resourcesMessage').textContent='';
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
- }catch(error){if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;}
- finally{if(version===sessionVersion&&revision===resources.revision){resources.loadingMore=false;renderResourcePagination();}}
+ }
 }
 async function loadResourceActivity(more=false,refresh=false){
  if(!state.admin||!authenticated())return;
@@ -1125,6 +1343,10 @@ $('resourcesPath').addEventListener('click',event=>{
  void openResourceFolder(id);
 });
 $('resourcesSearch').addEventListener('input',renderResourceFiles);
+$('resourcesSort').addEventListener('change',()=>{
+ if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
+ else sortResourceCards();
+});
 $('resourcesRefresh').addEventListener('click',loadResources);
 $('resourcesMore').addEventListener('click',loadMoreResources);
 $('resourcesHistoryPanel').addEventListener('toggle',()=>{
@@ -1200,10 +1422,9 @@ $('resourcesList').addEventListener('error',event=>{
  }
  const fallback=img.closest?.('.resource-thumbnail-area')?.querySelector('.resource-thumbnail-fallback');
  img.remove();
- if(fallback){
-  fallback.querySelector('span:last-child').textContent='Preview unavailable';
- }
+ if(fallback)fallback.querySelector('span:last-child').textContent=kind==='video'?'Play video':'Preview unavailable';
 },true);
+window.addEventListener('pagehide',closeVideoView);
 $('resourcesDialog').addEventListener('close',()=>{
  // A response started in an earlier dialog session must not populate a newly
  // opened activity list or block its next page request.
@@ -1657,7 +1878,6 @@ $('accountMenuButton').addEventListener('click',()=>{
  toggleNotifications(false);
  toggleAccountMenu(open);
 });
-$('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());

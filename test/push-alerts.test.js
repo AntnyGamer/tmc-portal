@@ -114,8 +114,7 @@ test('push queue advances both event cursors only after accepted delivery',async
    task_cursor:taskCursor,announcement_cursor:announcementCursor,portal_type:'other',is_admin:false
   }]};
   if(sql.includes('claimed_at=NOW()')&&sql.includes('RETURNING id'))return {rowCount:1,rows:[{id:'1'}]};
-  if(sql.includes('SELECT n.id::text FROM notification_recipients'))return {rows:[{id:'5'}]};
-  if(sql.includes('SELECT id::text FROM portal_announcements'))return {rows:[{id:'3'}]};
+  if(sql.includes('END AS task_id'))return {rows:[{task_id:'5',announcement_id:'3'}]};
   if(sql.includes('task_cursor=GREATEST(')){
    taskCursor=params[1];announcementCursor=params[2];return {rowCount:1,rows:[]};
   }
@@ -127,6 +126,9 @@ test('push queue advances both event cursors only after accepted delivery',async
   assert.equal(sent,1,'Both pending categories should produce only one generic device alert');
   assert.equal(taskCursor,'5');
   assert.equal(announcementCursor,'3');
+  const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
+  assert.equal(lookups.length,1);
+  assert.deepEqual(lookups[0].params,['7','4','2',false,'other',true,true]);
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
  }finally{
   global.fetch=oldFetch;
