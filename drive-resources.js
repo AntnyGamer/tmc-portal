@@ -262,7 +262,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    }});
    for(const file of data.files||[]){
     const marker=previewAssetSource(file.name);
-    if(!marker||!validId(file.id)||!Array.isArray(file.parents)||file.parents.length!==1||
+    if(!marker||file.mimeType!==(marker.extension==='mp4'?'video/mp4':'image/jpeg')||
+     !validId(file.id)||!Array.isArray(file.parents)||file.parents.length!==1||
      !Number.isFinite(Date.parse(file.createdTime))||Date.parse(file.createdTime)>=olderThan||
      isActive(scope,marker.id,marker.checksum))continue;
     try{await folderPath(file.parents[0]);}catch{continue;}
