@@ -56,6 +56,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   if(uploadForTest&&opts.url.startsWith('https://www.googleapis.com/upload/drive/v3/files'))return uploadForTest(opts);
   if(opts.params?.q){
    if(opts.params.q.includes('name ='))return {data:{files:[preparedCopy,preparedPoster].filter(Boolean)}};
+   if(opts.params.q.includes('name contains'))return {data:{files:[]}};
    assert.equal(opts.params.q,`'${shared}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
    const listed=[files.get(sharedId),preparedCopy].filter(Boolean);
    return {data:{files:listed,...(opts.params.pageToken?{}:{nextPageToken:'next-page'})}};
