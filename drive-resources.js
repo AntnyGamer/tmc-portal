@@ -163,17 +163,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }while(pageToken);
    }
    while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
-   return count;
-  })();
-  recentPending={generation,promise:pending};
-  try{
-   const count=await pending;
-   // A changed resource invalidates any count produced by an older scan.
+   // Every waiter, including those sharing this promise, must get a current
+   // result if an upload or deletion occurred during the Drive traversal.
    if(generation!==recentGeneration)return recentCount();
    // Reuse the result for a minute at most, or until the first 7-day expiry.
    recentValue=count;recentUntil=Math.min(Date.now()+60_000,nextExpiry);
    return count;
-  }finally{if(recentPending?.promise===pending)recentPending=null;}
+  })();
+  recentPending={generation,promise:pending};
+  try{return await pending;}
+  finally{if(recentPending?.promise===pending)recentPending=null;}
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
