@@ -1277,8 +1277,8 @@ async function loadMoreResources(){
   if(current()){
    resources.loadingMore=false;renderResourcePagination();
    if(loaded){
+    // Loading more cards does not change the authoritative recent-file total.
     renderResourceFiles();sortResourceCards();
-    if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
    }
   }
  }
