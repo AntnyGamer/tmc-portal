@@ -161,7 +161,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    file.parents?.length===1&&file.parents[0]===parent&&
    validId(file.id)&&Number(file.size)>0));
   const playback=matches('video/mp4',0);
-  return {playback,poster:playback?matches('image/jpeg',1):null};
+  return {playback,poster:matches('image/jpeg',1)};
  }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
@@ -170,7 +170,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
   const playable=isVideo(source)&&(forceCompatible||preferCompatible);
   const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
-  return {source,preferCompatible,playback,poster};
+  return {source,preferCompatible,playback,poster:playback?poster:null};
  }
  async function uploadVideoAsset(source,localPath,extension,signal){
   const name=previewAssetName(source.id,source.md5Checksum,extension);
@@ -256,8 +256,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // The original Drive file remains untouched. Preview copies are permanently
  // deleted (not moved to Trash) when no viewer holds the temporary lease.
  async function deletePreparedVideoAssets(source){
-  for(const extension of ['mp4','jpg']){
-   const prepared=await findVideoAsset(source,extension);
+  // One Drive lookup locates both temporary assets. Delete a poster even if
+  // its MP4 was already removed by a prior partial cleanup attempt.
+  const {playback,poster}=await findVideoPreviewAssets(source);
+  for(const prepared of [playback,poster]){
    if(!prepared)continue;
    await request({method:'DELETE',url:API+'/'+encodeURIComponent(prepared.id),
     params:{supportsAllDrives:true}});
