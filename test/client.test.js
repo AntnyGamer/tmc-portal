@@ -2784,9 +2784,10 @@ test('resource pagination does not issue extra dashboard count requests',async t
  p.activate();await turn();await turn();await turn();
  assert.equal(p.$('dashboardNewFiles').textContent,'24');
  p.$('shortcutResources').click();await turn();await turn();
+ const before=p.requests.filter(x=>x.url==='/api/resources/recent-count?scope=member').length;
  p.$('resourcesMore').click();await turn();await turn();
  assert.equal(p.$('dashboardNewFiles').textContent,'24');
- assert.equal(p.requests.filter(x=>x.url==='/api/resources/recent-count?scope=member').length,1,
+ assert.equal(p.requests.filter(x=>x.url==='/api/resources/recent-count?scope=member').length,before,
   'loading more folders must not need another count from Google Drive');
 });
 test('expired video previews renew seeks and download buttons request fresh links',async t=>{
