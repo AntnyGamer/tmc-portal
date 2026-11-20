@@ -74,6 +74,13 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   try{await recordActivity(pool,actor,action,subject,detail);}
   catch(e){console.error('Portal audit write failed:',e.code||e.name);}
  }
+ // Preserve both failure statuses when a previously authorized admin's
+ // credentials were revoked between middleware and the database mutation.
+ async function requireCurrentAnnouncementAdmin(user){
+  const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
+   [user.personId,user.version]);
+  throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
+ }
  async function findVisibleAnnouncement(user,id){
   const {rows}=await pool.query(`SELECT id::text,requires_ack,revision
    FROM portal_announcements WHERE id=$1 AND archived=FALSE
@@ -126,11 +133,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
    AND EXISTS(SELECT 1 FROM people p WHERE p.id=$7 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$8)
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
-  if(!rows.length){
-   const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
-    [req.user.personId,req.user.version]);
-   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
-  }
+  if(!rows.length)await requireCurrentAnnouncementAdmin(req.user);
   await changes(req.user,'announcement_updated',a.title,'Acknowledgments reset after editing');
   res.json({item:rows[0]});
  }catch(e){next(e);}});
@@ -139,11 +142,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const {rows}=await pool.query(`UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
    AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$3)
    RETURNING title`,[id,req.user.personId,req.user.version]);
-  if(!rows.length){
-   const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
-    [req.user.personId,req.user.version]);
-   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
-  }
+  if(!rows.length)await requireCurrentAnnouncementAdmin(req.user);
   await changes(req.user,'announcement_archived',rows[0].title,'Kept in database for audit');
   res.json({ok:true});
  }catch(e){next(e);}});
