@@ -451,6 +451,8 @@ test('compatible video and poster share one Drive lookup without trusting mismat
    assert.ok(opts.params.q.includes("'"+FOLDER+"' in parents and trashed = false"));
    assert.ok(opts.params.q.includes("name = '"+copy.name+"'"));
    assert.ok(opts.params.q.includes("name = '"+poster.name+"'"));
+   assert.ok(opts.params.q.includes("mimeType = 'video/mp4'"));
+   assert.ok(opts.params.q.includes("mimeType = 'image/jpeg'"));
    return {data:{files:[wrongParent,wrongType,copy,poster]}};
   }
   throw Error('Unexpected Drive request');
@@ -492,4 +494,34 @@ test('stale preview searches exclude young files before downloading Drive result
  assert.equal(await drive.purgeStaleVideoAssets(()=>false,'member',cutoff),0);
  assert.ok(query.includes("name contains '"+PREVIEW_ASSET_PREFIX+"'"));
  assert.ok(query.includes("createdTime < '"+new Date(cutoff).toISOString()+"'"));
+});
+
+test('video asset lookup follows partial Drive pages and ignores mismatched metadata',async()=>{
+ const checksum='f'.repeat(32),source={
+  id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
+  md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
+ };
+ const mp4={id:OTHER,name:previewAssetName(FILE,checksum,'mp4'),
+  mimeType:'video/mp4',parents:[FOLDER],size:'2500000'};
+ const poster={id:'poster_preview_12346',name:previewAssetName(FILE,checksum,'jpg'),
+  mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
+ let pages=0;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:source};
+  if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
+   assert.ok(opts.params.fields.includes('nextPageToken'));
+   if(!opts.params.pageToken){
+    pages++;
+    return {data:{files:[mp4,{...poster,parents:['outside_parent_12345']}],nextPageToken:'more-previews'}};
+   }
+   assert.equal(opts.params.pageToken,'more-previews');
+   pages++;
+   return {data:{files:[poster]}};
+  }
+  throw Error('Unexpected Drive request');
+ }});
+ const result=await drive.videoPreviewInfo(FILE);
+ assert.equal(result.playback.id,mp4.id);
+ assert.equal(result.poster.id,poster.id);
+ assert.equal(pages,2,'the first partial page must not hide the valid poster');
 });
