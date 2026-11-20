@@ -2,7 +2,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createVideoViewRegistry}=require('../video-viewing');
-const {createVideoPreparationQueue}=require('../video-preparation');
+const {createVideoPreparationQueue,preparePoster}=require('../video-preparation');
+const {spawnSync,execFileSync}=require('node:child_process');
+const {mkdtemp,readFile,rm}=require('node:fs/promises');
+const {Readable}=require('node:stream');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const source={id:'test-video-123456',md5Checksum:'a'.repeat(32)};
@@ -51,7 +56,6 @@ test('failed permanent deletion is retried on a later sweep',async()=>{
 
 test('video conversion queue limits per-user concurrency and total pending jobs',async()=>{
  const queue=createVideoPreparationQueue(),finish=[];
- const promises=[];
  const work=()=>new Promise(resolve=>{finish.push(resolve);});
  assert.equal(queue('first','member-a',work), 'queued');
  assert.equal(queue('first','member-a',work), 'pending');
@@ -69,4 +73,27 @@ test('video conversion queue limits per-user concurrency and total pending jobs'
  await tick();
  assert.equal(queue('fifth','member-d',async()=>{}),'queued');
  await tick();
+});
+
+test('missing video posters can be regenerated from the existing playable copy', {
+ skip:spawnSync('ffmpeg',['-version'],{stdio:'ignore'}).status!==0
+},async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'tmc-poster-retry-test-'));
+ try{
+  const input=join(directory,'playback.mp4');
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=64x48:r=10',
+   '-t','1','-c:v','libx264','-threads','1',input]);
+  const bytes=await readFile(input);
+  let published=false;
+  await preparePoster({size:bytes.length},{
+   download:async()=>Readable.toWeb(Readable.from([bytes])),
+   publish:async(path,extension)=>{
+    assert.equal(extension,'jpg');
+    const image=await readFile(path);
+    assert.equal(image.subarray(0,2).toString('hex'),'ffd8');
+    published=true;
+   }
+  });
+  assert.equal(published,true);
+ }finally{await rm(directory,{recursive:true,force:true});}
 });
