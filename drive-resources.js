@@ -156,12 +156,12 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    q:`'${parent}' in parents and trashed = false and (name = '${names[0]}' or name = '${names[1]}')`,
    fields:'files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true
   }});
-  const matches=(extension,mimeType,index)=>safeFile((data.files||[]).find(file=>
+  const matches=(mimeType,index)=>safeFile((data.files||[]).find(file=>
    file?.name===names[index]&&file.mimeType===mimeType&&
    file.parents?.length===1&&file.parents[0]===parent&&
    validId(file.id)&&Number(file.size)>0));
-  const playback=matches('mp4','video/mp4',0);
-  return {playback,poster:playback?matches('jpg','image/jpeg',1):null};
+  const playback=matches('video/mp4',0);
+  return {playback,poster:playback?matches('image/jpeg',1):null};
  }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
