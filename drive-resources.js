@@ -146,14 +146,30 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
    file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
  }
+ // Read both prepared assets with one scoped Drive search. The results are
+ // still checked locally for exact names, types, parent and nonempty sizes.
+ async function findVideoPreviewAssets(source){
+  const parent=source.parents[0];
+  const names=['mp4','jpg'].map(ext=>previewAssetName(source.id,source.md5Checksum,ext));
+  if(names.some(name=>!name))return {playback:null,poster:null};
+  const {data}=await request({method:'GET',url:API,params:{
+   q:`'${parent}' in parents and trashed = false and (name = '${names[0]}' or name = '${names[1]}')`,
+   fields:'files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true
+  }});
+  const matches=(extension,mimeType,index)=>safeFile((data.files||[]).find(file=>
+   file?.name===names[index]&&file.mimeType===mimeType&&
+   file.parents?.length===1&&file.parents[0]===parent&&
+   validId(file.id)&&Number(file.size)>0));
+  const playback=matches('mp4','video/mp4',0);
+  return {playback,poster:playback?matches('jpg','image/jpeg',1):null};
+ }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
   const duration=Number(source.videoMediaMetadata?.durationMillis);
   const preferCompatible=isVideo(source)&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
   const playable=isVideo(source)&&(forceCompatible||preferCompatible);
-  const playback=playable?await findVideoAsset(source,'mp4'):null;
-  const poster=playback?await findVideoAsset(source,'jpg'):null;
+  const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
   return {source,preferCompatible,playback,poster};
  }
  async function uploadVideoAsset(source,localPath,extension,signal){
