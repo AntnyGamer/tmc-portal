@@ -239,9 +239,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
   }
   const source=await currentSource();
-  const prior=await findVideoAsset(source,'mp4');
+  const {playback:prior,poster}=await findVideoPreviewAssets(source);
   if(prior){
-   if(await findVideoAsset(source,'jpg'))return;
+   if(poster)return;
    await preparePoster(prior,{
     download:signal=>downloadForPreparation(prior,'The playable copy cannot be read.',signal),
     publish:publishPreparedAsset
