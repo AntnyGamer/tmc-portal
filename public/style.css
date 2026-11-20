@@ -250,6 +250,13 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resource-thumbnail-fallback{display:flex;height:100%;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#6a5674;font-size:11px}
 .resource-file-glyph{font-size:37px;line-height:1}
 .resource-thumbnail{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#f7f5f8}
+/* Reveal the alpha channel of PNG/WebP previews instead of flattening it
+   against an opaque tile. The glyph behind the image must not show through. */
+.resource-thumbnail-area.resource-alpha,.resource-preview-stage.resource-alpha{
+ background:conic-gradient(#e5e5e5 25%,#fff 0 50%,#e5e5e5 0 75%,#fff 0) 0 0/20px 20px;
+}
+.resource-thumbnail-area.resource-alpha .resource-thumbnail{background:transparent}
+.resource-thumbnail-area.resource-alpha .resource-thumbnail-fallback{visibility:hidden}
 .resource-thumbnail-frame{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:#fff;pointer-events:none}
 .resource-thumbnail-button:hover,.resource-thumbnail-button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px #9364a3}.resource-thumbnail-button:focus-visible{box-shadow:inset 0 0 0 3px #754481}
 .resource-info{padding:0 11px;gap:5px}
@@ -274,6 +281,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] .resource-thumbnail-area,
 :root[data-theme="dark"] .resource-preview-stage{background:#302637}
 :root[data-theme="dark"] .resource-thumbnail{background:#292331}
+:root[data-theme="dark"] .resource-thumbnail-area.resource-alpha,
+:root[data-theme="dark"] .resource-preview-stage.resource-alpha{
+ background:conic-gradient(#48434f 25%,#302d36 0 50%,#48434f 0 75%,#302d36 0) 0 0/20px 20px;
+}
+:root[data-theme="dark"] .resource-thumbnail-area.resource-alpha .resource-thumbnail{background:transparent}
 :root[data-theme="dark"] .resource-thumbnail-fallback{color:#bba8c4}
 :root[data-theme="dark"] .resource-title{color:#d5addf}
 @media(max-width:480px){
