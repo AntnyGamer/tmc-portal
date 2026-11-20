@@ -427,3 +427,31 @@ test('orphan cleanup removes old matching media only within the authorized resou
  assert.ok(!deleted.includes(fresh.id));
  assert.ok(!deleted.includes(outOfScope.id));
 });
+
+test('PNG and WebP thumbnails preserve original transparency-capable bytes',async()=>{
+ const samples=[
+  {mimeType:'image/png',bytes:Buffer.from('89504e470d0a1a0a0000000000000000','hex')},
+  {mimeType:'image/webp',bytes:Buffer.from('52494646080000005745425056503820','hex')}
+ ];
+ for(const sample of samples){
+  const calls=[];
+  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+   calls.push(opts);
+   if(opts.url.endsWith('/'+FILE)&&!opts.params?.alt)
+    return {data:{id:FILE,name:'Transparent artwork',mimeType:sample.mimeType,
+     size:String(sample.bytes.length),parents:[FOLDER],
+     thumbnailLink:'https://lh3.googleusercontent.com/flattened-preview'}};
+   if(opts.params?.alt==='media')return {data:Readable.from([sample.bytes]),
+    headers:new Headers({'content-type':'application/octet-stream'})};
+   throw Error('Unexpected Drive request for alpha-capable image: '+opts.url);
+  }});
+  const preview=await drive.thumbnail(FILE);
+  assert.equal(preview.mimeType,sample.mimeType);
+  const received=[];
+  for await(const bytes of preview.stream)received.push(bytes);
+  assert.deepEqual(Buffer.concat(received),sample.bytes);
+  assert.equal(calls.filter(call=>call.params?.alt==='media').length,1);
+  assert.equal(calls.some(call=>call.url.includes('googleusercontent.com')),false,
+   'Google-generated thumbnails may replace transparency with an opaque background');
+ }
+});
