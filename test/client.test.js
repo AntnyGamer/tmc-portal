@@ -187,7 +187,7 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('entryMissingNameHelp').textContent,expected);
  assert.equal(p.$('identityMissingNameHelp').textContent,expected);
  assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
- assert.equal(p.$('identityMissingNameHelp').previousElementSibling?.id,'memberSelect');
+ assert.ok(p.$('identityMissingNameHelp').previousElementSibling?.contains(p.$('memberSelect')));
 });
 
 test('content feature cache URL changes with its source bytes',()=>{
@@ -322,31 +322,34 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').textContent,'Save choices');
 });
 
-test('the member and volunteer button opens searchable names with letter filters',async t=>{
+test('the member and volunteer button opens the name and letter dropdowns side by side',async t=>{
  const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
   {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/people-options?entry_type=other')return json({people});
   if(url==='/api/member')return json({error:'Incorrect personal password.'},401);
  });
  assert.equal(p.$('login').querySelector('input[type="password"]'),null);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
  assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
- assert.equal(p.w.document.activeElement,p.$('memberNameSearch'));
+ assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
+ assert.equal(p.$('memberForm').querySelector('input[type="search"]'),null);
+ const letterLabel=p.$('memberNameRange').labels[0];
+ assert.equal(letterLabel.firstElementChild.textContent,'Letter');
+ assert.equal(p.$('memberSelect').labels[0].nextElementSibling,letterLabel);
  const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent);
  const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
- const search=query=>{p.$('memberNameSearch').value=query;p.$('memberNameSearch').dispatchEvent(new p.w.Event('input'));};
  assert.deepEqual(listed(),people.map(person=>person.name));
  filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
  const firstOption=p.$('memberSelect').options[1];
- search('r');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
- search('rice');assert.deepEqual(listed(),['Álvaro Rice']);
  p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
- search('alvaro');assert.equal(p.$('memberSelect').value,'4');
+ filter('a-c');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
+ assert.equal(p.$('memberSelect').value,'4');
  filter('d-f');assert.deepEqual(listed(),['Drew Álvaro']);
  assert.equal(p.$('memberSelect').value,'');assert.equal(p.$('memberPassword').value,'');
- search('unknown');assert.match(p.$('memberSelect').textContent,/No matching names/);
- search('');filter('other');assert.deepEqual(listed(),['李明']);
+ filter('g-i');assert.deepEqual(listed(),['Grace Lee']);
+ filter('j-l');assert.match(p.$('memberSelect').textContent,/No matching names/);
+ filter('other');assert.deepEqual(listed(),['李明']);
  filter('y-z');assert.deepEqual(listed(),['Zoe Reed']);
  p.$('memberSelect').value='8';p.$('memberPassword').value='synthetic-password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
@@ -364,10 +367,10 @@ test('going back clears the filter and ignores a late name list from the previou
  });
  const leadership=p.$('login').querySelector('[data-entry-type="leadership"]');
  leadership.click();assert.equal(p.$('identityHeading').textContent,'Leadership sign-in');
- p.$('memberNameSearch').value='Lead';
+ p.$('memberNameRange').value='j-l';
  p.$('identityBack').click();assert.equal(p.w.document.activeElement,leadership);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
- assert.equal(p.$('memberNameSearch').value,'');
+ assert.equal(p.$('memberNameRange').value,'');
  assert.match(p.$('memberError').textContent,/temporarily unavailable/);
  p.$('retryNames').click();await turn();
  finishLeadership(json({people:[{id:'1',name:'Late Leader'}]}));await turn();

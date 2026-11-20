@@ -267,14 +267,13 @@ async function refreshSession(){const r=await api('/api/session');if(r.stage!=='
 function renderSignInNames(){
  if(!signInPeople)return;
  const select=$('memberSelect'),selected=select.value;
- const query=personSearchText($('memberNameSearch').value),range=$('memberNameRange').value;
- const matches=!query&&!range?signInPeople:signInPeople.filter(person=>{
-  const name=searchablePersonName(person),initial=name[0]||'';
-  if(!name.includes(query))return false;
+ const range=$('memberNameRange').value;
+ const matches=range?signInPeople.filter(person=>{
+  const initial=searchablePersonName(person)[0]||'';
   if(range==='other')return !/^[a-z]$/.test(initial);
-  return !range||(initial>=range[0]&&initial<=range[2]);
- });
- // Keep the current options and selection intact when extra typing doesn't narrow the matches.
+  return initial>=range[0]&&initial<=range[2];
+ }):signInPeople;
+ // Keep the options and selection intact when the filter returns the same people.
  if(renderedSignInMatches?.length===matches.length&&matches.every((person,i)=>person===renderedSignInMatches[i]))return;
  renderedSignInMatches=matches;
  const placeholder=matches.length?'Select your name':'No matching names';
@@ -732,9 +731,8 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
  $('identityHeading').textContent=button.textContent.trim()+' sign-in';
- screen('identity');$('memberNameSearch').focus();void loadNames();
+ screen('identity');$('memberNameRange').focus();void loadNames();
 });
-$('memberNameSearch').addEventListener('input',renderSignInNames);
 $('memberNameRange').addEventListener('change',renderSignInNames);
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
