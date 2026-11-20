@@ -93,11 +93,14 @@ function formattedDate(s,withTime=false){
  if(!s)return '';
  const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
- const pad=n=>String(n).padStart(2,'0'),m=pad(date.getMonth()+1),d=pad(date.getDate()),y=date.getFullYear();
- let shown=displaySettings.dateFormat==='short'?shortDateFormatter.format(date):
-  displaySettings.dateFormat==='dmy'?d+'/'+m+'/'+y:
-  displaySettings.dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
- if(withTime)shown+=' · '+timeFormatters[displaySettings.timeFormat].format(date);
+ const {dateFormat,timeFormat}=displaySettings;
+ let shown;
+ if(dateFormat==='short')shown=shortDateFormatter.format(date);
+ else{
+  const m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0'),y=date.getFullYear();
+  shown=dateFormat==='dmy'?d+'/'+m+'/'+y:dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
+ }
+ if(withTime)shown+=' · '+timeFormatters[timeFormat].format(date);
  return shown;
 }
 const dateString=s=>formattedDate(s);
@@ -560,7 +563,17 @@ function render(){
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
- for(const details of leaders.querySelectorAll('.cycle-history')){const saved=histories.get(details.dataset.taskId);if(!saved)continue;if(saved.loaded&&saved.cycle===details.dataset.cycle){details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML=saved.html;}details.open=true;}
+ if(histories.size){
+  for(const details of leaders.querySelectorAll('.cycle-history')){
+   const saved=histories.get(details.dataset.taskId);
+   if(!saved)continue;
+   if(saved.loaded&&saved.cycle===details.dataset.cycle){
+    details.dataset.loaded='true';
+    details.querySelector('.cycle-history-list').innerHTML=saved.html;
+   }
+   details.open=true;
+  }
+ }
  if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
