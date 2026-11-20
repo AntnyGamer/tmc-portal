@@ -407,7 +407,8 @@ test('orphan cleanup removes old matching media only within the authorized resou
  const wrongType={...stale,id:'wrong_type_asset_1234',mimeType:'application/pdf'};
  const fresh={...stale,id:'fresh_video_asset_123',createdTime:live};
  const outOfScope={...stale,id:'outside_video_asset_12',parents:['outside_folder_12345']};
- const active={...stale,id:'active_video_asset_123'};
+ const activeHash='d'.repeat(32);
+ const active={...stale,id:'active_video_asset_123',name:previewAssetName(FILE,activeHash,'mp4')};
  const deleted=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   if(opts.method==='DELETE'){deleted.push(opts.url.split('/').at(-1));return {data:null};}
@@ -417,11 +418,11 @@ test('orphan cleanup removes old matching media only within the authorized resou
     parents:['unrelated_parent_12345']}};
   throw Error('Unexpected Google Drive operation');
  }});
- const removed=await drive.purgeStaleVideoAssets((scope,id,hash)=>scope==='member'&&id===FILE&&hash===checksum&&
-  // Treat only one prepared file as active to test both branches.
-  active.id==='active_video_asset_123'&&false,'member',Date.now()-2*60*60_000);
- assert.equal(removed,2);
- assert.deepEqual(deleted,[stale.id,active.id]);
+ const removed=await drive.purgeStaleVideoAssets((scope,id,hash)=>
+  scope==='member'&&id===FILE&&hash===activeHash,'member',Date.now()-2*60*60_000);
+ assert.equal(removed,1);
+ assert.deepEqual(deleted,[stale.id]);
+ assert.ok(!deleted.includes(active.id),'a currently viewed copy must be retained');
  assert.ok(!deleted.includes(wrongType.id));
  assert.ok(!deleted.includes(fresh.id));
  assert.ok(!deleted.includes(outOfScope.id));
