@@ -115,6 +115,56 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
+ // The dashboard must count *files* in the entire resource tree, not
+ // just folders on the root page. Query Drive for recent files and all child
+ // folders; old files are excluded by Drive before they consume result pages.
+ // Share one in-flight scan across signed-in members to avoid quota spikes.
+ let recentValue=null,recentUntil=0,recentPending=null;
+ function invalidateRecentCount(){recentValue=null;recentUntil=0;}
+ async function recentCount(){
+  if(!enabled())throw failure('Member resources are not connected yet.');
+  const now=Date.now();
+  if(recentValue!==null&&now<recentUntil)return recentValue;
+  if(recentPending)return recentPending;
+  const pending=(async()=>{
+   const cutoff=now-7*86400000;
+   const cutoffQuery=new Date(cutoff-1).toISOString();
+   const visited=new Set([folderId]),queue=[{id:folderId,depth:0}];
+   let count=0,pages=0;
+   async function scanFolder({id,depth}){
+    let pageToken=null;
+    const tokens=new Set();
+    do{
+     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
+     const {data}=await request({method:'GET',url:API,params:{
+      q:`'${id}' in parents and trashed = false and (mimeType = '${FOLDER_MIME}' or createdTime > '${cutoffQuery}') and not name contains '${PREVIEW_ASSET_PREFIX}'`,
+      fields:'nextPageToken,files(id,name,mimeType,createdTime,parents)',
+      pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
+     }});
+     for(const file of data.files||[]){
+      if(!safeFile(file)||reservedName(file.name)||file.parents?.length!==1||file.parents[0]!==id)continue;
+      if(file.mimeType===FOLDER_MIME){
+       if(visited.has(file.id))continue;
+       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
+       visited.add(file.id);queue.push({id:file.id,depth:depth+1});
+      }else if(file.createdTime&&Date.parse(file.createdTime)>=cutoff)count++;
+     }
+     pageToken=data.nextPageToken||null;
+     if(pageToken){if(tokens.has(pageToken))throw failure('Google Drive returned repeated resource pages.');tokens.add(pageToken);}
+    }while(pageToken);
+   }
+   while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
+   return count;
+  })();
+  recentPending=pending;
+  try{
+   const count=await pending;
+   // A short cache prevents simultaneous logins from walking the same tree,
+   // while new uploads or deletions through this portal invalidate it.
+   recentValue=count;recentUntil=Date.now()+60_000;
+   return count;
+  }finally{if(recentPending===pending)recentPending=null;}
+ }
  async function readMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
@@ -485,6 +535,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,list,browse,recentCount,invalidateRecentCount,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};
