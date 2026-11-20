@@ -39,13 +39,13 @@ function createVideoViewRegistry(){
  function cleanup(slot){
   if(slot.viewers.size||slot.jobs||slot.deleting)return slot.deleting;
   slot.deleting=(async()=>{
-   try{await slot.drive.deletePreparedVideoAssets(slot.source);}
+   let cleaned=false;
+   try{await slot.drive.deletePreparedVideoAssets(slot.source);cleaned=true;}
    catch(error){console.error('Temporary video cleanup failed:',error.code||error.name);}
    finally{
     slot.deleting=null;
-    if(entries.get(slot.key)===slot){
-     if(!slot.viewers.size&&!slot.jobs)entries.delete(slot.key);
-    }
+    if(cleaned&&entries.get(slot.key)===slot&&!slot.viewers.size&&!slot.jobs)
+     entries.delete(slot.key);
    }
   })();
   return slot.deleting;
@@ -59,6 +59,16 @@ function createVideoViewRegistry(){
  function startWork(idKey){
   const slot=entries.get(idKey);
   if(slot)slot.jobs++;
+ }
+ function keepAlive(scope,sourceId,sid,viewId){
+  const id=validViewId(viewId);
+  if(!id)return false;
+  let found=false;
+  for(const slot of entries.values()){
+   if(slot.scope===scope&&slot.source.id===sourceId)
+    found=touch(scope,sourceId,slot.source.md5Checksum,sid,id)||found;
+  }
+  return found;
  }
  function close(scope,sourceId,sid,viewId){
   const id=validViewId(viewId);
@@ -84,6 +94,6 @@ function createVideoViewRegistry(){
  }
  const timer=setInterval(sweep,60_000);
  timer.unref?.();
- return {remember,touch,close,startWork,finishWork,sweep,isActive,ORPHAN_AGE_MS};
+ return {remember,touch,keepAlive,close,startWork,finishWork,sweep,isActive,ORPHAN_AGE_MS};
 }
 module.exports={createVideoViewRegistry,validViewId};
