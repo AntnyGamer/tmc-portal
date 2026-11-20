@@ -47,7 +47,8 @@ into the already configured Shared or Admin-only resources folder.
   flowing in an authorized response cannot be recalled. An active full download
   or playback response can finish after logout or ticket expiry. The portal resets
   its own video element when closed/locked; external copies cannot be controlled.
-- Video file bytes bypass Render, but authorization requests still hit Render.
+- Worker playback streams directly from Drive. Render handles authorization,
+  same-origin retries, and preparation of compatible copies.
 - The Worker honors complete single HTTP byte ranges, including suffix ranges,
   for playback and downloads. GET without Range returns the full file with 200;
   a valid Range returns 206; an unsatisfiable Range returns 416. HEAD returns

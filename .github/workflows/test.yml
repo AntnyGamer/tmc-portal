@@ -17,11 +17,18 @@ jobs:
           cache: npm
       # Production-style install runs auth smoke tests and generates public assets.
       - run: npm ci --no-audit --no-fund
-      - name: Install FFmpeg for playback preparation tests
+      - name: Set up FFmpeg for playback preparation tests
         run: |
           if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
+            ffmpeg_dir="$RUNNER_TEMP/portal-ffmpeg"
+            mkdir -p "$ffmpeg_dir"
+            curl --fail --silent --show-error --location --retry 2 --max-time 30 \
+              https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz \
+              --output "$ffmpeg_dir/ffmpeg.gz"
+            printf '%s  %s\n' bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa "$ffmpeg_dir/ffmpeg.gz" | sha256sum --check
+            gzip -dc "$ffmpeg_dir/ffmpeg.gz" > "$ffmpeg_dir/ffmpeg"
+            chmod +x "$ffmpeg_dir/ffmpeg"
+            echo "$ffmpeg_dir" >> "$GITHUB_PATH"
           fi
       - run: npm test
       - name: Verify Cloudflare Worker bundle
