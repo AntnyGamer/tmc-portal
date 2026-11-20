@@ -112,8 +112,10 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal(tokenReads,0);
  });
 
- const made=await issue(),ticket=ticketFrom(made);
- assert.equal(made.status,200);noSecrets(made);
+ const made=await issue();
+ assert.equal(made.status,200,JSON.stringify(made.body));
+ const ticket=ticketFrom(made);
+ noSecrets(made);
  assert.equal(made.headers.get('cache-control'),'no-store');
  assert.ok(made.headers.get('content-security-policy').includes("media-src 'self' https://video.example"));
  await t.test('only the authenticated broker receives Google tokens; modes, IDs and agents are bound',async()=>{
