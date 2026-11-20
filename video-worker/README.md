@@ -64,6 +64,26 @@ into the already configured Shared or Admin-only resources folder.
   using Show more files. Each page revalidates portal scope and folder ancestry;
   search covers loaded files, and partial dashboard counts show a `+` suffix.
 
+## Compatible playback copies
+
+The Worker streams the original file as stored in Drive. Some Windows browsers
+can play the AAC audio in an MP4 while being unable to decode its HEVC video.
+For these files, use FFmpeg with the portal's preparation script and the
+original Drive file ID:
+
+```sh
+node scripts/prepare-video-preview.js DRIVE_FILE_ID input.mp4 prepared
+```
+
+Upload the generated `.tmc-preview-*.mp4` and `.tmc-preview-*.jpg` to the same
+private Drive folder as the original. Keep their generated names. The portal
+hides these files from the list and uses the compatible video if the browser
+cannot display the original. Downloads still deliver the original. A prepared
+poster can fill in when Drive has no usable thumbnail. The names identify the
+source revision. Prepare new copies if the original bytes change, and move the
+copies alongside the original if it moves to another folder. The portal checks
+the original's current revision and location before serving the compatible copy.
+
 ## Credentials and least privilege
 
 The Worker shared secret authenticates the server-to-server broker; portal

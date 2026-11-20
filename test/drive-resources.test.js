@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {Readable}=require('node:stream');
 const {createResourceDrive,MAX_BYTES,safeName}=require('../drive-resources');
+const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../video-tickets');
 const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const FILE='1saPzq4v1GdKX6T23bYT';
 const OTHER='1TnC38wNAd8PPkn9eXYz';
@@ -29,7 +30,7 @@ test('large folders expose bounded pages without an item limit, including empty 
  assert.equal(first.files.length,100);assert.equal(empty.files.length,0);assert.equal(last.files.length,3);
  assert.equal(last.nextPageToken,null);
  assert.equal(new Set([...first.files,...last.files].map(file=>file.id)).size,103);
- for(const call of calls){assert.equal(call.params.pageSize,100);assert.equal(call.params.q,"'"+FOLDER+"' in parents and trashed = false");}
+ for(const call of calls){assert.equal(call.params.pageSize,100);assert.equal(call.params.q,`'${FOLDER}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);}
  const before=calls.length;
  for(const pageToken of ['',[],{},'a'.repeat(8193),'bad\npage'])
   await assert.rejects(drive.browse(undefined,{pageToken}),{status:400});
@@ -50,7 +51,7 @@ test('the reader lists direct files and folders, but never Drive shortcuts',asyn
  assert.equal(files.length,2);
  assert.equal(files[0].name,'Membership guide.pdf');
  assert.equal(files[1].mimeType,'application/vnd.google-apps.folder');
- assert.match(sent.params.q,/^'1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39' in parents and trashed = false$/);
+ assert.equal(sent.params.q,`'${FOLDER}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
  assert.equal(sent.params.pageSize,100);
 });
 
@@ -215,7 +216,8 @@ test('private thumbnail proxy validates parents, Google host and image responses
   assert.equal(opts.url,'https://lh3.googleusercontent.com/a/thumbnail?sz=w240');
   assert.equal(opts.responseType,'stream');
   assert.equal(opts.maxRedirects,0);
-  return {data:Readable.from([Buffer.from('JPEG_BYTES')]),headers:{'content-type':'image/jpeg'}};
+  assert.equal(opts.redirect,'error');
+  return {data:Readable.from([Buffer.from('JPEG_BYTES')]),headers:new Headers({'Content-Type':'image/jpeg'})};
  }});
  const image=await drive.thumbnail(FILE);
  assert.equal(image.mimeType,'image/jpeg');
@@ -232,6 +234,26 @@ test('private thumbnail proxy validates parents, Google host and image responses
   return {data:Readable.from(['not an image']),headers:{'content-type':'text/html'}};
  }});
  await assert.rejects(()=>spoof.thumbnail(FILE),{status:404});
+});
+
+test('a prepared poster is served through the private original URL when Drive has no thumbnail',async()=>{
+ const checksum='a'.repeat(32),name=previewAssetName(FILE,checksum,'jpg');
+ const prepared={id:OTHER,name,mimeType:'image/jpeg',parents:[FOLDER],size:'4'};
+ const drive=createResourceDrive({request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Private recording.mp4',mimeType:'video/mp4',
+   size:'8192',md5Checksum:checksum,parents:[FOLDER]}};
+  if(opts.params?.q?.includes('name =')){
+   assert.ok(opts.params.q.includes("name = '"+name+"'"));
+   return {data:{files:[prepared]}};
+  }
+  if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('JPEG')]),headers:new Headers({'Content-Type':'image/jpeg'})};
+  return {data:prepared};
+ }});
+ const poster=await drive.thumbnail(FILE);
+ assert.equal(poster.mimeType,'image/jpeg');
+ const bytes=[];for await(const chunk of poster.stream)bytes.push(chunk);
+ assert.equal(Buffer.concat(bytes).toString(),'JPEG');
+ await assert.rejects(()=>drive.download(OTHER),{status:404});
 });
 
 test('renames and deletions remain soft changes only',async()=>{

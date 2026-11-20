@@ -1139,13 +1139,15 @@ app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res
  const {scope,drive}=resourceContext(req);
  const file=await drive.lookup(req.params.id);
  if(!isVideo(file))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- const options={file,scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
- const watch=signTicket({...options,mode:'watch'});
- const download=signTicket({...options,mode:'download'});
- const path=VIDEO_WORKER_ORIGIN+'/video/'+encodeURIComponent(file.id);
+ const playback=req.query.compatible==='1'?await drive.compatibleVideo(file.id):file;
+ if(!isVideo(playback))return res.status(404).json({error:'A compatible playback copy is not available.'});
+ const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
+ const watch=signTicket({...options,file:playback,mode:'watch'});
+ const download=signTicket({...options,file,mode:'download'});
+ const workerPath=VIDEO_WORKER_ORIGIN+'/video/';
  res.json({
-  watchUrl:path+'?mode=watch&ticket='+encodeURIComponent(watch.ticket),
-  downloadUrl:path+'?mode=download&ticket='+encodeURIComponent(download.ticket),
+  watchUrl:workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket),
+  downloadUrl:workerPath+encodeURIComponent(file.id)+'?mode=download&ticket='+encodeURIComponent(download.ticket),
   expiresAt:watch.expiresAt
  });
 }catch(error){next(error);}});
@@ -1172,7 +1174,7 @@ app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
   (claim.scope==='admin'&&!person.is_admin))
   return res.status(403).json({error:'Portal session expired or access revoked.'});
  const drive=resourceDrives[claim.scope];
- const file=await drive.lookup(claim.id);
+ const file=await drive.videoForTicket(claim.id,claim.mode);
  if(!isVideo(file))return res.status(415).json({error:'Video no longer available.'});
  const accessToken=await drive.accessToken();
  res.json({accessToken,name:file.name,mimeType:file.mimeType,size:file.size});

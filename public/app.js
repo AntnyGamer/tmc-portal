@@ -898,7 +898,7 @@ function renderResourceFiles(){
   const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
   const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
   // Only construct an embedded PDF preview for files that actually need it.
-  const thumbnail=!folder&&(file.hasThumbnail||kind==='image')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
+  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
    alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
    title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
   const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
@@ -981,47 +981,67 @@ async function openResourcePreview(file){
   stage.textContent='Loading video…';
   dialog.showModal();
   try{
-   const result=await api(resourcePath('/'+id+'/video-ticket'));
+   const ticketPath=resourcePath('/'+id+'/video-ticket');
+   const result=await api(ticketPath);
    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated())return;
    const video=document.createElement('video');
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
-   video.src=result.watchUrl;
-   let expiry=result.expiresAt,renewing=false;
+   const message=$('resourcePreviewMessage');
+   let expiry=result.expiresAt,renewing=false,compatible=false,triedCompatible=false;
    // Short-lived links must renew when a native player seeks after expiry.
    // Preserve the playback position without buffering video data in the page.
-   async function renew(){
+   async function renew(useCompatible=compatible){
     if(renewing||requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
     renewing=true;
     const position=video.currentTime||0,playing=!video.paused;
     try{
-     const next=await api(resourcePath('/'+id+'/video-ticket'));
+     const next=await api(ticketPath+(useCompatible?'&compatible=1':''));
      if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+     const switched=useCompatible&&!compatible;
+     compatible=useCompatible;
      expiry=next.expiresAt;
-     video.src=next.watchUrl;
-     video.load();
      $('resourcePreviewDownload').href=next.downloadUrl;
      video.addEventListener('loadedmetadata',()=>{
       if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
       if(position>0&&Number.isFinite(video.duration)&&position<video.duration)video.currentTime=position;
       if(playing)void video.play().catch(()=>{});
      },{once:true});
+     if(switched)message.textContent='Playing the compatible copy. Download file saves the original.';
+     video.src=next.watchUrl;
+     video.load();
     }catch(error){
-     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open)
-      $('resourcePreviewMessage').textContent='Unable to renew video access: '+error.message;
+     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
+      message.textContent=useCompatible&&!compatible?
+       'This browser couldn’t display the video. You can still download the original.':
+       'Unable to renew video access: '+error.message;
+     }
     }finally{renewing=false;}
    }
+   function tryCompatible(){
+    if(triedCompatible||renewing)return false;
+    triedCompatible=true;
+    message.textContent='Loading a compatible playback copy…';
+    void renew(true);
+    return true;
+   }
+   video.addEventListener('loadedmetadata',()=>{
+    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
+    if(!video.videoWidth&&!tryCompatible())
+     message.textContent='This browser couldn’t display the video. You can still download the original.';
+   });
    video.addEventListener('seeking',()=>{
     if(Date.now()>=expiry-30000)void renew();
    });
    video.addEventListener('error',()=>{
     if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
     if(Date.now()>=expiry-30000){void renew();return;}
-    $('resourcePreviewMessage').textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+    if(!tryCompatible())message.textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
    });
    stage.replaceChildren(video);
    $('resourcePreviewDownload').href=result.downloadUrl;
-   $('resourcePreviewMessage').textContent='Use the video controls to play, pause, seek or go fullscreen.';
+   message.textContent='Use the video controls to play, pause, seek or go fullscreen.';
+   video.src=result.watchUrl;
   }catch(error){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
@@ -1261,9 +1281,7 @@ $('resourcesList').addEventListener('error',event=>{
  }
  const fallback=img.closest?.('.resource-thumbnail-area')?.querySelector('.resource-thumbnail-fallback');
  img.remove();
- if(fallback){
-  fallback.querySelector('span:last-child').textContent='Preview unavailable';
- }
+ if(fallback)fallback.querySelector('span:last-child').textContent=kind==='video'?'Play video':'Preview unavailable';
 },true);
 $('resourcesDialog').addEventListener('close',()=>{
  // A response started in an earlier dialog session must not populate a newly

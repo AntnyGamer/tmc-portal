@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {Readable}=require('node:stream');
 const {UserRefreshClient}=require('google-auth-library');
+const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('./video-tickets');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -37,6 +38,12 @@ function mimeFor(name){
  return match?MIME_BY_EXT[match[0].toLowerCase()]||null:null;
 }
 function validId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{10,120}$/.test(id);}
+function reservedName(name){return String(name||'').startsWith(PREVIEW_ASSET_PREFIX);}
+function responseHeader(response,name){return response.headers?.get?.(name)??response.headers?.[name];}
+async function discard(stream){
+ if(typeof stream?.destroy==='function')stream.destroy();
+ else await stream?.cancel?.().catch(()=>{});
+}
 function safeFile(file){
  if(!file||typeof file!=='object'||!validId(file.id))return null;
  if(file.mimeType==='application/vnd.google-apps.shortcut')return null;
@@ -99,19 +106,20 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
+   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
-  return {files:(data.files||[]).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
+  return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
- async function checkedMetadata(id,fields=''){
+ async function checkedMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
    fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
    supportsAllDrives:true
   }});
-  if(!data||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!safeFile(data))
+  if(data?.id!==id||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!safeFile(data)||
+   (!allowPreviewAsset&&reservedName(data.name)))
    throw failure('Resource not found.',404);
   await folderPath(data.parents[0]);
   return data;
@@ -119,15 +127,54 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function lookup(id){
   return safeFile(await checkedMetadata(id));
  }
+ async function findVideoAsset(source,extension){
+  const name=previewAssetName(source.id,source.md5Checksum,extension);
+  if(!name)return null;
+  const parent=source.parents[0];
+  const mimeType=extension==='mp4'?'video/mp4':'image/jpeg';
+  const {data}=await request({method:'GET',url:API,params:{
+   q:`'${parent}' in parents and trashed = false and name = '${name}' and mimeType = '${mimeType}'`,
+   fields:'files(id,name,mimeType,parents,size)',pageSize:10,supportsAllDrives:true
+  }});
+  return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
+   file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
+ }
+ async function compatibleVideo(id){
+  const source=await checkedMetadata(id,',md5Checksum');
+  return isVideo(source)?findVideoAsset(source,'mp4'):null;
+ }
+ async function videoForTicket(id,mode){
+  const file=await checkedMetadata(id,'',true);
+  if(reservedName(file.name)){
+   const marker=previewAssetSource(file.name);
+   if(mode!=='watch'||marker?.extension!=='mp4'||file.mimeType!=='video/mp4')throw failure('Resource not found.',404);
+   const source=await checkedMetadata(marker.id,',md5Checksum');
+   // Recheck the current original and its revision on every Worker request.
+   if(!isVideo(source)||source.md5Checksum!==marker.checksum||source.parents[0]!==file.parents[0])
+    throw failure('Resource not found.',404);
+  }
+  return safeFile(file);
+ }
  async function thumbnail(id){
   // Never expose Drive thumbnailLink to the browser. It is short-lived and
   // may grant access to a private file; proxy only verified Google URLs.
-  const meta=await checkedMetadata(id,',thumbnailLink');
+  const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum');
   // Drive can report hasThumbnail without exposing a usable thumbnailLink.
   // For raster images, serve the verified file itself as a last resort,
   // without exposing private Google URLs to the browser.
   const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
+  const video=isVideo(meta);
   const original=async()=>{
+   if(video){
+    const poster=await findVideoAsset(meta,'jpg');
+    if(!poster||poster.size>MAX_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
+    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(poster.id),
+     params:{alt:'media'},responseType:'stream'});
+    if(responseHeader(response,'content-type')?.split(';')[0].toLowerCase()!=='image/jpeg'){
+     await discard(response.data);throw failure('Thumbnail is unavailable.',404);
+    }
+    return {stream:response.data,mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES};
+   }
    if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
@@ -178,15 +225,15 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   let result;
   try{
    result=await request({method:'GET',url:url.href,responseType:'stream',
-    maxRedirects:0,timeout:10_000});
+    redirect:'error',maxRedirects:0,timeout:10_000});
   }catch(error){
-   if(image)return original();
+   if(image||video)return original();
    throw error;
   }
-  const type=String(result.headers?.['content-type']||'').split(';')[0].toLowerCase();
+  const type=String(responseHeader(result,'content-type')||'').split(';')[0].toLowerCase();
   if(!['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
-   result.data?.destroy?.();
-   if(image)return original();
+   await discard(result.data);
+   if(image||video)return original();
    throw failure('Thumbnail is unavailable.',404);
   }
   return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
@@ -208,7 +255,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function upload({name,buffer,folder=folderId}){
   const clean=safeName(name),type=mimeFor(clean);
-  if(!clean||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
+  if(!clean||reservedName(clean)||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
   const path=await folderPath(folder);
   const metadata={name:clean,mimeType:type,parents:[path[path.length-1].id]};
   let response;
@@ -254,7 +301,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function rename(id,name){
   const clean=safeName(name);
-  if(!clean)throw failure('Enter a valid file name.',400);
+  if(!clean||reservedName(clean))throw failure('Enter a valid file name.',400);
   const original=await lookup(id);
   const {data}=await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),
    params:{fields:'id,name,mimeType,size,modifiedTime',supportsAllDrives:true},data:{name:clean}});
@@ -265,6 +312,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId};
+ return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,compatibleVideo,videoForTicket};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};

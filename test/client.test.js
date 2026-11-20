@@ -2539,6 +2539,30 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.equal(p.$('resourcesList').querySelector('video'),null);
 });
 
+test('a video with audio-only metadata switches to the compatible copy and keeps the original download',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const original='https://video.example/video/original',compatible='https://video.example/video/compatible';
+ const downloadUrl='https://video.example/video/original-download';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3,hasThumbnail:false}]});
+  if(url===ticketPath||url===ticketPath+'&compatible=1')return json({watchUrl:url.endsWith('compatible=1')?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('.resource-row');
+ const thumbnail=card.querySelector('img.resource-thumbnail');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));assert.match(card.textContent,/Play video/);
+ card.querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');video.load=()=>{};
+ assert.equal(video.src,original);
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();await turn();
+ assert.equal(video.src,compatible);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ Object.defineProperty(video,'videoWidth',{value:320});
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();
+ assert.equal(p.requests.filter(request=>request.url===ticketPath+'&compatible=1').length,1);
+});
+
 test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{
  const files=Array.from({length:100},(_,i)=>({id:'resource_file_'+i,name:'Guide '+i,mimeType:'application/pdf',hasThumbnail:true}));
  let resolveMore,attempts=0;

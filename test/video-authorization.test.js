@@ -15,7 +15,7 @@ const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
 const pg=require('pg');
 const {UserRefreshClient}=require('google-auth-library');
-const {signTicket,TICKET_LIFETIME}=require('../video-tickets');
+const {signTicket,TICKET_LIFETIME,previewAssetName,PREVIEW_ASSET_PREFIX}=require('../video-tickets');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){
@@ -43,12 +43,15 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   ['unrelated_root_12345',{id:'unrelated_root_12345',mimeType:'application/vnd.google-apps.folder',parents:[]}]
  ]);
  let metadataReads=0,tokenReads=0,providerFailure=false;
+ let preparedCopy;
  t.mock.method(UserRefreshClient.prototype,'request',async opts=>{
   if(opts.url.endsWith('/userinfo'))return {data:{email:'themoralcoalition@gmail.com',email_verified:true}};
   if(providerFailure)throw Error('Provider leaked '+accessToken+' synthetic-refresh-token');
   if(opts.params?.q){
-   assert.equal(opts.params.q,"'"+shared+"' in parents and trashed = false");
-   return {data:{files:[files.get(sharedId)],...(opts.params.pageToken?{}:{nextPageToken:'next-page'})}};
+   if(opts.params.q.includes('name ='))return {data:{files:preparedCopy?[preparedCopy]:[]}};
+   assert.equal(opts.params.q,`'${shared}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
+   const listed=[files.get(sharedId),preparedCopy].filter(Boolean);
+   return {data:{files:listed,...(opts.params.pageToken?{}:{nextPageToken:'next-page'})}};
   }
   assert.equal(opts.params?.alt,undefined,'Render never fetches video bytes');
   const id=opts.url.split('/').at(-1);metadataReads++;
@@ -128,6 +131,29 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   // No recipient portal cookie is required. UA binding is spoofable, not proof
   // that the requester is the original member. This limitation is intentional.
   assert.equal((await broker(ticket)).status,200);
+ });
+
+ await t.test('compatible playback uses the current original and downloads keep the original file',async()=>{
+  const source=files.get(sharedId),copyId='compatible_video_12345',checksum='a'.repeat(32);
+  source.md5Checksum=checksum;
+  preparedCopy={id:copyId,name:previewAssetName(sharedId,checksum,'mp4'),mimeType:'video/mp4',size:'21000',parents:[shared]};
+  files.set(copyId,preparedCopy);
+  const fallback=()=>request('/api/resources/'+sharedId+'/video-ticket?scope=member&compatible=1',{cookie:cookie('member')});
+  try{
+   const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
+   assert.equal(new URL(alternate.body.watchUrl).pathname,'/video/'+copyId);
+   assert.equal(new URL(alternate.body.downloadUrl).pathname,'/video/'+sharedId);
+   const readCopy=()=>broker(ticketFrom(alternate),copyId);
+   assert.equal((await readCopy()).body.size,21000);
+   assert.equal((await issue('member','member',copyId)).status,404);
+   assert.equal((await request('/api/resources?scope=member',{cookie:cookie('member')})).body.files.length,1);
+   source.md5Checksum='b'.repeat(32);assert.equal((await readCopy()).status,404);assert.equal((await fallback()).status,404);
+   source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await readCopy()).status,404);
+   source.parents=[shared];source.trashed=true;assert.equal((await readCopy()).status,404);
+  }finally{
+   source.parents=[shared];source.trashed=false;delete source.md5Checksum;
+   files.delete(copyId);preparedCopy=undefined;
+  }
  });
 
  await t.test('file moves, trashing and unsupported replacements are checked again on each grant',async()=>{
