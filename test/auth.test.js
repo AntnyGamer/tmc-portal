@@ -486,7 +486,7 @@ test('email verification can enable announcement alerts without task emails',()=
  }finally{Object.assign(person,original);}
 }));
 
-test('private video endpoints do not expose data when the Worker is unconfigured',()=>withServer(async base=>{
+test('private video endpoints do not expose data when Drive and the Worker are unconfigured',()=>withServer(async base=>{
  const id='1saPzq4v1GdKX6T23bYT';
  assert.equal((await request(base,'/api/resources/'+id+'/video-ticket')).status,401);
  const testPerson={...people[1],id:'9080706050',name:'Video Test Member'};
@@ -496,7 +496,8 @@ test('private video endpoints do not expose data when the Worker is unconfigured
   assert.equal(member.status,200,'Expected an authenticated video test member');
   const disabled=await request(base,'/api/resources/'+id+'/video-ticket','GET',null,member.cookie);
   assert.equal(disabled.status,503);
-  assert.match(disabled.json.error,/not configured/);
+  assert.match(disabled.json.error,/not connected/);
+  assert.equal((await request(base,'/api/resources/'+id+'/video-stream?mode=watch','GET',null,member.cookie)).status,503);
   const broker=await request(base,'/api/internal/video-authorize','POST',{id,mode:'watch',ticket:'forged'});
   assert.equal(broker.status,403);
   assert.equal(JSON.stringify(broker.json).includes('accessToken'),false);

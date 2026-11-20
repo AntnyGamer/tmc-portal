@@ -16,6 +16,12 @@ const {PGlite}=require('@electric-sql/pglite');
 const pg=require('pg');
 const {UserRefreshClient}=require('google-auth-library');
 const {signTicket,TICKET_LIFETIME,previewAssetName,PREVIEW_ASSET_PREFIX}=require('../video-tickets');
+const {spawnSync,execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
+const {mkdtemp,readFile,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){
@@ -43,10 +49,11 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   ['unrelated_root_12345',{id:'unrelated_root_12345',mimeType:'application/vnd.google-apps.folder',parents:[]}]
  ]);
  let metadataReads=0,tokenReads=0,providerFailure=false;
- let preparedCopy;
+ let preparedCopy,uploadForTest;
  t.mock.method(UserRefreshClient.prototype,'request',async opts=>{
   if(opts.url.endsWith('/userinfo'))return {data:{email:'themoralcoalition@gmail.com',email_verified:true}};
   if(providerFailure)throw Error('Provider leaked '+accessToken+' synthetic-refresh-token');
+  if(uploadForTest&&opts.url.startsWith('https://www.googleapis.com/upload/drive/v3/files'))return uploadForTest(opts);
   if(opts.params?.q){
    if(opts.params.q.includes('name ='))return {data:{files:preparedCopy?[preparedCopy]:[]}};
    assert.equal(opts.params.q,`'${shared}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
@@ -133,12 +140,31 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal((await broker(ticket)).status,200);
  });
 
+ await t.test('the signed-in relay can play and seek even when the Worker is unreachable',async t=>{
+  const originalFetch=global.fetch;
+  t.mock.method(global,'fetch',async(input,options)=>{
+   if(String(input)!=='https://www.googleapis.com/drive/v3/files/'+sharedId+'?alt=media')return originalFetch(input,options);
+   assert.equal(options.headers.Authorization,'Bearer '+accessToken);
+   assert.equal(options.headers.Range,'bytes=4-7');
+   return new Response('test',{status:206,headers:{'Content-Range':`bytes 4-7/${1024**3}`,'Content-Length':'4'}});
+  });
+  const url=base+made.body.directWatchUrl,headers={Cookie:cookie('member'),Range:'bytes=4-7'};
+  assert.equal((await fetch(url)).status,401);
+  assert.equal((await fetch(url.replace('scope=member','scope=admin'),{headers})).status,403);
+  const head=await fetch(url,{method:'HEAD',headers});
+  assert.equal(head.status,200);assert.equal(head.headers.get('content-length'),String(1024**3));
+  const replay=await fetch(url,{headers});
+  assert.equal(replay.status,206);assert.equal(replay.headers.get('content-type'),'video/mp4');
+  assert.equal(replay.headers.get('content-range'),`bytes 4-7/${1024**3}`);
+  assert.equal(await replay.text(),'test');
+ });
+
  await t.test('compatible playback uses the current original and downloads keep the original file',async()=>{
   const source=files.get(sharedId),copyId='compatible_video_12345',checksum='a'.repeat(32);
   source.md5Checksum=checksum;
   preparedCopy={id:copyId,name:previewAssetName(sharedId,checksum,'mp4'),mimeType:'video/mp4',size:'21000',parents:[shared]};
   files.set(copyId,preparedCopy);
-  const fallback=()=>request('/api/resources/'+sharedId+'/video-ticket?scope=member&compatible=1',{cookie:cookie('member')});
+  const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
   try{
    const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
    assert.equal(new URL(alternate.body.watchUrl).pathname,'/video/'+copyId);
@@ -147,12 +173,66 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    assert.equal((await readCopy()).body.size,21000);
    assert.equal((await issue('member','member',copyId)).status,404);
    assert.equal((await request('/api/resources?scope=member',{cookie:cookie('member')})).body.files.length,1);
-   source.md5Checksum='b'.repeat(32);assert.equal((await readCopy()).status,404);assert.equal((await fallback()).status,404);
+   source.md5Checksum='b'.repeat(32);assert.equal((await readCopy()).status,404);
    source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await readCopy()).status,404);
    source.parents=[shared];source.trashed=true;assert.equal((await readCopy()).status,404);
   }finally{
    source.parents=[shared];source.trashed=false;delete source.md5Checksum;
    files.delete(copyId);preparedCopy=undefined;
+  }
+ });
+
+ await t.test('the first compatibility request converts and saves a private playback copy and poster',{
+  skip:spawnSync('ffmpeg',['-version'],{stdio:'ignore'}).status!==0
+ },async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'test-tmc-video-'));
+  const source=files.get(sharedId),originalSize=source.size,originalFetch=global.fetch;
+  const posterId='prepared_poster_12345',copyId='prepared_video_12345';
+  const originals=[];
+  const metadata=new Map();
+  try{
+   const input=join(directory,'sample.mp4');
+   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=64x48:r=10',
+    '-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','libx264','-threads','1','-c:a','aac',input]);
+   const original=await readFile(input);
+   source.md5Checksum=createHash('md5').update(original).digest('hex');source.size=String(original.length);
+   t.mock.method(global,'fetch',async(input,options)=>{
+    if(String(input)!=='https://www.googleapis.com/drive/v3/files/'+sharedId+'?alt=media')return originalFetch(input,options);
+    originals.push(input);
+    return new Response(original,{headers:{'Content-Length':String(original.length)}});
+   });
+   uploadForTest=opts=>{
+    if(opts.method==='POST'){
+     const {name,mimeType,parents}=opts.data,id=mimeType==='video/mp4'?copyId:posterId;
+     assert.deepEqual(parents,[shared]);
+     assert.equal(name,previewAssetName(sharedId,source.md5Checksum,mimeType==='video/mp4'?'mp4':'jpg'));
+     metadata.set(id,{id,name,mimeType,parents,size:opts.headers['X-Upload-Content-Length']});
+     return {status:200,headers:new Headers({Location:'https://www.googleapis.com/upload/drive/v3/files?upload_id='+id})};
+    }
+    assert.equal(opts.method,'PUT');
+    const id=new URL(opts.url).searchParams.get('upload_id'),file=metadata.get(id);
+    assert.equal(opts.headers['Content-Range'],`bytes 0-${Number(file.size)-1}/${file.size}`);
+    assert.equal(opts.data.length,Number(file.size));
+    if(id===copyId)preparedCopy=file;
+    else assert.equal(opts.data.subarray(0,2).toString('hex'),'ffd8');
+    files.set(id,file);
+    return {status:201,data:file};
+   };
+   const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
+   const first=await fallback();assert.equal(first.status,202);assert.equal(first.body.preparing,true);
+   let ready;
+   for(let i=0;i<60;i++){
+    await delay(100);ready=await fallback();
+    if(ready.status!==202&&files.has(posterId))break;
+   }
+   assert.equal(ready?.status,200);
+   assert.equal(new URL(ready.body.watchUrl).pathname,'/video/'+copyId);
+   assert.equal(new URL(ready.body.downloadUrl).pathname,'/video/'+sharedId);
+   assert.ok(files.has(posterId));assert.equal(originals.length,1,'polling does not enqueue another conversion');
+  }finally{
+   uploadForTest=undefined;preparedCopy=undefined;files.delete(posterId);files.delete(copyId);
+   source.size=originalSize;delete source.md5Checksum;
+   await rm(directory,{recursive:true,force:true});
   }
  });
 

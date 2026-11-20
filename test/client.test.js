@@ -2541,11 +2541,15 @@ test('large private videos use separate playback and direct-download URLs',async
 
 test('a video with audio-only metadata switches to the compatible copy and keeps the original download',async t=>{
  const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const preparePath='/api/resources/'+id+'/video-compatible?scope=member';
  const original='https://video.example/video/original',compatible='https://video.example/video/compatible';
  const downloadUrl='https://video.example/video/original-download';
- const p=await portal(t,url=>{
+ const p=await portal(t,(url,options)=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3,hasThumbnail:false}]});
-  if(url===ticketPath||url===ticketPath+'&compatible=1')return json({watchUrl:url.endsWith('compatible=1')?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
+  if(url===ticketPath||url===preparePath){
+   if(url===preparePath)assert.equal(options.method,'POST');
+   return json({watchUrl:url===preparePath?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
+  }
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  const card=p.$('resourcesList').querySelector('.resource-row');
@@ -2560,7 +2564,26 @@ test('a video with audio-only metadata switches to the compatible copy and keeps
  assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
  Object.defineProperty(video,'videoWidth',{value:320});
  video.dispatchEvent(new p.w.Event('loadedmetadata'));await turn();
- assert.equal(p.requests.filter(request=>request.url===ticketPath+'&compatible=1').length,1);
+ assert.equal(p.requests.filter(request=>request.url===preparePath).length,1);
+});
+
+test('a failed Worker video automatically retries the signed-in portal stream',async t=>{
+ const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
+ const watchUrl='https://video.example/video/original';
+ const directWatchUrl='/api/resources/'+id+'/video-stream?scope=member&mode=watch';
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:128}]});
+  if(url===ticketPath)return json({watchUrl,directWatchUrl,downloadUrl:'https://video.example/download',expiresAt:Date.now()+60000});
+ });
+ p.activate();p.$('shortcutResources').click();await turn();await turn();
+ p.$('resourcesList').querySelector('[data-resource-preview]').click();await turn();await turn();
+ const video=p.$('resourcePreviewStage').querySelector('video');video.load=()=>{};
+ assert.equal(video.src,watchUrl);
+ video.dispatchEvent(new p.w.Event('error'));
+ assert.equal(video.src,'https://portal.example'+directWatchUrl);
+ Object.defineProperty(video,'videoWidth',{value:320});
+ video.dispatchEvent(new p.w.Event('loadedmetadata'));
+ assert.equal(p.requests.some(request=>request.url.includes('/video-compatible')),false);
 });
 
 test('resources paginate beyond 100 items, preserve thumbnails, deduplicate and retry failed pages',async t=>{

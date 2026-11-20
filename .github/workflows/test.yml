@@ -17,6 +17,12 @@ jobs:
           cache: npm
       # Production-style install runs auth smoke tests and generates public assets.
       - run: npm ci --no-audit --no-fund
+      - name: Install FFmpeg for playback preparation tests
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - run: npm test
       - name: Verify Cloudflare Worker bundle
         run: npx --yes wrangler@4.164.0 deploy --dry-run --config video-worker/wrangler.toml

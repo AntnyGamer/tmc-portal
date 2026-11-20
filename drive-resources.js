@@ -1,8 +1,11 @@
 'use strict';
 const crypto=require('node:crypto');
 const {Readable}=require('node:stream');
+const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('./video-tickets');
+const {serveVideo}=require('./video-worker/index.mjs');
+const {prepareVideo}=require('./video-preparation');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -139,9 +142,77 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
    file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
  }
- async function compatibleVideo(id){
+ async function videoPreviewInfo(id){
   const source=await checkedMetadata(id,',md5Checksum');
-  return isVideo(source)?findVideoAsset(source,'mp4'):null;
+  return {source,playback:isVideo(source)?await findVideoAsset(source,'mp4'):null};
+ }
+ async function uploadVideoAsset(source,localPath,extension,signal){
+  const name=previewAssetName(source.id,source.md5Checksum,extension);
+  const type=extension==='mp4'?'video/mp4':'image/jpeg';
+  const input=await open(localPath,'r');
+  try{
+   const {size}=await input.stat();
+   if(!size||extension==='jpg'&&size>MAX_THUMBNAIL_BYTES)throw failure('The prepared file has an invalid size.');
+   const initial=await request({method:'POST',url:UPLOAD,signal,redirect:'error',
+    params:{uploadType:'resumable',fields:'id,name,mimeType,size',supportsAllDrives:true},
+    headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(size)},
+    data:{name,mimeType:type,parents:source.parents}
+   });
+   let url;
+   try{url=new URL(responseHeader(initial,'location'));}catch{throw failure('Google Drive did not start the upload.');}
+   if(url.origin!=='https://www.googleapis.com'||url.username||url.password||url.hash||url.pathname!=='/upload/drive/v3/files')
+    throw failure('Google Drive returned an invalid upload session.');
+   const uploadOptions={method:'PUT',url:url.href,signal,redirect:'manual',timeout:60_000,
+    validateStatus:status=>status===200||status===201||status===308};
+   let offset=0,retries=0;
+   while(offset<size){
+    const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size-offset));
+    const {bytesRead}=await input.read(buffer,0,buffer.length,offset);
+    if(bytesRead!==buffer.length)throw failure('The prepared file could not be read.');
+    let result;
+    try{
+     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(buffer.length),
+      'Content-Range':`bytes ${offset}-${offset+buffer.length-1}/${size}`},data:buffer});
+    }catch(error){
+     if(signal.aborted||retries>=2)throw error;
+     result=await request({...uploadOptions,headers:{'Content-Length':'0','Content-Range':'bytes */'+size},data:Buffer.alloc(0)});
+    }
+    if(result.status===200||result.status===201){
+     if(!validId(result.data?.id)||result.data.name!==name)throw failure('Google Drive did not confirm the prepared file.');
+     return;
+    }
+    const range=responseHeader(result,'range');
+    const progress=range?/^bytes=0-(\d+)$/.exec(range):null;
+    const next=range?(progress?Number(progress[1])+1:NaN):0;
+    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+buffer.length)
+     throw failure('Google Drive reported unexpected upload progress.');
+    retries=next===offset?retries+1:0;
+    if(retries>2)throw failure('The upload stopped making progress.');
+    offset=next;
+   }
+  }finally{await input.close();}
+ }
+ async function prepareVideoCopy(original){
+  async function currentSource(){
+   const source=await checkedMetadata(original.id,',md5Checksum');
+   if(!isVideo(source)||source.md5Checksum!==original.md5Checksum||source.parents[0]!==original.parents[0])
+    throw failure('The original video changed during preparation.',409);
+   return source;
+  }
+  const source=await currentSource();
+  if(await findVideoAsset(source,'mp4'))return;
+  await prepareVideo(source,{
+   async download(signal){
+    const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
+     {...source,accessToken:await accessToken()});
+    if(!response.ok||!response.body){await discard(response.body);throw failure('Google Drive could not deliver the original video.');}
+    return response.body;
+   },
+   async publish(localPath,extension,signal){
+    const current=await currentSource();
+    if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
+   }
+  });
  }
  async function videoForTicket(id,mode){
   const file=await checkedMetadata(id,'',true);
@@ -312,6 +383,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,compatibleVideo,videoForTicket};
+ return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,videoForTicket};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};

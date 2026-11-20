@@ -988,34 +988,49 @@ async function openResourcePreview(file){
    video.className='resource-preview-video';
    video.controls=true;video.playsInline=true;video.preload='metadata';
    const message=$('resourcePreviewMessage');
-   let expiry=result.expiresAt,renewing=false,compatible=false,triedCompatible=false;
-   // Short-lived links must renew when a native player seeks after expiry.
-   // Preserve the playback position without buffering video data in the page.
+   const directPath=resourcePath('/'+id+'/video-compatible');
+   let expiry=result.expiresAt,directWatchUrl=result.directWatchUrl;
+   let renewing=false,compatible=false,triedCompatible=false,usingDirect=result.watchUrl.startsWith('/');
+   let restorePosition=0,resumePlayback=false,loadTimer;
+   const current=()=>requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open&&video.isConnected;
+   const expired=()=>!usingDirect&&Number.isFinite(expiry)&&Date.now()>=expiry-30000;
+   function playSource(url){
+    clearTimeout(loadTimer);
+    restorePosition=video.currentTime||0;resumePlayback=!video.paused;
+    const replacing=video.hasAttribute('src');
+    video.src=url;
+    if(replacing)video.load();
+    if(!usingDirect&&directWatchUrl)loadTimer=setTimeout(()=>{if(current()&&video.readyState===0)switchToDirect();},8000);
+   }
+   function switchToDirect(){
+    if(usingDirect||!directWatchUrl||renewing)return false;
+    usingDirect=true;message.textContent='Retrying video playback…';playSource(directWatchUrl);
+    return true;
+   }
    async function renew(useCompatible=compatible){
-    if(renewing||requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+    if(renewing||!current())return;
     renewing=true;
-    const position=video.currentTime||0,playing=!video.paused;
     try{
-     const next=await api(ticketPath+(useCompatible?'&compatible=1':''));
-     if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
+     const deadline=Date.now()+22*60_000;
+     let next=useCompatible?await api(directPath,{method:'POST'}):await api(ticketPath);
+     while(next.preparing&&current()){
+      message.textContent='Preparing this video for your browser. The player will switch automatically.';
+      if(Date.now()>=deadline)throw Error('This video is still being prepared. Open it again shortly.');
+      await new Promise(resolve=>setTimeout(resolve,3000));
+      if(!current())return;
+      next=await api(directPath,{method:'POST'});
+     }
+     if(!current())return;
      const switched=useCompatible&&!compatible;
      compatible=useCompatible;
      expiry=next.expiresAt;
+     directWatchUrl=next.directWatchUrl;
      $('resourcePreviewDownload').href=next.downloadUrl;
-     video.addEventListener('loadedmetadata',()=>{
-      if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open)return;
-      if(position>0&&Number.isFinite(video.duration)&&position<video.duration)video.currentTime=position;
-      if(playing)void video.play().catch(()=>{});
-     },{once:true});
      if(switched)message.textContent='Playing the compatible copy. Download file saves the original.';
-     video.src=next.watchUrl;
-     video.load();
+     if(next.watchUrl.startsWith('/'))usingDirect=true;
+     playSource(usingDirect&&directWatchUrl?directWatchUrl:next.watchUrl);
     }catch(error){
-     if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
-      message.textContent=useCompatible&&!compatible?
-       'This browser couldn’t display the video. You can still download the original.':
-       'Unable to renew video access: '+error.message;
-     }
+     if(current())message.textContent=error.message+' You can still download the original.';
     }finally{renewing=false;}
    }
    function tryCompatible(){
@@ -1026,22 +1041,37 @@ async function openResourcePreview(file){
     return true;
    }
    video.addEventListener('loadedmetadata',()=>{
-    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
-    if(!video.videoWidth&&!tryCompatible())
-     message.textContent='This browser couldn’t display the video. You can still download the original.';
+    if(!current())return;
+    clearTimeout(loadTimer);
+    if(!video.videoWidth){
+     if(!switchToDirect()&&!tryCompatible()&&compatible)message.textContent='This browser couldn’t display the video. You can still download the original.';
+     return;
+    }
+    if(restorePosition>0&&Number.isFinite(video.duration)&&restorePosition<video.duration)video.currentTime=restorePosition;
+    if(resumePlayback)void video.play().catch(()=>{});
+    message.textContent=compatible?'Playing the compatible copy. Download file saves the original.':
+     'Use the video controls to play, pause, seek or go fullscreen.';
    });
    video.addEventListener('seeking',()=>{
-    if(Date.now()>=expiry-30000)void renew();
+    if(expired())void renew();
+   });
+   video.addEventListener('stalled',()=>{
+    if(!current()||usingDirect||!directWatchUrl)return;
+    clearTimeout(loadTimer);
+    loadTimer=setTimeout(()=>{
+     if(current()&&video.readyState<3&&(!video.paused||video.readyState===0))switchToDirect();
+    },8000);
    });
    video.addEventListener('error',()=>{
-    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!video.isConnected)return;
-    if(Date.now()>=expiry-30000){void renew();return;}
-    if(!tryCompatible())message.textContent='Video playback was interrupted or this format is unsupported. You can still download the file.';
+    if(!current()||renewing)return;
+    clearTimeout(loadTimer);
+    if(expired()){void renew();return;}
+    if(!switchToDirect()&&!tryCompatible())message.textContent='Video playback was interrupted. You can still download the original.';
    });
    stage.replaceChildren(video);
    $('resourcePreviewDownload').href=result.downloadUrl;
    message.textContent='Use the video controls to play, pause, seek or go fullscreen.';
-   video.src=result.watchUrl;
+   playSource(result.watchUrl);
   }catch(error){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
