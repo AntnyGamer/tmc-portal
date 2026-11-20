@@ -20,7 +20,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  return {...result,rowCount:result.affectedRows||result.rows.length};
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app,encodePassword}=require('../server');
+const {app,encodePassword,sign,unsign}=require('../server');
 
 test('database initialization, session rotation, admin transactions and archive cursors execute in PostgreSQL',async()=>{
  database=await PGlite.create();const server=app.listen(0);
@@ -41,6 +41,22 @@ test('database initialization, session rotation, admin transactions and archive 
   const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
   assert.equal((await request('/api/session',{cookie:gate.cookie})).body.stage,'locked');
   assert.equal((await request('/api/settings',{cookie:gate.cookie})).status,401);
+  const ownerSession=unsign(owner.cookie.slice('tmc_session='.length));
+  const now=Date.now(),week=7*24*60*60_000;
+  const legacyExpiry=now+8*60*60_000;
+  const legacyCookie='tmc_session='+sign({...ownerSession,exp:legacyExpiry});
+  await database.query('UPDATE portal_sessions SET expires_at=$2 WHERE id=$1',[ownerSession.sid,new Date(legacyExpiry)]);
+  const renewed=await request('/api/session',{cookie:legacyCookie});
+  assert.equal(renewed.body.stage,'admin');
+  const renewedSession=unsign(renewed.cookie.slice('tmc_session='.length));
+  assert.equal(renewedSession.sid,ownerSession.sid);
+  assert.ok(renewedSession.exp>=now+week&&renewedSession.exp<=Date.now()+week);
+  const stored=await database.query('SELECT expires_at FROM portal_sessions WHERE id=$1',[ownerSession.sid]);
+  assert.equal(stored.rows[0].expires_at.getTime(),renewedSession.exp);
+  assert.equal((await request('/api/session',{cookie:renewed.cookie})).cookie,undefined,'fresh cookies are not reissued');
+  await database.query('UPDATE portal_sessions SET expires_at=NOW()-INTERVAL \'1 minute\' WHERE id=$1',[ownerSession.sid]);
+  assert.equal((await request('/api/session',{cookie:legacyCookie})).body.stage,'locked','an expired database session cannot renew');
+  await database.query('UPDATE portal_sessions SET expires_at=$2 WHERE id=$1',[ownerSession.sid,new Date(renewedSession.exp)]);
   const firstSettings=await request('/api/settings',{cookie:owner.cookie});
   assert.deepEqual(firstSettings.body.preferences,{appearance:'light',timeFormat:'12h',dateFormat:'short'});
   for(const invalid of [{appearance:'neon',timeFormat:'24h',dateFormat:'iso'}, {appearance:'dark',timeFormat:'24h',dateFormat:'iso',is_admin:true}]){
@@ -121,6 +137,7 @@ test('database initialization, session rotation, admin transactions and archive 
   await assert.rejects(database.query("UPDATE people SET roles=ARRAY['President'] WHERE id=1"),error=>error.code==='23505');
   const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
   assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
+  assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,401,'a renewed cookie is revoked by permission changes');
   const nextGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
   const member=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextGate.cookie});assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,

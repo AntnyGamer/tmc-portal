@@ -53,6 +53,8 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,redirect:false
 }}));
 const PORT=Number(process.env.PORT)||3000;
 const SESSION_KEY=process.env.SESSION_KEY||'';
+const HOUR=60*60_000;
+const PERSONAL_SESSION_DURATION=7*24*HOUR;
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 const resourceDrives=Object.freeze({
@@ -98,7 +100,7 @@ function unsign(token){try{
  return p;
 }catch{return null;}}
 async function setSession(res,level,personId=null,version=null,previousId=null,requirePrevious=false,gateType=null){
- const duration=level==='admin'?8*60*60_000:level==='member'?24*60*60_000:60*60_000;
+ const duration=level==='gate'?HOUR:PERSONAL_SESSION_DURATION;
  const payload={level,exp:Date.now()+duration,sid:crypto.randomBytes(32).toString('hex')};
  if(level!=='gate'){payload.personId=String(personId);payload.version=version;}
  payload.gateType=gateType||'leadership';
@@ -108,8 +110,12 @@ async function setSession(res,level,personId=null,version=null,previousId=null,r
  SELECT $2,$3,$4 WHERE $5::boolean=FALSE OR EXISTS(SELECT 1 FROM previous) RETURNING id`,
  [previousId,payload.sid,personId,new Date(payload.exp),requirePrevious]);
  if(!result.rowCount){clearSession(res);const error=Error('Your session has ended. Enter the shared password again.');error.status=401;throw error;}
+ writeSessionCookie(res,payload);
+}
+function writeSessionCookie(res,payload){
  const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';
- res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(duration/1000)}${secure}`);
+ const maxAge=Math.max(0,Math.ceil((payload.exp-Date.now())/1000));
+ res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
@@ -339,7 +345,19 @@ async function session(req,res,next){
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
   if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
-  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};return next();}
+  if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){
+   const newExpiry=Date.now()+PERSONAL_SESSION_DURATION;
+   // Renew at most hourly during normal use. Keep the same database row so sign-out still revokes every copy.
+   if(u.exp<=newExpiry-HOUR){
+    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2)
+     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry)]);
+    if(!renewed){clearSession(res);req.user=null;return next();}
+    u.exp=renewed.expires_at.getTime();
+    writeSessionCookie(res,u);
+   }
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   return next();
+  }
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }

@@ -358,6 +358,10 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
 test('session cookies are restricted and password changes revoke existing member sessions',()=>withServer(async base=>{
  const admin=await login(base);const member=await login(base,'2','USER_TWO_PASSWORD');
  assert.match(member.cookieHeader,/HttpOnly/);assert.match(member.cookieHeader,/SameSite=Strict/);assert.match(member.cookieHeader,/Path=\//);
+ for(const signedIn of [admin,member]){
+  const seconds=Number(/Max-Age=(\d+)/.exec(signedIn.cookieHeader)?.[1]);
+  assert.ok(seconds>=604795&&seconds<=604800,'personal sign-in sets a seven-day cookie');
+ }
  const originalHash=people[1].password_hash,originalVersion=people[1].credential_version;
  try{
   const updated=await request(base,'/api/people/2','PATCH',{name:'Person Two',roles:['Secretary'],is_admin:false,password:'RESET_TEST_PASSWORD'},admin.cookie);assert.equal(updated.status,200);
@@ -365,7 +369,13 @@ test('session cookies are restricted and password changes revoke existing member
   assert.equal((await login(base,'2','RESET_TEST_PASSWORD')).status,200);
  }finally{people[1].password_hash=originalHash;people[1].credential_version=originalVersion;}
  const environment=process.env.NODE_ENV;process.env.NODE_ENV='production';
- try{const secured=await request(base,'/api/login','POST',{password:'SHARED_TEST'});assert.match(secured.cookieHeader,/; Secure/);}finally{process.env.NODE_ENV=environment;}
+ try{
+  const secured=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+  assert.match(secured.cookieHeader,/; Secure/);
+  const seconds=Number(/Max-Age=(\d+)/.exec(secured.cookieHeader)?.[1]);
+  assert.ok(seconds>=3595&&seconds<=3600,'the shared-password gate lasts one hour');
+  assert.equal((await request(base,'/api/session','GET',null,secured.cookie)).cookie,'','gate sessions do not renew');
+ }finally{process.env.NODE_ENV=environment;}
 }));
 
 test('a passwordless administrator placeholder cannot replace the last usable administrator',()=>withServer(async base=>{
