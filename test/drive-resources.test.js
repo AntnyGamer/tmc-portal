@@ -295,7 +295,7 @@ test('raster images without Google thumbnails can be displayed through the priva
  assert.deepEqual(Buffer.concat(parts.map(p=>Buffer.from(p))),validPng);
 });
 
-test('raster images fall back to original bytes when Google rejects its thumbnail URL',async()=>{
+test('WebP thumbnails read original bytes without contacting Google-generated thumbnails',async()=>{
  const calls=[],validWebp=Buffer.from('524946460000000057454250','hex');
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
@@ -307,8 +307,8 @@ test('raster images fall back to original bytes when Google rejects its thumbnai
  }});
  const preview=await drive.thumbnail(FILE);
  assert.equal(preview.mimeType,'image/webp');
- assert.equal(calls.length,3);
- assert.equal(calls[2].params.alt,'media');
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].params.alt,'media');
  const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
  assert.deepEqual(Buffer.concat(chunks.map(c=>Buffer.from(c))),validWebp);
  const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
