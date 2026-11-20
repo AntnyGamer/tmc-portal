@@ -81,9 +81,17 @@ automatic conversion at a 2 GiB source and 20 minutes of processing. The origina
 can be downloaded separately.
 
 The portal writes the playback copy and poster to the original's private Drive
-folder and hides them from the Resources list. It checks the original's current
-revision and folder before serving a copy. A restart can interrupt preparation.
-Opening the original again restarts preparation if the copy was never saved.
+folder and hides both from the Resources list. They exist only while a signed-in
+viewer has the preview open: closing the final preview permanently deletes both
+copies through Drive's DELETE API, rather than moving them to Trash. Multiple
+viewers share one prepared copy and deletion waits until encoding has finished.
+Heartbeat leases expire after five minutes of inactivity, and a periodic orphan
+cleanup deletes stale copies after two hours in case the portal restarts or
+the browser crashes. The original remains untouched. Missing posters are
+regenerated from the existing playable MP4. The conversion queue permits at
+most one request per account, three pending jobs globally, and six new jobs per
+account per hour. The converter still needs sufficient disk and CPU; on free
+Render, especially large videos may not finish.
 
 ## Credentials and least privilege
 
