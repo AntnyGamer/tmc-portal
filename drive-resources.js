@@ -5,7 +5,7 @@ const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('./video-tickets');
 const {serveVideo}=require('./video-worker/index.mjs');
-const {MAX_SOURCE_BYTES,prepareVideo}=require('./video-preparation');
+const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('./video-preparation');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -151,7 +151,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const duration=Number(source.videoMediaMetadata?.durationMillis);
   const preferCompatible=isVideo(source)&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
-  return {source,preferCompatible,playback:isVideo(source)&&(forceCompatible||preferCompatible)?await findVideoAsset(source,'mp4'):null};
+  const playable=isVideo(source)&&(forceCompatible||preferCompatible);
+  const playback=playable?await findVideoAsset(source,'mp4'):null;
+  const poster=playback?await findVideoAsset(source,'jpg'):null;
+  return {source,preferCompatible,playback,poster};
  }
  async function uploadVideoAsset(source,localPath,extension,signal){
   const name=previewAssetName(source.id,source.md5Checksum,extension);
@@ -207,7 +210,23 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    return source;
   }
   const source=await currentSource();
-  if(await findVideoAsset(source,'mp4'))return;
+  const prior=await findVideoAsset(source,'mp4');
+  if(prior){
+   if(await findVideoAsset(source,'jpg'))return;
+   await preparePoster(prior,{
+    async download(signal){
+     const response=await serveVideo(new Request('https://portal.invalid/',{signal}),prior.id,'watch',
+      {...prior,accessToken:await accessToken()});
+     if(!response.ok||!response.body){await discard(response.body);throw failure('The playable copy cannot be read.');}
+     return response.body;
+    },
+    async publish(localPath,extension,signal){
+     const current=await currentSource();
+     if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
+    }
+   });
+   return;
+  }
   await prepareVideo(source,{
    async download(signal){
     const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
@@ -220,6 +239,40 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
    }
   });
+ }
+ // The original Drive file remains untouched. Preview copies are permanently
+ // deleted (not moved to Trash) when no viewer holds the temporary lease.
+ async function deletePreparedVideoAssets(source){
+  for(const extension of ['mp4','jpg']){
+   const prepared=await findVideoAsset(source,extension);
+   if(!prepared)continue;
+   await request({method:'DELETE',url:API+'/'+encodeURIComponent(prepared.id),
+    params:{supportsAllDrives:true}});
+  }
+ }
+ // Recovery after an interrupted browser/device/server session. Only exact
+ // reserved preview names under this Drive's configured folder are deleted.
+ async function purgeStaleVideoAssets(isActive,scope,olderThan){
+  let token,checked=0,deleted=0;
+  do{
+   const {data}=await request({method:'GET',url:API,params:{
+    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false`,
+    fields:'nextPageToken,files(id,name,parents,createdTime,mimeType)',
+    pageSize:100,supportsAllDrives:true,...(token?{pageToken:token}:{})
+   }});
+   for(const file of data.files||[]){
+    const marker=previewAssetSource(file.name);
+    if(!marker||!validId(file.id)||!Array.isArray(file.parents)||file.parents.length!==1||
+     !Number.isFinite(Date.parse(file.createdTime))||Date.parse(file.createdTime)>=olderThan||
+     isActive(scope,marker.id,marker.checksum))continue;
+    try{await folderPath(file.parents[0]);}catch{continue;}
+    await request({method:'DELETE',url:API+'/'+encodeURIComponent(file.id),
+     params:{supportsAllDrives:true}});
+    deleted++;
+   }
+   checked++;token=data.nextPageToken||null;
+  }while(token&&checked<20);
+  return deleted;
  }
  async function videoForTicket(id,mode){
   const file=await readMetadata(id,'',true);
@@ -391,6 +444,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),params:{supportsAllDrives:true},data:{trashed:true}});
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,videoForTicket};
+ return {enabled,list,browse,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};
