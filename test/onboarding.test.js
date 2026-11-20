@@ -8,8 +8,6 @@ const {PGlite}=require('@electric-sql/pglite');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const hashPassword=password=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(password,salt,64).toString('hex');};
-process.env.VIEW_PASSWORD_HASH=hashPassword('LEADERSHIP_GATE');
-process.env.OTHER_PASSWORD_HASH=hashPassword('OTHER_GATE');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
@@ -27,22 +25,21 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   let result={};try{result=await r.json();}catch{}
   return {status:r.status,body:result,cookie:r.headers.get('set-cookie')?.split(';')[0]};
  };
- const gate=async(type)=>request('/api/login','POST',{entry_type:type,password:type==='other'?'OTHER_GATE':'LEADERSHIP_GATE'});
+ const volunteerSignIn=()=>request('/api/member','POST',{entry_type:'other',person_id:'2',password:'NEW_MEMBER_PASSWORD'});
+ const activate=(code,area='other')=>request('/api/activate','POST',{entry_type:area,person_id:'2',code,password:'NEW_MEMBER_PASSWORD'});
  try{
   await initializeDatabase();
   const adminHash=hashPassword('ADMIN_PASSWORD');
   await database.query(`INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash)
    VALUES('Test Admin','President',ARRAY['President'],TRUE,'leadership',$1),
    ('New Volunteer','Volunteer','{}',FALSE,'other',NULL)`,[adminHash]);
-  const first=await gate('leadership');assert.equal(first.status,200);
-  const admin=await request('/api/member','POST',{person_id:'1',password:'ADMIN_PASSWORD'},first.cookie);
+  const admin=await request('/api/member','POST',{entry_type:'leadership',person_id:'1',password:'ADMIN_PASSWORD'});
   assert.equal(admin.status,200);
-  const memberGate=await gate('other');assert.equal(memberGate.status,200);
-  const initial=await request('/api/people-options','GET',undefined,memberGate.cookie);
+  const initial=await request('/api/people-options?entry_type=other');
   assert.deepEqual(initial.body.people.map(p=>p.name),['New Volunteer']);
-  const noCode=await request('/api/activate','POST',{person_id:'2',code:'notvalid',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  const noCode=await activate('notvalid');
   assert.equal(noCode.status,400);
-  assert.equal((await request('/api/people/2/activation','POST',{},memberGate.cookie)).status,401);
+  assert.equal((await request('/api/people/2/activation','POST',{})).status,401);
   const issued=await request('/api/people/2/activation','POST',{},admin.cookie);
   assert.equal(issued.status,201);
   assert.match(issued.body.code,/^[0-9]{6}$/);
@@ -53,21 +50,20 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.notEqual(persisted.rows[0].activation_hash,issued.body.code);
   assert.equal(persisted.rows[0].activation_hash,crypto.createHmac('sha256',process.env.SESSION_KEY).update(issued.body.code).digest('hex'));
   assert.equal(persisted.rows[0].password_hash,null);
-  const wrong=await request('/api/activate','POST',{person_id:'2',code:'000000'===issued.body.code?'999999':'000000',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  const wrong=await activate('000000'===issued.body.code?'999999':'000000');
   assert.equal(wrong.status,401);
-  const malformed=await request('/api/activate','POST',{person_id:'2',code:'12345',password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  const malformed=await activate('12345');
   assert.equal(malformed.status,400);
-  const wrongArea=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},first.cookie);
-  assert.notEqual(wrongArea.status,200);
-  const activated=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},memberGate.cookie);
+  const wrongArea=await activate(issued.body.code,'leadership');
+  assert.equal(wrongArea.status,401);
+  const activated=await activate(issued.body.code);
   assert.equal(activated.status,200);
   assert.equal(activated.body.personName,'New Volunteer');
   assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=2')).rows[0].activation_hash,null);
   const listing=await request('/api/overview','GET',undefined,activated.cookie);
   assert.equal(listing.status,200);
   assert.equal((await request('/api/people/2/activation','POST',{},admin.cookie)).status,409);
-  const replayGate=await gate('other');
-  const replay=await request('/api/activate','POST',{person_id:'2',code:issued.body.code,password:'NEW_MEMBER_PASSWORD'},replayGate.cookie);
+  const replay=await activate(issued.body.code);
   assert.equal(replay.status,401);
   const task=await request('/api/tasks','POST',{person_id:'2',title:'Keep this assignment',status:'current',notes:''},admin.cookie);
   assert.equal(task.status,201);
@@ -76,24 +72,21 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/overview','GET',undefined,activated.cookie)).status,401);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
   assert.equal((await request('/api/people/1/active','PATCH',{active:false},admin.cookie)).status,400);
-  const otherGate=await gate('other');
-  assert.equal((await request('/api/people-options','GET',undefined,otherGate.cookie)).body.people.length,0);
-  assert.equal((await request('/api/member','POST',{person_id:'2',password:'NEW_MEMBER_PASSWORD'},otherGate.cookie)).status,403);
+  assert.equal((await request('/api/people-options?entry_type=other')).body.people.length,0);
+  assert.equal((await volunteerSignIn()).status,403);
   const overview=await request('/api/overview','GET',undefined,admin.cookie);
   assert.equal(overview.status,200);
   assert.equal(overview.body.people.find(p=>p.id==='2').is_active,false);
   assert.equal((await request('/api/people/2/active','PATCH',{active:true},admin.cookie)).status,200);
-  const restoredGate=await gate('other');
-  const restored=await request('/api/member','POST',{person_id:'2',password:'NEW_MEMBER_PASSWORD'},restoredGate.cookie);
+  const restored=await volunteerSignIn();
   assert.equal(restored.status,200);
   assert.equal((await request('/api/overview','GET',undefined,restored.cookie)).status,200);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
-  const rateGate=await gate('other');
   for(let n=0;n<4;n++){
-   const denied=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+   const denied=await activate('123456');
    assert.equal(denied.status,401);
   }
-  const limited=await request('/api/activate','POST',{person_id:'2',code:'123456',password:'NEW_MEMBER_PASSWORD'},rateGate.cookie);
+  const limited=await activate('123456');
   assert.equal(limited.status,429,'The sixth activation guess is blocked after five attempts');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

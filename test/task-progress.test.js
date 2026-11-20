@@ -2,13 +2,10 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='task-progress-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const salt=crypto.randomBytes(16).toString('hex');
-process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TASK_TEST_GATE',salt,64).toString('hex');
 let database,expireBeforeUpdate=null,revokeAfterValidation=false,assigneeNameLookups=0;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim()==='SELECT name FROM people WHERE id=$1')assigneeNameLookups++;
@@ -24,11 +21,11 @@ const {app,encodePassword}=require('../server');
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
- async function login(id,password){const gate=await request('/api/login','POST',{password:'TASK_TEST_GATE'});return (await request('/api/member','POST',{person_id:id,password},gate.cookie)).cookie;}
+ async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
  async function row(id){return (await database.query('SELECT * FROM tasks WHERE id=$1',[id])).rows[0];}
  let admin,member,id;
  try{
-  assert.equal((await request('/api/login','POST',{password:'TASK_TEST_GATE'})).status,200);
+  assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
   admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
   await t.test('administrators assign a seven-day task with a goal of 35',async()=>{

@@ -56,7 +56,7 @@ test('personal sign-in loads notification setup eligibility from the session',as
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
- p.client.screen('gate');
+ p.client.screen('identity');
  p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
  p.$('memberSelect').value='2';
  p.$('memberPassword').value='testpassword';
@@ -82,7 +82,7 @@ test('personal sign-in does not reopen dismissed notification setup',async t=>{
   if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
  });
- p.client.screen('gate');
+ p.client.screen('identity');
  p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
  p.$('memberSelect').value='2';
  p.$('memberPassword').value='testpassword';
@@ -177,7 +177,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
 test('member and administrator stage checks are exact',async t=>{
  const p=await portal(t);
  for(const stage of ['member','admin'])assert.equal(p.client.isSignedInStage(stage),true);
- for(const stage of ['locked','gate','activation','loading','member-extra',null])
+ for(const stage of ['locked','identity','activation','loading','member-extra',null])
   assert.equal(p.client.isSignedInStage(stage),false);
 });
 
@@ -212,14 +212,14 @@ test('portal headings and metadata match current access and features',async t=>{
  assert.match(p.w.document.querySelector('#announcementsDialog .content-intro').textContent,/confirm you've read them/);
 });
 
-test('navigation uses clear labels without changing login-area values or destinations',async t=>{
+test('navigation and login-area buttons use clear labels',async t=>{
  const p=await portal(t,url=>
   url==='/api/announcements'?json({items:[]}):
   url==='/api/rules'?json({acknowledged:true,version:'1'}):
   url==='/api/resources?scope=member'?json({configured:false,files:[]}):undefined,
   {withContent:true});
  p.activate();
- assert.deepEqual([...p.$('entryType').options].map(o=>[o.value,o.textContent.trim()]),[
+ assert.deepEqual([...p.$('login').querySelectorAll('[data-entry-type]')].map(b=>[b.dataset.entryType,b.textContent.trim()]),[
   ['leadership','Leadership'],['other','Members & volunteers']
  ]);
  assert.equal(p.$('shortcutTasks').textContent.trim(),'My Tasks');
@@ -322,22 +322,56 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').textContent,'Save choices');
 });
 
-test('Leadership and Other entry choices and category-restored personal sign-in',async t=>{
- const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):url==='/api/people-options'?json({people:[{id:'4',name:'Other person'}]}):undefined);
- assert.deepEqual([...p.$('entryType').options].map(o=>o.value),['leadership','other']);
- assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');assert.ok(p.$('memberSelect').textContent.includes('Other person'));
+test('the member and volunteer button opens searchable names with letter filters',async t=>{
+ const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
+  {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people-options?entry_type=other')return json({people});
+  if(url==='/api/member')return json({error:'Incorrect personal password.'},401);
+ });
+ assert.equal(p.$('login').querySelector('input[type="password"]'),null);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
+ assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
+ assert.equal(p.w.document.activeElement,p.$('memberNameSearch'));
+ const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent);
+ const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
+ const search=query=>{p.$('memberNameSearch').value=query;p.$('memberNameSearch').dispatchEvent(new p.w.Event('input'));};
+ assert.deepEqual(listed(),people.map(person=>person.name));
+ filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
+ search('rice');assert.deepEqual(listed(),['Álvaro Rice']);
+ p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
+ search('alvaro');assert.equal(p.$('memberSelect').value,'4');
+ filter('d-f');assert.deepEqual(listed(),['Drew Álvaro']);
+ assert.equal(p.$('memberSelect').value,'');assert.equal(p.$('memberPassword').value,'');
+ search('unknown');assert.match(p.$('memberSelect').textContent,/No matching names/);
+ search('');filter('other');assert.deepEqual(listed(),['李明']);
+ filter('y-z');assert.deepEqual(listed(),['Zoe Reed']);
+ p.$('memberSelect').value='8';p.$('memberPassword').value='synthetic-password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ const attempt=p.requests.find(request=>request.url==='/api/member');
+ assert.deepEqual(JSON.parse(attempt.options.body),{entry_type:'other',person_id:'8',password:'synthetic-password'});
+ assert.equal(p.client.state.stage,'identity');assert.match(p.$('memberError').textContent,/Incorrect personal password/);
 });
 
-test('switching from a signed-in session to Other gate retains the Other login area',async t=>{
- const p=await portal(t,url=>url==='/api/session'?json({stage:'gate',gateType:'other'}):
-  url==='/api/people-options'?json({people:[{id:'4',name:'Other volunteer'}]}):undefined);
- p.activate();
- assert.equal(p.client.state.stage,'admin');
- await p.client.refreshSession();
- assert.equal(p.client.state.stage,'gate');
- assert.equal(p.client.state.gateType,'other','Screen cleanup must not reset the selected login area');
- assert.equal(p.$('identityHeading').textContent,'Member / Volunteer sign-in');
- assert.match(p.$('memberSelect').textContent,/Other volunteer/);
+test('going back clears the filter and ignores a late name list from the previous area',async t=>{
+ let finishLeadership,attempts=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/people-options?entry_type=leadership')return new Promise(resolve=>{finishLeadership=resolve;});
+  if(url==='/api/people-options?entry_type=other')return ++attempts===1?
+   json({error:'Names are temporarily unavailable.'},503):json({people:[{id:'4',name:'Other Volunteer'}]});
+ });
+ const leadership=p.$('login').querySelector('[data-entry-type="leadership"]');
+ leadership.click();assert.equal(p.$('identityHeading').textContent,'Leadership sign-in');
+ p.$('memberNameSearch').value='Lead';
+ p.$('identityBack').click();assert.equal(p.w.document.activeElement,leadership);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
+ assert.equal(p.$('memberNameSearch').value,'');
+ assert.match(p.$('memberError').textContent,/temporarily unavailable/);
+ p.$('retryNames').click();await turn();
+ finishLeadership(json({people:[{id:'1',name:'Late Leader'}]}));await turn();
+ assert.match(p.$('memberSelect').textContent,/Other Volunteer/);
+ assert.doesNotMatch(p.$('memberSelect').textContent,/Late Leader/);
+ assert.equal(p.requests.some(request=>request.url==='/api/lock'),false);
 });
 
 test('administrators can filter people by area and reset the filter on Lock',async t=>{
@@ -568,12 +602,14 @@ test('Lock clears private data and forms even when server logout fails, and retr
  assert.equal(p.client.state.people.length,0);assert.equal(p.client.state.tasks.length,0);
  assert.equal(p.$('leaders').innerHTML,'');assert.equal(p.$('archivedTasks').innerHTML,'');
  assert.equal(p.$('personPassword').value,'');assert.equal(p.$('memberPassword').value,'');
- assert.equal(p.$('personDialog').open,false);assert.equal(p.$('viewerPassword').disabled,true);
+ assert.equal(p.$('personDialog').open,false);
+ assert.ok([...p.$('login').querySelectorAll('[data-entry-type]')].every(button=>button.disabled));
  assert.equal(p.$('retryLock').classList.contains('hidden'),false);
  assert.match(p.$('loginError').textContent,/Couldn’t finish signing out/);
- await assert.rejects(p.client.api('/api/login',{method:'POST',body:'{}'}),/retry sign out/);
+ await assert.rejects(p.client.api('/api/member',{method:'POST',body:'{}'}),/retry sign out/);
  offline=false;await p.client.lockPortal();
- assert.equal(p.client.getLockPending(),false);assert.equal(p.$('viewerPassword').disabled,false);
+ assert.equal(p.client.getLockPending(),false);
+ assert.ok([...p.$('login').querySelectorAll('[data-entry-type]')].every(button=>!button.disabled));
  assert.equal(p.$('retryLock').classList.contains('hidden'),true);
 });
 
@@ -612,7 +648,8 @@ test('logout in one tab clears private content in another tab',async t=>{
  const bus=[];const first=await portal(t,()=>undefined,{bus});const second=await portal(t,()=>undefined,{bus});
  first.activate();second.activate();await first.client.lockPortal();await turn();
  assert.equal(second.client.state.stage,'locked');assert.equal(second.client.state.people.length,0);
- assert.equal(second.$('leaders').innerHTML,'');assert.equal(second.$('viewerPassword').disabled,false);
+ assert.equal(second.$('leaders').innerHTML,'');
+ assert.ok([...second.$('login').querySelectorAll('[data-entry-type]')].every(button=>!button.disabled));
 });
 
 test('session expiry closes private dialogs and clears sensitive input',async t=>{
@@ -693,7 +730,7 @@ test('initial dashboard data failure shows an in-page retry without requiring an
  await turn();await turn();
  assert.equal(p.$('overviewError').classList.contains('hidden'),true);
  assert.match(p.$('leaders').textContent,/Recovered task/);
- assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+ assert.equal(p.requests.some(r=>r.url==='/api/member'),false);
 });
 
 test('name search with overdue filter distinguishes no tasks from no matching people',async t=>{
@@ -729,7 +766,7 @@ test('a temporary startup failure offers a retry without asking for credentials'
  await turn();await turn();
  assert.equal(p.client.state.stage,'admin');
  assert.equal(p.$('app').classList.contains('hidden'),false);
- assert.equal(p.requests.some(r=>r.url==='/api/login'||r.url==='/api/member'),false);
+ assert.equal(p.requests.some(r=>r.url==='/api/member'),false);
 });
 
 test('closing the person dialog clears the password field',async t=>{
@@ -2148,17 +2185,22 @@ test('admin name search combines with the selected people group and My tasks sti
 });
 
 test('first-time member can activate account using a one-time code without an administrator assigning a password',async t=>{
+ let submitted;
  const p=await portal(t,(url,opts)=>{
-  if(url==='/api/activate')return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  if(url==='/api/activate'){
+   submitted=JSON.parse(opts.body);
+   if(submitted.code!=='123456')return json({error:'Invalid activation code.'},401);
+   return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
+  }
   if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
   return undefined;
  });
  p.client.state.gateType='other';
  p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
- p.client.screen('gate');p.$('showActivation').click();
+ p.client.screen('identity');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
  assert.ok(p.$('activationName').textContent.includes('New Member'));
- p.$('activationCode').value='A'.repeat(32);
+ p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
  p.$('activationConfirm').value='PASSWORD_DIFFERENT';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
@@ -2167,10 +2209,16 @@ test('first-time member can activate account using a one-time code without an ad
  assert.equal(p.requests.some(x=>x.url==='/api/activate'),false);
  p.$('activationConfirm').value='PASSWORD_ONE';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.client.state.stage,'activation');
+ assert.match(p.$('activationError').textContent,/Invalid activation code/);
+ p.$('activationCode').value='123456';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
  assert.equal(p.client.state.stage,'member');
  assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,1);
+ assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,2);
+ assert.equal(submitted.entry_type,'other');
  assert.equal(p.$('activationPassword').value,'');
 });
 

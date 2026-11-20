@@ -88,7 +88,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal((await request('/api/resources?scope=member&pageToken=x&pageToken=y',{cookie:cookie('member')})).status,400);
  });
 
- await t.test('unauthenticated, gate and non-admin callers cannot mint unauthorized links',async()=>{
+ await t.test('unauthenticated callers, retired entry cookies and non-admins cannot mint unauthorized links',async()=>{
   assert.equal((await request('/api/resources/'+sharedId+'/video-ticket')).status,401);
   const gateSid='c'.repeat(64);
   await database.query('INSERT INTO portal_sessions(id,expires_at) VALUES($1,$2)',[gateSid,new Date(Date.now()+3600000)]);

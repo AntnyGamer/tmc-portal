@@ -15,7 +15,6 @@ const pg=require('pg');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const pass=p=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(p,salt,64).toString('hex');};
-process.env.VIEW_PASSWORD_HASH=pass('SHARED_TEST');
 const people=[
  {id:'1',name:'Person One',rank:'President',roles:['President','Treasurer'],portal_type:'leadership',is_admin:true,password_hash:pass('USER_ONE_PASSWORD'),credential_version:1},
  {id:'2',name:'Person Two',rank:'Secretary',roles:['Secretary'],portal_type:'leadership',is_admin:false,password_hash:pass('USER_TWO_PASSWORD'),credential_version:1}
@@ -37,9 +36,8 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
 
  if(q.startsWith('WITH previous AS (DELETE FROM portal_sessions')){
-  const [previousId,id,person_id,expires_at,requirePrevious]=params;
-  const previous=previousId?sessions.delete(previousId):false;
-  if(requirePrevious&&!previous)return {rowCount:0,rows:[]};
+  const [previousId,id,person_id,expires_at]=params;
+  if(previousId)sessions.delete(previousId);
   sessions.set(id,{id,person_id,expires_at});return {rowCount:1,rows:[{id}]};
  }
  if(q.startsWith('SELECT s.id,p.id::text AS person_id')){
@@ -50,7 +48,10 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name'))return {rows:people.map(x=>({id:x.id,name:x.name})),rowCount:people.length};
+ if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name')){
+  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name}));
+  return {rows,rowCount:rows.length};
+ }
  if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
  if(q.includes("WHERE status='completed' AND")){
   const rows=tasks.filter(x=>x.status==='completed').map(x=>({...x,notes:'',due_date:null,completed_at:x.completed_at||'2026-01-01T00:00:00.000000Z',cursor_at:x.completed_at||'2026-01-01T00:00:00.000000Z'}));
@@ -140,9 +141,7 @@ async function request(base,path,method='GET',body=null,cookie='',extraHeaders={
 }
 async function withServer(work){const server=app.listen(0);try{return await work('http://127.0.0.1:'+server.address().port);}finally{await new Promise(resolve=>server.close(resolve));}}
 async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
- const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',extraHeaders);
- assert.equal(gate.status,200);
- return request(base,'/api/member','POST',{person_id:id,password},gate.cookie,extraHeaders);
+ return request(base,'/api/member','POST',{entry_type:'leadership',person_id:id,password},'',extraHeaders);
 }
 test('email confirmation accepts valid tokens behind proxies without weakening API origin checks',()=>withServer(async base=>{
  const http=require('node:http');
@@ -204,10 +203,11 @@ test('rank hierarchy, multiple roles and hashing',async()=>{
  const encoded=await encodePassword('one-time-test-pass');assert.equal(await verifyPassword('one-time-test-pass',encoded),true);assert.equal(await verifyPassword('incorrect',encoded),false);
 });
 test('signed sessions expire and cannot be modified',()=>{
- const token=sign({level:'gate',gateType:'leadership',exp:Date.now()+360000,sid:crypto.randomBytes(32).toString('hex')});
- assert.equal(unsign(token).level,'gate');assert.equal(unsign(token+'t'),null);
- assert.equal(unsign(sign({level:'admin',exp:Date.now()-1000,personId:'1',version:1})),null);
- assert.equal(unsign(sign({level:'gate',exp:Date.now()+360000})),null);
+ const payload={level:'member',gateType:'leadership',personId:'1',version:1,exp:Date.now()+360000,sid:crypto.randomBytes(32).toString('hex')};
+ const token=sign(payload);
+ assert.equal(unsign(token).level,'member');assert.equal(unsign(token+'t'),null);
+ assert.equal(unsign(sign({...payload,exp:Date.now()-1000})),null);
+ assert.equal(unsign(sign({...payload,level:'gate'})),null,'retired entry cookies cannot authenticate');
 });
 
 test('the role descriptions page is public without unlocking private API data',()=>withServer(async base=>{
@@ -226,21 +226,21 @@ test('portal links to the official TMC Member Rules page',()=>withServer(async b
  assert.equal((await fetch(base+'/member-rules')).status,404);
 }));
 
-test('shared gate, personal sign-in and owner-only completion',async()=>{
+test('the sign-in list establishes no session and completion is owner-only',async()=>{
  const server=app.listen(0);
  try{
   const base='http://127.0.0.1:'+server.address().port;
   assert.equal((await request(base,'/api/overview')).status,401);
-  const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});assert.equal(gate.status,200);
-  const options=await request(base,'/api/people-options','GET',null,gate.cookie);assert.equal(options.status,200);assert.equal(options.json.people.length,2);
-  const unknown=await request(base,'/api/member','POST',{person_id:'2',password:'bad'},gate.cookie);assert.equal(unknown.status,401);
-  const member=await request(base,'/api/member','POST',{person_id:'2',password:'USER_TWO_PASSWORD'},gate.cookie);assert.equal(member.status,200);assert.equal(member.json.admin,false);
+  const options=await request(base,'/api/people-options?entry_type=leadership');
+  assert.equal(options.status,200);assert.equal(options.cookie,'');
+  assert.deepEqual(options.json.people,[{id:'1',name:'Person One'},{id:'2',name:'Person Two'}]);
+  const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
+  const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
   assert.equal((await request(base,'/api/activity','GET',null,member.cookie)).status,403);
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},member.cookie)).status,403);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},member.cookie)).status,200);
-  const ownerGate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
-  const owner=await request(base,'/api/member','POST',{person_id:'1',password:'USER_ONE_PASSWORD'},ownerGate.cookie);assert.equal(owner.status,200);assert.equal(owner.json.admin,true);
+  const owner=await login(base);assert.equal(owner.status,200);assert.equal(owner.json.admin,true);
   assert.equal((await request(base,'/api/tasks/101/complete','POST',{},owner.cookie)).status,200);
   assert.equal((await request(base,'/api/activity','GET',null,owner.cookie)).status,200);
   assert.equal((await request(base,'/api/tasks/102/complete','POST',{},owner.cookie)).status,403);
@@ -251,8 +251,7 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   // Creating a person must never require an immediate password.
   const pending=await request(base,'/api/people','POST',{name:'Person Four',roles:['Events Director'],is_admin:false},owner.cookie);
   assert.equal(pending.status,201);assert.equal(pending.json.has_password,false);
-  const pendingGate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
-  assert.equal((await request(base,'/api/member','POST',{person_id:pending.json.id,password:'random guess'},pendingGate.cookie)).status,401);
+  assert.equal((await login(base,pending.json.id,'random guess')).status,401);
   const tooShort=await request(base,'/api/people','POST',{name:'Person Five',roles:['Secretary'],password:'short'},owner.cookie);
   assert.equal(tooShort.status,400);
   // Password can be set later by editing the same profile.
@@ -260,10 +259,9 @@ test('shared gate, personal sign-in and owner-only completion',async()=>{
   assert.equal(editClash.status,409);assert.match(editClash.json.error,/Secretary.*Person Two/);
   const activated=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Events Director'],password:'PERSON_FOUR_PASSWORD',is_admin:false},owner.cookie);
   assert.equal(activated.status,200);assert.equal(activated.json.has_password,true);
-  const newLogin=await request(base,'/api/member','POST',{person_id:pending.json.id,password:'PERSON_FOUR_PASSWORD'},pendingGate.cookie);
+  const newLogin=await request(base,'/api/member','POST',{entry_type:'leadership',person_id:pending.json.id,password:'PERSON_FOUR_PASSWORD'},member.cookie);
   assert.equal(newLogin.status,200);assert.equal(newLogin.json.admin,false);
-  // Both a copied member token and its former gate token must be unusable after logout/rotation.
-  assert.equal((await request(base,'/api/session','GET',null,pendingGate.cookie)).json.stage,'locked');
+  assert.equal((await request(base,'/api/session','GET',null,member.cookie)).json.stage,'locked','a new sign-in rotates the previous session');
   assert.equal((await request(base,'/api/lock','POST',null,newLogin.cookie)).status,200);
   assert.equal((await request(base,'/api/overview','GET',null,newLogin.cookie)).status,401);
   assert.equal((await request(base,'/api/lock','POST',null,newLogin.cookie)).status,200);
@@ -291,9 +289,9 @@ test('role-free member and volunteer accounts skip unnecessary role-conflict rea
 }));
 
 test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
- const malformed=await fetch(base+'/api/login',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
- const oversized=await request(base,'/api/login','POST',{password:'x'.repeat(13000)});assert.equal(oversized.status,413);
- const wrongType=await request(base,'/api/login','POST',{password:'synthetic'},'',{'Content-Type':'text/plain'});assert.equal(wrongType.status,415);
+ const malformed=await fetch(base+'/api/member',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);
+ const oversized=await request(base,'/api/member','POST',{password:'x'.repeat(13000)});assert.equal(oversized.status,413);
+ const wrongType=await request(base,'/api/member','POST',{password:'synthetic'},'',{'Content-Type':'text/plain'});assert.equal(wrongType.status,415);
  const crossOrigin=await request(base,'/api/lock','POST',null,'',{Origin:'https://unrelated.example'});assert.equal(crossOrigin.status,403);
  const differentScheme=await request(base,'/api/lock','POST',null,'',{Origin:base.replace('http:','https:')});assert.equal(differentScheme.status,403);
  const missing=await fetch(base+'/.env');assert.equal(missing.status,404);
@@ -308,9 +306,6 @@ test('members cannot call any administrator mutation',()=>withServer(async base=
 
 test('phone notification endpoints require personal sign-in and a configured VAPID key',()=>withServer(async base=>{
  assert.equal((await request(base,'/api/push')).status,401);
- const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
- assert.equal(gate.status,200);
- assert.equal((await request(base,'/api/push','GET',null,gate.cookie)).status,401);
  const member=await login(base,'2','USER_TWO_PASSWORD');
  assert.equal((await request(base,'/api/push','GET',null,member.cookie)).json.configured,false);
  assert.equal((await request(base,'/api/push/subscription','POST',{
@@ -323,9 +318,6 @@ test('phone notification endpoints require personal sign-in and a configured VAP
 
 test('Drive resource library enforces portal login and admin-only writes',()=>withServer(async base=>{
  assert.equal((await request(base,'/api/resources')).status,401);
- const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
- assert.equal(gate.status,200);
- assert.equal((await request(base,'/api/resources','GET',null,gate.cookie)).status,401);
  const member=await login(base,'2','USER_TWO_PASSWORD');
  assert.equal(member.status,200);
  const listing=await request(base,'/api/resources','GET',null,member.cookie);
@@ -334,7 +326,6 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
  for(const suffix of ['/thumbnail','/preview']){
   assert.equal((await request(base,'/api/resources/'+id+suffix)).status,401,
    'Preview bytes must not be available without a personal sign-in');
-  assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,gate.cookie)).status,401);
   assert.equal((await request(base,'/api/resources/'+id+suffix+'?scope=admin','GET',null,member.cookie)).status,403,
    'Members must not preview the administrator folder');
   assert.equal((await request(base,'/api/resources/'+id+suffix,'GET',null,member.cookie)).status,503,
@@ -370,11 +361,8 @@ test('session cookies are restricted and password changes revoke existing member
  }finally{people[1].password_hash=originalHash;people[1].credential_version=originalVersion;}
  const environment=process.env.NODE_ENV;process.env.NODE_ENV='production';
  try{
-  const secured=await request(base,'/api/login','POST',{password:'SHARED_TEST'});
+  const secured=await login(base);
   assert.match(secured.cookieHeader,/; Secure/);
-  const seconds=Number(/Max-Age=(\d+)/.exec(secured.cookieHeader)?.[1]);
-  assert.ok(seconds>=3595&&seconds<=3600,'the shared-password gate lasts one hour');
-  assert.equal((await request(base,'/api/session','GET',null,secured.cookie)).cookie,'','gate sessions do not renew');
  }finally{process.env.NODE_ENV=environment;}
 }));
 
@@ -434,27 +422,23 @@ test('admin deactivation clears stale task and announcement opt-in dates',()=>wi
  }finally{Object.assign(p,before);}
 }));
 
-test('re-entering the shared password cannot reset personal-password rate limits',()=>withServer(async base=>{
+test('browsing the name lists cannot reset personal-password rate limits',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.42'};
- let gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
- for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',{person_id:'2',password:'incorrect'},gate.cookie,ip)).status,401);
- gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
- const blocked=await request(base,'/api/member','POST',{person_id:'2',password:'incorrect'},gate.cookie,ip);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+ for(let i=0;i<10;i++)assert.equal((await login(base,'2','incorrect',ip)).status,401);
+ assert.equal((await request(base,'/api/people-options?entry_type=other','GET',null,'',ip)).status,200);
+ const blocked=await login(base,'2','incorrect',ip);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
 }));
 
 test('alternate spellings of an account ID share one sign-in attempt limit',()=>withServer(async base=>{
- const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',{'X-Forwarded-For':'203.0.113.100'});assert.equal(gate.status,200);
- for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',{person_id:'0'.repeat(i)+'1',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.'+(101+i)})).status,401);
- const blocked=await request(base,'/api/member','POST',{person_id:'000000000000000001',password:'incorrect'},gate.cookie,{'X-Forwarded-For':'203.0.113.120'});assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+ for(let i=0;i<10;i++)assert.equal((await login(base,'0'.repeat(i)+'1','incorrect',{'X-Forwarded-For':'203.0.113.'+(101+i)})).status,401);
+ const blocked=await login(base,'000000000000000001','incorrect',{'X-Forwarded-For':'203.0.113.120'});assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
 }));
 
 test('expired login counters are reusable without waiting for a full map sweep',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.253'};
- const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);
- assert.equal(gate.status,200);
- const body={person_id:'9876543210',password:'incorrect'};
- for(let i=0;i<10;i++)assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403);
- assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,429);
+ const attempt=()=>login(base,'9876543210','incorrect',ip);
+ for(let i=0;i<10;i++)assert.equal((await attempt()).status,403);
+ assert.equal((await attempt()).status,429);
  const clock=Date.now;
  let now=clock();
  Date.now=()=>now;
@@ -462,9 +446,9 @@ test('expired login counters are reusable without waiting for a full map sweep',
   // At 14:59 the counter is still live. Sweep it then, so the next scheduled
   // full sweep is at 15:59, after this counter's 15:00 expiry.
   now+=14*60_000+59_000;
-  assert.equal((await request(base,'/api/login','POST',{password:'wrong'},'',{'X-Forwarded-For':'198.51.100.252'})).status,401);
+  assert.equal((await login(base,'9876543211','wrong',{'X-Forwarded-For':'198.51.100.252'})).status,403);
   now+=2_000;
-  assert.equal((await request(base,'/api/member','POST',body,gate.cookie,ip)).status,403,
+  assert.equal((await attempt()).status,403,
    'Expired IP and account counters should reset before the next map-wide sweep');
  }finally{Date.now=clock;}
 }));
@@ -480,8 +464,8 @@ test('database TLS settings preserve certificate and hostname verification',()=>
 });
 
 test('member IDs reject ambiguous non-scalar and unsafe numeric input',()=>withServer(async base=>{
- const ip={'X-Forwarded-For':'192.0.2.150'};const gate=await request(base,'/api/login','POST',{password:'SHARED_TEST'},'',ip);assert.equal(gate.status,200);
- for(const person_id of [[1],{id:'1'},1.5,9007199254740992])assert.equal((await request(base,'/api/member','POST',{person_id,password:'incorrect'},gate.cookie,ip)).status,400);
+ const ip={'X-Forwarded-For':'192.0.2.150'};
+ for(const personId of [[1],{id:'1'},1.5,9007199254740992])assert.equal((await login(base,personId,'incorrect',ip)).status,400);
 }));
 
 test('email verification can enable announcement alerts without task emails',()=>withServer(async base=>{

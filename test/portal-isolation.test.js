@@ -8,8 +8,6 @@ const {PGlite}=require('@electric-sql/pglite');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const encoded=password=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(password,salt,64).toString('hex');};
-process.env.VIEW_PASSWORD_HASH=encoded('LEADERSHIP_TEST');
-process.env.OTHER_PASSWORD_HASH=encoded('OTHER_TEST');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
@@ -18,7 +16,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,initializeDatabase}=require('../server');
 
-test('Leadership and Other gates, current schema and server isolation',async t=>{
+test('Leadership and member sign-in, current schema and server isolation',async t=>{
  database=await PGlite.create();
  const personalHash=encoded('PERSONAL_TEST_PASSWORD');
  await initializeDatabase();
@@ -26,13 +24,12 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
  const before=(await database.query('SELECT * FROM people ORDER BY id')).rows;
  const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
- async function gate(area,password){return request('/api/login','POST',{entry_type:area,password});}
- async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const g=await gate(area,area==='leadership'?'LEADERSHIP_TEST':'OTHER_TEST');assert.equal(g.status,200);const r=await request('/api/member','POST',{person_id:id,password},g.cookie);assert.equal(r.status,200);return r.cookie;}
+ async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const r=await request('/api/member','POST',{entry_type:area,person_id:id,password});assert.equal(r.status,200);return r.cookie;}
  let admin,leader,other,otherTwo,otherId,otherTwoId,ownTask,leadTask,repeatTask;
  const taskBody=(person_id,title)=>({person_id,title,status:'current',notes:'Private '+title});
  try{
   await t.test('current accounts and role assignments survive repeat initialization',async()=>{
-   assert.equal((await gate('leadership','LEADERSHIP_TEST')).status,200);
+   assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
    const after=(await database.query('SELECT * FROM people ORDER BY id')).rows;
    assert.deepEqual(after,before);
    assert.ok(after.every(p=>p.portal_type==='leadership'&&p.other_label===null));
@@ -40,11 +37,11 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM person_role_assignments')).rows[0].n,3);
    admin=await login('leadership','1');leader=await login('leadership','2');
   });
-  await t.test('only the selected shared password unlocks its area',async()=>{
-   for(const area of ['leadership','other']){
-    assert.equal((await gate(area,area==='leadership'?'OTHER_TEST':'LEADERSHIP_TEST')).status,401);
+  await t.test('the sign-in list requires a valid area and provides no private access',async()=>{
+   for(const area of ['', 'member','volunteer','invalid','leadership&entry_type=other']){
+    assert.equal((await request('/api/people-options?entry_type='+area)).status,400);
    }
-   for(const area of ['member','volunteer','invalid'])assert.equal((await gate(area,'OTHER_TEST')).status,400);
+   assert.equal((await request('/api/session')).body.stage,'locked');
    assert.equal((await request('/api/donation-log')).status,401);
    assert.equal((await request('/api/donation-sheet')).status,401);
    assert.equal((await request('/api/donation-sheet','PATCH',{address:'A1'})).status,401);
@@ -66,16 +63,17 @@ test('Leadership and Other gates, current schema and server isolation',async t=>
    const r=await request('/api/tasks','POST',{...taskBody('2','Leadership cycle'),goal_count:4,repeat_days:7},admin);assert.equal(r.status,201);repeatTask=r.body.id;
    await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '8 days',repeat_at=NOW()-INTERVAL '1 day',progress_count=3 WHERE id=$1",[repeatTask]);
   });
-  await t.test('gates list only their people and reject cross-area personal sign-in',async()=>{
+  await t.test('name lists and personal sign-ins are scoped to the selected area',async()=>{
    for(const [area,allowed,denied] of [['leadership',['1','2'],otherId],['other',[otherId,otherTwoId],'1']]){
-    const g=await gate(area,area==='leadership'?'LEADERSHIP_TEST':'OTHER_TEST');
-    const options=await request('/api/people-options','GET',undefined,g.cookie);assert.deepEqual(options.body.people.map(p=>p.id).sort(),allowed.sort());
-    assert.equal((await request('/api/member','POST',{person_id:denied,password:'PERSONAL_TEST_PASSWORD'},g.cookie)).status,403);
-    assert.equal((await request('/api/overview','GET',undefined,g.cookie)).status,401);
-    assert.equal((await request('/api/donation-sheet','GET',undefined,g.cookie)).status,401);
-    assert.equal((await request('/api/donation-sheet','PATCH',{},g.cookie)).status,401);
+    const options=await request('/api/people-options?entry_type='+area);
+    assert.equal(options.status,200);assert.equal(options.cookie,undefined);
+    assert.deepEqual(options.body.people.map(p=>p.id).sort(),allowed.sort());
+    assert.ok(options.body.people.every(person=>Object.keys(person).sort().join(',')==='id,name'));
+    const password=area==='leadership'?'OTHER_PERSONAL':'PERSONAL_TEST_PASSWORD';
+    assert.equal((await request('/api/member','POST',{entry_type:area,person_id:denied,password})).status,403);
    }
-   assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,403);
+   assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,400);
+   assert.equal((await request('/api/overview')).status,401);
   });
   await t.test('both overview variants and task history enforce group scope',async()=>{
    for(const [cookie,ids,hidden] of [[other,[otherId],leadTask],[otherTwo,[otherTwoId],ownTask],[leader,['1','2'],ownTask]]){

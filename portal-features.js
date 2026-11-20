@@ -1,7 +1,7 @@
 'use strict';
 
 // The database is authoritative: announcement visibility and acknowledgments
-// are never inferred from client-side controls, Drive links, or shared gate access.
+// are never inferred from client-side controls, Drive links, or the sign-in directory.
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_announcements (
   id BIGSERIAL PRIMARY KEY,

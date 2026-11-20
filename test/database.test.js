@@ -4,13 +4,10 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='database-integration-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const crypto=require('node:crypto');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const salt=crypto.randomBytes(16).toString('hex');
-process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('INTEGRATION_GATE',salt,64).toString('hex');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){
@@ -30,7 +27,7 @@ test('database initialization, session rotation, admin transactions and archive 
   return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
  }
  try{
-  const gate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});assert.equal(gate.status,200);
+  assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
   const indexes=(await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='activity_log'")).rows.map(row=>row.indexname);
   assert.ok(indexes.includes('activity_log_pkey'),'Primary key supplies ID ordering');
   assert.ok(indexes.includes('activity_log_chronological'),'Timestamp ordering remains indexed');
@@ -38,9 +35,9 @@ test('database initialization, session rotation, admin transactions and archive 
 
   const ownerHash=await encodePassword('INTEGRATION_OWNER');
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);
-  const owner=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:gate.cookie});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
-  assert.equal((await request('/api/session',{cookie:gate.cookie})).body.stage,'locked');
-  assert.equal((await request('/api/settings',{cookie:gate.cookie})).status,401);
+  const owner=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
+  assert.equal((await request('/api/session')).body.stage,'locked');
+  assert.equal((await request('/api/settings')).status,401);
   const ownerSession=unsign(owner.cookie.slice('tmc_session='.length));
   const now=Date.now(),week=7*24*60*60_000;
   const legacyExpiry=now+8*60*60_000;
@@ -115,11 +112,9 @@ test('database initialization, session rotation, admin transactions and archive 
    name:'Departing Admin',roles:[],is_admin:true,password:'DEPARTING_ADMIN_PASSWORD'
   },cookie:owner.cookie});
   assert.equal(selfRemoval.status,201);
-  const departingGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
-  assert.equal(departingGate.status,200);
   const departingLogin=await request('/api/member',{method:'POST',body:{
-   person_id:selfRemoval.body.id,password:'DEPARTING_ADMIN_PASSWORD'
-  },cookie:departingGate.cookie});
+   entry_type:'leadership',person_id:selfRemoval.body.id,password:'DEPARTING_ADMIN_PASSWORD'
+  }});
   assert.equal(departingLogin.status,200);
   assert.equal(departingLogin.body.admin,true);
   const departed=await request('/api/account/deactivate',{method:'POST',body:{
@@ -138,8 +133,7 @@ test('database initialization, session rotation, admin transactions and archive 
   const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
   assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
   assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,401,'a renewed cookie is revoked by permission changes');
-  const nextGate=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
-  const member=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextGate.cookie});assert.equal(member.status,200);assert.equal(member.body.admin,false);
+  const member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,
    {appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},'preferences survive account permission changes');
   const selfDeactivate=await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'DEACTIVATE'},cookie:member.cookie});
@@ -149,8 +143,7 @@ test('database initialization, session rotation, admin transactions and archive 
   const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=1');
   assert.equal(disabled.rows[0].is_active,false);
   assert.deepEqual(disabled.rows[0].ui_preferences,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
-  const nextLogin=await request('/api/login',{method:'POST',body:{password:'INTEGRATION_GATE'}});
-  const denied=await request('/api/member',{method:'POST',body:{person_id:'1',password:'INTEGRATION_OWNER'},cookie:nextLogin.cookie});
+  const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});
   assert.equal(denied.status,403,'deactivated users cannot sign back in');
   const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=1');
   assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');

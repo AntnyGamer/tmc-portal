@@ -3,13 +3,10 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='synthetic-feature-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const crypto=require('node:crypto');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
-const salt=crypto.randomBytes(16).toString('hex');
-process.env.VIEW_PASSWORD_HASH=salt+':'+crypto.scryptSync('TEST_GATE',salt,64).toString('hex');
 let database;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
@@ -21,14 +18,12 @@ const {app,encodePassword,initializeDatabase}=require('../server');
 test('task responses default Accepted, restrict changes to assignee, and reset on reassignment',async()=>{
  database=await PGlite.create();await initializeDatabase();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const response=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};}
- async function signIn(id,pass){const gate=await request('/api/login','POST',{password:'TEST_GATE',entry_type:'leadership'});assert.equal(gate.status,200);const r=await request('/api/member','POST',{person_id:id,password:pass},gate.cookie);assert.equal(r.status,200);return r.cookie;}
+ async function signIn(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
  try{
   await database.query('SELECT 1');await database.exec('CREATE TABLE IF NOT EXISTS dummy(x INT)');
-  const a=await encodePassword('OWNER_PASSWORD'),b=await encodePassword('HELPER_PASSWORD');
-  // The gate initialization creates the schema; credentials are added after first gate.
-  const gate=await request('/api/login','POST',{password:'TEST_GATE'});assert.equal(gate.status,200);
+  const a=await encodePassword('OWNER_PASSWORD'),b=await encodePassword('MEMBER_PASSWORD');
   await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Portal Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Portal Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[a,b]);
-  const admin=await signIn('1','OWNER_PASSWORD'),member=await signIn('2','HELPER_PASSWORD');
+  const admin=await signIn('1','OWNER_PASSWORD'),member=await signIn('2','MEMBER_PASSWORD');
   const made=await request('/api/tasks','POST',{person_id:'2',title:'A new task',notes:'Take notes',status:'current'},admin);assert.equal(made.status,201);
   const id=made.body.id;
   assert.equal((await database.query('SELECT response_status FROM tasks WHERE id=$1',[id])).rows[0].response_status,'accepted');
@@ -66,10 +61,9 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
  async function request(url,method='GET',body,cookie){const response=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});const txt=await response.text();let data;try{data=JSON.parse(txt);}catch{data=txt;}return {status:response.status,body:data,cookie:response.headers.get('set-cookie')?.split(';')[0],headers:response.headers};}
  try{
   process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';process.env.PUBLIC_BASE_URL='https://portal.example.org';
-  const gate=await request('/api/login','POST',{password:'TEST_GATE'});assert.equal(gate.status,200);
   const pass1=await encodePassword('ADMIN_PASSWORD'),pass2=await encodePassword('MEMBER_PASSWORD');
   await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Example Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Example Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[pass1,pass2]);
-  async function login(id,password){const g=await request('/api/login','POST',{password:'TEST_GATE'});const r=await request('/api/member','POST',{person_id:id,password},g.cookie);assert.equal(r.status,200);return r.cookie;}
+  async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
   const admin=await login('1','ADMIN_PASSWORD'),member=await login('2','MEMBER_PASSWORD');
   assert.equal((await request('/api/session','GET',undefined,member)).body.emailPrompt,true);
   assert.equal((await request('/api/admin/export','GET',undefined,member)).status,403);

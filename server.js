@@ -61,12 +61,9 @@ const resourceDrives=Object.freeze({
  member:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
  admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
-const PASSWORD_HASH=process.env.VIEW_PASSWORD_HASH||'';
-// Leadership and Other use distinct shared-entry passwords.
-const OTHER_PASSWORD_HASH=process.env.OTHER_PASSWORD_HASH||'';
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
-if(!TEST_MODE&&(!SESSION_KEY||!PASSWORD_HASH||!OTHER_PASSWORD_HASH||!DATABASE_URL)){
+if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
  console.error('Missing a required secret or DATABASE_URL');process.exit(1);
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
@@ -93,23 +90,18 @@ function unsign(token){try{
  const want=crypto.createHmac('sha256',SESSION_KEY).update(raw).digest();
  const got=Buffer.from(sig,'base64url');if(got.length!==want.length||!crypto.timingSafeEqual(got,want))return null;
  const p=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));
- if(!['gate','member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
+ if(!['member','admin'].includes(p.level)||!Number.isSafeInteger(p.exp)||p.exp<=Date.now())return null;
  if(!/^[a-f0-9]{64}$/.test(p.sid||''))return null;
  if(!validPortalType(p.gateType))return null;
- if(p.level!=='gate'&&(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version)))return null;
+ if(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version))return null;
  return p;
 }catch{return null;}}
-async function setSession(res,level,personId=null,version=null,previousId=null,requirePrevious=false,gateType=null){
- const duration=level==='gate'?HOUR:PERSONAL_SESSION_DURATION;
- const payload={level,exp:Date.now()+duration,sid:crypto.randomBytes(32).toString('hex')};
- if(level!=='gate'){payload.personId=String(personId);payload.version=version;}
- payload.gateType=gateType||'leadership';
- await initDb();
- const result=await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1 RETURNING id)
- INSERT INTO portal_sessions(id,person_id,expires_at)
- SELECT $2,$3,$4 WHERE $5::boolean=FALSE OR EXISTS(SELECT 1 FROM previous) RETURNING id`,
- [previousId,payload.sid,personId,new Date(payload.exp),requirePrevious]);
- if(!result.rowCount){clearSession(res);const error=Error('Your session has ended. Enter the shared password again.');error.status=401;throw error;}
+async function setSession(req,res,person){
+ const payload={level:person.is_admin?'admin':'member',exp:Date.now()+PERSONAL_SESSION_DURATION,
+  sid:crypto.randomBytes(32).toString('hex'),personId:person.id,version:person.credential_version,gateType:person.portal_type};
+ await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1)
+ INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
+ [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
  writeSessionCookie(res,payload);
 }
 function writeSessionCookie(res,payload){
@@ -344,7 +336,6 @@ async function session(req,res,next){
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
-  if(row&&u.level==='gate'&&row.person_id===null){req.user=u;return next();}
   if(row&&sameId(row.person_id,u.personId)&&row.credential_version===u.version&&row.portal_type===u.gateType&&row.is_active!==false){
    const newExpiry=Date.now()+PERSONAL_SESSION_DURATION;
    // Renew at most hourly during normal use. Keep the same database row so sign-out still revokes every copy.
@@ -361,8 +352,7 @@ async function session(req,res,next){
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
-function requireGate(req,res,next){if(!req.user)return res.status(401).json({error:'Enter the shared password first.'});next();}
-function requireMember(req,res,next){if(!req.user||req.user.level==='gate')return res.status(401).json({error:'Please select your name and sign in.'});next();}
+function requireMember(req,res,next){if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});next();}
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
@@ -424,29 +414,24 @@ async function adminWrite(user,work){
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
 app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt)}));
-app.post('/api/login',throttle('gate'),async(req,res,next)=>{try{
- const gateType=req.body?.entry_type||'leadership';
- if(!validPortalType(gateType))return res.status(400).json({error:'Select Leadership or Other.'});
- const gateHash={leadership:PASSWORD_HASH,other:OTHER_PASSWORD_HASH}[gateType];
- if(!await verifyPassword(req.body?.password,gateHash))return res.status(401).json({error:'Incorrect entry password.'});
- await setSession(res,'gate',null,null,currentUser(req)?.sid||null,false,gateType);
- correctLogin(req);res.json({ok:true});
- }catch(error){next(error);}
-});
-app.get('/api/people-options',session,requireGate,db,async(req,res,next)=>{try{
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[req.user.gateType]);res.json({people:rows});
+app.get('/api/people-options',db,async(req,res,next)=>{try{
+ const area=req.query.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
+ const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
+ res.json({people:rows});
 }catch(err){next(err);}});
-app.post('/api/member',session,requireGate,throttle('member'),db,async(req,res,next)=>{try{
- if(req.user.level!=='gate')return res.status(403).json({error:'Enter the shared password again to switch accounts.'});
+app.post('/api/member',throttle('member'),db,async(req,res,next)=>{try{
+ const area=req.body?.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const personId=safeId(req.body?.person_id),password=req.body?.password;
  if(!personId||typeof password!=='string')return res.status(400).json({error:'Select your name and enter your personal password.'});
  const {rows}=await pool.query('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1',[personId]);
  const p=rows[0];
- if(!p||p.portal_type!==req.user.gateType||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
+ if(!p||p.portal_type!==area||p.is_active===false)return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
   return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
  }
- await setSession(res,p.is_admin?'admin':'member',p.id,p.credential_version,req.user.sid,true,p.portal_type);
+ await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
 // Display preferences belong to the individual account and are shared across devices.
@@ -638,8 +623,9 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,asyn
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req,res,next)=>{try{
- if(req.user.level!=='gate')return res.status(403).json({error:'Sign in with your shared entry password first.'});
+app.post('/api/activate',throttle('activation'),db,async(req,res,next)=>{try{
+ const area=req.body?.entry_type;
+ if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
  if(!id||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
  const digest=activationDigest(code);
@@ -647,10 +633,10 @@ app.post('/api/activate',session,requireGate,throttle('activation'),db,async(req
  const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
-   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,req.user.gateType,hash,digest]);
+   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
  if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
  const person=rows[0];
- await setSession(res,person.is_admin?'admin':'member',person.id,person.credential_version,req.user.sid,true,person.portal_type);
+ await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
 }catch(error){next(error);}});

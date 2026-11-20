@@ -3,6 +3,8 @@ const $=id=>document.getElementById(id);
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
+const entryButtons=document.querySelectorAll('#login [data-entry-type]');
+let signInPeople=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
@@ -177,8 +179,8 @@ function clearPrivateData(){
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
- for(const id of ['loginForm','memberForm','personForm','taskForm','progressForm'])$(id).reset();
- $('entryType').value='leadership';
+ for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
+ signInPeople=null;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
@@ -204,13 +206,12 @@ function screen(stage){
  state.stage=stage;
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
- $(stage==='locked'?'login':stage==='gate'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
+ $(stage==='locked'?'login':stage==='identity'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
  if(authenticated()){render();window.TMCContent?.onRender();}
 }
 function lockStatus(message,retry=false){
  $('loginError').textContent=message;
- $('viewerPassword').disabled=lockPending;
- $('loginForm').querySelector('button[type="submit"]').disabled=lockPending;
+ for(const button of entryButtons)button.disabled=lockPending;
  $('retryLock').classList.toggle('hidden',!retry);
 }
 function broadcastSession(type){sessionChannel?.postMessage({type});}
@@ -245,7 +246,7 @@ async function api(path,options={}){
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
   }
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
-  if(r.status===401&&!['/api/login','/api/member','/api/session','/api/lock'].includes(path)){
+  if(r.status===401&&!['/api/member','/api/activate','/api/session','/api/lock'].includes(path)){
    screen('locked');
    try{await refreshSession();}catch{}
   }
@@ -262,8 +263,37 @@ async function api(path,options={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-async function refreshSession(){const r=await api('/api/session');if(!['locked','gate','member','admin'].includes(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);state.gateType=r.gateType||'leadership';if(r.stage==='gate')await loadNames();return r;}
-async function loadNames(){$('identityHeading').textContent=(state.gateType==='other'?'Member / Volunteer':'Leadership')+' sign-in';const d=await api('/api/people-options');$('memberSelect').innerHTML='<option value="">Select your name</option>'+d.people.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');}
+async function refreshSession(){const r=await api('/api/session');if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+function renderSignInNames(){
+ if(!signInPeople)return;
+ const select=$('memberSelect'),selected=select.value;
+ const query=personSearchText($('memberNameSearch').value),range=$('memberNameRange').value;
+ const matches=signInPeople.filter(person=>{
+  const name=searchablePersonName(person),initial=name[0]||'';
+  if(!name.includes(query))return false;
+  if(range==='other')return !/^[a-z]$/.test(initial);
+  return !range||(initial>=range[0]&&initial<=range[2]);
+ });
+ const placeholder=matches.length?'Select your name':'No matching names';
+ select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(person.name,person.id)));
+ select.disabled=!matches.length;
+ if(matches.some(person=>person.id===selected))select.value=selected;
+ else if(selected)$('memberPassword').value='';
+}
+async function loadNames(){
+ const version=sessionVersion,select=$('memberSelect'),retry=$('retryNames');
+ retry.classList.add('hidden');$('memberError').textContent='';
+ select.disabled=true;select.replaceChildren(new Option('Loading names…',''));
+ try{
+  const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));
+  if(!Array.isArray(people)||people.some(person=>typeof person?.id!=='string'||typeof person?.name!=='string'))throw Error('Couldn’t load names.');
+  signInPeople=people;renderSignInNames();
+ }catch(error){
+  if(version!==sessionVersion)return;
+  select.replaceChildren(new Option('Names unavailable',''));
+  showError('memberError',error);retry.classList.remove('hidden');
+ }
+}
 function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now(),today=localDateParts(new Date(now)).date;
@@ -692,7 +722,20 @@ function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d)return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('viewerPassword').value,entry_type:$('entryType').value})});$('viewerPassword').value='';state.gateType=$('entryType').value;screen('gate');await loadNames();}catch(err){showError('loginError',err);}finally{b.disabled=false;}});
+for(const button of entryButtons)button.addEventListener('click',()=>{
+ if(lockPending||state.stage!=='locked')return;
+ state.gateType=button.dataset.entryType;
+ $('identityHeading').textContent=button.textContent.trim()+' sign-in';
+ screen('identity');$('memberNameSearch').focus();void loadNames();
+});
+$('memberNameSearch').addEventListener('input',renderSignInNames);
+$('memberNameRange').addEventListener('change',renderSignInNames);
+$('retryNames').addEventListener('click',loadNames);
+$('identityBack').addEventListener('click',()=>{
+ const area=state.gateType;
+ screen('locked');
+ for(const button of entryButtons)if(button.dataset.entryType===area)button.focus();
+});
 $('showActivation').addEventListener('click',()=>{
  const selected=$('memberSelect').selectedOptions?.[0];
  if(!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
@@ -702,7 +745,7 @@ $('showActivation').addEventListener('click',()=>{
 });
 $('activationBack').addEventListener('click',()=>{
  $('activationForm').reset();$('activationError').textContent='';
- screen('gate');
+ screen('identity');$('showActivation').focus();
 });
 $('activationForm').addEventListener('submit',async event=>{
  event.preventDefault();if(!state.personId&&state.stage!=='activation')return;
@@ -710,10 +753,10 @@ $('activationForm').addEventListener('submit',async event=>{
  if(button.disabled)return;
  const password=$('activationPassword').value;
  if(password!==$('activationConfirm').value){showError('activationError',Error('Passwords do not match.'));return;}
- button.disabled=true;$('activationError').textContent='';
+ button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
+   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
   state.gateType=user.gateType||state.gateType;
@@ -721,9 +764,23 @@ $('activationForm').addEventListener('submit',async event=>{
   notice('Account activated. Your personal password is now set.');
   openNotificationSetup();
  }catch(error){showError('activationError',error);}
- finally{button.disabled=false;}
+ finally{button.disabled=false;$('activationBack').disabled=false;}
 });
-$('memberForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('memberError').textContent='';try{const d=await api('/api/member',{method:'POST',body:JSON.stringify({person_id:$('memberSelect').value,password:$('memberPassword').value})});$('memberPassword').value='';await refreshSession();if(!authenticated())throw Error('Personal sign-in did not establish a session.');await reload();}catch(err){showError('memberError',err);}finally{b.disabled=false;}});
+$('memberForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
+ const personId=$('memberSelect').value;
+ if(button.disabled||state.stage!=='identity'||!personId)return;
+ button.disabled=true;$('identityBack').disabled=true;$('showActivation').disabled=true;
+ $('memberError').textContent='';
+ try{
+  await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
+  $('memberPassword').value='';await refreshSession();
+  if(!authenticated())throw Error('Personal sign-in did not establish a session.');
+  await reload();
+ }catch(error){showError('memberError',error);}
+ finally{button.disabled=false;$('identityBack').disabled=false;$('showActivation').disabled=false;}
+});
 for(const [button,target] of [
  ['profileEditSettings','openSettings'],['profileAnnouncements','shortcutUpdates'],
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
@@ -1657,7 +1714,6 @@ $('accountMenuButton').addEventListener('click',()=>{
  toggleNotifications(false);
  toggleAccountMenu(open);
 });
-$('identityLock').addEventListener('click',lockPortal);
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
