@@ -319,8 +319,12 @@ async function loadNames(){
 function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now();
- if(state.upcomingOnly&&now>=upcomingRefreshAt||
-  state.overdueOnly&&state.tasks.some(task=>overdueAt(lastTaskRenderAt)(task)!==overdueAt(now)(task))){
+ let overdueChanged=false;
+ if(state.overdueOnly){
+  const before=overdueAt(lastTaskRenderAt),after=overdueAt(now);
+  overdueChanged=state.tasks.some(task=>before(task)!==after(task));
+ }
+ if(state.upcomingOnly&&now>=upcomingRefreshAt||overdueChanged){
   render();window.TMCContent?.onRender();return;
  }
  const today=localDateParts(new Date(now)).date;
