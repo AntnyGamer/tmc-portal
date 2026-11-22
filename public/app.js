@@ -337,6 +337,7 @@ function refreshDeadlines(){
   }
  }
  if(filterChanged&&state.overdueOnly)render();
+ window.TMCContent?.onRender();
 }
 async function reload({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision;

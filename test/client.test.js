@@ -2022,6 +2022,28 @@ test('dashboard links to all four external TMC website pages',async t=>{
  assert.equal(p.w.document.querySelector('.website-links-label').textContent,'On the TMC website:');
 });
 
+test('unchanged background refresh recalculates dashboard time windows without replacing tasks',async t=>{
+ let data;
+ const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined,{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'91',person_id:'1',title:'Due shortly',status:'current',due_at:new Date(now+60_000).toISOString()},
+  {id:'92',person_id:'1',title:'Entering the next week',status:'current',due_at:new Date(now+7*86400_000+60_000).toISOString()}
+ ];
+ p.client.render();p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.doesNotMatch(p.$('dashboardNotice').textContent,/overdue/);
+ const row=p.$('leaders').querySelector('.task');
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const originalNow=p.w.Date.now;
+ p.w.Date.now=()=>now+120_000;
+ try{await p.client.reload({background:true});}finally{p.w.Date.now=originalNow;}
+ assert.equal(p.$('leaders').querySelector('.task'),row,'no task DOM redraw');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1','rolling week includes the newly qualifying task');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
+});
+
 test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();
