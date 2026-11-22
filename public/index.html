@@ -10,8 +10,8 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.a8d12361d358.css">
- <script defer src="/assets/app.2853c5fd4c21.js"></script>
+ <link rel="stylesheet" href="/assets/style.351fdab5e8b1.css">
+ <script defer src="/assets/app.8a4b4f2cf71a.js"></script>
  <script defer src="/content-features.js?v=d87f8a8c58e0"></script>
 </head>
 <body>
@@ -42,14 +42,18 @@
      <option value="y-z">Y–Z</option><option value="other">Other</option>
     </select></label>
    </div>
+   <p id="memberError" class="error" role="alert"></p>
    <p id="identityMissingNameHelp" class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
-   <button id="showActivation" class="text-btn" type="button">First time? Activate your account</button>
+   <div class="activation-prompt">
+    <strong>First time signing in?</strong>
+    <p>Get your six-digit activation code from TMC leadership and create your personal password.</p>
+    <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
+   </div>
    <button class="text-btn" type="button" id="identityBack">Back</button>
-   <p id="memberError" class="error" role="alert"></p>
   </form>
  </main>
  <main id="activation" class="center-screen hidden">
@@ -96,7 +100,10 @@
       <h1 id="profileHeading"><span id="profileName"></span></h1>
       <div class="profile-badges"><span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span></div>
      </div>
-     <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
+     <div class="profile-hero-actions">
+      <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
+      <a id="profilePortalLink" href="#profileLinksHeading" class="small-btn">Your Portal</a>
+     </div>
     </div>
     <div class="profile-overview" aria-label="Your assignments at a glance">
      <div class="profile-stat"><strong id="profileCurrent">0</strong><span>Current assignments</span></div>
@@ -141,10 +148,10 @@
    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2></div>
     <div class="dashboard-grid">
-     <div class="dashboard-metric"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></div>
-     <div class="dashboard-metric"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></div>
-     <div class="dashboard-metric"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></div>
-     <div class="dashboard-metric"><strong id="dashboardNewFiles">—</strong><span>New resources (7 days)</span></div>
+     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></button>
+     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
+     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
+     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles">—</strong><span>New resources (7 days)</span></button>
     </div>
     <p id="dashboardNotice" class="dashboard-notice muted"></p>
     <nav class="website-links" aria-label="TMC website links">

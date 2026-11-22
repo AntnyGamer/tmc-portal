@@ -36,7 +36,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const admin=await request('/api/member','POST',{entry_type:'leadership',person_id:'1',password:'ADMIN_PASSWORD'});
   assert.equal(admin.status,200);
   const initial=await request('/api/people-options?entry_type=other');
-  assert.deepEqual(initial.body.people.map(p=>p.name),['New Volunteer']);
+  assert.deepEqual(initial.body.people,[{id:'2',name:'New Volunteer',has_password:false}]);
   const noCode=await activate('notvalid');
   assert.equal(noCode.status,400);
   assert.equal((await request('/api/people/2/activation','POST',{})).status,401);
@@ -60,6 +60,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal(activated.status,200);
   assert.equal(activated.body.personName,'New Volunteer');
   assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=2')).rows[0].activation_hash,null);
+  assert.equal((await request('/api/people-options?entry_type=other')).body.people[0].has_password,true);
   const listing=await request('/api/overview','GET',undefined,activated.cookie);
   assert.equal(listing.status,200);
   assert.equal((await request('/api/people/2/activation','POST',{},admin.cookie)).status,409);

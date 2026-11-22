@@ -42,7 +42,8 @@ async function sendPendingEmails(pool){
     JOIN task_notifications n ON n.id=r.notification_id
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
     JOIN people p ON p.id=r.person_id
-    WHERE p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
+    WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
+      AND p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
       AND r.email_sent_at IS NULL AND r.email_attempts<5
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())

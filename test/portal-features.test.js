@@ -124,6 +124,25 @@ test('rules acknowledgement is per person and review is admin-only',async t=>{
  assert.equal(review.body.people.length,3);
  assert.equal(review.body.people.filter(p=>p.acknowledged_at).length,1);
 });
+test('acknowledgment reports include every active viewer but not deactivated members',async t=>{
+ const {req,pg}=await setup(t);
+ const notice={title:'Volunteer update',body:'Please review.',audience:'other',requires_ack:true,pinned:false};
+ const created=await req('/api/announcements','admin','POST',notice);
+ assert.equal(created.status,201);
+ const id=created.body.item.id;
+ assert.equal((await req('/api/announcements','admin')).body.items.length,1);
+ assert.equal((await req('/api/announcements','leader')).body.items.length,0);
+ const before=await req('/api/announcements/'+id+'/acknowledgments','admin');
+ assert.deepEqual(before.body.people.map(p=>p.name),['Admin','Volunteer'],
+  'admins can view and acknowledge notices outside their own member category');
+ await pg.query('UPDATE people SET is_active=FALSE WHERE id=3');
+ const after=await req('/api/announcements/'+id+'/acknowledgments','admin');
+ assert.deepEqual(after.body.people.map(p=>p.name),['Admin']);
+ const rules=await req('/api/rules/acknowledgments','admin');
+ assert.deepEqual(rules.body.people.map(p=>p.name),['Admin','Leader'],
+  'deactivated accounts should not count as outstanding rule acknowledgments');
+});
+
 test('announcements, rules and activity remain independent',async t=>{
  const {req,pg}=await setup(t);
  const notice={title:'Rules update',body:'Please read.',audience:'all',requires_ack:true,pinned:false};

@@ -426,7 +426,7 @@ app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'lock
 app.get('/api/people-options',db,async(req,res,next)=>{try{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
+ const {rows}=await pool.query('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
  res.json({people:rows});
 }catch(err){next(err);}});
 app.post('/api/member',throttle('member'),db,async(req,res,next)=>{try{
@@ -1305,7 +1305,7 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
   await client.query('BEGIN');
   // Serializes portal edits across processes without storing any sheet content.
   await client.query('SELECT pg_advisory_xact_lock(214,2)');
-  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
+  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 AND is_active=TRUE AND password_hash IS NOT NULL FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
   if(!actor.rowCount){await client.query('ROLLBACK');return res.status(401).json({error:'Your session ended. Sign in again.'});}
   const result=await donationSheet.update(req.body);
   await client.query('COMMIT');res.json(result);

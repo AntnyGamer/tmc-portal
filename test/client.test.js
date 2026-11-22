@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -41,6 +41,67 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
  return {w,client,requests,activate,$:id=>w.document.getElementById(id)};
 }
 
+
+test('first-time sign-in prominently offers activation and opens the code form',async t=>{
+ const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
+  json({people:[{id:'2',name:'New Member',has_password:false},{id:'3',name:'Existing Member',has_password:true}]}):undefined);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ const button=p.$('showActivation');
+ assert.match(button.closest('.activation-prompt').textContent,/First time signing in\?/);
+ assert.match(button.closest('.activation-prompt').textContent,/six-digit activation code/);
+ assert.equal(button.textContent.trim(),'Activate your account');
+ button.click();
+ assert.match(p.$('memberError').textContent,/Select your name first/);
+ assert.equal(p.$('memberError').previousElementSibling?.className,'sign-in-filters',
+  'sign-in errors appear immediately below the name selector');
+ p.$('memberSelect').value='3';
+ p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),true,
+  'existing accounts should not see the activation panel');
+ p.$('memberSelect').value='2';
+ p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
+ button.click();
+ assert.equal(p.client.state.stage,'activation');
+ assert.equal(p.$('activationName').textContent,'New Member');
+ assert.equal(p.w.document.activeElement,p.$('activationCode'));
+ p.$('activationBack').click();
+ assert.equal(p.client.state.stage,'identity');
+ assert.equal(p.w.document.activeElement,button);
+});
+
+test('empty upcoming deadlines use a compact, centered message',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks=[];p.client.state.upcomingOnly=true;p.client.render();
+ const message=p.$('leaders').querySelector('.no-people');
+ assert.ok(message);
+ assert.equal(p.$('leaders').children.length,1);
+ assert.match(message.textContent,/No deadlines in the next 7 days/);
+ const style=require('node:fs').readFileSync(require('node:path').join(root,'public/style.css'),'utf8');
+ assert.match(style,/\.no-people\{[^}]*text-align:center/);
+ assert.match(style,/\.people-list:has\(>\.no-people\)\+\.footer\{padding-top:16px\}/);
+});
+
+test('member profile has a portal shortcut and shows participation only when assigned',async t=>{
+ const p=await portal(t);p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'2',personName:'Test Person'});
+ p.client.state.people=[{id:'2',name:'Test Person',other_label:'member',participation_mode:'remote'}];
+ p.client.screen('member');
+ const portalLink=p.$('profilePortalLink');
+ assert.equal(portalLink.getAttribute('href'),'#profileLinksHeading');
+ assert.equal(portalLink.parentElement,p.$('profileEditSettings').parentElement);
+ assert.equal(portalLink.className,'small-btn','matches Account settings styling');
+ assert.equal(portalLink.className,p.$('profileEditSettings').className.split(' ')[0]);
+ assert.equal(p.$('profileType').textContent,'Member');
+ assert.equal(p.$('profileParticipation').textContent,'Remote');
+ assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);
+ p.client.state.people[0].participation_mode='in_person';p.client.render();
+ assert.equal(p.$('profileParticipation').textContent,'In-person');
+ p.client.state.people[0].participation_mode=null;p.client.render();
+ assert.equal(p.$('profileParticipation').classList.contains('hidden'),true);
+ p.client.state.people[0].other_label='volunteer';p.client.render();
+ assert.equal(p.$('profileType').textContent,'Volunteer');
+});
 
 test('personal sign-in loads notification setup eligibility from the session',async t=>{
  let signedIn=false;
@@ -187,7 +248,8 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('entryMissingNameHelp').textContent,expected);
  assert.equal(p.$('identityMissingNameHelp').textContent,expected);
  assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
- assert.ok(p.$('identityMissingNameHelp').previousElementSibling?.contains(p.$('memberSelect')));
+ assert.equal(p.$('identityMissingNameHelp').previousElementSibling,p.$('memberError'));
+ assert.ok(p.$('memberError').previousElementSibling?.contains(p.$('memberSelect')));
 });
 
 test('content feature cache URL changes with its source bytes',()=>{
@@ -984,6 +1046,26 @@ test('marking notifications read wins over an older unread response',async t=>{
 
 test('closing notifications returns keyboard focus to the bell',async t=>{
  const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
+});
+
+test('an overdue-only view updates when a hidden deadline passes',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[{id:'401',person_id:'1',title:'Soon overdue',status:'current',due_at:new Date(now+60_000).toISOString()}];
+ p.client.render();p.$('overdueFilter').click();
+ assert.match(p.$('leaders').textContent,/No overdue tasks/);
+ const initial=p.$('leaders').firstElementChild;
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const originalNow=p.w.Date.now;
+ try{
+  p.w.Date.now=()=>now+30_000;
+  await p.client.reload({background:true});
+  assert.equal(p.$('leaders').firstElementChild,initial);
+  p.w.Date.now=()=>now+120_000;
+  await p.client.reload({background:true});
+  assert.match(p.$('leaders').textContent,/Soon overdue/);
+ }finally{p.w.Date.now=originalNow;}
 });
 
 test('an unchanged background refresh updates deadlines without replacing the list',async t=>{
@@ -1931,6 +2013,78 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
+test('dashboard cards navigate to their sections and upcoming deadlines show only tasks due within a week',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[]});
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:0});
+ },{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'1',person_id:'1',title:'Past due',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'2',person_id:'1',title:'Due this week',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'3',person_id:'1',title:'Due later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
+  {id:'4',person_id:'2',title:'Other member deadline',status:'current',due_at:new Date(now+3600_000).toISOString()}
+ ];
+ p.client.render();p.w.TMCContent.onRender();
+ const cards=[...p.$('memberDashboard').querySelectorAll('.dashboard-grid button')];
+ assert.deepEqual(cards.map(card=>card.id),[
+  'dashboardCurrentCard','dashboardUpcomingCard','dashboardUnreadCard','dashboardNewFilesCard'
+ ]);
+ assert.ok(cards.every(card=>card.type==='button'));
+ const originalParse=p.w.Date.parse;
+ let parsed=0;
+ p.w.Date.parse=date=>{parsed++;return originalParse(date);};
+ p.$('dashboardUpcomingCard').click();
+ p.w.Date.parse=originalParse;
+ assert.equal(parsed,3,'each current personal task date is parsed only once');
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('taskPageTitle').textContent,'Upcoming deadlines');
+ assert.match(p.$('leaders').textContent,/Due this week/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Past due|Due later|Other member deadline/);
+ p.$('peopleSearch').value='Synthetic Member';
+ p.$('peopleSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(p.client.state.upcomingOnly,false,'searching people clears the dashboard-only deadline filter');
+ assert.equal(p.client.state.mineOnly,false);
+ assert.match(p.$('leaders').textContent,/Other member deadline/);
+ p.$('dashboardCurrentCard').click();
+ assert.equal(p.$('taskPageTitle').textContent,'Tasks');
+ assert.match(p.$('leaders').textContent,/Past due|Due later/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Other member deadline/);
+ p.$('dashboardUnreadCard').click();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ p.$('announcementsDialog').close();
+ p.$('dashboardNewFilesCard').click();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+});
+
+test('upcoming deadlines refresh when time crosses a deadline without redraws otherwise',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:0});
+ },{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'10',person_id:'1',title:'Due soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'11',person_id:'1',title:'Due much later',status:'current',due_at:new Date(now+9*86400_000).toISOString()}
+ ];
+ p.client.render();
+ p.$('dashboardUpcomingCard').click();
+ const visible=p.$('leaders').querySelector('.task');
+ assert.ok(visible);
+ p.client.refreshDeadlines();
+ assert.equal(p.$('leaders').querySelector('.task'),visible,'unchanged deadline window should not rebuild rows');
+ const originalNow=p.w.Date.now;
+ p.w.Date.now=()=>now+7200_000;
+ try{p.client.refreshDeadlines();}finally{p.w.Date.now=originalNow;}
+ assert.doesNotMatch(p.$('leaders').textContent,/Due soon|Due much later/);
+ assert.match(p.$('leaders').textContent,/No deadlines in the next 7 days/);
+});
+
 test('dashboard links to all four external TMC website pages',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();
@@ -1948,6 +2102,28 @@ test('dashboard links to all four external TMC website pages',async t=>{
  }
  assert.equal(p.$('memberDashboard').querySelector('nav.website-links').getAttribute('aria-label'),'TMC website links');
  assert.equal(p.w.document.querySelector('.website-links-label').textContent,'On the TMC website:');
+});
+
+test('unchanged background refresh recalculates dashboard time windows without replacing tasks',async t=>{
+ let data;
+ const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined,{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'91',person_id:'1',title:'Due shortly',status:'current',due_at:new Date(now+60_000).toISOString()},
+  {id:'92',person_id:'1',title:'Entering the next week',status:'current',due_at:new Date(now+7*86400_000+60_000).toISOString()}
+ ];
+ p.client.render();p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.doesNotMatch(p.$('dashboardNotice').textContent,/overdue/);
+ const row=p.$('leaders').querySelector('.task');
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const originalNow=p.w.Date.now;
+ p.w.Date.now=()=>now+120_000;
+ try{await p.client.reload({background:true});}finally{p.w.Date.now=originalNow;}
+ assert.equal(p.$('leaders').querySelector('.task'),row,'no task DOM redraw');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1','rolling week includes the newly qualifying task');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
 });
 
 test('dashboard counts current, overdue, and upcoming tasks in one pass',async t=>{
