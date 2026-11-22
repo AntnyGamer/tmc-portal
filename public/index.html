@@ -10,7 +10,7 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.a1f16ded41e7.css">
+ <link rel="stylesheet" href="/assets/style.7df8854474b2.css">
  <script defer src="/assets/app.66516921dcf3.js"></script>
  <script defer src="/content-features.js?v=d87f8a8c58e0"></script>
 </head>
@@ -47,7 +47,11 @@
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
-   <button id="showActivation" class="text-btn" type="button">First time? Activate your account</button>
+   <div class="activation-prompt">
+    <strong>First time signing in?</strong>
+    <p>Get your six-digit activation code from TMC leadership and create your personal password.</p>
+    <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
+   </div>
    <button class="text-btn" type="button" id="identityBack">Back</button>
    <p id="memberError" class="error" role="alert"></p>
   </form>
@@ -96,7 +100,10 @@
       <h1 id="profileHeading"><span id="profileName"></span></h1>
       <div class="profile-badges"><span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span></div>
      </div>
-     <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
+     <div class="profile-hero-actions">
+      <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
+      <a id="profilePortalLink" href="#profileLinksHeading" class="small-btn profile-portal-button">Your Portal</a>
+     </div>
     </div>
     <div class="profile-overview" aria-label="Your assignments at a glance">
      <div class="profile-stat"><strong id="profileCurrent">0</strong><span>Current assignments</span></div>

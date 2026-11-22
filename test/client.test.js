@@ -42,6 +42,42 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 }
 
 
+test('first-time sign-in prominently offers activation and opens the code form',async t=>{
+ const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
+  json({people:[{id:'2',name:'New Member'}]}):undefined);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ const button=p.$('showActivation');
+ assert.match(button.closest('.activation-prompt').textContent,/First time signing in\?/);
+ assert.match(button.closest('.activation-prompt').textContent,/six-digit activation code/);
+ assert.equal(button.textContent.trim(),'Activate your account');
+ p.$('memberSelect').value='2';button.click();
+ assert.equal(p.client.state.stage,'activation');
+ assert.equal(p.$('activationName').textContent,'New Member');
+ assert.equal(p.w.document.activeElement,p.$('activationCode'));
+ p.$('activationBack').click();
+ assert.equal(p.client.state.stage,'identity');
+ assert.equal(p.w.document.activeElement,button);
+});
+
+test('member profile has a portal shortcut and shows participation only when assigned',async t=>{
+ const p=await portal(t);p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'2',personName:'Test Person'});
+ p.client.state.people=[{id:'2',name:'Test Person',other_label:'member',participation_mode:'remote'}];
+ p.client.screen('member');
+ const portalLink=p.$('profilePortalLink');
+ assert.equal(portalLink.getAttribute('href'),'#profileLinksHeading');
+ assert.equal(portalLink.parentElement,p.$('profileEditSettings').parentElement);
+ assert.equal(p.$('profileType').textContent,'Member');
+ assert.equal(p.$('profileParticipation').textContent,'Remote');
+ assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);
+ p.client.state.people[0].participation_mode='in_person';p.client.render();
+ assert.equal(p.$('profileParticipation').textContent,'In-person');
+ p.client.state.people[0].participation_mode=null;p.client.render();
+ assert.equal(p.$('profileParticipation').classList.contains('hidden'),true);
+ p.client.state.people[0].other_label='volunteer';p.client.render();
+ assert.equal(p.$('profileType').textContent,'Volunteer');
+});
+
 test('personal sign-in loads notification setup eligibility from the session',async t=>{
  let signedIn=false;
  const p=await portal(t,(url,options)=>{
