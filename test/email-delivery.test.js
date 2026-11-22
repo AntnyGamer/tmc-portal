@@ -28,7 +28,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
   CREATE TABLE people(
    id BIGSERIAL PRIMARY KEY,portal_type TEXT NOT NULL,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
    email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_address TEXT,email_enabled_at TIMESTAMPTZ,
-   is_active BOOLEAN NOT NULL DEFAULT TRUE,password_hash TEXT NOT NULL DEFAULT 'hash',
+   is_active BOOLEAN NOT NULL DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',
    email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_announcements_enabled_at TIMESTAMPTZ
   );
   CREATE TABLE tasks(id BIGSERIAL PRIMARY KEY,person_id BIGINT NOT NULL);
