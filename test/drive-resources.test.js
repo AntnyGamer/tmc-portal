@@ -152,6 +152,23 @@ test('Drive upload refuses a resumable session outside the Google API host',asyn
  await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
 });
 
+test('resumable Drive uploads reject credentials, custom ports and fragments before sending bytes',async()=>{
+ const urls=[
+  'https://user:secret@www.googleapis.com/upload/drive/v3/files?upload_id=opaque',
+  'https://www.googleapis.com:444/upload/drive/v3/files?upload_id=opaque',
+  'https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque#fragment'
+ ];
+ for(const location of urls){
+  let puts=0;
+  const drive=createResourceDrive({request:async opts=>{
+   if(opts.method==='PUT')puts++;
+   return {headers:{location},data:null};
+  }});
+  await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+  assert.equal(puts,0,'unsafe upload URLs must never receive file bytes');
+ }
+});
+
 test('native Docs can be downloaded as PDF but cannot access files outside the folder',async()=>{
  const drive=createResourceDrive({request:async opts=>{
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Welcome',parents:[FOLDER],mimeType:'application/vnd.google-apps.document'}};

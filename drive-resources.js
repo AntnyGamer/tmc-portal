@@ -496,7 +496,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    let parsed;
    try{parsed=new URL(sessionUrl);}
    catch{throw failure('Google Drive did not start the upload.');}
-   if(parsed.protocol!=='https:'||parsed.hostname!=='www.googleapis.com'||parsed.pathname!=='/upload/drive/v3/files')
+   if(parsed.protocol!=='https:'||parsed.hostname!=='www.googleapis.com'||parsed.pathname!=='/upload/drive/v3/files'||
+     parsed.username||parsed.password||parsed.port||parsed.hash)
     throw failure('Google Drive returned an invalid upload session.');
    response=await request({method:'PUT',url:parsed.href,
     headers:{'Content-Type':type,'Content-Length':String(buffer.length)},
