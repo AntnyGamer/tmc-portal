@@ -31,6 +31,19 @@ const NATIVE_TYPES=new Set([
  'application/vnd.google-apps.drawing'
 ]);
 function failure(message,status=503){return Object.assign(Error(message),{status});}
+function driveConnectionFailure(error){
+ // Log only fixed categories; upstream error messages may include tokens or private file data.
+ const googleCode=error?.response?.data?.error;
+ const reason=typeof googleCode==='string'?googleCode:googleCode?.status;
+ const category=reason==='invalid_grant'?'expired_or_revoked':
+  reason==='invalid_client'||reason==='unauthorized_client'?'client_configuration':
+  reason==='insufficient_scope'||reason==='PERMISSION_DENIED'||error?.response?.status===403?'permission_denied':
+  error?.message==='Wrong Google account'?'wrong_account':'request_failed';
+ console.error('Google Drive connection failure:',category);
+ return failure(category==='expired_or_revoked'?
+  'Google Drive authorization expired or was revoked. Ask an administrator to reconnect it.':
+  'Google Drive is unavailable. Ask an administrator to check the connection.');
+}
 function safeName(name){
  if(typeof name!=='string')return null;
  const clean=name.trim();
@@ -71,16 +84,18 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(!owner)throw Error('Google Drive owner OAuth authorization required');
     connected=(async()=>{
      const client=new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token});
-     const identity=await client.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
-     if(identity.data?.email!=='themoralcoalition@gmail.com'||identity.data?.email_verified!==true)throw Error('Wrong Google account');
+     // Drive's about endpoint validates the owner using the Drive scope itself;
+     // the separate OAuth userinfo endpoint also needs an identity/email scope.
+     const identity=await client.request({url:'https://www.googleapis.com/drive/v3/about',
+      params:{fields:'user(emailAddress)'},timeout:10000,retry:false});
+     if(identity.data?.user?.emailAddress!=='themoralcoalition@gmail.com')throw Error('Wrong Google account');
      return client;
     })();
    }
    return await (await connected).request({...options,timeout:options.timeout??15000,retry:false});
   }catch(error){
    connected=null;
-   // Google errors can contain bearer tokens, addresses and document content.
-   throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');
+   throw driveConnectionFailure(error);
   }
  }
  async function folderPath(id=folderId){
@@ -524,7 +539,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const response=await client.getAccessToken();
    if(typeof response?.token!=='string'||!response.token)throw Error('No access token');
    return response.token;
-  }catch{throw failure('Google Drive is unavailable. Ask an administrator to check the connection.');}
+  }catch(error){throw driveConnectionFailure(error);}
  }
  async function rename(id,name){
   const clean=safeName(name);
