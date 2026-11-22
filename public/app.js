@@ -942,9 +942,10 @@ function renderResourceFiles(){
  const list=$('resourcesList');
  // A search should only hide cards, not destroy and reload their images.
  // Rebuild once whenever the server returns a new resource collection.
- if(resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length){
- const append=resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
+ const needsRebuild=resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length;
+ const append=needsRebuild&&resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
  const previousCount=resources.renderedCount;
+ if(needsRebuild){
  const added=append?resources.files.slice(previousCount):resources.files;
  const markup=added.map(file=>{
   const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
@@ -999,19 +1000,12 @@ function renderResourceFiles(){
  }
  resources.renderedFiles=resources.files;
  resources.renderedCount=resources.files.length;
- // An unchanged search needs filtering only for the newly appended cards.
- const incremental=append&&resources.lastSearchQuery===query;
- let matched=incremental?resources.visibleCount:0;
- for(let i=incremental?previousCount:0;i<resources.cards.length;i++){
-  const visible=!query||resources.searchNames[i].includes(query);
-  resources.cards[i].hidden=!visible;
-  if(visible)matched++;
  }
- resources.visibleCount=matched;
- resources.lastSearchQuery=query;
- }else if(resources.lastSearchQuery!==query){
-  let matched=0;
-  for(let i=0;i<resources.cards.length;i++){
+ if(needsRebuild||resources.lastSearchQuery!==query){
+  // Preserve already-filtered cards when a new page uses the same search.
+  const start=append&&resources.lastSearchQuery===query?previousCount:0;
+  let matched=start?resources.visibleCount:0;
+  for(let i=start;i<resources.cards.length;i++){
    const visible=!query||resources.searchNames[i].includes(query);
    resources.cards[i].hidden=!visible;
    if(visible)matched++;
