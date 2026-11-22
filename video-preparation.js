@@ -83,7 +83,7 @@ function createVideoPreparationQueue(){
   if(failures.has(key))return 'failed';
   if(active.has(key))return 'pending';
   const ownerKey=String(owner);
-  if(active.size>=3||[...active.values()].some(value=>value===ownerKey))return 'busy';
+  if(active.size>=3||active.values().some(value=>value===ownerKey))return 'busy';
   const limit=limits.get(ownerKey)||{count:0,until:now+60*60_000};
   if(limit.count>=6)return 'limited';
   limit.count++;limits.set(ownerKey,limit);

@@ -32,7 +32,7 @@ jobs:
           fi
       - run: npm test
       - name: Verify Cloudflare Worker bundle
-        run: npx --yes wrangler@4.164.0 deploy --dry-run --config video-worker/wrangler.toml
+        run: npx --yes wrangler@4.166.0 deploy --dry-run --config video-worker/wrangler.toml
       - name: Verify Render production installation
         run: npm ci --omit=dev --no-audit --no-fund
         env:
