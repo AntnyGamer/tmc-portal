@@ -31,7 +31,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -1976,6 +1976,31 @@ test('dashboard cards navigate to their sections and upcoming deadlines show onl
  p.$('announcementsDialog').close();
  p.$('dashboardNewFilesCard').click();await turn();
  assert.equal(p.$('resourcesDialog').open,true);
+});
+
+test('upcoming deadlines refresh when time crosses a deadline without redraws otherwise',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:0});
+ },{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'10',person_id:'1',title:'Due soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'11',person_id:'1',title:'Due much later',status:'current',due_at:new Date(now+9*86400_000).toISOString()}
+ ];
+ p.client.render();
+ p.$('dashboardUpcomingCard').click();
+ const visible=p.$('leaders').querySelector('.task');
+ assert.ok(visible);
+ p.client.refreshDeadlines();
+ assert.equal(p.$('leaders').querySelector('.task'),visible,'unchanged deadline window should not rebuild rows');
+ const originalNow=p.w.Date.now;
+ p.w.Date.now=()=>now+7200_000;
+ try{p.client.refreshDeadlines();}finally{p.w.Date.now=originalNow;}
+ assert.doesNotMatch(p.$('leaders').textContent,/Due soon|Due much later/);
+ assert.match(p.$('leaders').textContent,/No deadlines in the next 7 days/);
 });
 
 test('dashboard links to all four external TMC website pages',async t=>{

@@ -56,7 +56,7 @@ function getMemberResources(){
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
-let indexedTasks=null,indexedTaskCount=0;
+let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity;
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
@@ -188,7 +188,7 @@ function clearPrivateData(){
  Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;$('overviewError').classList.add('hidden');
  $('peopleSearch').value='';
- tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
+ tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
  resetPagedCollection(archive,'tasks');
  resetPagedCollection(trash);
@@ -318,7 +318,11 @@ async function loadNames(){
 }
 function refreshDeadlines(){
  if(!authenticated())return;
- const now=Date.now(),today=localDateParts(new Date(now)).date;
+ const now=Date.now();
+ if(state.upcomingOnly&&now>=upcomingRefreshAt){
+  render();window.TMCContent?.onRender();return;
+ }
+ const today=localDateParts(new Date(now)).date;
  let filterChanged=false;
  for(const time of $('leaders').querySelectorAll('time.due[datetime]')){
   const late=state.view==='current'&&(time.dateTime.includes('T')?new Date(time.dateTime).getTime()<now:time.dateTime<today);
@@ -518,6 +522,7 @@ function render(){
   indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
  }
  // Reuse upcoming matches when checking a person and rendering their tasks.
+ upcomingRefreshAt=Infinity;
  const upcomingCache=state.upcomingOnly?new Map():null;
  const now=Date.now(),week=now+7*86400000;
  const upcomingFor=person=>{
@@ -526,7 +531,9 @@ function render(){
    upcomingCache.set(id,tasksFor(person,'current').filter(task=>{
     const date=task.due_at||(task.due_date?task.due_date+'T23:59:59':null);
     const due=date?Date.parse(date):NaN;
-    return Number.isFinite(due)&&due>=now&&due<=week;
+    if(!Number.isFinite(due))return false;
+    upcomingRefreshAt=Math.min(upcomingRefreshAt,due>week?due-7*86400000:due>=now?due+1:Infinity);
+    return due>=now&&due<=week;
    }));
   }
   return upcomingCache.get(id);
