@@ -182,7 +182,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at
    FROM people p LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='announcement'
    AND k.item_id=$1 AND k.revision=$2
-   WHERE p.password_hash IS NOT NULL AND ($3='all' OR p.portal_type=$3)
+   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL AND (p.is_admin=TRUE OR $3='all' OR p.portal_type=$3)
    ORDER BY p.name`,[id,String(item.revision),item.audience]);
   res.json({title:item.title,people:rows,requiresAck:item.requires_ack});
  }catch(e){next(e);}});
@@ -191,7 +191,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules'
    AND k.item_id='wix-member-rules' AND k.revision=$1
-   WHERE p.password_hash IS NOT NULL ORDER BY p.name`,[version]);
+   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL ORDER BY p.name`,[version]);
   res.json({people:rows,version});
  }catch(e){next(e);}});
  app.get('/api/rules',...member,async(req,res,next)=>{try{
