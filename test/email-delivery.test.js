@@ -122,4 +122,25 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(calls.length,3,'disabling announcement alerts stops new sends');
  const off=await pg.query('SELECT email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=2');
  assert.equal(off.rows[0].email_attempts,0);
+ // Defensive parity with announcement and push delivery: task emails must
+ // not reach an inactive account, even if a legacy row retained its opt-in.
+ await pg.exec(`
+  UPDATE people SET is_active=FALSE WHERE id=3;
+  INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
+   VALUES (4,1,1,'Admin','Inactive task email','unassigned');
+  INSERT INTO notification_recipients(notification_id,person_id) VALUES (4,3);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,3,'inactive recipients never receive task emails');
+ assert.equal((await pg.query('SELECT email_attempts FROM notification_recipients WHERE notification_id=4')).rows[0].email_attempts,0);
+ // An active but not-yet-activated account is likewise ineligible.
+ await pg.exec(`
+  UPDATE people SET is_active=TRUE,password_hash=NULL WHERE id=3;
+  INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
+   VALUES (5,1,1,'Admin','Unactivated task email','unassigned');
+  INSERT INTO notification_recipients(notification_id,person_id) VALUES (5,3);
+ `);
+ await sendPendingEmails(pg);
+ assert.equal(calls.length,3,'unactivated recipients never receive task emails');
+ assert.equal((await pg.query('SELECT email_attempts FROM notification_recipients WHERE notification_id=5')).rows[0].email_attempts,0);
 });
