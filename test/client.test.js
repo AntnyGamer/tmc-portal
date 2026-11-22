@@ -1952,11 +1952,21 @@ test('dashboard cards navigate to their sections and upcoming deadlines show onl
   'dashboardCurrentCard','dashboardUpcomingCard','dashboardUnreadCard','dashboardNewFilesCard'
  ]);
  assert.ok(cards.every(card=>card.type==='button'));
+ const originalParse=p.w.Date.parse;
+ let parsed=0;
+ p.w.Date.parse=date=>{parsed++;return originalParse(date);};
  p.$('dashboardUpcomingCard').click();
+ p.w.Date.parse=originalParse;
+ assert.equal(parsed,3,'each current personal task date is parsed only once');
  assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.$('taskPageTitle').textContent,'Upcoming deadlines');
  assert.match(p.$('leaders').textContent,/Due this week/);
  assert.doesNotMatch(p.$('leaders').textContent,/Past due|Due later|Other member deadline/);
+ p.$('peopleSearch').value='Synthetic Member';
+ p.$('peopleSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(p.client.state.upcomingOnly,false,'searching people clears the dashboard-only deadline filter');
+ assert.equal(p.client.state.mineOnly,false);
+ assert.match(p.$('leaders').textContent,/Other member deadline/);
  p.$('dashboardCurrentCard').click();
  assert.equal(p.$('taskPageTitle').textContent,'Tasks');
  assert.match(p.$('leaders').textContent,/Past due|Due later/);
