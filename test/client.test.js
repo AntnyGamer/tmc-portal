@@ -248,7 +248,8 @@ test('entry and personal sign-in show the exact missing-name guidance',async t=>
  assert.equal(p.$('entryMissingNameHelp').textContent,expected);
  assert.equal(p.$('identityMissingNameHelp').textContent,expected);
  assert.equal(p.$('entryMissingNameHelp').closest('#login')?.id,'login');
- assert.ok(p.$('identityMissingNameHelp').previousElementSibling?.contains(p.$('memberSelect')));
+ assert.equal(p.$('identityMissingNameHelp').previousElementSibling,p.$('memberError'));
+ assert.ok(p.$('memberError').previousElementSibling?.contains(p.$('memberSelect')));
 });
 
 test('content feature cache URL changes with its source bytes',()=>{
