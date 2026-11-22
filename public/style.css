@@ -320,10 +320,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .profile-badge-subtle{background:#f5f2f6;color:#675d6d}
 .profile-welcome{font-size:13px;color:#736a79;line-height:1.6;max-width:490px;margin:16px 0 0}
 .profile-hero-actions{display:grid;gap:8px;flex:none}
-.profile-hero-actions .small-btn{text-align:center;white-space:nowrap}
-.profile-portal-button{background:#633774;border-color:#633774;color:#fff;text-decoration:none}
-.profile-portal-button:hover,.profile-portal-button:focus-visible{background:#4e2b5d;color:#fff;text-decoration:none}
-.profile-portal-button:focus-visible{outline:2px solid #633774;outline-offset:2px}
+.profile-hero-actions .small-btn{text-align:center;white-space:nowrap;text-decoration:none}
 .profile-edit-button{flex:none}
 .profile-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .profile-stat{border:1px solid #e9e2ec;border-radius:12px;padding:21px 22px;display:grid;gap:7px}
@@ -351,8 +348,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] .activation-prompt{background:#35273c;border-color:#765581}
 :root[data-theme="dark"] .activation-prompt strong{color:#ead5f0}
 :root[data-theme="dark"] .activation-prompt p{color:#ccb9d2}
-:root[data-theme="dark"] .profile-portal-button{background:#764289;border-color:#855297;color:#fff}
-:root[data-theme="dark"] .profile-portal-button:hover,:root[data-theme="dark"] .profile-portal-button:focus-visible{background:#9258a4}
 :root[data-theme="dark"] .profile-hero{background:linear-gradient(135deg,#2e2435,#24202b 70%);border-color:#494051}
 :root[data-theme="dark"] :is(.profile-stat,.profile-panel,.personal-profile-mode .task){border-color:#494051}
 :root[data-theme="dark"] .profile-avatar{background:#7b4a8e}

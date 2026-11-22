@@ -50,6 +50,10 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.match(button.closest('.activation-prompt').textContent,/First time signing in\?/);
  assert.match(button.closest('.activation-prompt').textContent,/six-digit activation code/);
  assert.equal(button.textContent.trim(),'Activate your account');
+ button.click();
+ assert.match(p.$('memberError').textContent,/Select your name first/);
+ assert.equal(p.$('memberError').previousElementSibling?.className,'sign-in-filters',
+  'sign-in errors appear immediately below the name selector');
  p.$('memberSelect').value='2';button.click();
  assert.equal(p.client.state.stage,'activation');
  assert.equal(p.$('activationName').textContent,'New Member');
@@ -67,6 +71,8 @@ test('member profile has a portal shortcut and shows participation only when ass
  const portalLink=p.$('profilePortalLink');
  assert.equal(portalLink.getAttribute('href'),'#profileLinksHeading');
  assert.equal(portalLink.parentElement,p.$('profileEditSettings').parentElement);
+ assert.equal(portalLink.className,'small-btn','matches Account settings styling');
+ assert.equal(portalLink.className,p.$('profileEditSettings').className.split(' ')[0]);
  assert.equal(p.$('profileType').textContent,'Member');
  assert.equal(p.$('profileParticipation').textContent,'Remote');
  assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);

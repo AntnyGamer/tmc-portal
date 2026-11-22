@@ -10,7 +10,7 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.7df8854474b2.css">
+ <link rel="stylesheet" href="/assets/style.3eb9bd100eda.css">
  <script defer src="/assets/app.66516921dcf3.js"></script>
  <script defer src="/content-features.js?v=d87f8a8c58e0"></script>
 </head>
@@ -42,6 +42,7 @@
      <option value="y-z">Y–Z</option><option value="other">Other</option>
     </select></label>
    </div>
+   <p id="memberError" class="error" role="alert"></p>
    <p id="identityMissingNameHelp" class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
@@ -53,7 +54,6 @@
     <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
    </div>
    <button class="text-btn" type="button" id="identityBack">Back</button>
-   <p id="memberError" class="error" role="alert"></p>
   </form>
  </main>
  <main id="activation" class="center-screen hidden">
@@ -102,7 +102,7 @@
      </div>
      <div class="profile-hero-actions">
       <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
-      <a id="profilePortalLink" href="#profileLinksHeading" class="small-btn profile-portal-button">Your Portal</a>
+      <a id="profilePortalLink" href="#profileLinksHeading" class="small-btn">Your Portal</a>
      </div>
     </div>
     <div class="profile-overview" aria-label="Your assignments at a glance">
