@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
@@ -185,7 +185,7 @@ function clearPrivateData(){
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;$('overviewError').classList.add('hidden');
  $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;
@@ -221,7 +221,7 @@ function screen(stage){
  const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
  if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
  state.stage=stage;
- if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;}
+ if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;state.upcomingOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
  $(stage==='locked'?'login':stage==='identity'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
  if(authenticated()){render();window.TMCContent?.onRender();}
@@ -503,6 +503,12 @@ function render(){
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
  const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
  const isOverdue=overdueAt();
+ const now=Date.now(),week=now+7*86400000;
+ const isUpcoming=task=>{
+  const date=task.due_at||(task.due_date?task.due_date+'T23:59:59':null);
+  const due=date?Date.parse(date):NaN;
+  return task.status==='current'&&Number.isFinite(due)&&due>=now&&due<=week;
+ };
  // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
  // Length also detects locally appended task fixtures without a new array reference.
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
@@ -531,7 +537,7 @@ function render(){
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
- $('taskPageTitle').textContent=profileOnly?'My assignments':'Tasks';
+ $('taskPageTitle').textContent=state.upcomingOnly?'Upcoming deadlines':profileOnly?'My assignments':'Tasks';
  if(profileOnly){
   const person=state.people.find(p=>same(p.id,state.personId));
   const name=state.personName||person?.name||'My profile';
@@ -561,10 +567,11 @@ function render(){
   if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
   if(query&&!searchablePersonName(person).includes(query))return false;
   matchedPeople=true;
-  return !state.overdueOnly||tasksFor(person,'current').some(isOverdue);
+  return (!state.overdueOnly||tasksFor(person,'current').some(isOverdue))&&
+   (!state.upcomingOnly||tasksFor(person,'current').some(isUpcoming));
  }).sort(byRank);
  const emptyPeopleMessage=!overviewLoaded&&!state.people.length&&!state.tasks.length?'Loading tasks…':
-  query&&!matchedPeople?'No people match your search.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
+  query&&!matchedPeople?'No people match your search.':state.upcomingOnly?'No deadlines in the next 7 days.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
   state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
   const roles=(p.roles?.length?p.roles:[p.portal_type==='other'?(p.other_label==='volunteer'?'Volunteer':'Member'):'Leadership']).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
@@ -572,7 +579,7 @@ function render(){
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const assigned=tasksFor(p,state.view);
-  const tasks=state.overdueOnly?assigned.filter(isOverdue):assigned;
+  const tasks=state.overdueOnly?assigned.filter(isOverdue):state.upcomingOnly?assigned.filter(isUpcoming):assigned;
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
@@ -2009,25 +2016,32 @@ $('archivedTasks').addEventListener('click',async e=>{
  try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
-function showMyTasks(){
- state.mineOnly=true;
+function showMyTasks(upcoming=false){
+ state.mineOnly=true;state.upcomingOnly=upcoming;
  $('peopleSearch').value='';
  render();
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
-$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;state.mineOnly=false;render();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;state.mineOnly=false;state.upcomingOnly=false;render();});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  if($('peopleSearch').value.trim())state.mineOnly=false;
  render();
 });
-$('shortcutTasks').addEventListener('click',()=>{
+function openMyTasks(upcoming=false){
  if(!authenticated())return;
  state.view='current';state.overdueOnly=false;
- showMyTasks();$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
-});
-document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;render();}));
-$('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
+ showMyTasks(upcoming);$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+}
+$('shortcutTasks').addEventListener('click',()=>openMyTasks());
+$('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
+for(const [card,shortcut] of [
+ ['dashboardCurrentCard','shortcutTasks'],
+ ['dashboardUnreadCard','shortcutUpdates'],
+ ['dashboardNewFilesCard','shortcutResources']
+])$(card).addEventListener('click',()=>$(shortcut).click());
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;state.upcomingOnly=false;render();}));
+$('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.upcomingOnly=false;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
 $('closeNotifications').addEventListener('click',()=>toggleNotifications(false));

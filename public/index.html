@@ -141,10 +141,10 @@
    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2></div>
     <div class="dashboard-grid">
-     <div class="dashboard-metric"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></div>
-     <div class="dashboard-metric"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></div>
-     <div class="dashboard-metric"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></div>
-     <div class="dashboard-metric"><strong id="dashboardNewFiles">—</strong><span>New resources (7 days)</span></div>
+     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></button>
+     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
+     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
+     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles">—</strong><span>New resources (7 days)</span></button>
     </div>
     <p id="dashboardNotice" class="dashboard-notice muted"></p>
     <nav class="website-links" aria-label="TMC website links">

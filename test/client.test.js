@@ -1931,6 +1931,43 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(p.$('announcementsList').textContent,'');
 });
 
+test('dashboard cards navigate to their sections and upcoming deadlines show only tasks due within a week',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[]});
+  if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:0});
+ },{withContent:true});
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[
+  {id:'1',person_id:'1',title:'Past due',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'2',person_id:'1',title:'Due this week',status:'current',due_at:new Date(now+3600_000).toISOString()},
+  {id:'3',person_id:'1',title:'Due later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
+  {id:'4',person_id:'2',title:'Other member deadline',status:'current',due_at:new Date(now+3600_000).toISOString()}
+ ];
+ p.client.render();p.w.TMCContent.onRender();
+ const cards=[...p.$('memberDashboard').querySelectorAll('.dashboard-grid button')];
+ assert.deepEqual(cards.map(card=>card.id),[
+  'dashboardCurrentCard','dashboardUpcomingCard','dashboardUnreadCard','dashboardNewFilesCard'
+ ]);
+ assert.ok(cards.every(card=>card.type==='button'));
+ p.$('dashboardUpcomingCard').click();
+ assert.equal(p.client.state.mineOnly,true);
+ assert.equal(p.$('taskPageTitle').textContent,'Upcoming deadlines');
+ assert.match(p.$('leaders').textContent,/Due this week/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Past due|Due later|Other member deadline/);
+ p.$('dashboardCurrentCard').click();
+ assert.equal(p.$('taskPageTitle').textContent,'Tasks');
+ assert.match(p.$('leaders').textContent,/Past due|Due later/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Other member deadline/);
+ p.$('dashboardUnreadCard').click();await turn();
+ assert.equal(p.$('announcementsDialog').open,true);
+ p.$('announcementsDialog').close();
+ p.$('dashboardNewFilesCard').click();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+});
+
 test('dashboard links to all four external TMC website pages',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();

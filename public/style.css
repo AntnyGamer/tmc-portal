@@ -112,7 +112,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .dashboard-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .dashboard-heading h2{font-size:15px;margin:0;color:#482a55;font-weight:650}
 .dashboard-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
-.dashboard-metric{display:flex;flex-direction:column;gap:4px;padding:15px 12px;border:1px solid #e9e3eb;border-radius:8px}
+.dashboard-metric{appearance:none;display:flex;flex-direction:column;gap:4px;padding:15px 12px;border:1px solid #e9e3eb;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer;width:100%}
+.dashboard-metric:hover,.dashboard-metric:focus-visible{border-color:#bdaac5;background:#f6f1f8}
+:root[data-theme="dark"] .dashboard-metric:hover,:root[data-theme="dark"] .dashboard-metric:focus-visible{border-color:#a57cb4;background:#302438}
 .dashboard-metric strong{font-size:24px;line-height:1;color:#563164;font-weight:650}
 .dashboard-metric span{font-size:11px;color:#7b6e82;line-height:1.4}
 .dashboard-notice{font-size:12px;line-height:1.6;margin:10px 0 0}
