@@ -281,6 +281,10 @@ async function api(path,options={}){
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
 async function refreshSession(){const r=await api('/api/session');if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+function updateActivationPrompt(){
+ const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
+ $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
+}
 function renderSignInNames(){
  if(!signInPeople)return;
  const select=$('memberSelect'),selected=select.value;
@@ -300,11 +304,12 @@ function renderSignInNames(){
   if(matches.some(person=>person.id===selected))select.value=selected;
   else $('memberPassword').value='';
  }
+ updateActivationPrompt();
 }
 async function loadNames(){
  const version=sessionVersion,select=$('memberSelect'),retry=$('retryNames');
  retry.classList.add('hidden');$('memberError').textContent='';
- signInPeople=null;renderedSignInMatches=null;
+ signInPeople=null;renderedSignInMatches=null;updateActivationPrompt();
  select.disabled=true;select.replaceChildren(new Option('Loading names…',''));
  try{
   const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));
@@ -790,6 +795,7 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
 $('memberNameRange').addEventListener('change',renderSignInNames);
+$('memberSelect').addEventListener('change',()=>{updateActivationPrompt();$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;

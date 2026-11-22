@@ -426,7 +426,7 @@ app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'lock
 app.get('/api/people-options',db,async(req,res,next)=>{try{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
+ const {rows}=await pool.query('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
  res.json({people:rows});
 }catch(err){next(err);}});
 app.post('/api/member',throttle('member'),db,async(req,res,next)=>{try{

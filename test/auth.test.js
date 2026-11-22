@@ -48,8 +48,8 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1')){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.includes('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name')){
-  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name}));
+ if(q.includes('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name')){
+  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name,has_password:!!p.password_hash}));
   return {rows,rowCount:rows.length};
  }
  if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
@@ -233,7 +233,7 @@ test('the sign-in list establishes no session and completion is owner-only',asyn
   assert.equal((await request(base,'/api/overview')).status,401);
   const options=await request(base,'/api/people-options?entry_type=leadership');
   assert.equal(options.status,200);assert.equal(options.cookie,'');
-  assert.deepEqual(options.json.people,[{id:'1',name:'Person One'},{id:'2',name:'Person Two'}]);
+  assert.deepEqual(options.json.people,[{id:'1',name:'Person One',has_password:true},{id:'2',name:'Person Two',has_password:true}]);
   const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
   const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);

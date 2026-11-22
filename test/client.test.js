@@ -44,7 +44,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
-  json({people:[{id:'2',name:'New Member'}]}):undefined);
+  json({people:[{id:'2',name:'New Member',has_password:false},{id:'3',name:'Existing Member',has_password:true}]}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const button=p.$('showActivation');
  assert.match(button.closest('.activation-prompt').textContent,/First time signing in\?/);
@@ -54,13 +54,32 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.match(p.$('memberError').textContent,/Select your name first/);
  assert.equal(p.$('memberError').previousElementSibling?.className,'sign-in-filters',
   'sign-in errors appear immediately below the name selector');
- p.$('memberSelect').value='2';button.click();
+ p.$('memberSelect').value='3';
+ p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),true,
+  'existing accounts should not see the activation panel');
+ p.$('memberSelect').value='2';
+ p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
+ button.click();
  assert.equal(p.client.state.stage,'activation');
  assert.equal(p.$('activationName').textContent,'New Member');
  assert.equal(p.w.document.activeElement,p.$('activationCode'));
  p.$('activationBack').click();
  assert.equal(p.client.state.stage,'identity');
  assert.equal(p.w.document.activeElement,button);
+});
+
+test('empty upcoming deadlines use a compact, centered message',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks=[];p.client.state.upcomingOnly=true;p.client.render();
+ const message=p.$('leaders').querySelector('.no-people');
+ assert.ok(message);
+ assert.equal(p.$('leaders').children.length,1);
+ assert.match(message.textContent,/No deadlines in the next 7 days/);
+ const style=require('node:fs').readFileSync(require('node:path').join(root,'public/style.css'),'utf8');
+ assert.match(style,/\.no-people\{[^}]*text-align:center/);
+ assert.match(style,/\.people-list:has\(>\.no-people\)\+\.footer\{padding-top:16px\}/);
 });
 
 test('member profile has a portal shortcut and shows participation only when assigned',async t=>{
