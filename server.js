@@ -1305,7 +1305,7 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
   await client.query('BEGIN');
   // Serializes portal edits across processes without storing any sheet content.
   await client.query('SELECT pg_advisory_xact_lock(214,2)');
-  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
+  const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 AND is_active=TRUE AND password_hash IS NOT NULL FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
   if(!actor.rowCount){await client.query('ROLLBACK');return res.status(401).json({error:'Your session ended. Sign in again.'});}
   const result=await donationSheet.update(req.body);
   await client.query('COMMIT');res.json(result);
