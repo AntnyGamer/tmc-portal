@@ -51,7 +51,10 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
  let metadataReads=0,tokenReads=0,providerFailure=false;
  let preparedCopy,preparedPoster,uploadForTest;
  t.mock.method(UserRefreshClient.prototype,'request',async opts=>{
-  if(opts.url.endsWith('/userinfo'))return {data:{email:'themoralcoalition@gmail.com',email_verified:true}};
+  if(opts.url.endsWith('/drive/v3/about')){
+   assert.deepEqual(opts.params,{fields:'user(emailAddress)'});
+   return {data:{user:{emailAddress:'themoralcoalition@gmail.com'}}};
+  }
   if(providerFailure)throw Error('Provider leaked '+accessToken+' synthetic-refresh-token');
   if(uploadForTest&&opts.url.startsWith('https://www.googleapis.com/upload/drive/v3/files'))return uploadForTest(opts);
   if(opts.params?.q){
