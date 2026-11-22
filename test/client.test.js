@@ -986,6 +986,26 @@ test('closing notifications returns keyboard focus to the bell',async t=>{
  const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
 });
 
+test('an overdue-only view updates when a hidden deadline passes',async t=>{
+ let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);
+ p.activate();
+ const now=Date.now();
+ p.client.state.tasks=[{id:'401',person_id:'1',title:'Soon overdue',status:'current',due_at:new Date(now+60_000).toISOString()}];
+ p.client.render();p.$('overdueFilter').click();
+ assert.match(p.$('leaders').textContent,/No overdue tasks/);
+ const initial=p.$('leaders').firstElementChild;
+ data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
+ const originalNow=p.w.Date.now;
+ try{
+  p.w.Date.now=()=>now+30_000;
+  await p.client.reload({background:true});
+  assert.equal(p.$('leaders').firstElementChild,initial);
+  p.w.Date.now=()=>now+120_000;
+  await p.client.reload({background:true});
+  assert.match(p.$('leaders').textContent,/Soon overdue/);
+ }finally{p.w.Date.now=originalNow;}
+});
+
 test('an unchanged background refresh updates deadlines without replacing the list',async t=>{
  let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):undefined);p.activate();p.client.state.tasks[0].due_at='2026-11-01T12:00:00Z';p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
  const deadline=p.$('leaders').querySelector('time.due');deadline.classList.remove('overdue');await p.client.reload({background:true});assert.equal(p.$('leaders').querySelector('time.due'),deadline);assert.equal(deadline.classList.contains('overdue'),true);

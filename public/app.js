@@ -56,7 +56,7 @@ function getMemberResources(){
 const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
-let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity;
+let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity,lastTaskRenderAt=Date.now();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
@@ -319,7 +319,8 @@ async function loadNames(){
 function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now();
- if(state.upcomingOnly&&now>=upcomingRefreshAt){
+ if(state.upcomingOnly&&now>=upcomingRefreshAt||
+  state.overdueOnly&&state.tasks.some(task=>overdueAt(lastTaskRenderAt)(task)!==overdueAt(now)(task))){
   render();window.TMCContent?.onRender();return;
  }
  const today=localDateParts(new Date(now)).date;
@@ -507,7 +508,8 @@ function render(){
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
  const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
- const isOverdue=overdueAt();
+ lastTaskRenderAt=Date.now();
+ const isOverdue=overdueAt(lastTaskRenderAt);
  // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
  // Length also detects locally appended task fixtures without a new array reference.
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
