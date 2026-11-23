@@ -44,7 +44,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   const started=Date.now();
   // Fetch a complete snapshot *before* changing the database. Failed Drive
   // scans never partially mark resources as missing.
-  const files=await drive.scanResourceFiles();
+  const files=await drive.scanResourceFiles({includeCreatedTime:!last});
   const ids=files.map(file=>file.id);
   const now=new Date(),cutoff=now.getTime()-WEEK_MS;
   const client=await pool.connect();
