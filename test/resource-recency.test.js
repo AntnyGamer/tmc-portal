@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {schema,createRecentResourceCounter}=require('../resource-recency');
+const {schema,createRecentResourceCounter}=require('../src/data/resource-recency');
 
 const file=(id,createdTime='2020-01-01T00:00:00.000Z')=>({id,createdTime});
 async function setup(t,{initial=[],refreshMs=300000}={}){

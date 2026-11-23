@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
-const {schema,registerPortalFeatures}=require('../portal-features');
+const {schema,registerPortalFeatures}=require('../src/portal/portal-features');
 const FILE='1saPzq4v1GdKX6T23bYT';
 const otherFile='1TnC38wNAd8PPkn9eXYz';
 async function setup(t){

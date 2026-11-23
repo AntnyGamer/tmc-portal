@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {isVideo,workerOrigin,ready,signTicket,verifyTicket,TICKET_LIFETIME}=require('../video-tickets');
+const {isVideo,workerOrigin,ready,signTicket,verifyTicket,TICKET_LIFETIME}=require('../src/video/video-tickets');
 const secret='a'.repeat(64);
 const file={id:'1saPzq4v1GdKX6T23bYT',mimeType:'video/mp4',size:1024*1024*1024};
 const user={sid:'f'.repeat(64),personId:'10',version:2,gateType:'leadership'};

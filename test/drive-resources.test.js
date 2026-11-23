@@ -2,8 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {Readable}=require('node:stream');
-const {createResourceDrive,MAX_BYTES,safeName}=require('../drive-resources');
-const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../video-tickets');
+const {createResourceDrive,MAX_BYTES,safeName}=require('../src/data/drive-resources');
+const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const FILE='1saPzq4v1GdKX6T23bYT';
 const OTHER='1TnC38wNAd8PPkn9eXYz';

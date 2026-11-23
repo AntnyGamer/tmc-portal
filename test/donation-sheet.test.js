@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createDonationSheet,SPREADSHEET_ID,columnName}=require('../donation-sheet');
+const {createDonationSheet,SPREADSHEET_ID,columnName}=require('../src/data/donation-sheet');
 function fixture(){
  const calls=[],values=new Map([['A1',{stringValue:'Name'}],['B1',{stringValue:'Donation'}],['A2',{stringValue:'Synthetic donor <script>'}],['B2',{numberValue:25}]]);
  const request=async options=>{

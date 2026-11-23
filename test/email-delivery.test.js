@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {sendPendingEmails}=require('../email-delivery');
+const {sendPendingEmails}=require('../src/notifications/email-delivery');
 
 test('email queue joins numeric IDs and delivers one notification',async t=>{
  const pg=await PGlite.create();

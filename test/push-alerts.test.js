@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes}=require('../push-alerts');
+const {generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
 // Restore both environment values, including unset keys, after each test.

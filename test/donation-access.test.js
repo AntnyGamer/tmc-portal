@@ -8,7 +8,7 @@ const salt=crypto.randomBytes(16).toString('hex');
 const password='SYNTHETIC_PASSWORD';
 const hash=salt+':'+crypto.scryptSync(password,salt,64).toString('hex');
 const providerCalls=[];
-require('../donation-sheet').createDonationSheet=()=>({read:async args=>{providerCalls.push({method:'read',args});return {title:'Donator List Log',rows:[]};},update:async args=>{providerCalls.push({method:'update',args});return {ok:true};}});
+require('../src/data/donation-sheet').createDonationSheet=()=>({read:async args=>{providerCalls.push({method:'read',args});return {title:'Donator List Log',rows:[]};},update:async args=>{providerCalls.push({method:'update',args});return {ok:true};}});
 let database,revokeBeforeWrite=false,deactivateBeforeWrite=false,clearPasswordBeforeWrite=false;
 pg.Pool.prototype.query=async function(sql,params=[]){
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}

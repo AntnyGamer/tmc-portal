@@ -454,7 +454,7 @@ test('expired login counters are reusable without waiting for a full map sweep',
 }));
 
 test('database TLS settings preserve certificate and hostname verification',()=>{
- const {databaseUrl}=require('../database-url'),{parse}=require('pg-connection-string');
+ const {databaseUrl}=require('../src/data/database-url'),{parse}=require('pg-connection-string');
  for(const mode of ['require','prefer','verify-ca']){
   const result=databaseUrl('postgres://test:p%40ss@example.invalid/db?sslmode='+mode+'&channel_binding=require');const url=new URL(result);assert.equal(url.searchParams.get('sslmode'),'verify-full');assert.equal(url.searchParams.get('channel_binding'),'require');assert.equal(url.password,'p%40ss');
   const ssl=parse(result).ssl;assert.ok(ssl);assert.notEqual(ssl.rejectUnauthorized,false);assert.equal(ssl.checkServerIdentity,undefined);
