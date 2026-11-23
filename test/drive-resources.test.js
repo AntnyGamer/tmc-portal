@@ -628,7 +628,9 @@ test('snapshot rejects a partial Drive traversal instead of reporting a false co
 
 
 test('malformed Drive listings never masquerade as empty resource folders',async()=>{
- for(const data of [{}, {files:null}, {files:[],nextPageToken:123}]){
+ for(const data of [{}, {files:null}, {files:[],nextPageToken:123},
+  {files:[{id:FILE,name:'Incomplete',mimeType:'application/pdf'}]},
+  {files:[{id:'not valid id',name:'Broken',mimeType:'application/pdf',parents:[FOLDER]}]}]){
   const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});
   await assert.rejects(drive.scanResourceFiles(),/incomplete resource listing/);
  }
