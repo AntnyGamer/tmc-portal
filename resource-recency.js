@@ -29,22 +29,24 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   if(!state.has(scope))state.set(scope,{value:null,until:0,pending:null,generation:0,force:false});
   return state.get(scope);
  };
- async function countStored(scope){
-  const {rows}=await pool.query(`SELECT COUNT(*)::integer AS count, MIN(first_available_at) AS oldest
+ // One database read provides both the refresh age and the recent count.
+ async function readState(scope){
+  const {rows:[row]}=await pool.query(`SELECT
+   (SELECT scanned_at FROM portal_resource_scans WHERE scope=$1) AS scanned_at,
+   COUNT(*)::integer AS count,MIN(first_available_at) AS oldest
    FROM portal_resource_seen
    WHERE scope=$1 AND present=TRUE AND first_available_at>NOW()-INTERVAL '7 days'`,[scope]);
-  const row=rows[0]||{};
-  return {count:Number(row.count)||0,expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
+  return {scannedAt:row.scanned_at?new Date(row.scanned_at).getTime():0,
+   count:Number(row.count),expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
  }
  async function sync(scope,force){
   const drive=drives[scope];
-  const {rows:status}=await pool.query('SELECT scanned_at FROM portal_resource_scans WHERE scope=$1',[scope]);
-  const last=status[0]?.scanned_at?new Date(status[0].scanned_at).getTime():0;
-  if(!force&&last&&Date.now()-last<refreshMs)return countStored(scope);
+  const prior=await readState(scope);
+  if(!force&&prior.scannedAt&&Date.now()-prior.scannedAt<refreshMs)return prior;
   const started=Date.now();
   // Fetch a complete snapshot *before* changing the database. Failed Drive
   // scans never partially mark resources as missing.
-  const files=await drive.scanResourceFiles({includeCreatedTime:!last});
+  const files=await drive.scanResourceFiles({includeCreatedTime:!prior.scannedAt});
   const ids=files.map(file=>file.id);
   const now=new Date(),cutoff=now.getTime()-WEEK_MS;
   const client=await pool.connect();
@@ -57,14 +59,14 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    // A concurrent instance may have finished a fresher scan while we waited.
    if(previous&&previous>=started){
     await client.query('COMMIT');inTransaction=false;
-    return countStored(scope);
+    return readState(scope);
    }
    const baseline=!previous;
+   const nowIso=now.toISOString();
    const dates=files.map(file=>{
-    if(!baseline)return now.toISOString();
+    if(!baseline)return nowIso;
     const created=Date.parse(file.createdTime||'');
-    return Number.isFinite(created)&&created>=cutoff&&created<=now.getTime()?
-     new Date(created).toISOString():OLD_DATE;
+    return created>=cutoff&&created<=now.getTime()?file.createdTime:OLD_DATE;
    });
    // Upsert in bulk; ON CONFLICT never changes first_available_at.
    // A move inside the resource tree preserves its original Drive file ID.
@@ -78,7 +80,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
    await client.query('UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1',[scope]);
    await client.query('COMMIT');inTransaction=false;
-   return countStored(scope);
+   return readState(scope);
   }catch(error){
    if(inTransaction)try{await client.query('ROLLBACK');}catch{}
    throw error;
