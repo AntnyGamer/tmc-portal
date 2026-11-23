@@ -60,10 +60,11 @@ async function discard(stream){
  if(typeof stream?.destroy==='function')stream.destroy();
  else await stream?.cancel?.().catch(()=>{});
 }
+const usableFile=file=>!!file&&typeof file==='object'&&validId(file.id)&&
+ file.mimeType!=='application/vnd.google-apps.shortcut'&&
+ (!file.mimeType?.startsWith('application/vnd.google-apps.')||file.mimeType===FOLDER_MIME||NATIVE_TYPES.has(file.mimeType));
 function safeFile(file){
- if(!file||typeof file!=='object'||!validId(file.id))return null;
- if(file.mimeType==='application/vnd.google-apps.shortcut')return null;
- if(file.mimeType?.startsWith('application/vnd.google-apps.')&&file.mimeType!==FOLDER_MIME&&!NATIVE_TYPES.has(file.mimeType))return null;
+ if(!usableFile(file))return null;
  return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
@@ -134,7 +135,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // root. PostgreSQL tracks first availability, so moving existing files
  // between these folders does not turn them into new resources.
  async function scanResourceFiles({includeCreatedTime=true}={}){
-  if(!enabled())throw failure('Member resources are not connected yet.');
   const files=new Map(),visited=new Set([folderId]);
   const queue=[{id:folderId,depth:0}];
   let pages=0;
@@ -158,7 +158,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      if(!file||typeof file!=='object'||!validId(file.id)||typeof file.name!=='string'||
       typeof file.mimeType!=='string'||!Array.isArray(file.parents))
       throw failure('Google Drive returned an incomplete resource listing.');
-     if(!safeFile(file)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
+     if(!usableFile(file)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
      if(file.mimeType===FOLDER_MIME){
       if(visited.has(file.id))continue;
       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
