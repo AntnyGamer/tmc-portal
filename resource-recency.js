@@ -32,30 +32,32 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
  // One database read provides both the refresh age and the recent count.
  async function readState(scope){
   const {rows:[row]}=await pool.query(`SELECT
+   NOW() AS checked_at,
    (SELECT scanned_at FROM portal_resource_scans WHERE scope=$1) AS scanned_at,
    COUNT(*)::integer AS count,MIN(first_available_at) AS oldest
    FROM portal_resource_seen
    WHERE scope=$1 AND present=TRUE AND first_available_at>NOW()-INTERVAL '7 days'`,[scope]);
-  return {scannedAt:row.scanned_at?new Date(row.scanned_at).getTime():0,
+  return {checkedAt:new Date(row.checked_at).getTime(),
+   scannedAt:row.scanned_at?new Date(row.scanned_at).getTime():0,
    count:Number(row.count),expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
  }
  async function sync(scope,force){
   const drive=drives[scope];
   const prior=await readState(scope);
-  if(!force&&prior.scannedAt&&Date.now()-prior.scannedAt<refreshMs)return prior;
-  const started=Date.now();
+  if(!force&&prior.scannedAt&&prior.checkedAt-prior.scannedAt<refreshMs)return prior;
+  const started=prior.checkedAt;
   // Fetch a complete snapshot *before* changing the database. Failed Drive
   // scans never partially mark resources as missing.
   const files=await drive.scanResourceFiles({includeCreatedTime:!prior.scannedAt});
   const ids=files.map(file=>file.id);
-  const now=new Date(),cutoff=now.getTime()-WEEK_MS;
   const client=await pool.connect();
   let inTransaction=false;
   try{
    await client.query('BEGIN');inTransaction=true;
    await client.query('INSERT INTO portal_resource_scans(scope) VALUES($1) ON CONFLICT(scope) DO NOTHING',[scope]);
-   const {rows:locked}=await client.query('SELECT scanned_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
+   const {rows:locked}=await client.query('SELECT scanned_at,NOW() AS checked_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
    const previous=locked[0]?.scanned_at?new Date(locked[0].scanned_at).getTime():0;
+   const checkedAt=new Date(locked[0].checked_at).getTime(),cutoff=checkedAt-WEEK_MS;
    // A concurrent instance may have finished a fresher scan while we waited.
    if(previous&&previous>=started){
     await client.query('COMMIT');inTransaction=false;
@@ -64,7 +66,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    const baseline=!previous;
    const dates=baseline?files.map(file=>{
     const created=Date.parse(file.createdTime||'');
-    return created>=cutoff&&created<=now.getTime()?file.createdTime:OLD_DATE;
+    return created>=cutoff&&created<=checkedAt?file.createdTime:OLD_DATE;
    }):null;
    // Send timestamps only for the migration snapshot. Later scans send IDs
    // alone and let PostgreSQL timestamp new entries consistently.
@@ -100,7 +102,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
     if(generation!==entry.generation)continue;
     entry.force=false;
     entry.value=result.count;
-    entry.until=Math.min(Date.now()+CACHE_MS,result.expires);
+    entry.until=Date.now()+Math.max(0,Math.min(CACHE_MS,result.expires-result.checkedAt));
     return result.count;
    }
   })();
