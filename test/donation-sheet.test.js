@@ -9,7 +9,7 @@ function fixture(){
   if(options.method==='PUT'){
    const address=options.data.range.split('!')[1];values.set(address,{stringValue:options.data.values[0][0]});return {data:{updatedCells:1}};
   }
-  if(!options.params.ranges)return {data:{properties:{title:'Donator List Log'},sheets:[{properties:{sheetId:0,title:'Donor tab',gridProperties:{rowCount:53,columnCount:2}}}]}};
+  if(!options.params.ranges)return {data:{properties:{title:'Donator List Log'},sheets:[{properties:{sheetId:0,title:"Donor's tab",gridProperties:{rowCount:53,columnCount:2}}}]}};
   const match=options.params.ranges.match(/!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
   const [,first,start,last,end]=match;
   const rows=[];for(let row=Number(start);row<=Number(end||start);row++)rows.push({values:(last?['A','B']:[first]).map(col=>{const entered=values.get(col+row)||{};return {userEnteredValue:entered,formattedValue:String(Object.values(entered)[0]??'')};})});
@@ -20,7 +20,7 @@ function fixture(){
 test('private sheet reads are bounded to the existing file and include editable revisions',async()=>{
  const {sheet,calls}=fixture();const page=await sheet.read();
  assert.equal(page.rows.length,25);assert.equal(page.rows[1].cells[0].value,'Synthetic donor <script>');assert.equal(page.rows[1].cells[1].value,'25');assert.match(page.rows[0].cells[0].revision,/^[a-f0-9]{64}$/);
- assert.equal(calls[1].params.ranges,"'Donor tab'!A1:B25");
+ assert.equal(calls[1].params.ranges,"'Donor''s tab'!A1:B25");
  const last=await sheet.read({start:51,sheetId:0});assert.equal(last.rows.length,3);assert.equal(last.end,53);
  for(const start of [0,-1,1.5,54,Infinity])await assert.rejects(sheet.read({start}),e=>e.status===400);
  await assert.rejects(sheet.read({sheetId:'outside-file'}),e=>e.status===400);
