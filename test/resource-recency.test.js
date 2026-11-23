@@ -89,20 +89,21 @@ test('failed Drive snapshots preserve last committed membership and allow retry'
 
 test('concurrent dashboard requests share one scan, and invalidation retries in-flight snapshots',async t=>{
  const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
- let release,requests=0;
+ let release,scanStarted,requests=0;
  const gate=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{scanStarted=resolve;});
  const a=file('first_legacy_12345',new Date().toISOString());
  const b=file('second_added_12345',new Date().toISOString());
  const drive={enabled:()=>true,async scanResourceFiles(){
   requests++;
-  if(requests===1){await gate;return [a];}
+  if(requests===1){scanStarted();await gate;return [a];}
   return [a,b];
  }};
  const pool={query:(...args)=>pg.query(...args),connect:async()=>({query:(...args)=>pg.query(...args),release(){}})};
  const counter=createRecentResourceCounter({pool,drives:{member:drive}});
  const first=counter.recentCount('member'),same=counter.recentCount('member');
- // Ensure the first scan begins before invalidating.
- for(let i=0;i<20&&requests===0;i++)await Promise.resolve();
+ // Database reads are asynchronous; wait for the actual scan start.
+ await started;
  assert.equal(requests,1);
  counter.invalidate('member');
  release();
