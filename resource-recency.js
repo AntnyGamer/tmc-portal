@@ -1,0 +1,118 @@
+'use strict';
+
+// First availability is a portal event, not a Google Drive creation timestamp.
+// Retain file IDs after removal, so moving a resource out and back never
+// incorrectly treats it as a second new resource.
+const schema=`
+ CREATE TABLE IF NOT EXISTS portal_resource_scans (
+  scope VARCHAR(12) PRIMARY KEY CHECK(scope IN ('member','admin')),
+  scanned_at TIMESTAMPTZ
+ );
+ CREATE TABLE IF NOT EXISTS portal_resource_seen (
+  scope VARCHAR(12) NOT NULL CHECK(scope IN ('member','admin')),
+  file_id VARCHAR(120) NOT NULL,
+  first_available_at TIMESTAMPTZ NOT NULL,
+  present BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY(scope,file_id)
+ );
+ CREATE INDEX IF NOT EXISTS portal_resource_recent ON portal_resource_seen(scope,first_available_at)
+  WHERE present=TRUE;
+`;
+const WEEK_MS=7*86400000;
+const DEFAULT_REFRESH_MS=5*60000;
+const CACHE_MS=60000;
+const OLD_DATE='2000-01-01T00:00:00.000Z';
+
+function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS}){
+ const state=new Map();
+ const get=scope=>{
+  if(!state.has(scope))state.set(scope,{value:null,until:0,pending:null,generation:0,force:false});
+  return state.get(scope);
+ };
+ async function countStored(scope){
+  const {rows}=await pool.query(`SELECT COUNT(*)::integer AS count, MIN(first_available_at) AS oldest
+   FROM portal_resource_seen
+   WHERE scope=$1 AND present=TRUE AND first_available_at>NOW()-INTERVAL '7 days'`,[scope]);
+  const row=rows[0]||{};
+  return {count:Number(row.count)||0,expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
+ }
+ async function sync(scope,force){
+  const drive=drives[scope];
+  const {rows:status}=await pool.query('SELECT scanned_at FROM portal_resource_scans WHERE scope=$1',[scope]);
+  const last=status[0]?.scanned_at?new Date(status[0].scanned_at).getTime():0;
+  if(!force&&last&&Date.now()-last<refreshMs)return countStored(scope);
+  const started=Date.now();
+  // Fetch a complete snapshot *before* changing the database. Failed Drive
+  // scans never partially mark resources as missing.
+  const files=await drive.scanResourceFiles();
+  const ids=files.map(file=>file.id);
+  const now=new Date(),cutoff=now.getTime()-WEEK_MS;
+  const client=await pool.connect();
+  let inTransaction=false;
+  try{
+   await client.query('BEGIN');inTransaction=true;
+   await client.query('INSERT INTO portal_resource_scans(scope) VALUES($1) ON CONFLICT(scope) DO NOTHING',[scope]);
+   const {rows:locked}=await client.query('SELECT scanned_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
+   const previous=locked[0]?.scanned_at?new Date(locked[0].scanned_at).getTime():0;
+   // A concurrent instance may have finished a fresher scan while we waited.
+   if(previous&&previous>=started){
+    await client.query('COMMIT');inTransaction=false;
+    return countStored(scope);
+   }
+   const baseline=!previous;
+   const dates=files.map(file=>{
+    if(!baseline)return now.toISOString();
+    const created=Date.parse(file.createdTime||'');
+    return Number.isFinite(created)&&created>=cutoff&&created<=now.getTime()?
+     new Date(created).toISOString():OLD_DATE;
+   });
+   // Upsert in bulk; ON CONFLICT never changes first_available_at.
+   // A move inside the resource tree preserves its original Drive file ID.
+   if(ids.length)await client.query(`INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
+    SELECT $1, entries.id, entries.available, TRUE
+    FROM UNNEST($2::text[],$3::timestamptz[]) AS entries(id,available)
+    ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
+    WHERE portal_resource_seen.present=FALSE`,[scope,ids,dates]);
+   // When files leave shared resources they no longer contribute to the badge,
+   // but their permanent ID history survives re-entry and folder moves.
+   await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
+   await client.query('UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1',[scope]);
+   await client.query('COMMIT');inTransaction=false;
+   return countStored(scope);
+  }catch(error){
+   if(inTransaction)try{await client.query('ROLLBACK');}catch{}
+   throw error;
+  }finally{client.release();}
+ }
+ async function recentCount(scope){
+  if(!Object.hasOwn(drives,scope))throw Error('Invalid resource scope');
+  if(!drives[scope].enabled())throw Error('Member resources are not connected yet.');
+  const entry=get(scope);
+  const now=Date.now();
+  if(entry.value!==null&&now<entry.until)return entry.value;
+  if(entry.pending)return entry.pending;
+  const pending=(async()=>{
+   // Restart if a portal upload or deletion invalidates a scan in flight.
+   // Two consecutive invalidations still lead to one final current count.
+   for(;;){
+    const generation=entry.generation,force=entry.force;
+    const result=await sync(scope,force);
+    if(generation!==entry.generation)continue;
+    entry.force=false;
+    entry.value=result.count;
+    entry.until=Math.min(Date.now()+CACHE_MS,result.expires);
+    return result.count;
+   }
+  })();
+  entry.pending=pending;
+  try{return await pending;}
+  finally{if(entry.pending===pending)entry.pending=null;}
+ }
+ function invalidate(scope){
+  if(!Object.hasOwn(drives,scope))return;
+  const entry=get(scope);
+  entry.value=null;entry.until=0;entry.force=true;entry.generation++;
+ }
+ return {recentCount,invalidate};
+}
+module.exports={schema,createRecentResourceCounter};
