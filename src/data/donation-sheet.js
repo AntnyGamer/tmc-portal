@@ -7,7 +7,10 @@ const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
 const PAGE_SIZE=25;
 function failure(message,status=503){return Object.assign(Error(message),{status});}
 function columnName(index){let result='';for(let i=index;i>0;i=Math.floor((i-1)/26))result=String.fromCharCode(65+(i-1)%26)+result;return result;}
-function sheetRange(sheet,range){return "'"+sheet.title.replaceAll("'","''")+"'!"+range;}
+function sheetRange(sheet,range){
+ const escapedTitle=sheet.title.replaceAll("'", "''");
+ return "'" + escapedTitle + "'!" + range;
+}
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
  let client;
  async function request(options){
@@ -76,9 +79,14 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    columns:headers,rows:Array.from({length:end-start+1},(_,r)=>({number:start+r,cells:headers.map((name,c)=>cell(rows[r]?.values?.[c],name+(start+r)))}))};
  }
  async function update({sheetId,address,value,revision:expected}={}){
-  const addressMatch=typeof address==='string'&&/^([A-Z]{1,2})([1-9][0-9]{0,6})$/.exec(address);
-  if(!addressMatch||typeof value!=='string'||value.length>5000||typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))throw failure('Select a cell and enter up to 5,000 characters.',400);
-  const {sheet}=await tab(sheetId),[,letters,row]=addressMatch;
+  const addressMatch=typeof address==='string'
+   ? /^([A-Z]{1,2})([1-9][0-9]{0,6})$/.exec(address)
+   : null;
+  if(!addressMatch||typeof value!=='string'||value.length>5000||
+   typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))
+   throw failure('Select a cell and enter up to 5,000 characters.',400);
+  const {sheet}=await tab(sheetId);
+  const [,letters,row]=addressMatch;
   const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   if(column>sheet.gridProperties.columnCount||Number(row)>sheet.gridProperties.rowCount)throw failure('Cell is outside the donation log.',400);
   const current=(await cells(sheet,address))[0]?.values?.[0]||{};
