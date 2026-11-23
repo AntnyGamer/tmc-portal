@@ -135,7 +135,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // between these folders does not turn them into new resources.
  async function scanResourceFiles({includeCreatedTime=true}={}){
   if(!enabled())throw failure('Member resources are not connected yet.');
-  const files=[],seenFiles=new Set(),visited=new Set([folderId]);
+  const files=new Map(),visited=new Set([folderId]);
   const queue=[{id:folderId,depth:0}];
   let pages=0;
   async function scanFolder({id,depth}){
@@ -160,10 +160,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
       if(visited.has(file.id))continue;
       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
       visited.add(file.id);queue.push({id:file.id,depth:depth+1});
-     }else if(!seenFiles.has(file.id)){
-      seenFiles.add(file.id);
-      files.push({id:file.id,createdTime:file.createdTime||null});
-     }
+     }else if(!files.has(file.id))files.set(file.id,{id:file.id,createdTime:file.createdTime||null});
     }
     pageToken=data.nextPageToken||null;
     if(pageToken){
@@ -173,7 +170,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    }while(pageToken);
   }
   while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
-  return files;
+  return [...files.values()];
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
