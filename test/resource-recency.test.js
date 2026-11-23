@@ -1,0 +1,124 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {PGlite}=require('@electric-sql/pglite');
+const {schema,createRecentResourceCounter}=require('../resource-recency');
+
+const file=(id,createdTime='2020-01-01T00:00:00.000Z')=>({id,createdTime});
+async function setup(t,{initial=[],refreshMs=300000}={}){
+ const pg=await PGlite.create();
+ t.after(()=>pg.close());
+ await pg.exec(schema);
+ let files=initial,scans=0;
+ const drive={enabled:()=>true,async scanResourceFiles(){scans++;return files.map(x=>({...x}));}};
+ const pool={
+  query:(...args)=>pg.query(...args),
+  connect:async()=>({query:(...args)=>pg.query(...args),release(){}})
+ };
+ const counter=createRecentResourceCounter({pool,drives:{member:drive,admin:drive},refreshMs});
+ return {counter,pg,setFiles:next=>{files=next;},scans:()=>scans};
+}
+
+test('first scan preserves legacy recent files without treating all old resources as newly added',async t=>{
+ const now=new Date(Date.now()-3600000).toISOString();
+ const old=file('old_resource_12345'),recent=file('recent_resource_12345',now);
+ const {counter,pg,setFiles,scans}=await setup(t,{initial:[old,recent]});
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal(scans(),1,'one Drive scan serves repeated dashboard requests');
+ let rows=(await pg.query("SELECT file_id,first_available_at FROM portal_resource_seen ORDER BY file_id")).rows;
+ assert.equal(rows.length,2);
+ assert.ok(new Date(rows[0].first_available_at).getTime()<Date.now()-7*86400000);
+ // Move and rename (same ID) do not create a new resource.
+ setFiles([recent,old]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),1);
+ const imported=file('import_old_123456','2017-02-03T12:00:00Z');
+ setFiles([recent,old,imported]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),2,'old external files newly shared with members count as new');
+ const first=(await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1", [imported.id])).rows[0].first_available_at;
+ assert.ok(Date.now()-new Date(first).getTime()<120000);
+ // Moving inside the library keeps the same persistent identity and timestamp.
+ setFiles([old,imported,recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),2);
+ assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
+ // Removal stops counting the file, while re-entry preserves its history.
+ setFiles([old,recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal((await pg.query("SELECT present FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].present,false);
+ setFiles([imported,old,recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),2);
+ assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
+ // A much older resource removed and re-added must not be newly counted.
+ setFiles([imported,recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),2);
+ setFiles([old,imported,recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),2);
+});
+
+test('expired resource first-availability dates stop counting, without another new event',async t=>{
+ const {counter,pg}=await setup(t,{initial:[]});
+ assert.equal(await counter.recentCount('member'),0);
+ const resource=file('new_resource_12345');
+ await pg.query("INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present) VALUES('member',$1,NOW()-INTERVAL '8 days',TRUE)",[resource.id]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),0);
+});
+
+test('failed Drive snapshots preserve last committed membership and allow retry',async t=>{
+ const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
+ let files=[file('stable_file_12345')],fail=false;
+ const drive={enabled:()=>true,async scanResourceFiles(){if(fail)throw Error('Drive unavailable');return files;}};
+ const pool={query:(...a)=>pg.query(...a),connect:async()=>({query:(...a)=>pg.query(...a),release(){}})};
+ const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ assert.equal(await counter.recentCount('member'),0);
+ const before=(await pg.query("SELECT scanned_at FROM portal_resource_scans WHERE scope='member'")).rows[0].scanned_at;
+ files=[file('fresh_import_12345')];fail=true;counter.invalidate('member');
+ await assert.rejects(counter.recentCount('member'),/Drive unavailable/);
+ assert.equal((await pg.query("SELECT COUNT(*)::integer AS n FROM portal_resource_seen WHERE present=TRUE")).rows[0].n,1);
+ assert.equal((await pg.query("SELECT scanned_at FROM portal_resource_scans WHERE scope='member'")).rows[0].scanned_at.getTime(),before.getTime());
+ fail=false;
+ assert.equal(await counter.recentCount('member'),1);
+});
+
+test('concurrent dashboard requests share one scan, and invalidation retries in-flight snapshots',async t=>{
+ const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
+ let release,requests=0;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const a=file('first_legacy_12345',new Date().toISOString());
+ const b=file('second_added_12345',new Date().toISOString());
+ const drive={enabled:()=>true,async scanResourceFiles(){
+  requests++;
+  if(requests===1){await gate;return [a];}
+  return [a,b];
+ }};
+ const pool={query:(...args)=>pg.query(...args),connect:async()=>({query:(...args)=>pg.query(...args),release(){}})};
+ const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ const first=counter.recentCount('member'),same=counter.recentCount('member');
+ // Ensure the first scan begins before invalidating.
+ for(let i=0;i<20&&requests===0;i++)await Promise.resolve();
+ assert.equal(requests,1);
+ counter.invalidate('member');
+ release();
+ assert.deepEqual(await Promise.all([first,same]),[2,2]);
+ assert.equal(requests,2);
+ assert.equal(await counter.recentCount('member'),2);
+});
+
+test('administrator-only resources do not affect the member count',async t=>{
+ const old=file('shared_old_123456');
+ const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
+ const shared={enabled:()=>true,async scanResourceFiles(){return [old];}};
+ const privateDrive={enabled:()=>true,async scanResourceFiles(){return [file('admin_recent_12345',new Date().toISOString())];}};
+ const pool={query:(...a)=>pg.query(...a),connect:async()=>({query:(...a)=>pg.query(...a),release(){}})};
+ const counter=createRecentResourceCounter({pool,drives:{member:shared,admin:privateDrive}});
+ assert.equal(await counter.recentCount('member'),0);
+ assert.equal(await counter.recentCount('admin'),1);
+ assert.equal(await counter.recentCount('member'),0);
+});
