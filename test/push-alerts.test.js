@@ -2,6 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const path=require('node:path');
 const {generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
@@ -12,6 +14,15 @@ function restoreVapidKeys(previous){
  if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
  else process.env.VAPID_PRIVATE_KEY=previous[1];
 }
+test('push key generator script resolves its module and produces a matching key pair',()=>{
+ const script=path.join(__dirname,'..','scripts','create-push-keys.js');
+ const output=execFileSync(process.execPath,[script],{encoding:'utf8',timeout:5000});
+ const match=/^VAPID_PUBLIC_KEY=([A-Za-z0-9_-]+)\r?\nVAPID_PRIVATE_KEY=([A-Za-z0-9_-]+)\r?\n?$/.exec(output);
+ assert.ok(match,'The script should output a public and private VAPID key');
+ const pair=crypto.createECDH('prime256v1');
+ pair.setPrivateKey(Buffer.from(match[2],'base64url'));
+ assert.equal(pair.getPublicKey().toString('base64url'),match[1]);
+});
 test('push VAPID keys are valid and unsupported endpoints cannot reach the server',()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
