@@ -43,7 +43,14 @@ test('wide donation tabs retain the correct column headers and cell addresses',a
 test('cell edits preserve the original file, reject stale data and touch only one cell',async()=>{
  const {sheet,values,calls}=fixture();const page=await sheet.read();const cell=page.rows[1].cells[0];
  const result=await sheet.update({sheetId:0,address:'A2',value:'Corrected donor',revision:cell.revision});assert.equal(result.ok,true);assert.equal(result.cell.value,'Corrected donor');
- const writes=calls.filter(c=>c.method==='PUT');assert.equal(writes.length,1);assert.deepEqual(writes[0].data.values,[['Corrected donor']]);assert.equal(writes[0].params.valueInputOption,'USER_ENTERED');assert.deepEqual(values.get('B2'),{numberValue:25});
+ const writes=calls.filter(c=>c.method==='PUT');
+ assert.equal(writes.length,1);
+ assert.deepEqual(writes[0].data.values,[['Corrected donor']]);
+ assert.equal(writes[0].params.valueInputOption,'USER_ENTERED');
+ const expectedRange="'Donor''s tab'!A2";
+ assert.equal(writes[0].data.range,expectedRange);
+ assert.equal(writes[0].url,'https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID+'/values/'+encodeURIComponent(expectedRange));
+ assert.deepEqual(values.get('B2'),{numberValue:25});
  await assert.rejects(sheet.update({sheetId:0,address:'A2',value:'Stale overwrite',revision:cell.revision}),e=>e.status===409);assert.equal(calls.filter(c=>c.method==='PUT').length,1);
  for(const address of ['A0','A999','C1','A1:B2','OTHER!A1','https://example.com'])await assert.rejects(sheet.update({address,value:'x',revision:cell.revision}),e=>e.status===400);
  await assert.rejects(sheet.update({address:'A1',value:'x'.repeat(5001),revision:cell.revision}),e=>e.status===400);
