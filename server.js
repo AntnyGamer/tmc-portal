@@ -925,7 +925,6 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  if(before===undefined)page.unread_count=result.rows[0].unread_count;
  res.json(page);
 }catch(error){next(error);}});
-// A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
 // Browser Push API: an endpoint belongs to one signed-in person on one device.
 // Subscription endpoints are bearer capabilities, never included in public responses.
 app.get('/api/push',session,requireMember,db,(req,res)=>{
