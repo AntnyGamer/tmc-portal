@@ -30,9 +30,9 @@ function createVideoViewRegistry(){
   const id=validViewId(viewId);
   if(!id)return false;
   const slot=entries.get(key(scope,sourceId,checksum)),owner=viewer(sid,id);
-  const expiry=slot?.viewers.get(owner);
-  if(!expiry||expiry<=Date.now()){if(expiry)slot.viewers.delete(owner);return false;}
-  slot.viewers.set(owner,Date.now()+VIEW_IDLE_MS);
+  const now=Date.now(),expiry=slot?.viewers.get(owner);
+  if(!expiry||expiry<=now){if(expiry)slot.viewers.delete(owner);return false;}
+  slot.viewers.set(owner,now+VIEW_IDLE_MS);
   return true;
  }
  function cleanup(slot){
