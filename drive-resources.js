@@ -133,7 +133,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // Take a complete, validated snapshot of all file IDs below the resource
  // root. PostgreSQL tracks first availability, so moving existing files
  // between these folders does not turn them into new resources.
- async function scanResourceFiles(){
+ async function scanResourceFiles({includeCreatedTime=true}={}){
   if(!enabled())throw failure('Member resources are not connected yet.');
   const files=[],seenFiles=new Set(),visited=new Set([folderId]);
   const queue=[{id:folderId,depth:0}];
@@ -145,10 +145,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
     const {data}=await request({method:'GET',url:API,params:{
      q:`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,
-     fields:'nextPageToken,files(id,name,mimeType,createdTime,parents)',
+     fields:includeCreatedTime?'nextPageToken,files(id,name,mimeType,createdTime,parents)':
+      'nextPageToken,files(id,name,mimeType,parents)',
      pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
     }});
-    for(const file of data.files||[]){
+    // A malformed successful response is not an empty folder: applying an
+    // incomplete snapshot could incorrectly remove every tracked resource.
+    if(!Array.isArray(data?.files)||
+     (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
+     throw failure('Google Drive returned an incomplete resource listing.');
+    for(const file of data.files){
      if(!safeFile(file)||reservedName(file.name)||file.parents?.length!==1||file.parents[0]!==id)continue;
      if(file.mimeType===FOLDER_MIME){
       if(visited.has(file.id))continue;
