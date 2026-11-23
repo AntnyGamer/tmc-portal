@@ -582,7 +582,8 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   assert.equal(opts.params.pageSize,1000);
-  assert.equal(opts.params.fields,'nextPageToken,files(id,name,mimeType,createdTime,parents)');
+  assert.ok(['nextPageToken,files(id,name,mimeType,createdTime,parents)',
+   'nextPageToken,files(id,name,mimeType,parents)'].includes(opts.params.fields));
   assert.ok(!opts.params.q.includes('createdTime'),'old imported files must remain discoverable');
   if(opts.params.q.includes("'"+FOLDER+"' in parents")){
    if(!opts.params.pageToken)return {data:{files:[
@@ -609,8 +610,10 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
  assert.equal(calls.length,4);
  // Snapshots are demand driven; caching and de-duplication belong to the
  // shared PostgreSQL-backed counter, not the Drive connector.
- await drive.scanResourceFiles();
+ await drive.scanResourceFiles({includeCreatedTime:false});
  assert.equal(calls.length,8);
+ assert.ok(calls.slice(4).every(call=>!call.params.fields.includes('createdTime')),
+  'subsequent scans avoid downloading creation dates');
 });
 
 test('snapshot rejects a partial Drive traversal instead of reporting a false count',async()=>{
@@ -621,4 +624,12 @@ test('snapshot rejects a partial Drive traversal instead of reporting a false co
   throw Error('Drive unavailable');
  }});
  await assert.rejects(drive.scanResourceFiles(),/Drive unavailable/);
+});
+
+
+test('malformed Drive listings never masquerade as empty resource folders',async()=>{
+ for(const data of [{}, {files:null}, {files:[],nextPageToken:123}]){
+  const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});
+  await assert.rejects(drive.scanResourceFiles(),/incomplete resource listing/);
+ }
 });
