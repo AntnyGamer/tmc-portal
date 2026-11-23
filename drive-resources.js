@@ -130,64 +130,44 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
  async function list(id=folderId){return (await browse(id)).files;}
- // The dashboard must count *files* in the entire resource tree, not
- // just folders on the root page. Query Drive for recent files and all child
- // folders; old files are excluded by Drive before they consume result pages.
- // Share one in-flight scan across signed-in members to avoid quota spikes.
- let recentValue=null,recentUntil=0,recentPending=null,recentGeneration=0;
- function invalidateRecentCount(){recentValue=null;recentUntil=0;recentGeneration++;}
- async function recentCount(){
+ // Take a complete, validated snapshot of all file IDs below the resource
+ // root. PostgreSQL tracks first availability, so moving existing files
+ // between these folders does not turn them into new resources.
+ async function scanResourceFiles(){
   if(!enabled())throw failure('Member resources are not connected yet.');
-  const now=Date.now();
-  if(recentValue!==null&&now<recentUntil)return recentValue;
-  if(recentPending?.generation===recentGeneration)return recentPending.promise;
-  const generation=recentGeneration;
-  let nextExpiry=Infinity;
-  const pending=(async()=>{
-   const cutoff=now-7*86400000;
-   const cutoffQuery=new Date(cutoff-1).toISOString();
-   const visited=new Set([folderId]),queue=[{id:folderId,depth:0}];
-   let count=0,pages=0;
-   async function scanFolder({id,depth}){
-    let pageToken=null;
-    const tokens=new Set();
-    do{
-     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
-     const {data}=await request({method:'GET',url:API,params:{
-      // Keep folder discovery possible, but let Drive filter old files.
-      q:`'${id}' in parents and trashed = false and (mimeType = '${FOLDER_MIME}' or createdTime > '${cutoffQuery}') and not name contains '${PREVIEW_ASSET_PREFIX}'`,
-      fields:'nextPageToken,files(id,name,mimeType,createdTime,parents)',
-      pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
-     }});
-     for(const file of data.files||[]){
-      if(!safeFile(file)||reservedName(file.name)||file.parents?.length!==1||file.parents[0]!==id)continue;
-      if(file.mimeType===FOLDER_MIME){
-       if(visited.has(file.id))continue;
-       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
-       visited.add(file.id);queue.push({id:file.id,depth:depth+1});
-      }else if(file.createdTime){
-       const created=Date.parse(file.createdTime);
-       if(created>=cutoff){
-        count++;
-        nextExpiry=Math.min(nextExpiry,created+7*86400000);
-       }
-      }
+  const files=[],seenFiles=new Set(),visited=new Set([folderId]);
+  const queue=[{id:folderId,depth:0}];
+  let pages=0;
+  async function scanFolder({id,depth}){
+   let pageToken=null;
+   const tokens=new Set();
+   do{
+    if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
+    const {data}=await request({method:'GET',url:API,params:{
+     q:`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,
+     fields:'nextPageToken,files(id,name,mimeType,createdTime,parents)',
+     pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
+    }});
+    for(const file of data.files||[]){
+     if(!safeFile(file)||reservedName(file.name)||file.parents?.length!==1||file.parents[0]!==id)continue;
+     if(file.mimeType===FOLDER_MIME){
+      if(visited.has(file.id))continue;
+      if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
+      visited.add(file.id);queue.push({id:file.id,depth:depth+1});
+     }else if(!seenFiles.has(file.id)){
+      seenFiles.add(file.id);
+      files.push({id:file.id,createdTime:file.createdTime||null});
      }
-     pageToken=data.nextPageToken||null;
-     if(pageToken){if(tokens.has(pageToken))throw failure('Google Drive returned repeated resource pages.');tokens.add(pageToken);}
-    }while(pageToken);
-   }
-   while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
-   // Every waiter, including those sharing this promise, must get a current
-   // result if an upload or deletion occurred during the Drive traversal.
-   if(generation!==recentGeneration)return recentCount();
-   // Reuse the result for a minute at most, or until the first 7-day expiry.
-   recentValue=count;recentUntil=Math.min(Date.now()+60_000,nextExpiry);
-   return count;
-  })();
-  recentPending={generation,promise:pending};
-  try{return await pending;}
-  finally{if(recentPending?.promise===pending)recentPending=null;}
+    }
+    pageToken=data.nextPageToken||null;
+    if(pageToken){
+     if(tokens.has(pageToken))throw failure('Google Drive returned repeated resource pages.');
+     tokens.add(pageToken);
+    }
+   }while(pageToken);
+  }
+  while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
+  return files;
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){
   if(!validId(id))throw failure('Invalid resource ID.',400);
@@ -560,6 +540,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,recentCount,invalidateRecentCount,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,list,browse,scanResourceFiles,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,MAX_BYTES,safeName};
