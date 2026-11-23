@@ -571,67 +571,67 @@ test('PNG and WebP thumbnails preserve original transparency-capable bytes',asyn
  }
 });
 
-test('recent dashboard count searches nested member folders, not only root categories',async()=>{
- const now=Date.now(),recent=new Date(now-60_000).toISOString(),
-  old=new Date(now-10*86400000).toISOString();
+test('snapshot scans every nested resource, regardless of creation date, and ignores unsupported files',async()=>{
+ const now=new Date().toISOString(),old='2018-02-04T12:00:00.000Z';
  const folder={id:OTHER,name:'Graphics',mimeType:'application/vnd.google-apps.folder',parents:[FOLDER],createdTime:old};
- const nestedFolder={id:FILE,name:'Promotions',mimeType:'application/vnd.google-apps.folder',parents:[OTHER],createdTime:old};
- const makeFile=(id,parent,createdTime,name='Artwork.png')=>({
-  id,name,mimeType:'image/png',parents:[parent],createdTime
+ const nested={id:FILE,name:'Promotions',mimeType:'application/vnd.google-apps.folder',parents:[OTHER],createdTime:old};
+ const file=(id,parent,createdTime=old,name='Resource.pdf')=>({
+  id,name,mimeType:'application/pdf',parents:[parent],createdTime
  });
  const calls=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  assert.equal(opts.url,'https://www.googleapis.com/drive/v3/files');
   assert.equal(opts.params.pageSize,1000);
-  assert.ok(opts.params.q.includes('createdTime >'));
-  assert.ok(opts.params.q.includes("mimeType = 'application/vnd.google-apps.folder'"));
+  assert.ok(['nextPageToken,files(id,name,mimeType,createdTime,parents)',
+   'nextPageToken,files(id,name,mimeType,parents)'].includes(opts.params.fields));
+  assert.ok(!opts.params.q.includes('createdTime'),'old imported files must remain discoverable');
   if(opts.params.q.includes("'"+FOLDER+"' in parents")){
-   if(!opts.params.pageToken)return {data:{files:[folder,makeFile('root_newfile_12345',FOLDER,recent),
-    makeFile('root_oldfile_12345',FOLDER,old)],nextPageToken:'root-page-2'}};
-   assert.equal(opts.params.pageToken,'root-page-2');
-   return {data:{files:[makeFile('root_second_12345',FOLDER,recent)]}};
+   if(!opts.params.pageToken)return {data:{files:[
+    folder,file('root_oldfile_12345',FOLDER),file('root_newfile_12345',FOLDER,now)
+   ],nextPageToken:'second'}};
+   return {data:{files:[file('root_second_12345',FOLDER,now)]}};
   }
   if(opts.params.q.includes("'"+OTHER+"' in parents"))return {data:{files:[
-   nestedFolder,makeFile('graphics_new_123456',OTHER,recent),
-   makeFile('not_this_root_12345','some_other_folder',recent)
+   nested,file('graphics_old_123456',OTHER),file('outside_folder_12345',FOLDER),
+   {id:'drive_shortcut_12345',name:'Shortcut',mimeType:'application/vnd.google-apps.shortcut',parents:[OTHER]}
   ]}};
   if(opts.params.q.includes("'"+FILE+"' in parents"))return {data:{files:[
-   makeFile('promo_newfile_12345',FILE,recent),
-   makeFile('generated_pre_12345',FILE,recent,PREVIEW_ASSET_PREFIX+'preview.mp4')
+   file('promo_oldfile_12345',FILE),file('graphics_old_123456',FILE),
+   file('generated_pre_12345',FILE,now,PREVIEW_ASSET_PREFIX+'preview.mp4')
   ]}};
   throw Error('Unexpected folder');
  }});
- assert.equal(await drive.recentCount(),4);
- const previous=calls.length;
- assert.equal(await drive.recentCount(),4,'recent dashboard count is cached for the current portal');
- assert.equal(calls.length,previous,'cached result avoids all subsequent Drive requests');
- drive.invalidateRecentCount();
- assert.equal(await drive.recentCount(),4);
- assert.equal(calls.length,previous*2,'an explicit resource mutation invalidates the cached total');
+ const result=await drive.scanResourceFiles();
+ assert.deepEqual(result.map(f=>f.id).sort(),[
+  'root_oldfile_12345','root_newfile_12345','root_second_12345',
+  'graphics_old_123456','promo_oldfile_12345'
+ ].sort());
+ assert.equal(result.find(f=>f.id==='root_oldfile_12345').createdTime,old);
+ assert.equal(calls.length,4);
+ // Snapshots are demand driven; caching and de-duplication belong to the
+ // shared PostgreSQL-backed counter, not the Drive connector.
+ await drive.scanResourceFiles({includeCreatedTime:false});
+ assert.equal(calls.length,8);
+ assert.ok(calls.slice(4).every(call=>!call.params.fields.includes('createdTime')),
+  'subsequent scans avoid downloading creation dates');
 });
 
-test('simultaneous recent-count calls share one scan and ignore results invalidated mid-scan',async()=>{
- const now=new Date().toISOString();
- let release,requests=0;
- const first=new Promise(resolve=>{release=resolve;});
- const firstFile={id:'recent_first_12345',name:'First',mimeType:'image/png',
-  parents:[FOLDER],createdTime:now};
- const secondFile={id:'recent_second_12345',name:'Second',mimeType:'image/png',
-  parents:[FOLDER],createdTime:now};
- const drive=createResourceDrive({folderId:FOLDER,request:async()=>{
-  requests++;
-  if(requests===1)return first;
-  return {data:{files:[firstFile,secondFile]}};
+test('snapshot rejects a partial Drive traversal instead of reporting a false count',async()=>{
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.params.q.includes("'"+FOLDER+"' in parents"))return {data:{files:[
+   {id:OTHER,name:'Folder',mimeType:'application/vnd.google-apps.folder',parents:[FOLDER]}
+  ]}};
+  throw Error('Drive unavailable');
  }});
- const a=drive.recentCount(),b=drive.recentCount();
- assert.equal(requests,1,'concurrent members share a single Drive query');
- drive.invalidateRecentCount();
- const c=drive.recentCount();
- assert.equal(requests,2,'an invalidation launches a new scan instead of waiting for stale data');
- release({data:{files:[firstFile]}});
- assert.deepEqual(await Promise.all([a,b,c]),[2,2,2],
-  'every caller must use the post-invalidation result, even if sharing an old scan');
- assert.equal(await drive.recentCount(),2);
- assert.equal(requests,2);
+ await assert.rejects(drive.scanResourceFiles(),/Drive unavailable/);
+});
+
+
+test('malformed Drive listings never masquerade as empty resource folders',async()=>{
+ for(const data of [{}, {files:null}, {files:[],nextPageToken:123},
+  {files:[{id:FILE,name:'Incomplete',mimeType:'application/pdf'}]},
+  {files:[{id:'not valid id',name:'Broken',mimeType:'application/pdf',parents:[FOLDER]}]}]){
+  const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});
+  await assert.rejects(drive.scanResourceFiles(),/incomplete resource listing/);
+ }
 });

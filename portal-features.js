@@ -94,7 +94,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
   const order=focus?'(a.id=$4::bigint) DESC,':'';
   const {rows}=await pool.query(`SELECT a.id::text,a.title,a.body,a.audience,a.requires_ack,a.pinned,a.revision,
    a.creator_name,a.created_at,a.updated_at,
-   COALESCE(r.revision=a.revision,FALSE) AS is_read,
+   (r.announcement_id IS NOT NULL) AS is_read,
    COALESCE(k.revision=a.revision::text,FALSE) AS is_acknowledged
    FROM portal_announcements a
    LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1
@@ -134,7 +134,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
-  await changes(req.user,'announcement_updated',a.title,'Acknowledgments reset after editing');
+  await changes(req.user,'announcement_updated',a.title,'Read status preserved; acknowledgments reset after editing');
   res.json({item:rows[0]});
  }catch(e){next(e);}});
  app.delete('/api/announcements/:id',...admin,async(req,res,next)=>{try{

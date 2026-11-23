@@ -84,7 +84,7 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  assert.equal(update.status,200);
  const revised=await req('/api/announcements','leader');
  assert.equal(revised.body.items[0].is_acknowledged,false);
- assert.equal(revised.body.items[0].is_read,false);
+ assert.equal(revised.body.items[0].is_read,true,'editing must not make a previously read announcement unread');
  // Explicit "Mark read" still works without acknowledging revised content.
  assert.equal((await req('/api/announcements/'+id+'/read','leader','POST')).status,200);
  const readOnly=await req('/api/announcements','leader');
@@ -93,6 +93,30 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  assert.equal((await req('/api/announcements/'+id,'leader','DELETE')).status,403);
  assert.equal((await req('/api/announcements/'+id,'admin','DELETE')).status,200);
  assert.equal((await req('/api/announcements','leader')).body.items.length,0);
+});
+test('announcement edits preserve read status independently for every member',async t=>{
+ const {req}=await setup(t);
+ const a={title:'Policy notice',body:'Please review.',audience:'all',requires_ack:false,pinned:false};
+ const made=await req('/api/announcements','admin','POST',a);
+ assert.equal(made.status,201);
+ const id=made.body.item.id;
+ assert.equal((await req('/api/announcements','leader')).body.items[0].is_read,false);
+ assert.equal((await req('/api/announcements/'+id+'/read','leader','POST')).status,200);
+ assert.equal((await req('/api/announcements','leader')).body.items[0].is_read,true);
+ // Editing title, content, audience or pin state must not reset anyone's read status.
+ const edited=await req('/api/announcements/'+id,'admin','PATCH',
+  {...a,title:'Updated policy',body:'New details.',pinned:true,requires_ack:true});
+ assert.equal(edited.status,200);
+ const leader=(await req('/api/announcements','leader')).body.items[0];
+ const volunteer=(await req('/api/announcements','volunteer')).body.items[0];
+ assert.equal(leader.is_read,true);
+ assert.equal(volunteer.is_read,false,'members who never read the announcement remain unread');
+ assert.equal(leader.is_acknowledged,false,'new acknowledgment still requires an explicit action');
+ assert.equal((await req('/api/announcements/'+id+'/acknowledge','leader','POST')).status,200);
+ const again=(await req('/api/announcements','leader')).body.items[0];
+ assert.equal(again.is_read,true);
+ assert.equal(again.is_acknowledged,true);
+ assert.equal((await req('/api/announcements','volunteer')).body.items[0].is_read,false);
 });
 test('revoked administrator cannot create, edit, or archive an announcement with stale credentials',async t=>{
  const {req,pg}=await setup(t);

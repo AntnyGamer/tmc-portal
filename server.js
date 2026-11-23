@@ -12,6 +12,7 @@ const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./task-not
 const {databaseUrl}=require('./database-url');
 const {createDonationSheet}=require('./donation-sheet');
 const {createResourceDrive}=require('./drive-resources');
+const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./resource-recency');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket}=require('./video-tickets');
 const {serveVideo}=require('./video-worker/index.mjs');
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./video-preparation');
@@ -77,6 +78,7 @@ if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
 if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
+const resourceRecency=createRecentResourceCounter({pool,drives:resourceDrives});
 let passwordJobs=0;
 async function hashPassword(password,salt){
  if(passwordJobs>=4){const error=Error('Password service busy. Try again shortly.');error.status=503;throw error;}
@@ -327,6 +329,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${FEATURES_SCHEMA}
+ ${RESOURCE_RECENCY_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -1104,12 +1107,12 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
  res.json({configured:true,files,path,nextPageToken,canManage:req.user.level==='admin',scope});
 }catch(error){next(error);}});
-// The member dashboard needs a recent-file total across nested resource
-// folders; loading the root list alone returns category folders, not files.
+// Count resources first made available in the shared portal library within
+// seven days. Historical Drive creation timestamps are only used for migration.
 app.get('/api/resources/recent-count',session,requireMember,db,async(req,res,next)=>{try{
- const {drive}=resourceContext(req);
+ const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,count:null});
- res.json({configured:true,count:await drive.recentCount()});
+ res.json({configured:true,count:await resourceRecency.recentCount(scope)});
 }catch(error){next(error);}});
 async function sendResourceStream(req,res,next,mode){
  try{
@@ -1275,7 +1278,7 @@ app.post('/api/resources',session,requireMember,requireAdmin,db,
  if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
  const {scope,drive}=resourceContext(req);
  const file=await drive.upload({name,buffer:req.body,folder:req.query.folder});
- drive.invalidateRecentCount();
+ resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){next(error);}});
@@ -1288,7 +1291,7 @@ app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,r
 app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
- drive.invalidateRecentCount();
+ resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});
 }catch(error){next(error);}});
