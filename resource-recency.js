@@ -62,19 +62,17 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
     return readState(scope);
    }
    const baseline=!previous;
-   const nowIso=now.toISOString();
-   const dates=files.map(file=>{
-    if(!baseline)return nowIso;
+   const dates=baseline?files.map(file=>{
     const created=Date.parse(file.createdTime||'');
     return created>=cutoff&&created<=now.getTime()?file.createdTime:OLD_DATE;
-   });
-   // Upsert in bulk; ON CONFLICT never changes first_available_at.
-   // A move inside the resource tree preserves its original Drive file ID.
+   }):null;
+   // Send timestamps only for the migration snapshot. Later scans send IDs
+   // alone and let PostgreSQL timestamp new entries consistently.
    if(ids.length)await client.query(`INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
-    SELECT $1, entries.id, entries.available, TRUE
-    FROM UNNEST($2::text[],$3::timestamptz[]) AS entries(id,available)
+    SELECT $1, entries.id, ${baseline?'entries.available':'NOW()'}, TRUE
+    FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
     ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
-    WHERE portal_resource_seen.present=FALSE`,[scope,ids,dates]);
+    WHERE portal_resource_seen.present=FALSE`,baseline?[scope,ids,dates]:[scope,ids]);
    // When files leave shared resources they no longer contribute to the badge,
    // but their permanent ID history survives re-entry and folder moves.
    await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
