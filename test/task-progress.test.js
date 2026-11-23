@@ -17,7 +17,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword}=require('../server');
-const {queueDeadlineReminders}=require('../task-notifications');
+const {queueDeadlineReminders}=require('../src/portal/task-notifications');
 
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;

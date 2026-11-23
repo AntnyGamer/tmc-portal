@@ -3,9 +3,9 @@ const crypto=require('node:crypto');
 const {Readable}=require('node:stream');
 const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
-const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('./video-tickets');
-const {serveVideo}=require('./video-worker/index.mjs');
-const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('./video-preparation');
+const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('../video/video-tickets');
+const {serveVideo}=require('../../video-worker/index.mjs');
+const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('../video/video-preparation');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.

@@ -1,8 +1,8 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createVideoViewRegistry}=require('../video-viewing');
-const {createVideoPreparationQueue,preparePoster}=require('../video-preparation');
+const {createVideoViewRegistry}=require('../src/video/video-viewing');
+const {createVideoPreparationQueue,preparePoster}=require('../src/video/video-preparation');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {mkdtemp,readFile,rm}=require('node:fs/promises');
 const {Readable}=require('node:stream');

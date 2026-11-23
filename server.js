@@ -7,20 +7,20 @@ const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
-const {advanceTaskCycles}=require('./task-cycles');
-const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./task-notifications');
-const {databaseUrl}=require('./database-url');
-const {createDonationSheet}=require('./donation-sheet');
-const {createResourceDrive}=require('./drive-resources');
-const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./resource-recency');
-const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket}=require('./video-tickets');
+const {databaseUrl}=require('./src/data/database-url');
+const {createDonationSheet}=require('./src/data/donation-sheet');
+const {createResourceDrive}=require('./src/data/drive-resources');
+const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
+const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./src/portal/portal-features');
+const {advanceTaskCycles}=require('./src/portal/task-cycles');
+const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
+const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
+const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./src/notifications/push-alerts');
+const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
+ previewAssetSource}=require('./src/video/video-tickets');
+const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
+const {createVideoViewRegistry,validViewId}=require('./src/video/video-viewing');
 const {serveVideo}=require('./video-worker/index.mjs');
-const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./video-preparation');
-const {createVideoViewRegistry,validViewId}=require('./video-viewing');
-const {previewAssetSource}=require('./video-tickets');
-const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./portal-features');
-const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./email-delivery');
-const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./push-alerts');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -925,7 +925,6 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
  if(before===undefined)page.unread_count=result.rows[0].unread_count;
  res.json(page);
 }catch(error){next(error);}});
-// A consistent, private admin backup. Password hashes, sessions, and donation-sheet contents are excluded.
 // Browser Push API: an endpoint belongs to one signed-in person on one device.
 // Subscription endpoints are bearer capabilities, never included in public responses.
 app.get('/api/push',session,requireMember,db,(req,res)=>{
