@@ -33,7 +33,7 @@ async function setup(t){
  };
  const member=(req,res,next)=>req.user?next():res.status(401).json({error:'Login required'});
  const admin=(req,res,next)=>req.user?.level==='admin'?next():res.status(403).json({error:'Admin required'});
- registerPortalFeatures(app,{pool:pg,session:fakeSession,requireMember:member,requireAdmin:admin,db:(req,res,next)=>next(),
+ registerPortalFeatures(app,{pool:pg,session:fakeSession,requireMember:member,requireAdmin:admin,
   safeId:v=>/^[1-9][0-9]{0,17}$/.test(v)?v:null,
   parseTimestampCursor:encoded=>{
    if(encoded===undefined)return {beforeDate:null,beforeId:null};

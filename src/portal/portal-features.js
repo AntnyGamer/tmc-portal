@@ -68,8 +68,8 @@ function scopeFrom(request){
  if(scope==='admin'&&request.user?.level!=='admin')throw bad('Administrator access required.',403);
  return scope;
 }
-function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor}){
- const member=[session,requireMember,db],admin=[session,requireMember,requireAdmin,db];
+function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor}){
+ const member=[session,requireMember],admin=[...member,requireAdmin];
  async function changes(actor,action,subject,detail){
   try{await recordActivity(pool,actor,action,subject,detail);}
   catch(e){console.error('Portal audit write failed:',e.code||e.name);}

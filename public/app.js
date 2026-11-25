@@ -26,7 +26,9 @@ function closeVideoView(){
  const view=activeVideoView;
  activeVideoView=null;
  clearInterval(videoViewHeartbeat);videoViewHeartbeat=null;
- if(!view)return;
+ if(view)releaseVideoView(view);
+}
+function releaseVideoView(view){
  // keepalive lets this cleanup request finish even while the page closes.
  const url='/api/resources/'+encodeURIComponent(view.id)+'/video-close?scope='+view.scope;
  void fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,
@@ -1059,9 +1061,7 @@ async function openResourcePreview(file){
    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated()){
     // If the close request raced the initial ticket, release the late lease too.
     if(activeVideoView===view)closeVideoView();
-    else void fetch('/api/resources/'+id+'/video-close?scope='+view.scope,{method:'POST',
-     credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({view_id:viewId})}).catch(()=>{});
+    else releaseVideoView(view);
     return;
    }
    videoViewHeartbeat=setInterval(()=>{
@@ -1360,7 +1360,6 @@ $('shortcutResources').addEventListener('click',()=>{
  resources.scope='member';resources.folderId=null;resources.path=[];$('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
  $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
  $('resourcesDialog').showModal();
- $('resourcesHistory').classList.toggle('hidden',!state.admin);
  loadResources();
  if(state.admin&&$('resourcesHistoryPanel').open)void loadResourceActivity();
 });
@@ -1413,6 +1412,13 @@ $('resourcesUpload').addEventListener('click',async()=>{
  }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
  finally{if(version===sessionVersion){button.disabled=false;input.disabled=false;}}
 });
+function startResourceDownload(url,name){
+ const link=document.createElement('a');
+ link.href=url;link.rel='noreferrer';link.download=name;
+ document.body.append(link);
+ link.click();
+ link.remove();
+}
 $('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;
  const download=event.target.closest('button[data-resource-download]');
@@ -1423,9 +1429,7 @@ $('resourcesList').addEventListener('click',async event=>{
   try{
    const result=await api(resourcePath('/'+encodeURIComponent(file.id)+'/video-ticket'));
    if(version!==sessionVersion||!authenticated())return;
-   const link=document.createElement('a');
-   link.href=result.downloadUrl;link.rel='noreferrer';link.download=file.name;
-   document.body.append(link);link.click();link.remove();
+   startResourceDownload(result.downloadUrl,file.name);
   }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
   finally{download.disabled=false;}
   return;
@@ -1504,9 +1508,7 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
   const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
   if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
   const file=resources.fileById.get(id);
-  const anchor=document.createElement('a');
-  anchor.href=next.downloadUrl;anchor.rel='noreferrer';anchor.download=file?.name||'video';
-  document.body.append(anchor);anchor.click();anchor.remove();
+  startResourceDownload(next.downloadUrl,file?.name||'video');
  }catch(error){
   if(version===sessionVersion&&requestNumber===videoPreviewRequest)
    $('resourcePreviewMessage').textContent=error.message;

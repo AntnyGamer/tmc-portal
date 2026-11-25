@@ -8,7 +8,7 @@ const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
-const {createDonationSheet}=require('./src/data/donation-sheet');
+const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
@@ -340,11 +340,12 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
  `);
 }
-async function db(req,res,next){try{if(pool)await initDb();else if(!TEST_MODE)throw Error('Missing pool');next();}catch(err){console.error('Database unavailable:',err.code||err.name);res.status(503).json({error:'Database temporarily unavailable.'});}}
+async function ensureDatabase(req,res,next){try{if(pool)await initDb();else if(!TEST_MODE)throw Error('Missing pool');next();}catch(err){console.error('Database unavailable:',err.code||err.name);res.status(503).json({error:'Database temporarily unavailable.'});}}
 async function session(req,res,next){
  const u=currentUser(req);
  if(!u){req.user=null;return next();}
  try{
+  // Signed-in routes already initialize the database as part of session validation.
   await initDb();
   const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active,p.other_label
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
@@ -428,13 +429,13 @@ async function adminWrite(user,work){
 }
 app.get('/health',(req,res)=>res.json({ok:true}));
 app.get('/api/session',session,(req,res)=>res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt)}));
-app.get('/api/people-options',db,async(req,res,next)=>{try{
+app.get('/api/people-options',ensureDatabase,async(req,res,next)=>{try{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const {rows}=await pool.query('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name',[area]);
  res.json({people:rows});
 }catch(err){next(err);}});
-app.post('/api/member',throttle('member'),db,async(req,res,next)=>{try{
+app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{try{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const personId=safeId(req.body?.person_id),password=req.body?.password;
@@ -463,19 +464,19 @@ function validPreferencePatch(value){
   Object.keys(value).length===3&&
   Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.prototype.hasOwnProperty.call(value,key)&&VALID_UI_PREFERENCES[key].includes(value[key]));
 }
-app.get('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
-app.patch('/api/settings',session,requireMember,db,async(req,res,next)=>{try{
+app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
  if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, and date format.'});
  const {rows}=await pool.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1 AND is_active=TRUE RETURNING ui_preferences',
   [req.user.personId,JSON.stringify(req.body)]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
-app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),db,async(req,res,next)=>{try{
+app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res,next)=>{try{
  if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
  const client=await pool.connect();
@@ -517,7 +518,7 @@ app.post('/api/lock',async(req,res,next)=>{try{
  clearSession(res);res.json({ok:true});
  }catch(error){next(error);}
 });
-app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
@@ -526,7 +527,7 @@ app.get('/api/overview',session,requireMember,db,async(req,res,next)=>{try{
  ]);
  res.json({ranks:RANKS,people:p.rows.map(x=>req.user.level==='admin'?x:{id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label,participation_mode:x.participation_mode}),tasks:t.rows});
 }catch(err){next(err);}});
-app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/archive',session,requireMember,async(req,res,next)=>{try{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid archive cursor.'});}
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
@@ -539,7 +540,7 @@ app.get('/api/archive',session,requireMember,db,async(req,res,next)=>{try{
  const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
  res.json({tasks,nextCursor});
 }catch(error){next(error);}});
-app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
@@ -559,7 +560,7 @@ app.post('/api/people',session,requireMember,requireAdmin,db,async(req,res,next)
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
-app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  let portalType=req.body?.portal_type;
  const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
@@ -602,7 +603,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
 // Administrator-managed inactivity: retain assignments/history but immediately revoke sessions.
-app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
@@ -621,7 +622,7 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,db,async(r
 
 // Six-digit activation codes are shown only to administrators and stored as keyed hashes.
 const activationDigest=code=>crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex');
-app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
  const digest=activationDigest(code);
@@ -637,7 +638,7 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,db,asyn
  res.status(result.status).json(result.body);
 }catch(error){next(error);}});
 
-app.post('/api/activate',throttle('activation'),db,async(req,res,next)=>{try{
+app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,next)=>{try{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const id=safeId(req.body?.person_id),code=req.body?.code,password=req.body?.password;
@@ -654,7 +655,7 @@ app.post('/api/activate',throttle('activation'),db,async(req,res,next)=>{try{
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
 }catch(error){next(error);}});
-app.delete('/api/people/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await adminWrite(req.user,async client=>{
@@ -682,7 +683,7 @@ function parseTask(b,existing={}){
  }
  return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null&&dueAt!==null?new Date(dueAt).toISOString():null,repeatDays,goalCount};
 }
-app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.post('/api/tasks',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
  if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
  const result=await adminWrite(req.user,async client=>{
@@ -695,7 +696,7 @@ app.post('/api/tasks',session,requireMember,requireAdmin,db,async(req,res,next)=
   return {status:201,body:r.rows[0]};
  });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
-app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   await advanceTaskCycles(client,id);
@@ -742,7 +743,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,n
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
 // Every new task starts Accepted. Only the current assignee can change the response.
-app.post('/api/tasks/:id/response',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
  if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
  const note=status==='accepted'?'':rawNote.trim();
@@ -770,7 +771,7 @@ app.post('/api/tasks/:id/response',session,requireMember,db,async(req,res,next)=
  res.json({ok:true,...rows[0]});
 }catch(error){next(error);}});
 // Assigned members may flag or resolve a blocked task, but cannot alter others' tasks.
-app.post('/api/tasks/:id/blocked',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
  if(!id||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)return res.status(400).json({error:'Choose whether the task is blocked and add an optional note (500 characters maximum).'});
  const note=blocked?reason.trim():'';
@@ -801,7 +802,7 @@ app.post('/api/tasks/:id/blocked',session,requireMember,db,async(req,res,next)=>
 }catch(error){next(error);}});
 
 // Undo only your own recent one-time completion. Goal progress stays below its target.
-app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/undo',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const {rows}=await pool.query(`WITH undone AS (
   UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
@@ -821,7 +822,7 @@ app.post('/api/tasks/:id/undo',session,requireMember,db,async(req,res,next)=>{tr
  res.json({ok:true,...rows[0]});
 }catch(error){next(error);}});
 
-app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)=>{try{
+app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
  const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
@@ -835,7 +836,7 @@ app.patch('/api/tasks/:id/progress',session,requireMember,db,async(req,res,next)
  if(current.rows[0].blocked_at)return res.status(409).json({error:'Unblock the task before updating progress.'});
  res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
 }catch(error){next(error);}});
-app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/tasks/:id/history',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,visibleGroup(req.user),personalProfileId(req.user)]);
  if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
@@ -844,13 +845,13 @@ app.get('/api/tasks/:id/history',session,requireMember,db,async(req,res,next)=>{
   FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user),personalProfileId(req.user)]);
  res.json({cycles:result.rows});
 }catch(error){next(error);}});
-app.post('/api/tasks/:id/complete',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/complete',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const r=await completeTask(pool,id,req.user.personId);
  if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
  res.json({ok:true});
 }catch(err){next(err);}});
-app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING id,title',[id,req.user.personId]);
@@ -859,7 +860,7 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,db,async(req,res,
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 // Deletions are recoverable by admins for 30 days; after that they are purged.
-app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.get('/api/trash',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
  await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
@@ -872,7 +873,7 @@ app.get('/api/trash',session,requireMember,requireAdmin,db,async(req,res,next)=>
  const page=rows.slice(0,30),last=page.at(-1);
  res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
 }catch(err){next(err);}});
-app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
@@ -885,7 +886,7 @@ app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,db,async(re
  res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 
-app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
@@ -929,11 +930,11 @@ app.get('/api/notifications',session,requireMember,db,async(req,res,next)=>{try{
 }catch(error){next(error);}});
 // Browser Push API: an endpoint belongs to one signed-in person on one device.
 // Subscription endpoints are bearer capabilities, never included in public responses.
-app.get('/api/push',session,requireMember,db,(req,res)=>{
+app.get('/api/push',session,requireMember,(req,res)=>{
  const key=vapidKey();
  res.json({configured:Boolean(key),publicKey:key?.publicKey||null});
 });
-app.post('/api/push/status',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/push/status',session,requireMember,async(req,res,next)=>{try{
  if(!pushAvailable())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
@@ -942,7 +943,7 @@ app.post('/api/push/status',session,requireMember,db,async(req,res,next)=>{try{
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false});
 }catch(error){next(error);}});
-app.post('/api/push/subscription',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
  if(!pushAvailable())return res.status(503).json({error:'Push notifications are not configured yet.'});
  const {endpoint,tasksEnabled,announcementsEnabled}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean')
@@ -971,14 +972,14 @@ app.post('/api/push/subscription',session,requireMember,db,async(req,res,next)=>
   [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id]);
  res.json({subscribed:true,tasksEnabled,announcementsEnabled});
 }catch(error){next(error);}});
-app.delete('/api/push/subscription',session,requireMember,db,async(req,res,next)=>{try{
+app.delete('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
  if(!validEndpoint(req.body?.endpoint))return res.status(400).json({error:'Invalid device subscription.'});
  await pool.query('DELETE FROM web_push_subscriptions WHERE person_id=$1 AND endpoint=$2',
   [req.user.personId,req.body.endpoint]);
  res.json({ok:true});
 }catch(error){next(error);}});
 
-app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,next)=>{
+app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res,next)=>{
  const client=await pool.connect();
  try{
   await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -1001,7 +1002,7 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,db,async(req,res,
  finally{client.release();}
 });
 // Members choose their own verified email address. Administrators cannot opt in other users.
-app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT email_address,email_enabled,email_announcements_enabled,email_pending_tasks,email_pending_announcements,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
@@ -1012,11 +1013,11 @@ app.get('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
   prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
 }catch(error){next(error);}});
-app.post('/api/email-preferences/skip',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/email-preferences/skip',session,requireMember,async(req,res,next)=>{try{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
  res.json({ok:true});
 }catch(error){next(error);}});
-app.post('/api/email-preferences',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
  const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
  if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean')
   return res.status(400).json({error:'Choose which email alerts you want.'});
@@ -1091,7 +1092,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
 registerPortalFeatures(app,{
- pool,session,requireMember,requireAdmin,db,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
+ pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
 });
 // Private resource access is scoped to the signed-in account and requested folder.
 function resourceContext(req){
@@ -1102,7 +1103,7 @@ async function logResourceEvent(user,action,name,scope){
  try{await recordActivity(pool,user,action,name,'Folder: '+(scope==='admin'?'Admin-only':'Shared'));}
  catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
 }
-app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const canManage=req.user.level==='admin';
  if(!drive.enabled())return res.json({configured:false,files:[],canManage,scope});
@@ -1111,7 +1112,7 @@ app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
 }catch(error){next(error);}});
 // Count resources first made available in the shared portal library within
 // seven days. Historical Drive creation timestamps are only used for migration.
-app.get('/api/resources/recent-count',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/resources/recent-count',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,count:null});
  res.json({configured:true,count:await resourceRecency.recentCount(scope)});
@@ -1177,7 +1178,7 @@ async function purgeOldVideoAssets(){
 const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();},15*60_000);
 staleVideoTimer.unref?.();
 
-app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,next)=>{try{
  const viewId=validViewId(req.query.view);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
@@ -1189,7 +1190,7 @@ app.get('/api/resources/:id/video-ticket',session,requireMember,db,async(req,res
  issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&(!playback||!poster),viewId,Boolean(poster));
 }catch(error){next(error);}});
 
-app.post('/api/resources/:id/video-compatible',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res,next)=>{try{
  const viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
@@ -1208,20 +1209,20 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,db,async(re
  res.status(202).set('Retry-After','3').json({preparing:true});
 }catch(error){next(error);}});
 
-app.post('/api/resources/:id/video-keepalive',session,requireMember,db,(req,res)=>{try{
+app.post('/api/resources/:id/video-keepalive',session,requireMember,(req,res)=>{try{
  const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  if(!videoViews.keepAlive(scope,req.params.id,req.user.sid,viewId))return res.status(404).json({error:'Video preview expired.'});
  res.json({ok:true});
 }catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
-app.post('/api/resources/:id/video-close',session,requireMember,db,(req,res)=>{try{
+app.post('/api/resources/:id/video-close',session,requireMember,(req,res)=>{try{
  const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  videoViews.close(scope,req.params.id,req.user.sid,viewId);
  res.json({ok:true});
 }catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
 
-app.get('/api/resources/:id/video-stream',session,requireMember,db,async(req,res,next)=>{try{
+app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const mode=req.query.mode;
  if(!['watch','download'].includes(mode))return res.status(400).json({error:'Invalid video mode.'});
@@ -1270,7 +1271,7 @@ app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
 app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
 app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
 app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
-app.post('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const policy=uploadPolicy(req.user);
  if(!policy)return res.status(403).json({error:'Upload access requires a member or leadership account.'});
@@ -1288,26 +1289,26 @@ app.post('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
 }catch(error){if(!res.destroyed)next(error);}});
-app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
  res.json({file,previousName});
 }catch(error){next(error);}});
-app.delete('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
+app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
  resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});
 }catch(error){next(error);}});
-app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc/edit'}));
+app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/'+SPREADSHEET_ID+'/edit'}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
  const start=req.query.start===undefined?1:Number(req.query.start);
  if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
  res.json(await donationSheet.read({sheetId:req.query.sheetId,start}));
 }catch(error){next(error);}});
-app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
+app.patch('/api/donation-sheet',session,requireMember,async(req,res,next)=>{
  let client;
  try{
   client=await pool.connect();
@@ -1320,7 +1321,7 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
   await client.query('COMMIT');res.json(result);
  }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
 });
-app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
+app.post('/api/notifications/read',session,requireMember,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
 }catch(error){next(error);}});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
@@ -1361,4 +1362,4 @@ if(require.main===module)initDb().then(()=>{
  const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
-module.exports={app,RANKS,hashPassword,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
+module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

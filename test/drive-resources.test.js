@@ -2,16 +2,27 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {Readable}=require('node:stream');
+const {mkdtemp,rm,writeFile}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
 const {createResourceDrive,safeName}=require('../src/data/drive-resources');
 const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const FILE='1saPzq4v1GdKX6T23bYT';
 const OTHER='1TnC38wNAd8PPkn9eXYz';
 
+async function uploadFixture(t,bytes){
+ const directory=await mkdtemp(join(tmpdir(),'tmc-drive-test-'));
+ t.after(()=>rm(directory,{recursive:true,force:true}));
+ const filePath=join(directory,'resource');
+ await writeFile(filePath,bytes);
+ return filePath;
+}
+
 test('resources are unavailable without authorized Google credentials',async()=>{
  const drive=createResourceDrive({});
  assert.equal(drive.enabled(),false);
- await assert.rejects(()=>drive.list(),{status:503});
+ await assert.rejects(()=>drive.browse(),{status:503});
  assert.equal(safeName('../private'),null);
  assert.equal(safeName('x\nfile'),null);
  assert.equal(safeName('quarterly-report.pdf'),'quarterly-report.pdf');
@@ -47,7 +58,7 @@ test('the reader lists direct files and folders, but never Drive shortcuts',asyn
    {id:'18cf67M28ph2QdkJ99L',name:'Shortcut',mimeType:'application/vnd.google-apps.shortcut'}
   ]}};
  }});
- const files=await drive.list();
+ const {files}=await drive.browse();
  assert.equal(files.length,2);
  assert.equal(files[0].name,'Membership guide.pdf');
  assert.equal(files[1].mimeType,'application/vnd.google-apps.folder');
@@ -55,7 +66,7 @@ test('the reader lists direct files and folders, but never Drive shortcuts',asyn
  assert.equal(sent.params.pageSize,100);
 });
 
-test('nested folders can be browsed and their files can be downloaded and uploaded securely',async()=>{
+test('nested folders can be browsed and their files can be downloaded and uploaded securely',async t=>{
  const nested=OTHER,calls=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
@@ -76,19 +87,21 @@ test('nested folders can be browsed and their files can be downloaded and upload
  const download=await drive.download(FILE);
  const parts=[];for await(const part of download.stream)parts.push(part);
  assert.equal(Buffer.concat(parts.map(part=>Buffer.from(part))).toString(),'private file');
- await drive.upload({name:'New.pdf',buffer:Buffer.from('PDF'),folder:nested});
+ const filePath=await uploadFixture(t,'PDF');
+ await drive.upload({name:'New.pdf',filePath,folder:nested});
  const create=calls.find(call=>call.method==='POST');
  assert.ok(create.data.includes(Buffer.from('"parents":["'+nested+'"]')));
 });
 
-test('folders outside the authorized tree cannot be listed or used for uploads',async()=>{
+test('folders outside the authorized tree cannot be listed or used for uploads',async t=>{
  const outsider=OTHER,drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   if(opts.url.endsWith('/'+outsider))
    return {data:{id:outsider,name:'Outsider',mimeType:'application/vnd.google-apps.folder',parents:['outside']}};
   throw Error('Outside folders must never be listed or changed');
  }});
  await assert.rejects(()=>drive.browse(outsider),{status:404});
- await assert.rejects(()=>drive.upload({name:'New.pdf',buffer:Buffer.from('PDF'),folder:outsider}),{status:404});
+ const filePath=await uploadFixture(t,'PDF');
+ await assert.rejects(()=>drive.upload({name:'New.pdf',filePath,folder:outsider}),{status:404});
  await assert.rejects(()=>drive.browse('../escape'),{status:400});
 });
 
@@ -107,15 +120,16 @@ test('file access checks direct parent before reading or changing bytes',async()
  await assert.rejects(()=>drive.download('..'),{status:400});
 });
 
-test('upload enforces a small file allowlist and pins the parent folder server-side',async()=>{
+test('upload enforces a small file allowlist and pins the parent folder server-side',async t=>{
  let operation;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   operation=opts;
   return {data:{id:FILE,name:'Guide.pdf',mimeType:'application/pdf',size:'10'}};
  }});
- for(const name of ['virus.html','widget.svg','script.js','../secret.pdf',''])await assert.rejects(()=>drive.upload({name,buffer:Buffer.from('safe')}),{status:400});
- await assert.rejects(()=>drive.upload({name:'Big.pdf',buffer:Buffer.alloc(11),maxBytes:10}),{status:413});
- const result=await drive.upload({name:'Guide.pdf',buffer:Buffer.from('sample pdf')});
+ const filePath=await uploadFixture(t,'sample pdf');
+ for(const name of ['virus.html','widget.svg','script.js','../secret.pdf',''])await assert.rejects(()=>drive.upload({name,filePath}),{status:400});
+ await assert.rejects(()=>drive.upload({name:'Big.pdf',filePath,maxBytes:9}),{status:413});
+ const result=await drive.upload({name:'Guide.pdf',filePath});
  assert.equal(result.name,'Guide.pdf');
  assert.equal(operation.method,'POST');
  assert.match(operation.url,/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files$/);
@@ -124,7 +138,7 @@ test('upload enforces a small file allowlist and pins the parent folder server-s
  assert.match(operation.headers['Content-Type'],/^multipart\/related; boundary=/);
 });
 
-test('large resource uploads resume at the range confirmed by Drive',async()=>{
+test('large resource uploads resume at the range confirmed by Drive',async t=>{
  const size=5*1024*1024+1,chunkSize=4*1024*1024;
  const buffer=Buffer.alloc(size,7);
  buffer[chunkSize-2]=9;
@@ -148,28 +162,31 @@ test('large resource uploads resume at the range confirmed by Drive',async()=>{
   assert.equal(opts.data[0],9,'Only the acknowledged part of the first chunk may be skipped');
   return {status:201,data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(size)}};
  }});
- assert.equal((await drive.upload({name:'Large.pdf',buffer})).name,'Large.pdf');
+ const filePath=await uploadFixture(t,buffer);
+ assert.equal((await drive.upload({name:'Large.pdf',filePath})).name,'Large.pdf');
  assert.equal(calls.length,3);
 });
 
-test('Drive upload refuses a resumable session outside the Google API host',async()=>{
+test('Drive upload refuses a resumable session outside the Google API host',async t=>{
  const drive=createResourceDrive({request:async()=>({headers:{location:'https://elsewhere.example/collect'},data:null})});
- await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+ const filePath=await uploadFixture(t,Buffer.alloc(5*1024*1024+1));
+ await assert.rejects(()=>drive.upload({name:'Large.pdf',filePath}),{status:503});
 });
 
-test('resumable Drive uploads reject credentials, custom ports and fragments before sending bytes',async()=>{
+test('resumable Drive uploads reject credentials, custom ports and fragments before sending bytes',async t=>{
  const urls=[
   'https://user:secret@www.googleapis.com/upload/drive/v3/files?upload_id=opaque',
   'https://www.googleapis.com:444/upload/drive/v3/files?upload_id=opaque',
   'https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque#fragment'
  ];
+ const filePath=await uploadFixture(t,Buffer.alloc(5*1024*1024+1));
  for(const location of urls){
   let puts=0;
   const drive=createResourceDrive({request:async opts=>{
    if(opts.method==='PUT')puts++;
    return {headers:{location},data:null};
   }});
-  await assert.rejects(()=>drive.upload({name:'Large.pdf',buffer:Buffer.alloc(5*1024*1024+1)}),{status:503});
+  await assert.rejects(()=>drive.upload({name:'Large.pdf',filePath}),{status:503});
   assert.equal(puts,0,'unsafe upload URLs must never receive file bytes');
  }
 });
@@ -193,7 +210,7 @@ test('Drive lists thumbnails without revealing their private short-lived URLs',a
   return {data:{files:[{id:FILE,name:'Flyer.png',mimeType:'image/png',
    hasThumbnail:true,thumbnailLink:'https://lh3.googleusercontent.com/private-thumbnail'}]}};
  }});
- const files=await drive.list();
+ const {files}=await drive.browse();
  assert.equal(files[0].hasThumbnail,true);
  assert.equal(files[0].thumbnailLink,undefined);
  assert.equal(JSON.stringify(files).includes('googleusercontent'),false);
