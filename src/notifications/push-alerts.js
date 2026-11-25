@@ -12,8 +12,12 @@ let cachedVapid=null;
 function generateKeys(){
  const pair=crypto.createECDH('prime256v1');
  pair.generateKeys();
+ // Node can omit leading zero bytes from the P-256 private scalar.
+ const scalar=pair.getPrivateKey();
+ const privateKey=Buffer.alloc(32);
+ scalar.copy(privateKey,privateKey.length-scalar.length);
  return {publicKey:pair.getPublicKey().toString('base64url'),
-  privateKey:pair.getPrivateKey().toString('base64url')};
+  privateKey:privateKey.toString('base64url')};
 }
 function vapidKey(){
  const publicKey=process.env.VAPID_PUBLIC_KEY;

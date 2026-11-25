@@ -23,6 +23,20 @@ test('push key generator script resolves its module and produces a matching key 
  pair.setPrivateKey(Buffer.from(match[2],'base64url'));
  assert.equal(pair.getPublicKey().toString('base64url'),match[1]);
 });
+test('push key generation preserves leading zero bytes in a P-256 private key',t=>{
+ const pair=crypto.createECDH('prime256v1');
+ t.mock.method(pair,'generateKeys',()=>pair.setPrivateKey(Buffer.from([1])));
+ t.mock.method(crypto,'createECDH',()=>pair);
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ try{
+  const keys=generateKeys();
+  const bytes=Buffer.from(keys.privateKey,'base64url');
+  assert.equal(bytes.toString('hex'),'00'.repeat(31)+'01');
+  process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+  process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+  assert.equal(available(),true);
+ }finally{restoreVapidKeys(previous);}
+});
 test('push VAPID keys are valid and unsupported endpoints cannot reach the server',()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
