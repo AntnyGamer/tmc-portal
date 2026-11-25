@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {Readable}=require('node:stream');
-const {createResourceDrive,MAX_BYTES,safeName}=require('../src/data/drive-resources');
+const {createResourceDrive,safeName}=require('../src/data/drive-resources');
 const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const FILE='1saPzq4v1GdKX6T23bYT';
@@ -114,7 +114,7 @@ test('upload enforces a small file allowlist and pins the parent folder server-s
   return {data:{id:FILE,name:'Guide.pdf',mimeType:'application/pdf',size:'10'}};
  }});
  for(const name of ['virus.html','widget.svg','script.js','../secret.pdf',''])await assert.rejects(()=>drive.upload({name,buffer:Buffer.from('safe')}),{status:400});
- await assert.rejects(()=>drive.upload({name:'Big.pdf',buffer:Buffer.alloc(MAX_BYTES+1)}),{status:400});
+ await assert.rejects(()=>drive.upload({name:'Big.pdf',buffer:Buffer.alloc(11),maxBytes:10}),{status:413});
  const result=await drive.upload({name:'Guide.pdf',buffer:Buffer.from('sample pdf')});
  assert.equal(result.name,'Guide.pdf');
  assert.equal(operation.method,'POST');
@@ -124,27 +124,32 @@ test('upload enforces a small file allowlist and pins the parent folder server-s
  assert.match(operation.headers['Content-Type'],/^multipart\/related; boundary=/);
 });
 
-test('25 MB uploads use a Google Drive resumable session and stay inside the resources folder',async()=>{
- assert.equal(MAX_BYTES,25*1024*1024);
+test('large resource uploads resume at the range confirmed by Drive',async()=>{
+ const size=5*1024*1024+1,chunkSize=4*1024*1024;
+ const buffer=Buffer.alloc(size,7);
+ buffer[chunkSize-2]=9;
  const calls=[];
  const session='https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=opaque-test-id';
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  if(opts.method==='POST')return {headers:{location:session},data:null};
-  if(opts.method==='PUT')return {data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(MAX_BYTES)}};
-  throw Error('Unexpected upload operation');
+  if(opts.method==='POST'){
+   assert.deepEqual(opts.data.parents,[FOLDER]);
+   assert.equal(opts.params.uploadType,'resumable');
+   assert.equal(opts.headers['X-Upload-Content-Length'],String(size));
+   return {headers:new Headers({Location:session})};
+  }
+  assert.equal(opts.url,session);
+  if(calls.length===2){
+   assert.equal(opts.headers['Content-Range'],`bytes 0-${chunkSize-1}/${size}`);
+   return {status:308,headers:new Headers({Range:`bytes=0-${chunkSize-3}`})};
+  }
+  assert.equal(opts.headers['Content-Range'],`bytes ${chunkSize-2}-${size-1}/${size}`);
+  assert.equal(opts.data.length,size-chunkSize+2);
+  assert.equal(opts.data[0],9,'Only the acknowledged part of the first chunk may be skipped');
+  return {status:201,data:{id:FILE,name:'Large.pdf',mimeType:'application/pdf',size:String(size)}};
  }});
- const result=await drive.upload({name:'Large.pdf',buffer:Buffer.alloc(MAX_BYTES)});
- assert.equal(result.name,'Large.pdf');
- assert.equal(calls.length,2);
- assert.equal(calls[0].method,'POST');
- assert.equal(calls[0].params.uploadType,'resumable');
- assert.deepEqual(calls[0].data.parents,[FOLDER]);
- assert.equal(calls[0].headers['X-Upload-Content-Length'],String(MAX_BYTES));
- assert.equal(calls[1].method,'PUT');
- assert.equal(calls[1].url,session);
- assert.equal(calls[1].data.length,MAX_BYTES);
- assert.equal(calls[1].timeout,90_000);
+ assert.equal((await drive.upload({name:'Large.pdf',buffer})).name,'Large.pdf');
+ assert.equal(calls.length,3);
 });
 
 test('Drive upload refuses a resumable session outside the Google API host',async()=>{
@@ -305,7 +310,7 @@ test('raster images without Google thumbnails can be displayed through the priva
  }});
  const preview=await drive.thumbnail(FILE);
  assert.equal(preview.mimeType,'image/png');
- assert.equal(preview.maxBytes,MAX_BYTES);
+ assert.equal(preview.maxBytes,25*1024*1024);
  assert.equal(calls.length,2);
  assert.equal(calls[1].params.alt,'media');
  const parts=[];for await(const part of preview.stream)parts.push(part);

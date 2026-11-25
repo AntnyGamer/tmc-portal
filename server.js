@@ -9,7 +9,8 @@ const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
 const {createDonationSheet}=require('./src/data/donation-sheet');
-const {createResourceDrive}=require('./src/data/drive-resources');
+const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
+const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./src/portal/portal-features');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
@@ -344,7 +345,7 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active,p.other_label
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
@@ -358,7 +359,7 @@ async function session(req,res,next){
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
    }
-   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
    return next();
   }
   clearSession(res);req.user=null;next();
@@ -1088,7 +1089,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
   WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
-// The Drive folder is private. All reads require a named portal member; writes require admin.
+// Private resource access is scoped to the signed-in account and requested folder.
 const resourceFeatures=registerPortalFeatures(app,{
  pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
 });
@@ -1102,9 +1103,10 @@ async function logResourceEvent(user,action,name,scope){
 }
 app.get('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
- if(!drive.enabled())return res.json({configured:false,files:[],canManage:req.user.level==='admin',scope});
+ const canManage=req.user.level==='admin';
+ if(!drive.enabled())return res.json({configured:false,files:[],canManage,scope});
  const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
- res.json({configured:true,files,path,nextPageToken,canManage:req.user.level==='admin',scope});
+ res.json({configured:true,files,path,nextPageToken,canManage,scope,upload:uploadPolicy(req.user)});
 }catch(error){next(error);}});
 // Count resources first made available in the shared portal library within
 // seven days. Historical Drive creation timestamps are only used for migration.
@@ -1269,18 +1271,24 @@ app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
 app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
 app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
 app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
-app.post('/api/resources',session,requireMember,requireAdmin,db,
- express.raw({type:'application/octet-stream',limit:'25mb'}),async(req,res,next)=>{try{
- let name;
- try{name=decodeURIComponent(String(req.headers['x-resource-name']||''));}
- catch{return res.status(400).json({error:'Invalid file name.'});}
- if(!Buffer.isBuffer(req.body))return res.status(400).json({error:'Select a file to upload.'});
+app.post('/api/resources',session,requireMember,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
- const file=await drive.upload({name,buffer:req.body,folder:req.query.folder});
+ const policy=uploadPolicy(req.user);
+ if(!policy)return res.status(403).json({error:'Upload access requires a member or leadership account.'});
+ if(!req.is('application/octet-stream'))return res.status(415).json({error:'Select a file to upload.'});
+ let name;
+ try{name=decodeURIComponent(req.get('x-resource-name')||'');}
+ catch{return res.status(400).json({error:'Invalid file name.'});}
+ resourceUploadMetadata(name,policy.videoOnly);
+ const length=req.get('content-length');
+ if(length!==undefined)checkUploadSize(Number(length),policy.maxBytes);
+ if(!drive.enabled())return res.status(503).json({error:'Member resources are not connected yet.'});
+ const file=await withResourceUpload(req,res,policy.maxBytes,(filePath,signal)=>
+  drive.upload({name,filePath,folder:req.query.folder,signal,...policy}));
  resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  res.status(201).json({file});
-}catch(error){next(error);}});
+}catch(error){if(!res.destroyed)next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
@@ -1334,12 +1342,13 @@ app.use((err,req,res,next)=>{
  if(res.headersSent)return next(err);
  if(err.type==='entity.parse.failed')return res.status(400).json({error:'Invalid JSON request body.'});
  if(err.type==='entity.too.large')return res.status(413).json({error:'Request body too large.'});
- const status=[400,401,403,404,409,415,429,503].includes(err.status)?err.status:500;
+ const status=[400,401,403,404,408,409,413,415,429,503].includes(err.status)?err.status:500;
  if(status===500)console.error('Request error:',err.code||err.name||'Error');
  res.status(status).json({error:status===500?'Something went wrong.':err.message});
 });
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
+ server.requestTimeout=UPLOAD_TIMEOUT;
  const emailTimer=emailAvailable()?setInterval(()=>sendPendingEmails(pool),60_000):null;
  let pushRunning=false;
  async function pushTick(){

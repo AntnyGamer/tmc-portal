@@ -14,6 +14,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
 const pg=require('pg');
+const http=require('node:http');
 const {UserRefreshClient}=require('google-auth-library');
 const {signTicket,TICKET_LIFETIME,previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const {spawnSync,execFileSync}=require('node:child_process');
@@ -79,9 +80,15 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
  const fakeCookie='tmc_session='+sign({level:'member',sid:'f'.repeat(64),personId:'1',version:1,gateType:'leadership',exp:Date.now()+3600000});
  await request('/api/session',{cookie:fakeCookie});
  await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Video member','Secretary','{}','synthetic-hash',FALSE),('Video admin','President','{}','synthetic-hash',TRUE)");
- const users={member:{sid:'a'.repeat(64),personId:'1',version:1,gateType:'leadership'},admin:{sid:'b'.repeat(64),personId:'2',version:1,gateType:'leadership'}};
+ await database.query("INSERT INTO people(name,rank,roles,password_hash,portal_type,other_label) VALUES('Regular member','Other','{}','synthetic-hash','other','member'),('Volunteer','Other','{}','synthetic-hash','other','volunteer')");
+ const users={
+  member:{sid:'a'.repeat(64),personId:'1',version:1,gateType:'leadership'},
+  admin:{sid:'b'.repeat(64),personId:'2',version:1,gateType:'leadership'},
+  regular:{sid:'d'.repeat(64),personId:'3',version:1,gateType:'other'},
+  volunteer:{sid:'e'.repeat(64),personId:'4',version:1,gateType:'other'}
+ };
  for(const u of Object.values(users))await database.query('INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($1,$2,$3)',[u.sid,u.personId,new Date(Date.now()+3600000)]);
- const cookie=role=>'tmc_session='+sign({...users[role],level:role,exp:Date.now()+3600000});
+ const cookie=role=>'tmc_session='+sign({...users[role],level:role==='admin'?'admin':'member',exp:Date.now()+3600000});
  const issue=(role='member',scope='member',id=sharedId)=>request('/api/resources/'+id+'/video-ticket?scope='+scope,{cookie:cookie(role)});
  const broker=(ticket,id=sharedId,mode='watch',extra={})=>request('/api/internal/video-authorize',{
   body:{ticket,id,mode,userAgent,...extra},secret:process.env.VIDEO_WORKER_SHARED_SECRET
@@ -100,6 +107,64 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal((await request('/api/resources?scope=member&pageToken=next-page')).status,401);
   assert.equal((await request('/api/resources?scope=admin&pageToken=next-page',{cookie:cookie('member')})).status,403);
   assert.equal((await request('/api/resources?scope=member&pageToken=x&pageToken=y',{cookie:cookie('member')})).status,400);
+ });
+
+ await t.test('members upload videos to the shared folder with role-specific size limits',async()=>{
+  const upload=(role,name,body,query='')=>fetch(base+'/api/resources'+query,{method:'POST',headers:{
+   'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(name),
+   ...(role?{Cookie:cookie(role)}:{})
+  },body});
+  const header=Buffer.from('00000014667479706d703432000000006d703432','hex');
+  const nested='shared_nested_12345';
+  files.set(nested,{id:nested,name:'Recordings',mimeType:'application/vnd.google-apps.folder',parents:[shared]});
+  const chunkBytes=4*1024*1024,size=chunkBytes+1024*1024+1;
+  const media=Buffer.alloc(size,27);header.copy(media);
+  const stored={id:'new_video_file_12345',name:'Member clip.MP4',mimeType:'video/mp4',size:String(size),parents:[nested]};
+  let bytesUploaded=0;
+  try{
+   uploadForTest=opts=>{
+    if(opts.method==='POST'){
+     assert.deepEqual(opts.data,{name:stored.name,mimeType:stored.mimeType,parents:[nested]});
+     return {headers:new Headers({Location:'https://www.googleapis.com/upload/drive/v3/files?upload_id=upload-test'})};
+    }
+    const end=bytesUploaded+opts.data.length;
+    assert.equal(opts.headers['Content-Range'],`bytes ${bytesUploaded}-${end-1}/${size}`);
+    assert.ok(opts.data.equals(media.subarray(bytesUploaded,end)));
+    bytesUploaded=end;
+    if(end<size)return {status:308,headers:new Headers({Range:`bytes=0-${end-1}`})};
+    return {status:201,data:stored};
+   };
+   for(const [role,want] of [['regular',{maxBytes:40*1024**2,videoOnly:true}],
+    ['member',{maxBytes:100*1024**2,videoOnly:true}],['admin',{maxBytes:100*1024**2,videoOnly:false}],['volunteer',null]]){
+    const listing=await request('/api/resources',{cookie:cookie(role)});
+    assert.deepEqual(listing.body.upload,want);
+   }
+   assert.equal((await upload(null,'Clip.mp4',header)).status,401);
+   assert.equal((await upload('volunteer','Clip.mp4',header)).status,403);
+   assert.equal((await upload('regular','Guide.pdf',header)).status,403);
+   assert.equal((await upload('regular','Clip.mp4',Buffer.from('not a real video'))).status,400);
+   assert.equal((await upload('regular','Clip.mp4',header,'?scope=admin')).status,403);
+   assert.equal((await upload('member','Clip.mp4',header,'?scope=admin')).status,403);
+   assert.equal((await upload('regular','Clip.mp4',header,'?folder='+adminFolder)).status,404);
+   for(const [role,mb] of [['regular',40],['member',100],['admin',100]]){
+    const status=await new Promise((resolve,reject)=>{
+     const oversized=http.request(base+'/api/resources',{method:'POST',headers:{
+      Cookie:cookie(role),'Content-Type':'application/octet-stream','X-Resource-Name':'Clip.mp4',
+      'Content-Length':mb*1024**2+1
+     }},res=>{res.resume();res.on('end',()=>{resolve(res.statusCode);oversized.destroy();});});
+     oversized.on('error',reject);
+     oversized.setTimeout(3000,()=>oversized.destroy(Error('No response to oversized upload')));
+     oversized.flushHeaders();
+    });
+    assert.equal(status,413,role);
+   }
+   const result=await upload('regular',stored.name,media,'?folder='+nested);
+   assert.equal(result.status,201);
+   assert.equal((await result.json()).file.id,stored.id);
+   assert.equal(bytesUploaded,size);
+   const {rows}=await database.query("SELECT actor_name,subject FROM activity_log WHERE action='resource_added'");
+   assert.deepEqual(rows,[{actor_name:'Regular member',subject:stored.name}]);
+  }finally{uploadForTest=undefined;}
  });
 
  await t.test('unauthenticated callers, retired entry cookies and non-admins cannot mint unauthorized links',async()=>{
