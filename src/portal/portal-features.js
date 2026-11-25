@@ -176,15 +176,18 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
  }catch(e){next(e);}});
  app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res,next)=>{try{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const {rows:items}=await pool.query('SELECT audience,revision,title,requires_ack FROM portal_announcements WHERE id=$1 AND archived=FALSE',[id]);
-  if(!items.length)throw bad('Announcement not found.',404);
-  const item=items[0];
-  const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at
-   FROM people p LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='announcement'
-   AND k.item_id=$1 AND k.revision=$2
-   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL AND (p.is_admin=TRUE OR $3='all' OR p.portal_type=$3)
-   ORDER BY p.name`,[id,String(item.revision),item.audience]);
-  res.json({title:item.title,people:rows,requiresAck:item.requires_ack});
+  const {rows}=await pool.query(`SELECT a.title,a.requires_ack,p.id::text,p.name,p.portal_type,k.acknowledged_at
+   FROM portal_announcements a
+   LEFT JOIN people p ON p.is_active=TRUE AND p.password_hash IS NOT NULL
+    AND (p.is_admin=TRUE OR a.audience='all' OR p.portal_type=a.audience)
+   LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='announcement'
+    AND k.item_id=a.id::text AND k.revision=a.revision::text
+   WHERE a.id=$1 AND a.archived=FALSE ORDER BY p.name`,[id]);
+  if(!rows.length)throw bad('Announcement not found.',404);
+  // A present announcement can have no eligible viewers.
+  const {title,requires_ack:requiresAck,id:personId}=rows[0];
+  const people=personId===null?[]:rows.map(({title,requires_ack,...person})=>person);
+  res.json({title,people,requiresAck});
  }catch(e){next(e);}});
  app.get('/api/rules/acknowledgments',...admin,async(req,res,next)=>{try{
   const version=rulesVersion();
@@ -206,17 +209,20 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,db,
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,[req.user.personId,v]);
   res.json({ok:true,version:v});
  }catch(e){next(e);}});
- app.get('/api/resources/activity',...admin,async(req,res,next)=>{try{
-  let cursor;
-  try{cursor=parseTimestampCursor(req.query.before);}catch{throw bad('Invalid activity cursor.');}
-  const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
-   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
-   FROM activity_log WHERE action IN ('resource_added','resource_renamed','resource_trashed')
-   AND ($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
-   ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
-  const page=rows.slice(0,30),last=page.at(-1);
-  res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
- }catch(e){next(e);}});
- return {scopeFrom};
+ function activityPage(resourcesOnly=false){
+  const actions=resourcesOnly?"action IN ('resource_added','resource_renamed','resource_trashed') AND ":'';
+  return async(req,res,next)=>{try{
+   let cursor;
+   try{cursor=parseTimestampCursor(req.query.before);}catch{throw bad('Invalid activity cursor.');}
+   const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
+    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+    FROM activity_log WHERE ${actions}($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
+    ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
+   const page=rows.slice(0,30);
+   res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(page.at(-1)):null});
+  }catch(e){next(e);}};
+ }
+ app.get('/api/activity',...admin,activityPage());
+ app.get('/api/resources/activity',...admin,activityPage(true));
 }
 module.exports={schema,registerPortalFeatures,scopeFrom};

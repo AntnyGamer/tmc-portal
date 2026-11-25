@@ -12,7 +12,7 @@ const {createDonationSheet}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
-const {schema:FEATURES_SCHEMA,registerPortalFeatures}=require('./src/portal/portal-features');
+const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -33,7 +33,8 @@ const RANKS = Object.freeze([
 const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
 const validParticipationMode=value=>value===null||value==='in_person'||value==='remote';
 const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
-const VIDEO_WORKER_SHARED_SECRET=process.env.VIDEO_WORKER_SHARED_SECRET||'';
+const workerSecret=process.env.VIDEO_WORKER_SHARED_SECRET||'';
+const VIDEO_WORKER_AUTH_KEY=videoReady(VIDEO_WORKER_ORIGIN,workerSecret)?Buffer.from(workerSecret):null;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -1089,12 +1090,12 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
   WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
-// Private resource access is scoped to the signed-in account and requested folder.
-const resourceFeatures=registerPortalFeatures(app,{
- pool,session,requireMember,requireAdmin,db,safeId,recordActivity,resourceDrives,parseTimestampCursor,makeTimestampCursor
+registerPortalFeatures(app,{
+ pool,session,requireMember,requireAdmin,db,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
 });
+// Private resource access is scoped to the signed-in account and requested folder.
 function resourceContext(req){
- const scope=resourceFeatures.scopeFrom(req);
+ const scope=scopeFrom(req);
  return {scope,drive:resourceDrives[scope]};
 }
 async function logResourceEvent(user,action,name,scope){
@@ -1146,7 +1147,7 @@ function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='
  const directWatchUrl=relative(playback.id,'watch');
  const compatibility={compatible:playback.id!==file.id,prepareFirst,
   ...(hasPoster?{posterUrl:'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
- if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET))
+ if(!VIDEO_WORKER_AUTH_KEY)
   return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
  const download=signTicket({...options,file,mode:'download'});
@@ -1243,11 +1244,9 @@ app.get('/api/resources/:id/video-stream',session,requireMember,db,async(req,res
 // This endpoint accepts only authenticated Worker-to-Render requests. It
 // rechecks the original portal session and Drive folder for every new range.
 app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
- const received=req.get('x-tmc-worker-secret')||'';
- const expected=Buffer.from(VIDEO_WORKER_SHARED_SECRET);
- const actual=Buffer.from(received);
- if(!videoReady(VIDEO_WORKER_ORIGIN,VIDEO_WORKER_SHARED_SECRET)||
-  actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))
+ const actual=Buffer.from(req.get('x-tmc-worker-secret')||'');
+ if(!VIDEO_WORKER_AUTH_KEY||actual.length!==VIDEO_WORKER_AUTH_KEY.length||
+  !crypto.timingSafeEqual(actual,VIDEO_WORKER_AUTH_KEY))
   return res.status(403).json({error:'Unauthorized video service.'});
  const claim=verifyTicket(req.body?.ticket,SESSION_KEY,req.body?.userAgent);
  if(!claim||req.body?.id!==claim.id||req.body?.mode!==claim.mode)
@@ -1321,16 +1320,6 @@ app.patch('/api/donation-sheet',session,requireMember,db,async(req,res,next)=>{
   await client.query('COMMIT');res.json(result);
  }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
 });
-app.get('/api/activity',session,requireMember,requireAdmin,db,async(req,res,next)=>{try{
- let cursor;
- try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid activity cursor.'});}
- const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
-  to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM activity_log
-  WHERE ($1::timestamptz IS NULL OR (created_at,id)<($1::timestamptz,$2::bigint))
-  ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
- const page=rows.slice(0,30),last=page.at(-1);
- res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
-}catch(error){next(error);}});
 app.post('/api/notifications/read',session,requireMember,db,async(req,res,next)=>{try{
  await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
 }catch(error){next(error);}});

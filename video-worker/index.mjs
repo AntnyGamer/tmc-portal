@@ -9,8 +9,9 @@ const BASE_HEADERS={
 };
 const response=(message,status,extra={})=>new Response(message,{status,headers:{...BASE_HEADERS,...extra,'Content-Type':'text/plain; charset=utf-8'}});
 
+const RANGE_SYNTAX=/^bytes=(?:\d+-\d*|-\d+)$/;
 function parseRange(value,size){
- if(value&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(value))return null;
+ if(value&&!RANGE_SYNTAX.test(value))return null;
  if(!Number.isSafeInteger(size)||size<1)return null;
  let start=0,end=size-1;
  if(value){
@@ -60,7 +61,7 @@ async function handle(request,env){
  // Range applies only to GET. Without a matching validator, If-Range must
  // fall back to a complete representation rather than splice changed bytes.
  const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
- if(rangeHeader&&(rangeHeader.length>128||!/^bytes=(?:\d+-\d*|-\d+)$/.test(rangeHeader)))return response('Invalid byte range.',416);
+ if(rangeHeader&&(rangeHeader.length>128||!RANGE_SYNTAX.test(rangeHeader)))return response('Invalid byte range.',416);
  let authorization;
  try{
   authorization=await fetch(base+'/api/internal/video-authorize',{
@@ -91,13 +92,13 @@ async function serveVideo(request,id,mode,grant){
   typeof token!=='string'||token.length<10)return response('Video authorization failed.',502);
  const parsed=parseRange(rangeHeader,size);
  if(!parsed)return response('Requested range is unavailable.',416,{'Content-Range':'bytes */'+size});
- const fileHeaders={'Content-Type':mime,'Content-Disposition':filenameHeader(grant.name,mode),...BASE_HEADERS};
- if(request.method==='HEAD'){
-  fileHeaders['Content-Length']=String(size);
-  return new Response(null,{status:200,headers:fileHeaders});
- }
+ const expectedLength=parsed.end-parsed.start+1,contentLength=String(expectedLength);
+ const fileHeaders={'Content-Type':mime,'Content-Length':contentLength,
+  'Content-Disposition':filenameHeader(grant.name,mode),...BASE_HEADERS};
+ if(request.method==='HEAD')return new Response(null,{status:200,headers:fileHeaders});
  const upstreamHeaders={'Authorization':'Bearer '+token,'Accept-Encoding':'identity'};
- if(parsed.partial)upstreamHeaders.Range='bytes='+parsed.start+'-'+parsed.end;
+ const span=parsed.start+'-'+parsed.end;
+ if(parsed.partial)upstreamHeaders.Range='bytes='+span;
  let upstream;
  try{
   upstream=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media',
@@ -125,38 +126,34 @@ async function serveVideo(request,id,mode,grant){
   await upstream.body?.cancel().catch(()=>{});
   return response('Google Drive could not deliver this video.',upstream.status===404?404:upstream.status===429?429:502);
  }
- const expectedLength=parsed.end-parsed.start+1;
  const encoding=upstream.headers.get('Content-Encoding');
  const length=upstream.headers.get('Content-Length');
- if((encoding&&encoding!=='identity')||(length!==null&&length!==String(expectedLength))){
+ if((encoding&&encoding!=='identity')||(length!==null&&length!==contentLength)){
   await upstream.body?.cancel().catch(()=>{});
   return response('Google Drive returned an unexpected representation.',502);
  }
  if(parsed.partial){
-  if(upstream.status!==206||
-   upstream.headers.get('content-range')!==('bytes '+parsed.start+'-'+parsed.end+'/'+size)){
+  const contentRange='bytes '+span+'/'+size;
+  if(upstream.status!==206||upstream.headers.get('Content-Range')!==contentRange){
    await upstream.body?.cancel().catch(()=>{});
    return response('Google Drive returned an unexpected range.',502);
   }
-  fileHeaders['Content-Range']='bytes '+parsed.start+'-'+parsed.end+'/'+size;
-  fileHeaders['Content-Length']=String(parsed.end-parsed.start+1);
- }else{
-  if(upstream.status!==200){
-   await upstream.body?.cancel().catch(()=>{});
-   return response('Google Drive returned an unexpected response.',502);
-  }
-  fileHeaders['Content-Length']=String(size);
+  fileHeaders['Content-Range']=contentRange;
+ }else if(upstream.status!==200){
+  await upstream.body?.cancel().catch(()=>{});
+  return response('Google Drive returned an unexpected response.',502);
  }
  // Cloudflare ignores Content-Length on an ordinary ReadableStream response.
  // FixedLengthStream preserves the declared size and rejects truncated or
  // oversized upstream bodies while streaming without buffering the video.
  // Node's native test runner lacks this Cloudflare API.
+ let body=upstream.body;
  if(typeof FixedLengthStream==='function'){
   const {readable,writable}=new FixedLengthStream(expectedLength);
-  void upstream.body.pipeTo(writable,{signal:request.signal}).catch(()=>{});
-  return new Response(readable,{status:parsed.partial?206:200,headers:fileHeaders});
+  void body.pipeTo(writable,{signal:request.signal}).catch(()=>{});
+  body=readable;
  }
- return new Response(upstream.body,{status:parsed.partial?206:200,headers:fileHeaders});
+ return new Response(body,{status:parsed.partial?206:200,headers:fileHeaders});
 }
 export default {fetch:handle};
 export {handle,parseRange,serveVideo};

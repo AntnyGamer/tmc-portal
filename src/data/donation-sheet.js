@@ -41,7 +41,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  // signing key, so avoid hundreds of repeated HMACs without caching sheet data.
  let emptyRevision;
  const revision=raw=>{
-  const encoded=JSON.stringify(raw||{});
+  const encoded=raw?JSON.stringify(raw):'{}';
   if(encoded==='{}'&&emptyRevision)return emptyRevision;
   const hash=crypto.createHmac('sha256',signingKey).update(encoded).digest('hex');
   if(encoded==='{}')emptyRevision=hash;
@@ -64,9 +64,9 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return data.sheets?.[0]?.data?.[0]?.rowData||[];
  }
  function cell(raw={},address){
-  const entered=raw.userEnteredValue||{};
-  const value=entered.formulaValue??entered.stringValue??entered.numberValue??entered.boolValue??'';
-  return {address,value:String(value),display:raw.formattedValue??String(value),revision:revision(entered)};
+  const entered=raw.userEnteredValue;
+  const value=String(entered?.formulaValue??entered?.stringValue??entered?.numberValue??entered?.boolValue??'');
+  return {address,value,display:raw.formattedValue??value,revision:revision(entered)};
  }
  async function read({sheetId,start=1}={}){
   const {meta,sheet}=await tab(sheetId);
@@ -75,8 +75,12 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   // Compute each spreadsheet column label once, then reuse it for all 25 rows.
   const headers=Array.from({length:columns},(_,i)=>columnName(i+1));
   const rows=await cells(sheet,`A${start}:${headers.at(-1)}${end}`);
+  const pageRows=Array.from({length:end-start+1},(_,r)=>{
+   const number=start+r,values=rows[r]?.values;
+   return {number,cells:headers.map((name,c)=>cell(values?.[c],name+number))};
+  });
   return {title:meta.title,sheets:meta.sheets.map(s=>({id:s.sheetId,title:s.title})),sheetId:sheet.sheetId,start,end,totalRows:sheet.gridProperties.rowCount,
-   columns:headers,rows:Array.from({length:end-start+1},(_,r)=>({number:start+r,cells:headers.map((name,c)=>cell(rows[r]?.values?.[c],name+(start+r)))}))};
+   columns:headers,rows:pageRows};
  }
  async function update({sheetId,address,value,revision:expected}={}){
   const addressMatch=typeof address==='string'

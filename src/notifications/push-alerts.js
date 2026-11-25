@@ -5,6 +5,7 @@ const ALLOWED_HOSTS=new Set([
  'fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com'
 ]);
 const CONTACT='mailto:themoralcoalition@gmail.com';
+const VAPID_HEADER=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
 let processing=false;
 let cachedVapid=null;
 
@@ -36,8 +37,8 @@ function vapidKey(){
  }catch{return null;}
 }
 const available=()=>Boolean(vapidKey());
-function validEndpoint(value){
- if(typeof value!=='string'||value.length>2048)return false;
+function parsePushEndpoint(value){
+ if(typeof value!=='string'||value.length>2048)return null;
  try{
   const url=new URL(value);
   const host=url.hostname.toLowerCase();
@@ -45,17 +46,17 @@ function validEndpoint(value){
    host.endsWith('.push.services.mozilla.com')||
    host.endsWith('.notify.windows.com')||host.endsWith('.wns.windows.com');
   return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&!url.hash&&
-   url.pathname.length>1&&permitted;
- }catch{return false;}
+   url.pathname.length>1&&permitted?url:null;
+ }catch{return null;}
 }
+const validEndpoint=value=>parsePushEndpoint(value)!==null;
 async function sendPush(endpoint){
- if(!validEndpoint(endpoint))throw Object.assign(Error('Invalid push endpoint.'),{status:410});
+ const url=parsePushEndpoint(endpoint);
+ if(!url)throw Object.assign(Error('Invalid push endpoint.'),{status:410});
  const key=vapidKey();
  if(!key)throw Error('Push notifications not configured.');
- const audience=new URL(endpoint).origin;
- const header=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
- const payload=Buffer.from(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
- const token=header+'.'+payload;
+ const payload=Buffer.from(JSON.stringify({aud:url.origin,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
+ const token=VAPID_HEADER+'.'+payload;
  const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
  const response=await fetch(endpoint,{method:'POST',headers:{
   Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'3600'
