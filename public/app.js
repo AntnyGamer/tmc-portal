@@ -17,7 +17,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
@@ -26,7 +26,9 @@ function closeVideoView(){
  const view=activeVideoView;
  activeVideoView=null;
  clearInterval(videoViewHeartbeat);videoViewHeartbeat=null;
- if(!view)return;
+ if(view)releaseVideoView(view);
+}
+function releaseVideoView(view){
  // keepalive lets this cleanup request finish even while the page closes.
  const url='/api/resources/'+encodeURIComponent(view.id)+'/video-close?scope='+view.scope;
  void fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,
@@ -42,9 +44,7 @@ function clearResourcePreview(){
  $('resourcePreviewStage').replaceChildren();
  $('resourcePreviewStage').classList.remove('resource-alpha');
 }
-// A dashboard summary and a just-opened Resources dialog may request the
-// same folder simultaneously. Share only the in-flight read; never retain
-// private folder contents after it completes or after the portal is locked.
+// Share overlapping reads of the shared root without keeping a cached listing.
 function getMemberResources(){
  if(memberResourcesRequest)return memberResourcesRequest;
  const pending=api('/api/resources?scope=member');
@@ -168,10 +168,11 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
- resources.revision++;resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;resources.scope='member';resources.path=[];resources.folderId=null;resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
+ resources.revision++;
+ resources.scope='member';resources.path=[];resources.folderId=null;
+ resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
- resources.nextPageToken=null;resources.loadingMore=false;resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;
- renderResourcePagination();
+ resetResourceListing();
  $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
@@ -179,10 +180,8 @@ function clearPrivateData(){
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
- $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
- resources.upload=null;
+ $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
- $('resourcesUploadPanel').classList.add('hidden');
  window.TMCContent?.onLock();
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
@@ -949,94 +948,83 @@ function resourceVisual(file){
   return {icon:'📝',label:'Document',preview:mime==='text/plain'?'document':'thumbnail'};
  return {icon:'📎',label:'File',preview:'thumbnail'};
 }
+function resourceCardMarkup(file){
+ const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
+ const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
+ const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
+ // Only construct an embedded PDF preview for files that actually need it.
+ const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
+  alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
+  title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
+ const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+  <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+ // Keep the existing 50 MB Render download route for small videos. Larger
+ // videos use the separate Worker and never pass their bytes through Render.
+ const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
+ const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
+ largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
+  `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
+ return `<article class="resource-row">
+  <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
+   <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
+   ${thumbnail}
+   <button class="resource-thumbnail-button" type="button" ${interaction}="${id}" aria-label="${folder?'Open':'Preview'} ${name}"></button>
+  </div>
+  <div class="resource-info">
+   <button class="resource-title" type="button" ${interaction}="${id}">${name}</button>
+   <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
+  </div>
+  <div class="resource-actions">
+   ${openAction}
+   ${manage}
+  </div>
+ </article>`;
+}
 function renderResourceFiles(){
  const query=$('resourcesSearch').value.trim().toLocaleLowerCase();
- const list=$('resourcesList');
- // A search should only hide cards, not destroy and reload their images.
- // Rebuild once whenever the server returns a new resource collection.
- const needsRebuild=resources.renderedFiles!==resources.files||resources.renderedCount!==resources.files.length;
- const append=needsRebuild&&resources.renderedFiles===resources.files&&resources.renderedCount<resources.files.length;
- const previousCount=resources.renderedCount;
- if(needsRebuild){
- const added=append?resources.files.slice(previousCount):resources.files;
- const markup=added.map(file=>{
-  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
-  const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
-  const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
-  // Only construct an embedded PDF preview for files that actually need it.
-  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
-   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
-   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
-  const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
-   <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
-  // Keep the existing 50 MB Render download route for small videos. Larger
-  // videos use the separate Worker and never pass their bytes through Render.
-  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
-  const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
-  largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
-   `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
-  return `<article class="resource-row">
-   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
-    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
-    ${thumbnail}
-    <button class="resource-thumbnail-button" type="button" ${interaction}="${id}" aria-label="${folder?'Open':'Preview'} ${name}"></button>
-   </div>
-   <div class="resource-info">
-    <button class="resource-title" type="button" ${interaction}="${id}">${name}</button>
-    <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
-   </div>
-   <div class="resource-actions">
-    ${openAction}
-    ${manage}
-   </div>
-  </article>`;
- }).join('');
- if(append){
-  // Keep old thumbnails and card state untouched; parse and append only
-  // this page rather than searching the whole growing DOM after each page.
+ const previousCount=resources.cards.length;
+ if(!resources.emptyMessage){
+  const emptyMessage=document.createElement('p');
+  emptyMessage.className='resource-search-empty';
+  emptyMessage.textContent='No matching resources.';
+  emptyMessage.hidden=true;
+  $('resourcesList').append(emptyMessage);
+  resources.emptyMessage=emptyMessage;
+ }
+ // Parse only new cards. Searching and pagination preserve existing media.
+ if(resources.files.length>previousCount){
+  const added=resources.files.slice(previousCount);
   const template=document.createElement('template');
-  template.innerHTML=markup;
-  const newCards=Array.from(template.content.querySelectorAll('article.resource-row'));
-  resources.emptyMessage.before(template.content);
-  resources.cards.push(...newCards);
+  template.innerHTML=added.map(resourceCardMarkup).join('');
+  resources.cards.push(...template.content.children);
   resources.searchNames.push(...added.map(file=>file.name.toLocaleLowerCase()));
- }else{
-  list.innerHTML=markup;
-  resources.renderedOrder='name-asc';
-  const noMatches=document.createElement('p');
-  noMatches.className='resource-search-empty';
-  noMatches.textContent='No matching resources.';
-  list.append(noMatches);resources.emptyMessage=noMatches;
-  resources.cards=Array.from(list.querySelectorAll('article.resource-row'));
-  resources.searchNames=resources.files.map(file=>file.name.toLocaleLowerCase());
+  resources.emptyMessage.before(template.content);
  }
- resources.renderedFiles=resources.files;
- resources.renderedCount=resources.files.length;
+ const sameSearch=query===resources.lastSearchQuery;
+ const start=sameSearch?previousCount:0;
+ let matched=sameSearch?resources.visibleCount:0;
+ for(let i=start;i<resources.cards.length;i++){
+  const card=resources.cards[i];
+  const hidden=Boolean(query)&&!resources.searchNames[i].includes(query);
+  if(card.hidden!==hidden)card.hidden=hidden;
+  if(!hidden)matched++;
  }
- if(needsRebuild||resources.lastSearchQuery!==query){
-  // Preserve already-filtered cards when a new page uses the same search.
-  const start=append&&resources.lastSearchQuery===query?previousCount:0;
-  let matched=start?resources.visibleCount:0;
-  for(let i=start;i<resources.cards.length;i++){
-   const visible=!query||resources.searchNames[i].includes(query);
-   resources.cards[i].hidden=!visible;
-   if(visible)matched++;
-  }
-  resources.visibleCount=matched;
-  resources.lastSearchQuery=query;
- }
- resources.emptyMessage.hidden=resources.visibleCount>0||resources.files.length===0;
+ resources.visibleCount=matched;
+ resources.lastSearchQuery=query;
+ const hideEmptyMessage=matched>0||resources.files.length===0;
+ if(resources.emptyMessage.hidden!==hideEmptyMessage)resources.emptyMessage.hidden=hideEmptyMessage;
 }
 function sortResourceCards(){
  const order=$('resourcesSort').value;
  if(resources.nextPageToken||resources.renderedOrder===order||!resources.emptyMessage)return;
  const indexes=resources.files.map((file,i)=>i);
  if(order!=='name-asc')indexes.sort((i,j)=>{
-  const a=resources.files[i],b=resources.files[j],name=resourceNameOrder.compare(a.name,b.name);
-  if(order==='name-desc')return -name;
+  const a=resources.files[i],b=resources.files[j];
+  if(order==='name-desc')return resourceNameOrder.compare(b.name,a.name);
   const aSized=Number.isFinite(a.size),bSized=Number.isFinite(b.size);
   if(aSized!==bSized)return aSized?-1:1;
-  return (aSized?(order==='size-asc'?a.size-b.size:b.size-a.size):0)||name;
+  if(aSized&&a.size!==b.size)return order==='size-asc'?a.size-b.size:b.size-a.size;
+  return resourceNameOrder.compare(a.name,b.name);
  });
  const list=$('resourcesList');
  let next=resources.emptyMessage;
@@ -1073,9 +1061,7 @@ async function openResourcePreview(file){
    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated()){
     // If the close request raced the initial ticket, release the late lease too.
     if(activeVideoView===view)closeVideoView();
-    else void fetch('/api/resources/'+id+'/video-close?scope='+view.scope,{method:'POST',
-     credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({view_id:viewId})}).catch(()=>{});
+    else releaseVideoView(view);
     return;
    }
    videoViewHeartbeat=setInterval(()=>{
@@ -1247,16 +1233,22 @@ async function openResourcePreview(file){
  }
  dialog.showModal();
 }
+function resetResourceListing(){
+ Object.assign(resources,{
+  files:[],searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',
+  visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null
+ });
+ resources.fileById.clear();
+ renderResourcePagination();
+ $('resourcesList').replaceChildren();
+ $('resourcesUploadPanel').classList.add('hidden');
+}
 async function loadResources(){
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope,folderId=resources.folderId;
  $('resourcesMessage').textContent='Loading resources…';
- resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
- resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
- $('resourcesList').replaceChildren();
- resources.upload=null;
- $('resourcesUploadPanel').classList.add('hidden');
+ resetResourceListing();
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
   const result=await (scope==='member'&&!folderId?getMemberResources():api(resourcePath('',true)));
@@ -1278,7 +1270,7 @@ async function loadResources(){
   renderResourcePath();
   $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
   renderResourceFiles();
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources(resources.files,true,Boolean(resources.nextPageToken));
+  if(scope==='member'&&!folderId)window.TMCContent?.onResources();
   if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
   else sortResourceCards();
  }catch(error){
@@ -1368,7 +1360,6 @@ $('shortcutResources').addEventListener('click',()=>{
  resources.scope='member';resources.folderId=null;resources.path=[];$('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
  $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
  $('resourcesDialog').showModal();
- $('resourcesHistory').classList.toggle('hidden',!state.admin);
  loadResources();
  if(state.admin&&$('resourcesHistoryPanel').open)void loadResourceActivity();
 });
@@ -1421,6 +1412,13 @@ $('resourcesUpload').addEventListener('click',async()=>{
  }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
  finally{if(version===sessionVersion){button.disabled=false;input.disabled=false;}}
 });
+function startResourceDownload(url,name){
+ const link=document.createElement('a');
+ link.href=url;link.rel='noreferrer';link.download=name;
+ document.body.append(link);
+ link.click();
+ link.remove();
+}
 $('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;
  const download=event.target.closest('button[data-resource-download]');
@@ -1431,9 +1429,7 @@ $('resourcesList').addEventListener('click',async event=>{
   try{
    const result=await api(resourcePath('/'+encodeURIComponent(file.id)+'/video-ticket'));
    if(version!==sessionVersion||!authenticated())return;
-   const link=document.createElement('a');
-   link.href=result.downloadUrl;link.rel='noreferrer';link.download=file.name;
-   document.body.append(link);link.click();link.remove();
+   startResourceDownload(result.downloadUrl,file.name);
   }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
   finally{download.disabled=false;}
   return;
@@ -1512,9 +1508,7 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
   const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
   if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
   const file=resources.fileById.get(id);
-  const anchor=document.createElement('a');
-  anchor.href=next.downloadUrl;anchor.rel='noreferrer';anchor.download=file?.name||'video';
-  document.body.append(anchor);anchor.click();anchor.remove();
+  startResourceDownload(next.downloadUrl,file?.name||'video');
  }catch(error){
   if(version===sessionVersion&&requestNumber===videoPreviewRequest)
    $('resourcePreviewMessage').textContent=error.message;

@@ -22,6 +22,11 @@ function ffmpeg(args,signal){
  });
 }
 
+function extractPoster(input,poster,signal){
+ return ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1','-threads','1','-i',input,'-an',
+  '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
+}
+
 async function prepareVideo(source,{download,publish}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'tmc-video-'));
  const input=path.join(directory,'original'),video=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
@@ -44,8 +49,7 @@ async function prepareVideo(source,{download,publish}){
    '-c:a','aac','-b:a','128k','-movflags','+faststart',video],signal);
   await publish(video,'mp4',signal);
   try{
-   await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1','-threads','1','-i',video,'-an',
-    '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
+   await extractPoster(video,poster,signal);
    await publish(poster,'jpg',signal);
   }catch(error){console.error('Video poster preparation failed:',error.code||error.name);}
  }finally{await rm(directory,{recursive:true,force:true});}
@@ -67,8 +71,7 @@ async function preparePoster(copy,{download,publish}){
    done(null,chunk);
   }}),createWriteStream(input,{flags:'wx'}),{signal});
   if(bytes!==Number(copy.size))throw Error('The playable copy is incomplete.');
-  await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1','-threads','1','-i',input,'-an',
-   '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
+  await extractPoster(input,poster,signal);
   await publish(poster,'jpg',signal);
  }finally{await rm(directory,{recursive:true,force:true});}
 }

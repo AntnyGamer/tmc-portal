@@ -4,6 +4,10 @@
   announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesRequest:null};
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
+ function setDashboardText(id,text){
+  const element=$(id);
+  if(element.textContent!==text)element.textContent=text;
+ }
  function renderDashboard(){
   if(!authenticated())return;
   const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
@@ -22,15 +26,14 @@
    if(due<now)overdue++;
    else if(due<=week)upcoming++;
   }
-  $('dashboardCurrent').textContent=String(current);
-  $('dashboardUpcoming').textContent=String(upcoming);
-  $('dashboardUnread').textContent=f.unread==null?'—':String(f.unread);
-  $('dashboardNewFiles').textContent=f.newFiles==null?'—':String(f.newFiles);
-  $('dashboardNewFiles').title='Includes files in all nested member resource folders.';
+  setDashboardText('dashboardCurrent',String(current));
+  setDashboardText('dashboardUpcoming',String(upcoming));
+  setDashboardText('dashboardUnread',f.unread==null?'—':String(f.unread));
+  setDashboardText('dashboardNewFiles',f.newFiles==null?'—':String(f.newFiles));
   const bits=[];
   if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
-  $('dashboardNotice').textContent=bits.join(' · ')||'Your assigned tasks and important updates at a glance.';
+  setDashboardText('dashboardNotice',bits.join(' · ')||'Your assigned tasks and important updates at a glance.');
  }
  function recalc(){
   let unread=0,pending=f.rules&&!f.rules.acknowledged?1:0;

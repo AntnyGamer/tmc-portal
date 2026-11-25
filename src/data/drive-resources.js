@@ -18,9 +18,8 @@ const UPLOAD_CHUNK_BYTES=4*1024*1024;
 const MAX_THUMBNAIL_BYTES=2*1024*1024;
 const MAX_ORIGINAL_THUMBNAIL_BYTES=25*1024*1024;
 const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
-const VIDEO_MIME_BY_EXT=Object.freeze({'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime'});
 const MIME_BY_EXT=Object.freeze({
- ...VIDEO_MIME_BY_EXT,
+ '.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime',
  '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
  '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
  '.csv':'text/csv',
@@ -58,9 +57,9 @@ function resourceUploadMetadata(name,videoOnly){
  const clean=safeName(name);
  if(!clean||reservedName(clean))throw failure('Enter a valid file name.',400);
  const extension=/\.[^.]+$/.exec(clean)?.[0].toLowerCase();
- if(videoOnly&&!VIDEO_MIME_BY_EXT[extension])
-  throw failure('Choose an MP4, WebM or MOV video.',403);
  const type=MIME_BY_EXT[extension];
+ if(videoOnly&&!type?.startsWith('video/'))
+  throw failure('Choose an MP4, WebM or MOV video.',403);
  if(!type)throw failure('Choose a PDF, image, text, CSV, Office document or MP4, WebM or MOV video.',400);
  return {name:clean,mimeType:type};
 }
@@ -78,10 +77,11 @@ async function discard(stream){
  if(typeof stream?.destroy==='function')stream.destroy();
  else await stream?.cancel?.().catch(()=>{});
 }
+function supportedResourceType(mimeType){
+ return !mimeType?.startsWith('application/vnd.google-apps.')||mimeType===FOLDER_MIME||NATIVE_TYPES.has(mimeType);
+}
 function safeFile(file){
- if(!file||typeof file!=='object'||!validId(file.id))return null;
- if(file.mimeType==='application/vnd.google-apps.shortcut')return null;
- if(file.mimeType?.startsWith('application/vnd.google-apps.')&&file.mimeType!==FOLDER_MIME&&!NATIVE_TYPES.has(file.mimeType))return null;
+ if(!file||typeof file!=='object'||!validId(file.id)||!supportedResourceType(file.mimeType))return null;
  return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
@@ -147,7 +147,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }});
   return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
  }
- async function list(id=folderId){return (await browse(id)).files;}
  // Take a complete, validated snapshot of all file IDs below the resource
  // root. PostgreSQL tracks first availability, so moving existing files
  // between these folders does not turn them into new resources.
@@ -176,7 +175,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      if(!file||typeof file!=='object'||!validId(file.id)||typeof file.name!=='string'||
       typeof file.mimeType!=='string'||!Array.isArray(file.parents))
       throw failure('Google Drive returned an incomplete resource listing.');
-     if(!safeFile(file)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
+     if(!supportedResourceType(file.mimeType)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
      if(file.mimeType===FOLDER_MIME){
       if(visited.has(file.id))continue;
       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
@@ -492,11 +491,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function download(id,{preview=false}={}){
   const file=await lookup(id);
   if(file.mimeType===FOLDER_MIME)throw failure('Folders cannot be downloaded.',415);
-  if(preview&&!PREVIEW_TYPES.has(file.mimeType)&&!NATIVE_TYPES.has(file.mimeType))
-   throw failure('A full preview is unavailable for this file type. Download it instead.',415);
-  const maxBytes=preview||NATIVE_TYPES.has(file.mimeType)?50*1024*1024:LEADERSHIP_UPLOAD_BYTES;
-  if(file.size>maxBytes)throw failure('Resource is too large to '+(preview?'preview':'download')+' through the portal.',413);
   const native=NATIVE_TYPES.has(file.mimeType);
+  if(preview&&!native&&!PREVIEW_TYPES.has(file.mimeType))
+   throw failure('A full preview is unavailable for this file type. Download it instead.',415);
+  const maxBytes=preview||native?50*1024*1024:LEADERSHIP_UPLOAD_BYTES;
+  if(file.size>maxBytes)throw failure('Resource is too large to '+(preview?'preview':'download')+' through the portal.',413);
   const response=await request({method:'GET',
    url:API+'/'+encodeURIComponent(id)+(native?'/export':''),
    params:native?{mimeType:'application/pdf'}:{alt:'media'},
@@ -505,14 +504,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const name=native?file.name+'.pdf':file.name;
   return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes};
  }
- async function upload({name,buffer,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
+ async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
   const metadata=resourceUploadMetadata(name,videoOnly);
-  const input=filePath?await open(filePath,'r'):null;
+  const input=await open(filePath,'r');
   try{
-   const size=input?(await input.stat()).size:Buffer.isBuffer(buffer)?buffer.length:0;
+   const {size}=await input.stat();
    checkUploadSize(size,maxBytes);
-   const readChunk=input?(chunk,offset)=>readFileChunk(input,chunk,offset):
-    (chunk,offset)=>buffer.copy(chunk,0,offset,offset+chunk.length);
+   const readChunk=(chunk,offset)=>readFileChunk(input,chunk,offset);
    if(metadata.mimeType.startsWith('video/')){
     const header=Buffer.alloc(Math.min(size,4096));
     await readChunk(header,0);
@@ -525,8 +523,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    // Keep the small-file path as one request and send larger files in bounded chunks.
    if(size>MULTIPART_BYTES)data=await uploadResumable(metadata,size,readChunk,signal);
    else{
-    const body=buffer||Buffer.allocUnsafe(size);
-    if(!buffer)await readChunk(body,0);
+    const body=Buffer.allocUnsafe(size);
+    await readChunk(body,0);
     const boundary='tmc'+crypto.randomBytes(16).toString('hex');
     const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${metadata.mimeType}\r\n\r\n`);
     const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
@@ -538,10 +536,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const result=safeFile(data);
    if(!result)throw failure('Google Drive did not confirm the upload.');
    return result;
-  }finally{await input?.close();}
+  }finally{await input.close();}
  }
  async function accessToken(){
-  // Caller must first use lookup() to verify the file's private folder.
+  // The caller must verify the file's private folder before requesting a token.
   if(!connected)throw failure('Google Drive is unavailable.');
   try{
    const client=await connected;
@@ -569,6 +567,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,list,browse,scanResourceFiles,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,browse,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata,safeName};

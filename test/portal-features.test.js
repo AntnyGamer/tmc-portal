@@ -33,7 +33,7 @@ async function setup(t){
  };
  const member=(req,res,next)=>req.user?next():res.status(401).json({error:'Login required'});
  const admin=(req,res,next)=>req.user?.level==='admin'?next():res.status(403).json({error:'Admin required'});
- registerPortalFeatures(app,{pool:pg,session:fakeSession,requireMember:member,requireAdmin:admin,db:(req,res,next)=>next(),
+ registerPortalFeatures(app,{pool:pg,session:fakeSession,requireMember:member,requireAdmin:admin,
   safeId:v=>/^[1-9][0-9]{0,17}$/.test(v)?v:null,
   parseTimestampCursor:encoded=>{
    if(encoded===undefined)return {beforeDate:null,beforeId:null};
@@ -165,6 +165,11 @@ test('acknowledgment reports include every active viewer but not deactivated mem
  const rules=await req('/api/rules/acknowledgments','admin');
  assert.deepEqual(rules.body.people.map(p=>p.name),['Admin','Leader'],
   'deactivated accounts should not count as outstanding rule acknowledgments');
+ await pg.query('UPDATE people SET is_active=FALSE WHERE id=1');
+ const empty=await req('/api/announcements/'+id+'/acknowledgments','admin');
+ assert.deepEqual(empty,{status:200,body:{title:'Volunteer update',people:[],requiresAck:true}},
+  'an announcement with no eligible viewers still has a report');
+ assert.equal((await req('/api/announcements/999/acknowledgments','admin')).status,404);
 });
 
 test('announcements, rules and activity remain independent',async t=>{
