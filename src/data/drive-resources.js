@@ -78,10 +78,11 @@ async function discard(stream){
  if(typeof stream?.destroy==='function')stream.destroy();
  else await stream?.cancel?.().catch(()=>{});
 }
+function supportedResourceType(mimeType){
+ return !mimeType?.startsWith('application/vnd.google-apps.')||mimeType===FOLDER_MIME||NATIVE_TYPES.has(mimeType);
+}
 function safeFile(file){
- if(!file||typeof file!=='object'||!validId(file.id))return null;
- if(file.mimeType==='application/vnd.google-apps.shortcut')return null;
- if(file.mimeType?.startsWith('application/vnd.google-apps.')&&file.mimeType!==FOLDER_MIME&&!NATIVE_TYPES.has(file.mimeType))return null;
+ if(!file||typeof file!=='object'||!validId(file.id)||!supportedResourceType(file.mimeType))return null;
  return {id:file.id,name:String(file.name||'Untitled').slice(0,160),mimeType:file.mimeType||'application/octet-stream',
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
@@ -176,7 +177,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      if(!file||typeof file!=='object'||!validId(file.id)||typeof file.name!=='string'||
       typeof file.mimeType!=='string'||!Array.isArray(file.parents))
       throw failure('Google Drive returned an incomplete resource listing.');
-     if(!safeFile(file)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
+     if(!supportedResourceType(file.mimeType)||reservedName(file.name)||file.parents.length!==1||file.parents[0]!==id)continue;
      if(file.mimeType===FOLDER_MIME){
       if(visited.has(file.id))continue;
       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
