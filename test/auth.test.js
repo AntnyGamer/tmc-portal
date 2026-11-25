@@ -316,7 +316,7 @@ test('phone notification endpoints require personal sign-in and a configured VAP
  },member.cookie)).json.subscribed,false);
 }));
 
-test('Drive resource library enforces portal login and admin-only writes',()=>withServer(async base=>{
+test('Drive resource library requires portal login and restricts resource changes by role',()=>withServer(async base=>{
  assert.equal((await request(base,'/api/resources')).status,401);
  const member=await login(base,'2','USER_TWO_PASSWORD');
  assert.equal(member.status,200);
@@ -337,6 +337,8 @@ test('Drive resource library enforces portal login and admin-only writes',()=>wi
  }
  const upload=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:member.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent('Guide.pdf')},body:Buffer.from('file data')});
  assert.equal(upload.status,403);
+ const video=await fetch(base+'/api/resources',{method:'POST',headers:{Cookie:member.cookie,'Content-Type':'application/octet-stream','X-Resource-Name':'Clip.mp4'},body:Buffer.from('file data')});
+ assert.equal(video.status,503,'Leadership video uploads reach the Drive connection check');
  const admin=await login(base);
  assert.equal(admin.status,200);
  const adminList=await request(base,'/api/resources','GET',null,admin.cookie);

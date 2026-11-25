@@ -17,7 +17,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
-const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedFiles:null,renderedCount:0,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
@@ -180,7 +180,9 @@ function clearPrivateData(){
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesList').replaceChildren();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
- $('resourcesFile').value='';$('resourcesAdmin').classList.add('hidden');
+ resources.upload=null;
+ $('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
+ $('resourcesUploadPanel').classList.add('hidden');
  window.TMCContent?.onLock();
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
@@ -246,11 +248,11 @@ async function lockPortal(){
  })();
  return lockRequest;
 }
-async function api(path,options={}){
+async function api(path,{timeoutMs=15000,...options}={}){
  if(lockPending&&path!=='/api/lock')throw Error('Please retry sign out before signing in.');
  const version=sessionVersion,controller=new AbortController();
  let timedOut=false;
- const timeout=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+ const timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
  pendingRequests.set(controller,path);
  try{
   const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers};
@@ -1253,13 +1255,22 @@ async function loadResources(){
  resources.files=[];resources.fileById.clear();resources.searchNames=[];resources.cards=[];resources.emptyMessage=null;resources.renderedFiles=null;
  resources.renderedCount=0;resources.visibleCount=0;resources.lastSearchQuery=null;resources.nextPageToken=null;resources.loadingMore=false;renderResourcePagination();
  $('resourcesList').replaceChildren();
- $('resourcesAdmin').classList.add('hidden');
+ resources.upload=null;
+ $('resourcesUploadPanel').classList.add('hidden');
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
   const result=await (scope==='member'&&!folderId?getMemberResources():api(resourcePath('',true)));
   if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
-  $('resourcesAdmin').classList.toggle('hidden',!state.admin||!result.configured);
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
+  resources.upload=result.upload||null;
+  if(resources.upload){
+   const {maxBytes,videoOnly}=resources.upload;
+   const videoExtensions='.mp4,.webm,.mov';
+   $('resourcesFile').accept=videoOnly?videoExtensions:videoExtensions+',.pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx';
+   $('resourcesUploadLabel').textContent=(videoOnly?'Upload a video':'Upload a resource')+' ('+maxBytes/1048576+' MB max)';
+   $('resourcesUploadTypes').textContent=videoOnly?'MP4, WebM or MOV.':'MP4, WebM, MOV, PDF, images, text, CSV and Office files.';
+   $('resourcesUploadPanel').classList.remove('hidden');
+  }
   resources.files=Array.isArray(result.files)?result.files:[];
   for(const file of resources.files)if(!resources.fileById.has(file.id))resources.fileById.set(file.id,file);
   resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
@@ -1386,20 +1397,29 @@ $('resourcesHistoryPanel').addEventListener('toggle',()=>{
 });
 $('resourcesHistoryMore').addEventListener('click',()=>loadResourceActivity(true));
 $('resourcesUpload').addEventListener('click',async()=>{
- if(!authenticated()||!state.admin)return;
- const file=$('resourcesFile').files?.[0],button=$('resourcesUpload');
- if(!file){$('resourcesMessage').textContent='Select a file first.';return;}
- if(file.size>25*1024*1024){$('resourcesMessage').textContent='Choose a file up to 25 MB.';return;}
- const version=sessionVersion,refreshNestedCount=resources.scope==='member'&&Boolean(resources.folderId);
- button.disabled=true;$('resourcesMessage').textContent='Uploading…';
+ if(!authenticated()||!resources.upload)return;
+ const input=$('resourcesFile'),file=input.files?.[0],button=$('resourcesUpload');
+ const {maxBytes}=resources.upload;
+ if(!file?.size){$('resourcesMessage').textContent='Select a nonempty file first.';return;}
+ if(file.size>maxBytes){$('resourcesMessage').textContent='Choose a file up to '+maxBytes/1048576+' MB.';return;}
+ if(!input.accept.split(',').includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase())){
+  $('resourcesMessage').textContent='Choose a supported file type.';return;
+ }
+ const version=sessionVersion,scope=resources.scope,folderId=resources.folderId;
+ const sameFolder=()=>version===sessionVersion&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
+ button.disabled=true;input.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
-  await api(resourcePath('',true),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file});
+  await api(resourcePath('',true),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file,timeoutMs:15*60_000});
   if(version!==sessionVersion)return;
-  if(refreshNestedCount)window.TMCContent?.onResources();
-  $('resourcesFile').value='';await loadResources();
-  if(resources.historyLoaded)loadResourceActivity(false,true);
- }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
- finally{button.disabled=false;}
+  input.value='';
+  if(scope==='member'&&(folderId||!sameFolder()))window.TMCContent?.onResources();
+  if(sameFolder()){
+   await loadResources();
+   if(sameFolder())$('resourcesMessage').textContent='Uploaded '+file.name+'.';
+  }
+  if(resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
+ }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
+ finally{if(version===sessionVersion){button.disabled=false;input.disabled=false;}}
 });
 $('resourcesList').addEventListener('click',async event=>{
  if(!authenticated())return;

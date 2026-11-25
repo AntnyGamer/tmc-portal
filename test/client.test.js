@@ -1903,7 +1903,7 @@ test('Member resources only show readable files to regular members and clear on 
  await turn();await turn();
  assert.equal(p.$('resourcesDialog').open,true);
  assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
- assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
  assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
  assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file\?scope=member$/);
  p.client.screen('locked');
@@ -1932,7 +1932,7 @@ test('Drive administrator controls are visible only when a connection is availab
  p.activate();
  p.$('shortcutResources').click();
  await turn();await turn();
- assert.equal(p.$('resourcesAdmin').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
  assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
 });
 
@@ -2189,6 +2189,35 @@ test('dashboard gets a complete file count independently of the resource folder 
  p.$('resourcesRefresh').click();await turn();await turn();
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,2);
 });
+test('member video uploads use the server limit and refresh shared resources',async t=>{
+ const limit=40*1024**2;
+ const p=await portal(t,(url,options)=>{
+  if(url!=='/api/resources?scope=member')return;
+  if(options.method==='POST')return json({file:{id:'new_video_file_12345',name:'clip.mov'}},201);
+  return json({configured:true,canManage:false,files:[],upload:{maxBytes:limit,videoOnly:true}});
+ });
+ p.activate();
+ Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other'});
+ p.client.screen('member');
+ p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),false);
+ assert.equal(p.$('resourcesUploadLabel').textContent,'Upload a video (40 MB max)');
+ assert.equal(p.$('resourcesFile').accept,'.mp4,.webm,.mov');
+ const input=p.$('resourcesFile'),posts=()=>p.requests.filter(r=>r.options.method==='POST');
+ Object.defineProperty(input,'files',{configurable:true,value:[{name:'big.mov',size:limit+1}]});
+ p.$('resourcesUpload').click();
+ assert.match(p.$('resourcesMessage').textContent,/up to 40 MB/);
+ assert.equal(posts().length,0);
+ const file=new p.w.File(['synthetic video'],'clip.mov',{type:'video/quicktime'});
+ Object.defineProperty(input,'files',{value:[file]});
+ p.$('resourcesUpload').click();await turn();await turn();
+ assert.equal(posts().length,1);
+ assert.equal(posts()[0].options.body,file);
+ assert.equal(posts()[0].options.headers['X-Resource-Name'],'clip.mov');
+ assert.equal(p.$('resourcesMessage').textContent,'Uploaded clip.mov.');
+ assert.equal(p.requests.filter(r=>r.url==='/api/resources?scope=member'&&!r.options.method).length,2);
+});
+
 test('resource folders open nested files, preserve navigation, and reset when scope changes',async t=>{
  const folder='1TnC38wNAd8PPkn9eXYz';
  const file='1saPzq4v1GdKX6T23bYT';

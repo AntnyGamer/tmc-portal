@@ -11,7 +11,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.351fdab5e8b1.css">
- <script defer src="/assets/app.8a4b4f2cf71a.js"></script>
+ <script defer src="/assets/app.1ba49603b1d1.js"></script>
  <script defer src="/content-features.js?v=d87f8a8c58e0"></script>
 </head>
 <body>
@@ -212,21 +212,21 @@
  </dialog>
  <dialog id="resourcesDialog" class="modal resources-modal" aria-labelledby="resourcesHeading">
   <div class="dialog-heading"><h2 id="resourcesHeading">Member resources</h2><button class="close" type="button" aria-label="Close" data-close>×</button></div>
-  <p class="muted resources-help">Browse shared files and folders. Select a file to preview or download it. Only administrators can make changes.</p>
+  <p class="muted resources-help">Select a file to preview or download it.</p>
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
+  <div id="resourcesUploadPanel" class="resources-admin hidden"><label id="resourcesUploadLabel" for="resourcesFile">Upload a file</label>
+   <div class="resources-upload"><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
+   <p id="resourcesUploadTypes" class="muted"></p>
+  </div>
   <p id="resourcesMessage" class="muted" role="status"></p>
   <div id="resourcesList" class="resources-list" aria-live="polite"></div>
   <button id="resourcesMore" class="primary resources-more hidden" type="button">Show more files</button>
   <div id="resourcesHistory" class="resources-history hidden">
    <details id="resourcesHistoryPanel"><summary>Resource activity history</summary><div id="resourcesHistoryList"></div><button id="resourcesHistoryMore" class="text-btn hidden" type="button">Show older activity</button></details>
-  </div>
-  <div id="resourcesAdmin" class="resources-admin hidden"><label for="resourcesFile">Upload a resource (25 MB max)</label>
-   <div class="resources-upload"><input id="resourcesFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
-   <p class="muted">PDF, images, text, CSV and Office files. For large videos, upload MP4, WebM or MOV directly to the connected Google Drive folder. Deleting moves a file to Google Drive's trash.</p>
   </div>
  </dialog>
  <dialog id="resourcePreviewDialog" class="modal resource-preview-dialog" aria-labelledby="resourcePreviewHeading">

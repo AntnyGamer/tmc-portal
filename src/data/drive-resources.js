@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const {Readable}=require('node:stream');
 const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
+const {MEMBER_UPLOAD_BYTES,LEADERSHIP_UPLOAD_BYTES,checkUploadSize}=require('./resource-upload');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('../video/video-tickets');
 const {serveVideo}=require('../../video-worker/index.mjs');
 const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('../video/video-preparation');
@@ -12,10 +13,14 @@ const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('../video/video-prep
 const DEFAULT_FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
-const MAX_BYTES=25*1024*1024;
+const MULTIPART_BYTES=5*1024*1024;
+const UPLOAD_CHUNK_BYTES=4*1024*1024;
 const MAX_THUMBNAIL_BYTES=2*1024*1024;
+const MAX_ORIGINAL_THUMBNAIL_BYTES=25*1024*1024;
 const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
+const VIDEO_MIME_BY_EXT=Object.freeze({'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime'});
 const MIME_BY_EXT=Object.freeze({
+ ...VIDEO_MIME_BY_EXT,
  '.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
  '.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain',
  '.csv':'text/csv',
@@ -49,9 +54,22 @@ function safeName(name){
  const clean=name.trim();
  return clean&&clean.length<=160&&!/[\\/\u0000-\u001f\u007f]/.test(clean)&&clean!=='.'&&clean!=='..'?clean:null;
 }
-function mimeFor(name){
- const match=/\.[^.]+$/.exec(name||'');
- return match?MIME_BY_EXT[match[0].toLowerCase()]||null:null;
+function resourceUploadMetadata(name,videoOnly){
+ const clean=safeName(name);
+ if(!clean||reservedName(clean))throw failure('Enter a valid file name.',400);
+ const extension=/\.[^.]+$/.exec(clean)?.[0].toLowerCase();
+ if(videoOnly&&!VIDEO_MIME_BY_EXT[extension])
+  throw failure('Choose an MP4, WebM or MOV video.',403);
+ const type=MIME_BY_EXT[extension];
+ if(!type)throw failure('Choose a PDF, image, text, CSV, Office document or MP4, WebM or MOV video.',400);
+ return {name:clean,mimeType:type};
+}
+function matchesVideoContainer(type,header){
+ if(type==='video/webm')return header.readUInt32BE(0)===0x1a45dfa3&&
+  header.includes(Buffer.from([0x42,0x82,0x84,0x77,0x65,0x62,0x6d]));
+ const size=header.readUInt32BE(0),atom=header.toString('ascii',4,8);
+ if(atom==='ftyp')return size===1||size>=12;
+ return type==='video/quicktime'&&size>=8&&['moov','mdat','wide','free','skip'].includes(atom);
 }
 function validId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{10,120}$/.test(id);}
 function reservedName(name){return String(name||'').startsWith(PREVIEW_ASSET_PREFIX);}
@@ -80,7 +98,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     const credentials=JSON.parse(credentialJson);
     const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
     // A service account cannot own new files in this regular My Drive folder.
-    // Require user OAuth so administrator uploads really work.
+    // Require user OAuth for portal uploads.
     if(!owner)throw Error('Google Drive owner OAuth authorization required');
     connected=(async()=>{
      const client=new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token});
@@ -244,53 +262,59 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
   return {source,preferCompatible,playback,poster:playback?poster:null};
  }
+ async function uploadResumable(metadata,size,readChunk,signal){
+  const type=metadata.mimeType;
+  const initial=await request({method:'POST',url:UPLOAD,signal,redirect:'error',
+   params:{uploadType:'resumable',fields:'id,name,mimeType,size,modifiedTime,createdTime',supportsAllDrives:true},
+   headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(size)},
+   data:metadata
+  });
+  let url;
+  try{url=new URL(responseHeader(initial,'location'));}catch{throw failure('Google Drive did not start the upload.');}
+  if(url.origin!=='https://www.googleapis.com'||url.username||url.password||url.hash||url.pathname!=='/upload/drive/v3/files')
+   throw failure('Google Drive returned an invalid upload session.');
+  const uploadOptions={method:'PUT',url:url.href,signal,redirect:'manual',timeout:60_000,
+   validateStatus:status=>status===200||status===201||status===308};
+  let offset=0,retries=0;
+  const buffer=Buffer.allocUnsafe(Math.min(UPLOAD_CHUNK_BYTES,size));
+  while(offset<size){
+   const chunk=buffer.subarray(0,Math.min(buffer.length,size-offset));
+   await readChunk(chunk,offset);
+   let result;
+   try{
+    result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(chunk.length),
+     'Content-Range':`bytes ${offset}-${offset+chunk.length-1}/${size}`},data:chunk});
+   }catch(error){
+    if(signal?.aborted||retries>=2)throw error;
+    result=await request({...uploadOptions,headers:{'Content-Length':'0','Content-Range':'bytes */'+size},data:Buffer.alloc(0)});
+   }
+   if(result.status===200||result.status===201){
+    if(!validId(result.data?.id)||result.data.name!==metadata.name||Number(result.data.size)!==size)
+     throw failure('Google Drive did not confirm the complete file.');
+    return result.data;
+   }
+   const range=responseHeader(result,'range');
+   const progress=range?/^bytes=0-(\d+)$/.exec(range):null;
+   const next=range?(progress?Number(progress[1])+1:NaN):0;
+   if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+chunk.length)
+    throw failure('Google Drive reported unexpected upload progress.');
+   retries=next===offset?retries+1:0;
+   if(retries>2)throw failure('The upload stopped making progress.');
+   offset=next;
+  }
+ }
+ async function readFileChunk(input,chunk,offset){
+  const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
+  if(bytesRead!==chunk.length)throw failure('The file could not be read.');
+ }
  async function uploadVideoAsset(source,localPath,extension,signal){
   const name=previewAssetName(source.id,source.md5Checksum,extension);
-  const type=extension==='mp4'?'video/mp4':'image/jpeg';
+  const mimeType=extension==='mp4'?'video/mp4':'image/jpeg';
   const input=await open(localPath,'r');
   try{
    const {size}=await input.stat();
    if(!size||extension==='jpg'&&size>MAX_THUMBNAIL_BYTES)throw failure('The prepared file has an invalid size.');
-   const initial=await request({method:'POST',url:UPLOAD,signal,redirect:'error',
-    params:{uploadType:'resumable',fields:'id,name,mimeType,size',supportsAllDrives:true},
-    headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(size)},
-    data:{name,mimeType:type,parents:source.parents}
-   });
-   let url;
-   try{url=new URL(responseHeader(initial,'location'));}catch{throw failure('Google Drive did not start the upload.');}
-   if(url.origin!=='https://www.googleapis.com'||url.username||url.password||url.hash||url.pathname!=='/upload/drive/v3/files')
-    throw failure('Google Drive returned an invalid upload session.');
-   const uploadOptions={method:'PUT',url:url.href,signal,redirect:'manual',timeout:60_000,
-    validateStatus:status=>status===200||status===201||status===308};
-   let offset=0,retries=0;
-   // Drive acknowledges each chunk before the next is sent, so one 4 MiB
-   // buffer can be reused instead of allocating one for every upload part.
-   const buffer=Buffer.allocUnsafe(Math.min(4*1024*1024,size));
-   while(offset<size){
-    const chunk=buffer.subarray(0,Math.min(buffer.length,size-offset));
-    const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
-    if(bytesRead!==chunk.length)throw failure('The prepared file could not be read.');
-    let result;
-    try{
-     result=await request({...uploadOptions,headers:{'Content-Type':type,'Content-Length':String(chunk.length),
-      'Content-Range':`bytes ${offset}-${offset+chunk.length-1}/${size}`},data:chunk});
-    }catch(error){
-     if(signal.aborted||retries>=2)throw error;
-     result=await request({...uploadOptions,headers:{'Content-Length':'0','Content-Range':'bytes */'+size},data:Buffer.alloc(0)});
-    }
-    if(result.status===200||result.status===201){
-     if(!validId(result.data?.id)||result.data.name!==name)throw failure('Google Drive did not confirm the prepared file.');
-     return;
-    }
-    const range=responseHeader(result,'range');
-    const progress=range?/^bytes=0-(\d+)$/.exec(range):null;
-    const next=range?(progress?Number(progress[1])+1:NaN):0;
-    if(!Number.isSafeInteger(next)||next<offset||next>=size||next>offset+chunk.length)
-     throw failure('Google Drive reported unexpected upload progress.');
-    retries=next===offset?retries+1:0;
-    if(retries>2)throw failure('The upload stopped making progress.');
-    offset=next;
-   }
+   await uploadResumable({name,mimeType,parents:source.parents},size,(chunk,offset)=>readFileChunk(input,chunk,offset),signal);
   }finally{await input.close();}
  }
  async function prepareVideoCopy(original){
@@ -397,7 +421,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }
     return {stream:response.data,mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES};
    }
-   if(!image||Number(meta.size)>MAX_BYTES)throw failure('Thumbnail is unavailable.',404);
+   if(!image||Number(meta.size)>MAX_ORIGINAL_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
    // Google Drive sometimes responds with application/octet-stream (or omits
@@ -435,13 +459,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     // A disconnect before the generator's first read skips its finally block.
     // Always release the upstream response when this wrapper closes.
     verified.once('close',()=>stream.destroy?.());
-    return {stream:verified,mimeType:format,maxBytes:MAX_BYTES};
+    return {stream:verified,mimeType:format,maxBytes:MAX_ORIGINAL_THUMBNAIL_BYTES};
    }catch(error){stream.destroy?.();throw error;}
   };
   // Drive-generated thumbnails may flatten a PNG or WebP's transparent
   // pixels against white. Prefer verified original bytes so alpha survives.
   // The existing 25 MB image limit avoids turning huge files into thumbnails.
-  if(['image/png','image/webp'].includes(meta.mimeType)&&Number(meta.size)>0&&Number(meta.size)<=MAX_BYTES)
+  if(['image/png','image/webp'].includes(meta.mimeType)&&Number(meta.size)>0&&Number(meta.size)<=MAX_ORIGINAL_THUMBNAIL_BYTES)
    return original();
   if(!meta.thumbnailLink)return original();
   let url;
@@ -470,7 +494,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(file.mimeType===FOLDER_MIME)throw failure('Folders cannot be downloaded.',415);
   if(preview&&!PREVIEW_TYPES.has(file.mimeType)&&!NATIVE_TYPES.has(file.mimeType))
    throw failure('A full preview is unavailable for this file type. Download it instead.',415);
-  if(!NATIVE_TYPES.has(file.mimeType)&&file.size>MAX_BYTES*2)throw failure('Resource is too large to download through the portal.',413);
+  const maxBytes=preview||NATIVE_TYPES.has(file.mimeType)?50*1024*1024:LEADERSHIP_UPLOAD_BYTES;
+  if(file.size>maxBytes)throw failure('Resource is too large to '+(preview?'preview':'download')+' through the portal.',413);
   const native=NATIVE_TYPES.has(file.mimeType);
   const response=await request({method:'GET',
    url:API+'/'+encodeURIComponent(id)+(native?'/export':''),
@@ -478,44 +503,42 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    responseType:'stream'
   });
   const name=native?file.name+'.pdf':file.name;
-  return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes:MAX_BYTES*2};
+  return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes};
  }
- async function upload({name,buffer,folder=folderId}){
-  const clean=safeName(name),type=mimeFor(clean);
-  if(!clean||reservedName(clean)||!type||!Buffer.isBuffer(buffer)||buffer.length<1||buffer.length>MAX_BYTES)throw failure('Upload a PDF, image, text, CSV or Office document up to 25 MB.',400);
-  const path=await folderPath(folder);
-  const metadata={name:clean,mimeType:type,parents:[path[path.length-1].id]};
-  let response;
-  // Google's multipart upload is for files <= 5 MB. Use a resumable session
-  // for larger resources, sending the bytes in one PUT to avoid chunk overhead.
-  if(buffer.length>5*1024*1024){
-   const init=await request({method:'POST',url:UPLOAD,params:{uploadType:'resumable',fields:'id,name,mimeType,size,modifiedTime'},
-    headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(buffer.length)},
-    data:metadata
-   });
-   const sessionUrl=init.headers?.location;
-   let parsed;
-   try{parsed=new URL(sessionUrl);}
-   catch{throw failure('Google Drive did not start the upload.');}
-   if(parsed.protocol!=='https:'||parsed.hostname!=='www.googleapis.com'||parsed.pathname!=='/upload/drive/v3/files'||
-     parsed.username||parsed.password||parsed.port||parsed.hash)
-    throw failure('Google Drive returned an invalid upload session.');
-   response=await request({method:'PUT',url:parsed.href,
-    headers:{'Content-Type':type,'Content-Length':String(buffer.length)},
-    data:buffer,timeout:90_000
-   });
-  }else{
-   const boundary='tmc'+crypto.randomBytes(16).toString('hex');
-   const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`);
-   const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
-   response=await request({method:'POST',url:UPLOAD,params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime'},
-    headers:{'Content-Type':`multipart/related; boundary=${boundary}`},
-    data:Buffer.concat([header,buffer,footer])
-   });
-  }
-  const result=safeFile(response.data);
-  if(!result)throw failure('Google Drive did not confirm the upload.');
-  return result;
+ async function upload({name,buffer,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
+  const metadata=resourceUploadMetadata(name,videoOnly);
+  const input=filePath?await open(filePath,'r'):null;
+  try{
+   const size=input?(await input.stat()).size:Buffer.isBuffer(buffer)?buffer.length:0;
+   checkUploadSize(size,maxBytes);
+   const readChunk=input?(chunk,offset)=>readFileChunk(input,chunk,offset):
+    (chunk,offset)=>buffer.copy(chunk,0,offset,offset+chunk.length);
+   if(metadata.mimeType.startsWith('video/')){
+    const header=Buffer.alloc(Math.min(size,4096));
+    await readChunk(header,0);
+    if(header.length<8||!matchesVideoContainer(metadata.mimeType,header))
+     throw failure('The file does not match its video format.',400);
+   }
+   const path=await folderPath(folder);
+   metadata.parents=[path.at(-1).id];
+   let data;
+   // Keep the small-file path as one request and send larger files in bounded chunks.
+   if(size>MULTIPART_BYTES)data=await uploadResumable(metadata,size,readChunk,signal);
+   else{
+    const body=buffer||Buffer.allocUnsafe(size);
+    if(!buffer)await readChunk(body,0);
+    const boundary='tmc'+crypto.randomBytes(16).toString('hex');
+    const header=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${metadata.mimeType}\r\n\r\n`);
+    const footer=Buffer.from(`\r\n--${boundary}--\r\n`);
+    ({data}=await request({method:'POST',url:UPLOAD,signal,redirect:'error',
+     params:{uploadType:'multipart',fields:'id,name,mimeType,size,modifiedTime,createdTime',supportsAllDrives:true},
+     headers:{'Content-Type':`multipart/related; boundary=${boundary}`},data:Buffer.concat([header,body,footer])
+    }));
+   }
+   const result=safeFile(data);
+   if(!result)throw failure('Google Drive did not confirm the upload.');
+   return result;
+  }finally{await input?.close();}
  }
  async function accessToken(){
   // Caller must first use lookup() to verify the file's private folder.
@@ -548,4 +571,4 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  return {enabled,list,browse,scanResourceFiles,lookup,thumbnail,download,upload,accessToken,rename,trash,folderId,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
-module.exports={createResourceDrive,MAX_BYTES,safeName};
+module.exports={createResourceDrive,resourceUploadMetadata,safeName};
