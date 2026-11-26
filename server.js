@@ -701,7 +701,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
    RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
   if(!rows.length)return null;
   if(hasReferral)await recordActivationReferral(db,id,referral);
-  else if(referral===undefined){
+  else{
    const {rows:[application]}=await db.query('SELECT referral_code FROM wix_member_provisioning WHERE person_id=$1',[id]);
    if(application?.referral_code)await recordActivationReferral(db,id,application.referral_code,true);
   }

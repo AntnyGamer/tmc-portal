@@ -456,6 +456,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(approvedApplicant({...approved,status:'PENDING'},from),null);
   assert.equal(approvedApplicant({...approved,createdDate:'2020-01-01'},from),null);
   assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix',lastName:''}},from),null);
+  assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix\nFake',lastName:'Applicant'}},from),null);
   const deliveries=[];
   const request=async(url,opts)=>{
    if(url.includes('/contacts/v4/contacts/')){
@@ -477,7 +478,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(deliveries.length,2);
   assert.equal(deliveries[0].idempotencyKey,deliveries[1].idempotencyKey);
   assert.equal(deliveries[0].text,deliveries[1].text);
-  assert.match(deliveries[1].text,new RegExp('ref='+sponsor));
+  assert.doesNotMatch(deliveries[1].text,/\?ref=/);
+  assert.match(deliveries[1].text,/referral will be applied automatically/);
   const {rows:[person]}=await database.query("SELECT p.id::text,p.is_admin,p.portal_type,p.other_label,p.email_enabled,p.password_hash,w.sent_at FROM people p JOIN wix_member_provisioning w ON w.person_id=p.id WHERE w.wix_id=$1",[id]);
   assert.ok(person.sent_at);
   assert.equal(person.is_admin,false);
@@ -490,6 +492,17 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const {rows:[referral]}=await database.query('SELECT status FROM hub_referrals WHERE referred_id=$1',[person.id]);
   assert.equal(referral.status,'pending');
   assert.equal((await database.query("SELECT count(*)::int AS count FROM people WHERE name='Wix Applicant'")).rows[0].count,1);
+  const duplicateEmail={...approved,id:'44444444-4444-4444-8444-444444444444',loginEmail:approved.loginEmail.toUpperCase(),contact:{firstName:'Other',lastName:'Applicant'}};
+  const duplicateName={...approved,id:'55555555-5555-4555-8555-555555555555',loginEmail:'different@example.org'};
+  const invalid={...approved,id:'66666666-6666-4666-8666-666666666666',contactId:null,loginEmail:'invalid-referral@example.org',
+   contact:{firstName:'Invalid',lastName:'Referral',customFields:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':{value:'ZZZZZZZZ'}}}};
+  await syncApproved(syncPool,{...opts,request:async()=>({ok:true,json:async()=>({members:[duplicateEmail,duplicateName,invalid],metadata:{total:3}})})});
+  assert.equal(deliveries.length,3);
+  const {rows:[invalidPerson]}=await database.query('SELECT person_id::text AS id FROM wix_member_provisioning WHERE wix_id=$1',[invalid.id]);
+  const invalidCode=deliveries[2].text.match(/activation code is (\d{6})/)[1];
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:invalidPerson.id,code:invalidCode,password:'New Wix member password',referral_code:''})).status,200);
+  assert.equal((await database.query('SELECT referred_id FROM hub_referrals WHERE referred_id=$1',[invalidPerson.id])).rows.length,0);
+  assert.equal((await database.query('SELECT wix_id FROM wix_member_provisioning WHERE wix_id IN ($1,$2)',[duplicateEmail.id,duplicateName.id])).rows.length,0);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{

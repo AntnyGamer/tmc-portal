@@ -22,7 +22,7 @@ function approvedApplicant(member,from){
  const first=typeof member.contact?.firstName==='string'?member.contact.firstName.trim():'';
  const last=typeof member.contact?.lastName==='string'?member.contact.lastName.trim():'';
  const name=first+' '+last;
- if(!email||!first||!last||name.length>100)return null;
+ if(!email||!first||!last||name.length>100||/[\x00-\x1f\x7f]/.test(name))return null;
  const code=member.contact?.customFields?.[REFERRAL_FIELD]?.value;
  const referral=typeof code==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(code)?code.toUpperCase():null;
  return {id:member.id,email,name,referral,contactId:uuid.test(member.contactId||'')?member.contactId:null};
@@ -95,7 +95,7 @@ async function provision(pool,applicant,key,now=Date.now()){
      await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[existing.person_id,digest(key,code),expires]);
      await db.query('UPDATE wix_member_provisioning SET expires_at=$2 WHERE wix_id=$1',[applicant.id,expires]);
     }
-    pending={name:existing.name,code,expires,referral:existing.referral_code};
+    pending={name:existing.name,code,expires};
    }
   }else{
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(name)=lower($1) OR lower(email_address)=lower($2) LIMIT 1',[applicant.name,applicant.email]);
@@ -105,7 +105,7 @@ async function provision(pool,applicant,key,now=Date.now()){
      VALUES($1,'Other','{}','other','member',$2,$3,$4) RETURNING id`,[applicant.name,applicant.email,digest(key,code),expires]);
     await db.query('INSERT INTO wix_member_provisioning(wix_id,person_id,referral_code,email,expires_at) VALUES($1,$2,$3,$4,$5)',
      [applicant.id,person.id,applicant.referral,applicant.email,expires]);
-    pending={name:applicant.name,code,expires,referral:applicant.referral};
+    pending={name:applicant.name,code,expires};
    }
   }
   await db.query('COMMIT');
@@ -120,10 +120,9 @@ async function syncApproved(pool,{apiKey,from,key,request=fetch,deliver=sendEmai
   try{
    const pending=await provision(pool,await recoverContactReferral(pool,applicant,apiKey,request),key);
    if(!pending)continue;
-   const url=new URL(publicPortalOrigin());
-   if(pending.referral)url.searchParams.set('ref',pending.referral);
+   const url=publicPortalOrigin();
    await deliver({to:applicant.email,subject:'Activate your TMC Portal account',
-    text:`Your membership application has been approved.\n\nOpen ${url.href}\nChoose Members & volunteers, select ${pending.name}, then choose account activation.\nYour activation code is ${pending.code} (expires in 24 hours).\nCreate your own portal password.\n\nIf your code expires, contact TMC leadership for a new one.`,
+    text:`Your membership application has been approved.\n\nOpen ${url}/\nChoose Members & volunteers, select ${pending.name}, then choose account activation.\nYour activation code is ${pending.code} (expires at ${pending.expires.toISOString().replace('T',' ').slice(0,16)} UTC).\nCreate your own portal password.\nIf you applied using a referral link, your referral will be applied automatically when eligible.\n\nIf your code expires, contact TMC leadership for a new one.`,
     idempotencyKey:'wix-activation-'+applicant.id+'-'+(+pending.expires)});
    await pool.query('UPDATE wix_member_provisioning SET sent_at=NOW() WHERE wix_id=$1 AND expires_at=$2 AND sent_at IS NULL',[applicant.id,pending.expires]);
   }catch(error){console.error('Wix member provisioning failed:',error.code||error.name);}

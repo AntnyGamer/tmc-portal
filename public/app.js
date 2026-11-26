@@ -1012,7 +1012,7 @@ $('activationForm').addEventListener('submit',async event=>{
  button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...(referral||new URLSearchParams(location.search).has('ref')?{referral_code:referral}:{})
+   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...(referral?{referral_code:referral}:{})
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
   const url=new URL(location.href);
