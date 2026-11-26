@@ -423,7 +423,7 @@
   const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responses=closed?'':event?
-   details(item.response?'Change response · '+labels[item.response]:'Respond to event',
+   details(item.response?'Change response':'Respond to event',
     '<div class="hub-tools hub-response-tools">'+['going','maybe','declined'].map(response=>
      button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join('')+'</div>'):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
