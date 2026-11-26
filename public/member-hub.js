@@ -383,7 +383,7 @@
    const pending=Number(result.pending||0),failed=Number(result.failed||0);
    const checked=result.lastAttemptAt?dateTimeString(result.lastAttemptAt):'Not checked yet';
    const successful=result.lastSuccessAt?dateTimeString(result.lastSuccessAt):'No successful sync yet';
-   host.innerHTML='<p><strong>'+(failed?'Needs attention':pending?'Pending':'Up to date')+'</strong></p>'+
+   host.innerHTML='<p><strong>'+(failed||result.lastError?'Needs attention':pending?'Pending':result.lastSuccessAt?'Up to date':'Not verified yet')+'</strong></p>'+
     '<p class="muted">'+pending+' pending · '+failed+' failed</p>'+
     '<p class="muted">Last checked: '+esc(checked)+'</p>'+
     '<p class="muted">Last successful sync: '+esc(successful)+'</p>'+
