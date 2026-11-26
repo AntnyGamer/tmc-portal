@@ -14,6 +14,7 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
+const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -1416,6 +1417,7 @@ app.use((err,req,res,next)=>{
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
+ const stopCalendarSync=startGoogleCalendarSync(pool);
  const emailTimer=emailAvailable()?setInterval(()=>sendPendingEmails(pool),60_000):null;
  let pushRunning=false;
  async function pushTick(){
@@ -1436,7 +1438,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

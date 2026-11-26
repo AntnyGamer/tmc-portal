@@ -3,9 +3,10 @@ const {schema:activitiesSchema, registerActivities, listActivities, queueEventRe
 const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('./member-profile');
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
+const {schema:googleCalendarSchema} = require('./google-calendar-sync');
 const {problem, requiredId, canManage, transaction} = require('./member-hub-common');
 
-const schema = activitiesSchema + profileSchema + engagementSchema + `
+const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
  CREATE TABLE IF NOT EXISTS hub_resource_shortcuts (
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
   scope TEXT CHECK(scope IN ('member','admin')),
