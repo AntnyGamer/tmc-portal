@@ -3,9 +3,6 @@
  const dialog = $('hubDialog');
  const content = $('hubDialogContent');
  const taskDialog = $('hubAssignmentDialog');
- const titles = {events:'Events',opportunities:'Volunteer opportunities',profile:'Membership history',
-  onboarding:'Getting started',card:'Membership card',recruitment:'Recruitment',engagement:'Polls & feedback',
-  resources:'Favorites & recent files'};
  const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',qualifying:'Qualifying',rejected:'Rejected',
@@ -217,14 +214,14 @@
  }
 
  async function open(section,id='',preserve=false,expandPreferences=false) {
-  if (!authenticated() || !titles[section]) return;
+  if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='card'&&!canAccessMembershipCard())return;
   closeMemberSearch();closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
   toggleAccountMenu(false);
-  content.replaceChildren();$('hubDialogTitle').textContent=titles[section];
+  content.replaceChildren();$('hubDialogTitle').textContent=section==='resources'?'Favorites & recent files':portalPages[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
   showPortalPage(dialog,section);
@@ -900,7 +897,7 @@
 
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
-  if (titles[code]) return open(code,validId(id)?id:'');
+  if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();
   if (code==='announcement' && validId(id)) {

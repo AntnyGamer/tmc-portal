@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.bbfe54dc2550.css">
- <script defer src="/assets/app.dd73572ca882.js"></script>
+ <link rel="stylesheet" href="/assets/style.faff0bc88265.css">
+ <script defer src="/assets/app.9e43bfe389c5.js"></script>
  <script defer src="/content-features.js?v=7d3664bf1af3"></script>
- <script defer src="/member-hub.js?v=3157a29e0acd"></script>
+ <script defer src="/member-hub.js?v=930b4d01a7ca"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -83,7 +83,7 @@
 <button type="button" class="portal-nav-item" data-page-link="tasks" data-hub="tasks"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8 9h8 M8 13h8 M8 17h5"/></svg><span>Assignments</span></button>
 <button type="button" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></button>
 <button type="button" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></button>
-<button type="button" class="portal-nav-item" data-page-link="opportunities" data-hub="opportunities"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l4-4 5 4 5-4 4 4-7 7h-4z M12 12l-3 3"/></svg><span>Volunteer</span></button>
+<button type="button" class="portal-nav-item" data-page-link="opportunities" data-hub="opportunities"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l4-4 5 4 5-4 4 4-7 7h-4z M12 12l-3 3"/></svg><span>Get Involved</span></button>
 <button type="button" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></button></div>
  <div class="portal-nav-group"><p>Community</p><button type="button" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></button>
 <button type="button" class="portal-nav-item" data-page-link="engagement" data-hub="engagement"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg><span>Polls & feedback</span></button>
@@ -143,7 +143,7 @@
    </section>
      <nav class="hub-nav" aria-label="Member hub">
      <button type="button" data-hub="events">Events</button>
-     <button type="button" data-hub="opportunities">Volunteer</button>
+     <button type="button" data-hub="opportunities">Get Involved</button>
      <button type="button" data-hub="library" aria-haspopup="dialog" aria-controls="resourcesDialog">Resources</button>
     </nav>
     <div class="hub-home-grid">
@@ -156,11 +156,11 @@
       <div id="hubEvents"></div>
      </section>
      <section class="hub-panel" aria-labelledby="hubUpdatesHeading">
-      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button type="button" class="text-btn" data-hub="announcements">All updates</button></header>
+      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button type="button" class="text-btn" data-hub="announcements">All announcements</button></header>
       <div id="hubUpdates"></div>
      </section>
      <section class="hub-panel" aria-labelledby="hubVolunteerHeading">
-      <header><h2 id="hubVolunteerHeading">Volunteer opportunities</h2><button type="button" class="text-btn" data-hub="opportunities">View all</button></header>
+      <header><h2 id="hubVolunteerHeading">Get Involved</h2><button type="button" class="text-btn" data-hub="opportunities">View all</button></header>
       <div id="hubVolunteer"></div>
      </section>
     </div>
@@ -256,7 +256,7 @@
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle"><h1 id="portalMoreTitle">Explore your portal</h1><p class="muted">Everything you can do as a TMC member.</p><div class="portal-more-grid"><button type="button" class="portal-nav-item" data-page-link="tasks" data-hub="tasks"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8 9h8 M8 13h8 M8 17h5"/></svg><span>Assignments</span></button>
 <button type="button" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></button>
 <button type="button" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></button>
-<button type="button" class="portal-nav-item" data-page-link="opportunities" data-hub="opportunities"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l4-4 5 4 5-4 4 4-7 7h-4z M12 12l-3 3"/></svg><span>Volunteer opportunities</span></button>
+<button type="button" class="portal-nav-item" data-page-link="opportunities" data-hub="opportunities"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l4-4 5 4 5-4 4 4-7 7h-4z M12 12l-3 3"/></svg><span>Get Involved</span></button>
 <button type="button" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resource library</span></button>
 <button type="button" class="portal-nav-item" data-page-link="resources" data-hub="resources"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span>Saved & recent files</span></button>
 <button type="button" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></button>
@@ -367,7 +367,7 @@
  </dialog>
 </div>
   </main>
-  <nav class="portal-mobile-nav" aria-label="Mobile navigation"><button type="button" class="portal-nav-item" data-page-link="home" data-portal-action="home" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg><span>Home</span></button><button type="button" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></button><button type="button" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Updates</span></button><button type="button" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Profile</span></button><button type="button" class="portal-nav-item" data-page-link="more" data-portal-action="more"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.1 M12 12h.1 M20 12h.1"/></svg><span>More</span></button></nav>
+  <nav class="portal-mobile-nav" aria-label="Mobile navigation"><button type="button" class="portal-nav-item" data-page-link="home" data-portal-action="home" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg><span>Home</span></button><button type="button" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></button><button type="button" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></button><button type="button" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Profile</span></button><button type="button" class="portal-nav-item" data-page-link="more" data-portal-action="more"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.1 M12 12h.1 M20 12h.1"/></svg><span>More</span></button></nav>
  </div>
  
  
