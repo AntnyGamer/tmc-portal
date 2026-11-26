@@ -34,7 +34,7 @@
  const status = text => { $('hubStatus').textContent = text; };
  const validId = id => idPattern.test(id || '');
  const refCode = new URLSearchParams(location.search).get('ref') || '';
- const hasReferral = /^(?:[2-9A-HJ-NP-Z]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(refCode);
+ const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
   $('hubReferralCode').textContent=refCode;
   $('hubReferralEntry').classList.remove('hidden');
@@ -144,6 +144,7 @@
 
  async function open(section,id='',preserve=false) {
   if (!authenticated() || !titles[section]) return;
+  if(section==='card'&&!canAccessMembershipCard())return;
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
@@ -234,8 +235,14 @@
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
-  const days=Array.from({length:count},(_,i)=>i+1).map(day=>{
-   const matches=items.filter(item=>new Date(item.starts_at).getDate()===day);
+  const byDay=new Map();
+  for(const item of items){
+   const day=new Date(item.starts_at).getDate();
+   if(!byDay.has(day))byDay.set(day,[]);
+   byDay.get(day).push(item);
+  }
+  const days=Array.from({length:count},(_,i)=>{
+   const day=i+1,matches=byDay.get(day)||[];
    return `<li class="hub-calendar-day"><time>${day}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`;
   }).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
@@ -398,8 +405,8 @@
   return `<div class="portal-member-summary">
    <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
    <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since '+esc(dateString(p.member_since)):''}</p>
-   ${p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
-   ${button('card','View membership card','' ,'','small-btn')}</div>
+   ${p.category!=='volunteer'&&p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
+   ${p.category!=='volunteer'?button('card','View membership card','' ,'','small-btn'):''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
     ${button('onboarding','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
@@ -478,8 +485,9 @@
  }
 
  function recruitment() {
-  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=new Date().toISOString().slice(0,10) &&
-   item.ends_on>=new Date().toISOString().slice(0,10)).map(item=>[item.id,item.title]));
+  const today=new Date().toISOString().slice(0,10);
+  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=today &&
+   item.ends_on>=today).map(item=>[item.id,item.title]));
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
@@ -496,7 +504,7 @@
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="36" autocomplete="off" spellcheck="false" required')+
+   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="16" autocomplete="off" spellcheck="false" required')+
     select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
