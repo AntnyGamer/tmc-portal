@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.9bbbf3a5c024.css">
- <script defer src="/assets/app.13c47a6ca8a9.js"></script>
+ <link rel="stylesheet" href="/assets/style.a7e80ec35a49.css">
+ <script defer src="/assets/app.6edef5e4e078.js"></script>
  <script defer src="/content-features.js?v=24a07f347188"></script>
- <script defer src="/member-hub.js?v=571c465f5202"></script>
+ <script defer src="/member-hub.js?v=b6e8390c6d2b"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -124,7 +124,23 @@
      <div><p class="portal-kicker">YOUR MEMBER SPACE</p><h1 id="hubWelcome">My dashboard</h1><p class="portal-hero-copy">See what’s new, stay connected and find ways to take part.</p></div>
      <button type="button" class="small-btn hub-card-button" data-hub="card">Membership card</button>
     </div>
-    <nav class="hub-nav" aria-label="Member hub">
+    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
+    <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
+    <div class="dashboard-grid">
+     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></button>
+     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
+     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
+     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New resources (7 days)</span></button>
+    </div>
+    <p id="dashboardNotice" class="dashboard-notice muted"></p>
+    <nav class="website-links" aria-label="TMC website links">
+     <span class="website-links-label">On the TMC website:</span>
+     <a href="https://www.themoralcoalition.org/offers" target="_blank" rel="noopener noreferrer">Offers</a>
+     <a href="https://www.themoralcoalition.org/member-support" target="_blank" rel="noopener noreferrer">Member support</a>
+     <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member rules</a>
+    </nav>
+   </section>
+     <nav class="hub-nav" aria-label="Member hub">
      <button type="button" data-hub="events">Events</button>
      <button type="button" data-hub="opportunities">Volunteer</button>
      <button type="button" data-hub="library" aria-haspopup="dialog" aria-controls="resourcesDialog">Resources</button>
@@ -215,22 +231,7 @@
     </div>
     <button id="emailPendingResend" class="small-btn" type="button">Resend verification email</button>
    </section>
-   <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
-    <div class="dashboard-heading"><h2 id="dashboardTitle">My dashboard</h2></div>
-    <div class="dashboard-grid">
-     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current tasks</span></button>
-     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
-     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
-     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New resources (7 days)</span></button>
-    </div>
-    <p id="dashboardNotice" class="dashboard-notice muted"></p>
-    <nav class="website-links" aria-label="TMC website links">
-     <span class="website-links-label">On the TMC website:</span>
-     <a href="https://www.themoralcoalition.org/offers" target="_blank" rel="noopener noreferrer">Offers</a>
-     <a href="https://www.themoralcoalition.org/member-support" target="_blank" rel="noopener noreferrer">Member support</a>
-     <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member rules</a>
-    </nav>
-   </section>
+   
    <div id="mainAssignmentsAnchor"><div id="assignmentsWorkspace">
    <div class="page-heading"><h1 id="taskPageTitle">Tasks</h1><div id="adminTools" class="admin-tools hidden"><button id="addPerson" type="button" class="small-btn">+ Person</button><button id="addTask" type="button" class="small-btn">+ Task</button></div></div>
    <div class="task-scope" role="group" aria-label="Task scope">

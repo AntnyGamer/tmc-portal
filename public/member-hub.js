@@ -281,7 +281,9 @@
   if (!validId(id)) return;
   if (target.status===null) throw Error('This assignment is unavailable.');
   const version=sessionVersion;
-  const current=()=>version===sessionVersion&&token===taskJumpRevision&&authenticated();
+  // Closing the previous page can change navigation before the lookup starts.
+  let navigation;
+  const current=()=>version===sessionVersion&&token===taskJumpRevision&&navigation===portalNavigationRevision&&authenticated();
   const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
   const cached=()=>{
    const task=target.status==='completed'?archivedTask(id):activeTask()||(!target.status&&archivedTask(id));
@@ -289,6 +291,7 @@
   };
   if (dialog.open) dialog.close();
   if (taskDialog.open) taskDialog.close();
+  navigation=portalNavigationRevision;
   let task=target.completedTask||cached();
   if (!task && target.status!=='completed' && overviewRequest) {
    await overviewRequest.catch(()=>{});
@@ -379,6 +382,10 @@
   return `<div class="hub-entry"><h3>${esc(p.name)}</h3>${p.member_since?'<p>Member since '+esc(dateString(p.member_since))+'</p>':''}
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="hub-tools">${button('card','Membership card')}${button('onboarding','Participation preferences')}</div></div>
+   <div class="portal-profile-links" aria-label="Member shortcuts">
+    ${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
+    ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
+   </div>
    <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
     <p class="muted">${names[item.kind]} · ${esc(dateString(item.at))}${item.minutes!==null?' · '+esc(formatNumber(item.minutes/60))+' hours':''}</p></article>`).join('') || empty('Verified contributions will appear here.')}
    ${manage}`;
@@ -520,13 +527,15 @@
  async function openResource(id,scope='member') {
   if (!resourcePattern.test(id)) return;
   const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
-  const current=()=>version===sessionVersion && jump===resourceJumpRevision && authenticated();
   if (dialog.open) dialog.close();
+  let navigation=portalNavigationRevision;
+  const current=()=>version===sessionVersion && jump===resourceJumpRevision && navigation===portalNavigationRevision && authenticated();
   const result=await request('resources/'+id+'/location?scope='+scope);
   if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
   $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
   showPortalPage(old,'library');
+  navigation=portalNavigationRevision;
   resources.scope=scope;$('resourcesScope').value=scope;
   const folder=result.path.length>1?result.path.at(-1).id:null;
   const listing=openResourceFolder(folder), listingRevision=resources.revision;

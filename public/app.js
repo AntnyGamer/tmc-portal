@@ -7,13 +7,15 @@ const authenticated=()=>isSignedInStage(state.stage);
 // confirmations retain native modal behavior.
 const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Volunteer opportunities',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
+let portalNavigationRevision=0;
 function navigatePortal(page,panel=null){
  if(!Object.hasOwn(portalPages,page))return;
  const app=$('app'),changed=app.dataset.page!==page;
+ if(changed)portalNavigationRevision++;
  app.dataset.page=page;
  $('portalPageTitle').textContent=portalPages[page];
  for(const item of app.querySelectorAll('[data-page-link]')){
-  const active=item.dataset.pageLink===page;
+  const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
   if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
  }
  for(const id of portalPanelIds){const other=$(id);if(other!==panel&&other.open)other.close();}
