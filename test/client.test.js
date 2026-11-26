@@ -1982,7 +1982,7 @@ test('setup reminder and participation preferences save in place without reopeni
  assert.equal(p.$('hubStatus').textContent,'Preferences saved.');
  assert.deepEqual(saved,[{onboarding_dismissed:true},{onboarding_dismissed:false},
   {interests:'Unsaved interests',skills:'',participation:null,recognition_enabled:true}]);
- assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&r.options.method==='GET').length,1);
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&(!r.options.method||r.options.method==='GET')).length,1);
 });
 
 test('recruitment prominently displays the referral code',async t=>{
