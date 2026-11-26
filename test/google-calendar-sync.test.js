@@ -157,3 +157,47 @@ test('unchanged public event data avoids a redundant calendar write',async()=>{
  },calendar,{...row,desired_revision:2,description:'New private notes'});
  assert.deepEqual(methods,['GET']);
 });
+
+test('queue leases prevent overlapping workers from sending duplicate Google events',async t=>{
+ const db=await PGlite.create();
+ t.after(()=>db.close());
+ let transactionOpen=false;
+ const pool={
+  query:(...args)=>db.query(...args),
+  connect:async()=>({query:async(sql,params)=>{
+   if(sql==='BEGIN')transactionOpen=true;
+   const result=await db.query(sql,params);
+   if(sql==='COMMIT'||sql==='ROLLBACK')transactionOpen=false;
+   return result;
+  },release(){}})
+ };
+ await db.exec(`CREATE TABLE hub_activities (
+  id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
+  published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
+  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ);
+ `+schema);
+ await db.exec(`INSERT INTO hub_activities VALUES
+  (1,'event','One public event','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
+ let beginAccess,releaseAccess;
+ const accessStarted=new Promise(resolve=>{beginAccess=resolve;});
+ const accessGate=new Promise(resolve=>{releaseAccess=resolve;});
+ const remote=new Map(),calls=[];
+ const request=async(method,id,data)=>{
+  assert.equal(transactionOpen,false);
+  calls.push(method);
+  if(method==='GET'&&!id){beginAccess();await accessGate;return {accessRole:'writer'};}
+  if(method==='GET')throw error(404);
+  if(method==='POST'){remote.set(data.id,data);return data;}
+ };
+ const first=syncPending(pool,calendar,request,()=>{});
+ await accessStarted;
+ await syncPending(pool,calendar,async()=>{throw Error('A leased row must not be requested twice.');},()=>{});
+ releaseAccess();
+ await first;
+ assert.equal(calls.filter(method=>method==='POST').length,1);
+ assert.equal(remote.size,1);
+ const {rows:[row]}=await db.query('SELECT synced_revision,desired_revision,claim_token,lease_until FROM hub_google_calendar_sync');
+ assert.equal(row.synced_revision,row.desired_revision);
+ assert.equal(row.claim_token,null);
+ assert.equal(row.lease_until,null);
+});
