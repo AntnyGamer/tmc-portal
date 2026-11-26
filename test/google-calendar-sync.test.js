@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {schema,config,eventId,eventData,syncEvent,syncPending}=require('../src/portal/google-calendar-sync');
+const {schema,config,eventId,eventData,syncEvent,calendarSyncStatus,syncPending}=require('../src/portal/google-calendar-sync');
 const {PGlite}=require('@electric-sql/pglite');
 const calendar='example@group.calendar.google.com';
 const row={item_id:'42',publication_revision:1,desired_revision:1,active:true,title:'Trivia night',
