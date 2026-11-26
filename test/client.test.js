@@ -3615,3 +3615,9 @@ test('member tools retain all five actions in descriptive shortcut cards',async 
   assert.ok(card.querySelector('svg[aria-hidden="true"]'));
  }
 });
+
+test('member tool cards remain compact on desktop and mobile',()=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/#app \.hub-tool-card\{[^}]*min-height:48px;padding:7px 9px/);
+ assert.match(css,/@media\(max-width:550px\)\{#app \.hub-utility\{padding:12px\}#app \.hub-tool-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});
