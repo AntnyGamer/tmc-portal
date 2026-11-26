@@ -182,15 +182,13 @@ async function calendarSyncStatus(pool,env=process.env){
  let settings;
  try{settings=config(env);}catch{return {configured:false,configurationError:true};}
  if(!settings)return {configured:false,configurationError:false};
- const [queue,{rows:[status]}]=await Promise.all([
-  pool.query(`SELECT COUNT(*) FILTER (WHERE desired_revision<>synced_revision)::int AS pending,
-   COUNT(*) FILTER (WHERE desired_revision<>synced_revision AND last_error IS NOT NULL)::int AS failed,
-   MIN(GREATEST(retry_at,COALESCE(lease_until,retry_at))) FILTER (WHERE desired_revision<>synced_revision) AS next_retry_at
-   FROM hub_google_calendar_sync WHERE calendar_id=$1`,[settings.id]),
-  pool.query(`SELECT last_attempt_at,last_success_at,last_error
-   FROM hub_google_calendar_sync_status WHERE calendar_id=$1`,[settings.id])
- ]);
- return {configured:true,...queue.rows[0],lastAttemptAt:status?.last_attempt_at??null,
+ const {rows:[queue]}=await pool.query(`SELECT COUNT(*) FILTER (WHERE desired_revision<>synced_revision)::int AS pending,
+  COUNT(*) FILTER (WHERE desired_revision<>synced_revision AND last_error IS NOT NULL)::int AS failed,
+  MIN(GREATEST(retry_at,COALESCE(lease_until,retry_at))) FILTER (WHERE desired_revision<>synced_revision) AS next_retry_at
+  FROM hub_google_calendar_sync WHERE calendar_id=$1`,[settings.id]);
+ const {rows:[status]}=await pool.query(`SELECT last_attempt_at,last_success_at,last_error
+  FROM hub_google_calendar_sync_status WHERE calendar_id=$1`,[settings.id]);
+ return {configured:true,...queue,lastAttemptAt:status?.last_attempt_at??null,
   lastSuccessAt:status?.last_success_at??null,lastError:status?.last_error??null};
 }
 
