@@ -184,7 +184,7 @@ async function calendarSyncStatus(pool,env=process.env){
  if(!settings)return {configured:false,configurationError:false};
  const {rows:[queue]}=await pool.query(`SELECT COUNT(*) FILTER (WHERE desired_revision<>synced_revision)::int AS pending,
   COUNT(*) FILTER (WHERE desired_revision<>synced_revision AND last_error IS NOT NULL)::int AS failed,
-  MIN(GREATEST(retry_at,COALESCE(lease_until,retry_at))) FILTER (WHERE desired_revision<>synced_revision) AS next_retry_at
+  MIN(CASE WHEN lease_until>NOW() THEN lease_until WHEN retry_at>NOW() THEN retry_at END) FILTER (WHERE desired_revision<>synced_revision) AS next_retry_at
   FROM hub_google_calendar_sync WHERE calendar_id=$1`,[settings.id]);
  const {rows:[status]}=await pool.query(`SELECT last_attempt_at,last_success_at,last_error
   FROM hub_google_calendar_sync_status WHERE calendar_id=$1`,[settings.id]);
