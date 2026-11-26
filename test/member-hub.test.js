@@ -363,6 +363,14 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const code=recruitment.code;
   assert.match(code,shortCode);
   assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
+  const expected=require('qrcode-generator')(0,'M');
+  expected.addData(recruitment.link,'Byte');expected.make();
+  const size=expected.getModuleCount();
+  assert.equal(recruitment.qr.length,size);
+  assert.ok(recruitment.qr.every((row,y)=>row.length===size&&[...row].every((bit,x)=>bit===(expected.isDark(y,x)?'1':'0'))));
+  assert.deepEqual((await hub('recruitment','member')).body.qr,recruitment.qr);
+  assert.notDeepEqual((await hub('recruitment','peer')).body.qr,recruitment.qr);
+  assert.equal((await hub('recruitment',null)).status,401);
   assert.equal((await hub('recruitment','member')).body.code,code);
   assert.notEqual((await hub('recruitment','peer')).body.code,code);
   assert.equal((await hub('recruitment/claim','member','POST',{code})).status,404);

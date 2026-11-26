@@ -2266,27 +2266,30 @@ test('setup reminder and participation preferences save in place without reopeni
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&(!r.options.method||r.options.method==='GET')).length,1);
 });
 
-test('recruitment prominently displays the referral code',async t=>{
+test('recruitment displays a personal QR code and supports copying the referral link',async t=>{
  const link='https://portal.example/?ref=ABCDEF23';
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,campaigns:[],referrals:[],canManage:false});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,qr:['101','010','101'],campaigns:[],referrals:[],canManage:false});
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
  assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
- assert.match(p.$('hubDialogContent').textContent,/Copy invitation/);
- assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral/);
+ const qr=p.$('hubDialogContent').querySelector('svg.hub-referral-qr');
+ assert.ok(qr);
+ assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
+ assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
+ assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z');
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral|Copy invitation/);
  let copied='',fallback='';
  Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
- const invite=p.$('hubDialogContent').querySelector('[data-hub="copy-invite"]');
- invite.click();await turn();await turn();
- assert.ok(copied.includes(link));
- assert.match(copied,/ABCDEF23.*Enter it when you activate/);
+ const copyLink=p.$('hubDialogContent').querySelector('[data-hub="copy-link"]');
+ copyLink.click();await turn();await turn();
+ assert.equal(copied,link);
  assert.equal(p.$('hubStatus').textContent,'Copied.');
  p.w.navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied');};
  p.w.prompt=(_label,value)=>{fallback=value;};
- invite.click();await turn();await turn();
+ copyLink.click();await turn();await turn();
  assert.equal(fallback,copied);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);

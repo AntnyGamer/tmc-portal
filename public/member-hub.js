@@ -638,6 +638,15 @@
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
 
+ function referralQR(rows) {
+  if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
+  const size=rows.length+8,path=[];
+  for(let y=0;y<rows.length;y++){
+   for(let x=0;x<rows.length;x++)if(rows[y][x]==='1')path.push(`M${x+4} ${y+4}h1v1h-1z`);
+  }
+  return `<svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>`;
+ }
+
  function recruitment() {
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
@@ -660,7 +669,7 @@
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code to enter during activation.':'Give the applicant your code. They can enter it when activating their account.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   <div class="hub-entry"><h3>Invite someone to join</h3><p class="muted">Share your invitation with friends, family or anyone interested in TMC. Ask them to enter your referral code when they activate their portal account.</p><div class="hub-tools">${button('copy-invite','Copy invitation')}</div></div>
+   <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
@@ -957,9 +966,9 @@
    return;
   }
   if (code==='participants') return participants(id,target);
-  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar'||code==='copy-invite') {
+  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
-   const text=feed?feed.value:code==='copy-link'?data.link:code==='copy-invite'?`I'd like to invite you to join The Moral Coalition! Get started here: ${data.link}\nMy referral code is ${data.code}. Enter it when you activate your portal account.`:data.code;
+   const text=feed?feed.value:code==='copy-link'?data.link:data.code;
    const token=revision,version=sessionVersion;
    if (navigator.clipboard?.writeText) {
     try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}

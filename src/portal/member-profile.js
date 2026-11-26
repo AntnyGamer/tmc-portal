@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const qrcode = require('qrcode-generator');
 const {problem, requiredId, field, choice, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
 const {publicPortalOrigin} = require('../notifications/email-delivery');
 
@@ -89,6 +90,17 @@ function settings(env) {
  let application = '';
  try { application = webUrl(env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link'); } catch {}
  return {application};
+}
+
+function referralQR(link) {
+ // QR byte mode at level M supports up to 2331 bytes. Keep sharing available
+ // even if an unusually long configured application URL cannot be encoded.
+ if(Buffer.byteLength(link)>2331)return null;
+ const qr=qrcode(0,'M');
+ qr.addData(link,'Byte');
+ qr.make();
+ const size=qr.getModuleCount();
+ return Array.from({length:size},(_,row)=>Array.from({length:size},(_,col)=>qr.isDark(row,col)?'1':'0').join(''));
 }
 
 async function profileFor(db, id) {
@@ -270,7 +282,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   share.searchParams.set('ref',codes.referral_code);
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:codes.referral_code,link:share.href,applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
+  res.json({code:codes.referral_code,link:share.href,qr:referralQR(share.href),applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);

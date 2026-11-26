@@ -506,6 +506,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:24px;padding:4px}
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
 .hub-code {display:block;margin:8px 0;font-size:clamp(25px,5vw,32px);font-weight:700;line-height:1.3;letter-spacing:.07em;overflow-wrap:anywhere;font-family:monospace}
+.hub-referral-qr {display:block;width:192px;max-width:100%;height:auto;margin:12px 0 0;background:#fff;border-radius:6px}
 .hub-digital-card {max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
 .hub-card-brand {display:flex;align-items:center;gap:12px}
 .hub-card-brand img {border-radius:6px}
