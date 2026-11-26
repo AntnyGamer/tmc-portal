@@ -319,7 +319,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .profile-badges{display:flex;flex-wrap:wrap;gap:8px}
 .profile-badge{display:inline-flex;align-items:center;border-radius:7px;background:#eee3f2;color:#633774;padding:5px 10px;font-size:12px;font-weight:650}
 .profile-badge-subtle{background:#f5f2f6;color:#675d6d}
-.profile-welcome{font-size:13px;color:#736a79;line-height:1.6;max-width:490px;margin:16px 0 0}
 .profile-hero-actions{display:grid;gap:8px;flex:none}
 .profile-hero-actions .small-btn{text-align:center;white-space:nowrap;text-decoration:none}
 .profile-edit-button{flex:none}
@@ -356,7 +355,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] .profile-badge{background:#4a3553;color:#f1d9f8}
 :root[data-theme="dark"] .profile-badge-subtle{background:#39303e;color:#dbd0df}
 :root[data-theme="dark"] :is(.profile-eyebrow,.profile-stat strong,.profile-action strong,.profile-external-links a){color:#dfbfe8}
-:root[data-theme="dark"] :is(.profile-welcome,.profile-stat span,.profile-panel-heading p,.profile-action span){color:#beb2c5}
+:root[data-theme="dark"] :is(.profile-stat span,.profile-panel-heading p,.profile-action span){color:#beb2c5}
 :root[data-theme="dark"] .profile-action{background:#302837;border-color:#574761}
 :root[data-theme="dark"] .profile-action:hover,:root[data-theme="dark"] .profile-action:focus-visible{background:#3e3048;border-color:#a487b0}
 .hub-home {
