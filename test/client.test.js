@@ -3985,6 +3985,10 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  editor.elements.starts.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(editor.elements.starts.value,'2027-07-02T18:45');
+ let pickerValue='';
+ editor.elements.starts.showPicker=()=>{pickerValue=editor.elements.starts.value;};
+ editor.elements.starts.showPicker();
+ assert.equal(pickerValue,'2027-07-02T18:45','the native calendar picker reads the manually entered value');
  editor.elements.ends.value='2027-07-02T19:45';
  editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
