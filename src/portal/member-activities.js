@@ -47,10 +47,10 @@ const schema = `
   verified_minutes INTEGER CHECK(verified_minutes BETWEEN 0 AND 60000),
   verified_at TIMESTAMPTZ,
   task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+  decision_revision INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY(item_id,person_id)
  );
- ALTER TABLE hub_participation ADD COLUMN IF NOT EXISTS decision_revision INTEGER NOT NULL DEFAULT 0;
  CREATE INDEX IF NOT EXISTS hub_participation_person ON hub_participation(person_id,item_id);
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,

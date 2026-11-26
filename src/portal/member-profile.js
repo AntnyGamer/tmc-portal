@@ -7,8 +7,6 @@ const schema = `
  ALTER TABLE people ADD COLUMN IF NOT EXISTS member_since DATE;
  CREATE TABLE IF NOT EXISTS hub_profiles (
   person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
-  membership_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  referral_code UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   interests VARCHAR(400) NOT NULL DEFAULT '',
   skills VARCHAR(400) NOT NULL DEFAULT '',
   participation TEXT CHECK(participation IN ('in_person','remote','hybrid')),
@@ -46,7 +44,6 @@ const schema = `
 `;
 
 const onboardingSteps = ['rules','resources','notifications','communication','participation'];
-const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const codeAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const shortCodePattern = new RegExp('^[' + codeAlphabet + ']{8}$');
 
@@ -68,9 +65,7 @@ async function codesFor(db, id) {
 
 function referralCode(value) {
  if (typeof value!=='string' || value.length>50) return null;
- const trimmed=value.trim();
- if (uuidPattern.test(trimmed)) return trimmed;
- const short=trimmed.toUpperCase().replace(/[\s-]/g,'');
+ const short=value.toUpperCase().replace(/[\s-]/g,'');
  return shortCodePattern.test(short) ? short : null;
 }
 
@@ -106,7 +101,7 @@ function cardToken(key, person, profile, now = Date.now()) {
 function verifyCard(key, token, now = Date.now()) {
  if (typeof token !== 'string' || token.length > 150) return null;
  const [id, version, expiration, signature, ...extra] = token.split('.');
- if (!(uuidPattern.test(id || '') || shortCodePattern.test(id || '')) || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
+ if (!shortCodePattern.test(id || '') || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
   Number(expiration) <= Math.floor(now / 86400000) || !/^[\w-]{43}$/.test(signature || '') || extra.length) return null;
  const expected = cardSignature(key, [id,version,expiration].join('.'));
  if (!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(signature))) return null;
@@ -200,8 +195,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   res.set('Cache-Control','no-store');
   const card = verifyCard(signingKey,req.query.card);
   if (!card) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
-  const idTable = uuidPattern.test(card.id) ? 'hub_profiles' : 'hub_member_codes';
-  const {rowCount} = await pool.query(`SELECT 1 FROM ${idTable} h JOIN people p ON p.id=h.person_id
+  const {rowCount} = await pool.query(`SELECT 1 FROM hub_member_codes h JOIN people p ON p.id=h.person_id
    WHERE h.membership_id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL
     AND p.other_label IS DISTINCT FROM 'volunteer'`,[card.id,card.version]);
   if (!rowCount) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
@@ -258,12 +252,11 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.post('/api/hub/recruitment/claim', ...member, async (req,res) => {
   const code = referralCode(req.body?.code);
   if (!code) throw problem('Enter a valid referral code.');
-  const codeTable=uuidPattern.test(code)?'hub_profiles':'hub_member_codes';
   const campaign = req.body?.campaign_id ? requiredId(req.body.campaign_id,safeId) : null;
   await transaction(pool,req.user,async (db,actor) => {
    const {rows:[eligible]} = await db.query(`SELECT sponsor.person_id::text AS referrer,
     COALESCE(applicant.member_since,applicant.created_at::date) BETWEEN CURRENT_DATE-90 AND CURRENT_DATE AS recent
-    FROM ${codeTable} sponsor JOIN people p ON p.id=sponsor.person_id
+    FROM hub_member_codes sponsor JOIN people p ON p.id=sponsor.person_id
     JOIN people applicant ON applicant.id=$1 WHERE sponsor.referral_code=$2 AND p.is_active
     AND p.password_hash IS NOT NULL
     AND (p.email_address IS NULL OR applicant.email_address IS NULL OR lower(p.email_address)<>lower(applicant.email_address))`,

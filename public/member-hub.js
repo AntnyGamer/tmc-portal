@@ -34,7 +34,7 @@
  const status = text => { $('hubStatus').textContent = text; };
  const validId = id => idPattern.test(id || '');
  const refCode = new URLSearchParams(location.search).get('ref') || '';
- const hasReferral = /^(?:[2-9A-HJ-NP-Z]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(refCode);
+ const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
   $('hubReferralCode').textContent=refCode;
   $('hubReferralEntry').classList.remove('hidden');
@@ -497,7 +497,7 @@
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="36" autocomplete="off" spellcheck="false" required')+
+   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="16" autocomplete="off" spellcheck="false" required')+
     select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;

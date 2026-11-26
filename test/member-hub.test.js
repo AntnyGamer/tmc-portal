@@ -319,8 +319,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(delivered.rewarded_at);
   assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
   assert.equal((await hub('recruitment','member')).body.referrals[0].rewarded_at,delivered.rewarded_at);
-  const {rows:[legacy]}=await database.query('SELECT referral_code FROM hub_profiles WHERE person_id=4');
-  assert.equal((await hub('recruitment/claim','events','POST',{code:legacy.referral_code})).status,201);
+  assert.equal((await hub('recruitment/claim','events','POST',{code:'12345678-1234-1234-1234-123456789abc'})).status,400);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{
@@ -398,18 +397,14 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await call(card.verification)).status,200);
   assert.doesNotMatch((await call(card.verification)).body,/Member A|2023-10-02/);
   assert.equal((await call(card.verification+'bad')).status,404);
-  const {rows:[legacy]}=await database.query(`SELECT p.credential_version,h.membership_id
-   FROM people p JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=4`);
-  const legacyLink='/verify-membership?card='+cardToken(process.env.SESSION_KEY,legacy,legacy);
-  assert.equal((await call(legacyLink)).status,200);
+  const unsupportedCard=cardToken(process.env.SESSION_KEY,{credential_version:1},{membership_id:'12345678-1234-1234-1234-123456789abc'});
+  assert.equal((await call('/verify-membership?card='+unsupportedCard)).status,404);
    await database.query("UPDATE people SET other_label='volunteer' WHERE id=4");
    assert.equal((await hub('card','member')).status,403);
    assert.equal((await call(card.verification)).status,404);
-   assert.equal((await call(legacyLink)).status,404);
    await database.query("UPDATE people SET other_label='member' WHERE id=4");
   assert.equal((await call('/api/people/4/active','admin','PATCH',{active:false})).status,200);
   assert.equal((await call(card.verification)).status,404);
-  assert.equal((await call(legacyLink)).status,404);
   assert.equal((await hub('card','member')).status,401);
  });
 });
