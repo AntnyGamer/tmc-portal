@@ -358,6 +358,29 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.deepEqual((await call(openPath,'member','POST')).body,{id,status:null});
  });
 
+ await t.test('recruitment links preserve parameters and fall back safely when QR encoding is unavailable',async()=>{
+  const previous=process.env.TMC_MEMBERSHIP_APPLICATION_URL;
+  try {
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='http://invalid.example';
+   const fallback=(await hub('recruitment','member')).body;
+   assert.equal(new URL(fallback.link).origin,'https://www.themoralcoalition.org');
+   assert.equal(new URL(fallback.link).pathname,'/apply-to-join');
+   assert.equal(new URL(fallback.link).searchParams.get('ref'),fallback.code);
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/join?source=campaign&ref=old#form';
+   const custom=(await hub('recruitment','member')).body;
+   assert.equal(custom.link,'https://apply.example/join?source=campaign&ref='+custom.code+'#form');
+   assert.notDeepEqual(custom.qr,fallback.qr);
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/'+'\u00e9'.repeat(400);
+   const oversized=(await hub('recruitment','member')).body;
+   assert.ok(oversized.link.length>2331);
+   assert.equal(new URL(oversized.link).searchParams.get('ref'),oversized.code);
+   assert.equal(oversized.qr,null);
+  } finally {
+   if(previous===undefined)delete process.env.TMC_MEMBERSHIP_APPLICATION_URL;
+   else process.env.TMC_MEMBERSHIP_APPLICATION_URL=previous;
+  }
+ });
+
  await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{
   const recruitment=(await hub('recruitment','member')).body;
   const code=recruitment.code;

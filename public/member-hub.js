@@ -639,7 +639,14 @@
   if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
   const size=rows.length+8,path=[];
   for(let y=0;y<rows.length;y++){
-   for(let x=0;x<rows.length;x++)if(rows[y][x]==='1')path.push(`M${x+4} ${y+4}h1v1h-1z`);
+   const row=rows[y];
+   for(let x=0;x<rows.length;){
+    if(row[x]!=='1'){x++;continue;}
+    const start=x;
+    do{x++;}while(x<rows.length&&row[x]==='1');
+    const width=x-start;
+    path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
+   }
   }
   return `<svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>`;
  }
@@ -664,7 +671,7 @@
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
-   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code to enter during activation.':'Give the applicant your code. They can enter it when activating their account.'}</p>
+   <p class="muted">Share the application link or give the applicant your code to enter during activation.</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}

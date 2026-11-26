@@ -85,12 +85,6 @@ async function recordActivationReferral(db,id,value,optional=false) {
  if(!rowCount&&!optional) throw problem('This referral code is ineligible or already recorded.',409);
 }
 
-function settings(env) {
- let application = '';
- try { application = webUrl(env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link'); } catch {}
- return {application};
-}
-
 function referralQR(link) {
  // QR byte mode at level M supports up to 2331 bytes. Keep sharing available
  // even if an unusually long configured application URL cannot be encoded.
@@ -274,12 +268,14 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
     LEFT JOIN people sponsor ON $2 AND sponsor.id=r.referrer_id
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
-  const {application} = settings(process.env);
-  const share = new URL(application || 'https://www.themoralcoalition.org/apply-to-join');
+  let application = 'https://www.themoralcoalition.org/apply-to-join';
+  try { application = webUrl(process.env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link') || application; } catch {}
+  const share = new URL(application);
   share.searchParams.set('ref',codes.referral_code);
+  const link = share.href;
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:codes.referral_code,link:share.href,qr:referralQR(share.href),applicationConfigured:true,campaigns:campaigns.rows,referrals:rows,canManage:manages});
+  res.json({code:codes.referral_code,link,qr:referralQR(link),applicationConfigured:true,campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);

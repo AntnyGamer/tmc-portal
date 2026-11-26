@@ -2270,7 +2270,7 @@ test('recruitment displays a personal QR code and supports copying the referral 
  const link='https://portal.example/?ref=ABCDEF23';
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,qr:['101','010','101'],campaigns:[],referrals:[],canManage:false});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,qr:['110','011','101'],campaigns:[],referrals:[],canManage:false});
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
@@ -2279,7 +2279,7 @@ test('recruitment displays a personal QR code and supports copying the referral 
  assert.ok(qr);
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
- assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z');
+ assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h2v1h-2zM5 5h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z');
  assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral|Copy invitation/);
  let copied='',fallback='';
  Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
