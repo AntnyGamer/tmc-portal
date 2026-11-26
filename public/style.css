@@ -444,6 +444,22 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-form {margin:10px 0;font-size:13px}
 .hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
+.hub-member-suggestions,.hub-location-suggestions {border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden}
+#hubMemberSuggestions,#hubLocationSuggestions {max-height:240px;overflow:auto;overscroll-behavior:contain}
+#hubMemberSuggestions button,#hubLocationSuggestions button {display:block;width:100%;min-height:42px;text-align:left;padding:10px 12px;background:transparent;color:inherit;border:0;border-radius:0}
+#hubMemberSuggestions button+button,#hubLocationSuggestions button+button {border-top:1px solid var(--portal-line,var(--hub-border))}
+#hubMemberSuggestions button:is(:hover,[aria-selected=true]),#hubLocationSuggestions button:is(:hover,[aria-selected=true]) {background:var(--portal-soft,var(--hub-soft));color:var(--portal-accent,var(--hub-accent))}
+#hubMemberSuggestions small {color:var(--portal-muted,var(--hub-muted))}
+.hub-member-search-status {margin:0;padding:10px 12px}
+.hub-member-search-status:empty {display:none}
+.hub-location-field {position:relative;min-width:0}
+.hub-location-suggestions {position:absolute;z-index:30;inset-inline:0;top:calc(100% + 3px);box-shadow:0 8px 22px #0002}
+.hub-event-actions {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:8px 0}
+.hub-event-actions>.hub-details {margin:0;min-width:150px}
+.hub-entry>.hub-details {margin:8px 0}
+.hub-entry .hub-details>.hub-tools {margin-bottom:0}
+.hub-response-tools {margin:8px 0 0}
+
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
@@ -740,3 +756,16 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app :is(#resourcesMessage,#announcementsMessage)>.portal-empty-state{margin:0}
 :root[data-theme=dark] .resource-preview-stage .portal-empty-state{background:#292331;border-color:#493d53;color:#b6aebe}
 @media(max-width:550px){#app .portal-empty-state{min-height:44px;padding:10px;font-size:12px}}
+
+/* Make card boundaries clearer in the mobile portal without changing desktop styles. */
+@media screen and (max-width:850px){
+ #app :is(.hub-panel,.hub-utility,.hub-tool-card,.dashboard-metric,.hub-onboarding-tip,.people-list,.profile-hero,.profile-stat,.profile-panel,.profile-action,.resource-row,.donation-grid,.hub-details,.hub-calendar-day,.portal-empty-state,.task,.portal-shortcut),
+ #app .portal-panel[open],
+ #app .portal-panel .announcement-row,
+ #app .portal-more-grid .portal-nav-item,
+ #portalNotificationsHost .notifications-panel,
+ #app #leaders .person:has(>.empty)>.portal-empty-state,
+ #app #leaders>.portal-empty-state,
+ .resource-preview-stage .portal-empty-state,
+ :is(#login,#identity,#activation) .login-card{border-width:2px}
+}

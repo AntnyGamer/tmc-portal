@@ -3736,3 +3736,415 @@ test('volunteers cannot see or open membership card controls but members can',as
  p.client.render();
  assert.equal(p.$('hubHome').querySelector('[data-hub="card"]').hidden,false);
 });
+
+test('mark all read invalidates an in-flight membership notification list',async t=>{
+ let marked=false,finishOld,loads=0;
+ const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:marked?0:1,hub_unread:marked?0:1});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(!marked)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{...item,read_at:'2026-11-26T18:00:00Z'}],nextCursor:null});
+  }
+  if(url==='/api/notifications/read'&&options.method==='POST'){marked=true;return json({ok:true});}
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ assert.equal(typeof finishOld,'function');
+ p.$('markNotificationsRead').click();await turn();await turn();
+ finishOld(json({items:[item],nextCursor:null}));await turn();await turn();
+ assert.equal(loads,2,'marking everything read must trigger a fresh membership notification request');
+ assert.ok(p.w.document.querySelector('.hub-extra-notices [data-item="8"]'));
+ assert.equal(p.w.document.querySelector('.hub-extra-notices .unread'),null);
+ assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+});
+
+test('opening a membership notification ignores an outdated unread snapshot',async t=>{
+ let opened=false,count=1,loads=0,finishOld;
+ const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(loads===2)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{...item,read_at:opened?'2026-11-26T18:00:00Z':null}],nextCursor:null});
+  }
+  if(url==='/api/hub/notices/8/open'&&options.method==='POST'){
+   opened=true;count=1;return json({kind:'event',id:'10'});
+  }
+  if(url==='/api/hub/events/10')return json({item:{id:'10',kind:'event',title:'Test event',mode:'remote',capacity:null,starts_at:'2026-11-27T17:00:00Z',ends_at:'2026-11-27T18:00:00Z',time_zone:'America/New_York'},canManage:false});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ count=2;await p.client.refreshNotifications();await turn();
+ assert.equal(typeof finishOld,'function');
+ p.w.document.querySelector('.hub-extra-notices [data-item="8"]').click();await turn();await turn();
+ assert.equal(opened,true);
+ finishOld(json({items:[item],nextCursor:null}));await turn();await turn();
+ assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="8"]').classList.contains('unread'),false);
+});
+
+test('event creation works through the real form button and shows errors next to it',async t=>{
+ let finish,attempts=0,posted;
+ const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'in_person',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
+  time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'&&options?.method==='POST'){
+   attempts++;posted=JSON.parse(options.body);
+   if(attempts===1)return new Promise(resolve=>{finish=resolve;});
+   return json({item:{id:'42'}},201);
+  }
+  if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/42')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ editor.closest('details').open=true;
+ const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
+ assert.doesNotMatch(editor.textContent,/Daylight saving time options/);
+ assert.equal(editor.elements.namedItem('published').checked,true);
+ assert.equal(editor.elements.occurrence.tagName,'SELECT');
+ assert.equal(editor.querySelector('[data-occurrence-for="occurrence"]').classList.contains('hidden'),true);
+ submit.click();
+ assert.equal(attempts,0);
+ assert.match(error.textContent,/Title:/);
+ Object.assign(editor.elements.title,{value:item.title});
+ editor.elements.description.value=item.description;
+ editor.elements.starts.value='2027-01-02T14:00';
+ editor.elements.ends.value='2027-01-02T15:00';
+ editor.elements.time_zone.value='UTC';
+ assert.equal(editor.elements.location.required,true);
+ editor.elements.mode.value='remote';
+ editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.location.required,false);
+ assert.equal(editor.elements.meeting_url.required,true);
+ editor.elements.mode.value='in_person';
+ editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ editor.elements.location.value=item.location;
+ assert.equal(editor.checkValidity(),true);
+ submit.click();await turn();
+ assert.equal(attempts,1);
+ assert.equal(submit.disabled,true);
+ assert.equal(submit.textContent,'Creating event...');
+ assert.equal(posted.title,item.title);
+ assert.equal(posted.occurrence,'earlier');
+ assert.equal(posted.published,true);
+ finish(json({error:'The event must end after it starts.'},400));await turn();await turn();
+ assert.equal(submit.disabled,false);
+ assert.equal(submit.textContent,'Create event');
+ assert.equal(error.textContent,'The event must end after it starts.');
+ assert.equal(editor.elements.title.value,item.title);
+ submit.click();await turn();await turn();
+ assert.equal(attempts,2);
+ assert.match(p.$('hubDialogContent').textContent,/Synthetic event/);
+ assert.equal(p.$('hubStatus').textContent,'Event created.');
+});
+
+test('member lookup suggests matching names while typing and opens the selected member editor',async t=>{
+ const items=[{id:'21',name:'Alex <Member>',member_since:'2026-04-27',recognition_note:'Private note'},{id:'22',name:'Alex Other',member_since:'2026-05-03',recognition_note:''}];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=Alex')return json({items});
+  if(url==='/api/hub/members/22'&&options.method==='PATCH')return json({ok:true});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const search=form.elements.name;
+ search.focus();
+ for(const value of ['A','Al','Alex']){search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));}
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ assert.deepEqual(p.requests.filter(r=>r.url.startsWith('/api/hub/members?')).map(r=>r.url),['/api/hub/members?q=Alex']);
+ const options=p.$('hubMemberSuggestions').querySelectorAll('[role=option]');
+ assert.equal(options.length,2);
+ assert.equal(options[0].textContent,'Alex <Member>');
+ assert.equal(options[0].querySelector('member'),null);
+ assert.equal(search.getAttribute('aria-expanded'),'true');
+ for(let i=0;i<2;i++)search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ assert.equal(options[1].getAttribute('aria-selected'),'true');
+ search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(search.value,'Alex Other');
+ assert.equal(search.getAttribute('aria-expanded'),'false');
+ const editor=p.$('hubMemberResults').querySelector('form');
+ assert.equal(editor.dataset.item,'22');
+ assert.equal(editor.elements.member_since.value,'2026-05-03');
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/members/22').length,1);
+ assert.equal(p.$('hubStatus').textContent,'Membership details saved.');
+ search.value='Alex';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ p.$('hubMemberSuggestions').firstElementChild.click();
+ assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'21');
+ assert.equal(p.$('hubMemberResults').querySelector('textarea').value,'Private note');
+});
+test('member lookup ignores stale requests and clears suggestions on lock',async t=>{
+ let finishOld,finishLocked;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=A')return new Promise(resolve=>{finishOld=resolve;});
+  if(url==='/api/hub/members?q=Ab')return json({items:[{id:'2',name:'Abigail'}]});
+  if(url==='/api/hub/members?q=Z')return new Promise(resolve=>{finishLocked=resolve;});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const search=form.elements.name;
+ const type=async value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,250));await turn();};
+ await type('A');assert.equal(typeof finishOld,'function');
+ await type('Ab');
+ finishOld(json({items:[{id:'1',name:'Old result'}]}));await turn();await turn();
+ assert.equal(p.$('hubMemberSuggestions').textContent,'Abigail');
+ search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ assert.equal(search.getAttribute('aria-expanded'),'false');
+ await type('Z');assert.equal(typeof finishLocked,'function');
+ await p.client.lockPortal();
+ finishLocked(json({items:[{id:'9',name:'Private name'}]}));await turn();await turn();
+ assert.equal(p.$('hubMemberSuggestions'),null);
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Private name/);
+});
+
+test('membership notification refresh does not miss a new count during an in-flight list',async t=>{
+ let count=1,loads=0,finishOld;
+ const item=id=>({id,kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null});
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(loads===1)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[item('9'),item('8')],nextCursor:null});
+  }
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ assert.equal(typeof finishOld,'function');
+ count=2;await p.client.refreshNotifications();await turn();
+ finishOld(json({items:[item('8')],nextCursor:null}));await turn();await turn();
+ assert.equal(loads,2);
+ assert.equal(p.w.document.querySelectorAll('.hub-extra-notices .unread').length,2);
+ assert.equal(p.$('notificationBadge').textContent,'2');
+});
+test('member search cannot display a previous member save confirmation on a different editor',async t=>{
+ let finishSave;
+ const item=name=>({id:name==='Alex'?'21':'22',name,member_since:'2026-04-27',recognition_note:''});
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=Alex')return json({items:[item('Alex')]});
+  if(url==='/api/hub/members?q=Ben')return json({items:[item('Ben')]});
+  if(url==='/api/hub/members/21'&&options.method==='PATCH')return new Promise(resolve=>{finishSave=resolve;});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const choose=async name=>{
+  form.elements.name.value=name;
+  form.querySelector('[type=submit]').click();await turn();await turn();
+ };
+ await choose('Alex');
+ p.$('hubMemberResults').querySelector('[type=submit]').click();await turn();
+ assert.equal(typeof finishSave,'function');
+ await choose('Ben');
+ assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'22');
+ finishSave(json({ok:true}));await turn();await turn();
+ assert.notEqual(p.$('hubStatus').textContent,'Membership details saved.');
+});
+
+test('event time zone selector shows readable abbreviations, UTC and date-sensitive labels',async t=>{
+ const item={id:'42',kind:'event',title:'Winter event',description:'Test',audience:'all',mode:'in_person',location:'Hall',
+  starts_at:'2026-12-01T23:30:00Z',ends_at:'2026-12-02T00:30:00Z',time_zone:'America/New_York',capacity:null,taken:0,revision:1};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/42'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/42')return json({item,canManage:true});
+ },{withHub:true});
+ p.w.location.hash='#event-42';p.activate();await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/Organizer time zone · New York \(EST\)/);
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const picker=editor.elements.time_zone;
+ assert.equal(picker.tagName,'SELECT');assert.equal(picker.value,'America/New_York');
+ const label=id=>[...picker.options].find(option=>option.value===id)?.textContent;
+ assert.equal(label('America/New_York'),'New York (EST)');
+ assert.equal(label('America/Los_Angeles'),'Los Angeles (PST)');
+ assert.match(label('UTC'),/^UTC/);
+ editor.elements.starts.value='2027-07-01T18:30';
+ editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EDT)');
+ assert.equal(label('America/Los_Angeles'),'Los Angeles (PDT)');
+ // Editing an end on the other side of a DST transition cannot relabel the start.
+ editor.elements.ends.value='2027-12-01T19:30';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EDT)');
+ assert.equal(picker.value,'America/New_York');
+ // Manual typing and the native picker must retain the same wall-clock values.
+ editor.elements.starts.value='2027-07-02T18:45';
+ editor.elements.starts.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.starts.value,'2027-07-02T18:45');
+ let pickerValue='';
+ editor.elements.starts.showPicker=()=>{pickerValue=editor.elements.starts.value;};
+ editor.elements.starts.showPicker();
+ assert.equal(pickerValue,'2027-07-02T18:45','the native calendar picker reads the manually entered value');
+ editor.elements.ends.value='2027-07-02T19:45';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.ends.value,'2027-07-02T19:45');
+ picker.value='UTC';
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.time_zone,'UTC');
+ assert.equal(saved.starts,'2027-07-02T18:45');
+ assert.equal(saved.ends,'2027-07-02T19:45');
+ assert.equal(saved.occurrence,'earlier');
+});
+
+test('organizers can keep an Everyone event off the public calendar',async t=>{
+ let posted;
+ const item={id:'43',kind:'event',title:'Private workshop',description:'Details',audience:'all',mode:'in_person',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
+  time_zone:'UTC',capacity:null,taken:0,revision:1,published:false};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'&&options?.method==='POST'){posted=JSON.parse(options.body);return json({item:{id:'43'}},201);}
+  if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/43')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ editor.closest('details').open=true;
+ editor.elements.title.value=item.title;editor.elements.description.value=item.description;
+ editor.elements.starts.value='2027-01-02T14:00';editor.elements.ends.value='2027-01-02T15:00';
+ editor.elements.location.value=item.location;editor.elements.published.checked=false;
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(posted.published,false);
+});
+
+test('event list cards group RSVP and calendar actions into collapsed controls',async t=>{
+ const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+86400000).toISOString(),
+  ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:false,publicCalendar:'/tmc-events.ics',isAdmin:false});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const card=p.$('hubDialogContent').querySelector('.hub-entry');
+ const rsvp=card.querySelector('[data-hub="rsvp"][data-value="going"]');
+ assert.ok(rsvp);assert.equal(rsvp.closest('details').open,false);
+ const calendar=[...card.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
+ assert.ok(calendar);assert.equal(calendar.open,false);
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
+});
+
+test('the later repeated DST time remains selectable only when the clock repeats',async t=>{
+ const item={id:'52',kind:'event',title:'Fall-back event',description:'Test',audience:'all',mode:'in_person',location:'Hall',
+  starts_at:'2026-11-01T05:30:00Z',ends_at:'2026-11-01T07:00:00Z',time_zone:'America/New_York',
+  capacity:null,taken:0,revision:1,published:true};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/52'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/52')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.w.location.hash='#event-52';p.activate();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const control=editor.querySelector('[data-occurrence-for="occurrence"]');
+ assert.equal(control.classList.contains('hidden'),false);
+ assert.equal(editor.elements.occurrence.value,'earlier');
+ const label=id=>[...editor.elements.time_zone.options].find(option=>option.value===id)?.textContent;
+ assert.equal(label('America/New_York'),'New York (EDT)');
+ // Keep the original 1:30 AM wall-clock time unchanged; only choose its second occurrence.
+ editor.elements.occurrence.value='later';
+ editor.elements.occurrence.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EST)');
+ // Changing the end time must not reset a deliberately selected repeated start time.
+ editor.elements.ends.value='2026-11-01T03:00';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.occurrence.value,'later');
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.occurrence,'later');
+});
+
+test('admins can see Google Calendar synchronization health in Events',async t=>{
+ const item={id:'61',kind:'event',title:'Admin event',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:new Date(Date.now()+86400000).toISOString(),
+  ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:true,publicCalendar:'/tmc-events.ics',isAdmin:true});
+  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:2,failed:1,lastAttemptAt:'2026-11-26T18:00:00Z',
+   lastSuccessAt:'2026-11-26T17:55:00Z',lastError:'One or more calendar updates failed.'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/Needs attention/);
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/2 pending · 1 failed/);
+});
+
+test('empty Google Calendar queue is not reported as verified before any successful sync',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[],canManage:true,isAdmin:true});
+  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:0,failed:0,lastAttemptAt:null,lastSuccessAt:null});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/Not verified yet/);
+ assert.doesNotMatch(p.$('hubCalendarSyncStatus').textContent,/Up to date/);
+});
+
+test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/#app :is\([^)]*\.profile-action[^)]*\.task[^)]*\.portal-shortcut/);
+});
+
+test('event location editor suggests saved locations and supports keyboard selection',async t=>{
+ const item={id:'71',kind:'event',title:'Location test',description:'Test',audience:'all',mode:'in_person',
+  starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
+  location:'Meeting hall',meeting_url:'',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/71')return json({item,canManage:true});
+  if(url==='/api/hub/events/locations?q=Meet')return json({items:['Meeting hall','Meeting room']});
+  if(url==='/api/hub/events/71'&&options?.method==='PATCH')return json({ok:true});
+ },{withHub:true});
+ p.w.location.hash='#event-71';p.activate();await turn();await turn();
+ const manage=[...p.$('hubDialogContent').querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Manage event');
+ assert.ok(manage);manage.open=true;
+ const edit=[...manage.querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Edit event details');
+ assert.ok(edit);edit.open=true;
+ const form=edit.querySelector('form[data-hub-form="activity"]');
+ const location=form.elements.location;
+ location.value='Meet';location.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
+ assert.equal(options.length,2);
+ location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(location.value,'Meeting hall');
+ assert.equal(location.getAttribute('aria-expanded'),'false');
+});
+
+test('volunteer opportunity location accepts typing without event autocomplete or errors',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/opportunities')return json({items:[],canManage:true});
+ },{withHub:true});
+ const errors=[];p.w.addEventListener('error',event=>errors.push(event.message));
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="opportunities"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ assert.ok(editor);
+ editor.elements.location.value='Community hall';
+ editor.elements.location.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.deepEqual(errors,[]);
+ assert.equal(editor.elements.location.value,'Community hall');
+ assert.equal(p.requests.some(r=>r.url.startsWith('/api/hub/events/locations')),false);
+});

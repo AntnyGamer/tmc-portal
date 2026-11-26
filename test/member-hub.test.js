@@ -36,7 +36,7 @@ pg.Pool.prototype.query = async function(sql,params=[]) {
 };
 pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword,initializeDatabase} = require('../server');
-const {zonedInstant} = require('../src/portal/member-hub-common');
+const {zonedInstant,webUrl} = require('../src/portal/member-hub-common');
 const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');
 const {cardToken,verifyCard} = require('../src/portal/member-profile');
 const shortCode = /^[2-9A-HJ-NP-Z]{8}$/;
@@ -66,8 +66,24 @@ test('membership cards are valid through the next calendar anniversary including
  }
 });
 
-test('calendar handles DST gaps and folds, date-only deadlines and UTF-8 safe iCalendar', () => {
+test('meeting links accept a missing HTTPS scheme without weakening URL validation',()=>{
+ assert.equal(webUrl('meet.example/room','meeting link'),'https://meet.example/room');
+ assert.equal(webUrl('www.meet.example/room','meeting link'),'https://www.meet.example/room');
+ assert.equal(webUrl('https://meet.example/room','meeting link'),'https://meet.example/room');
+ assert.equal(webUrl('', 'meeting link'),'');
+ assert.throws(()=>webUrl('http://meet.example/room','meeting link'),/valid HTTPS/);
+ assert.throws(()=>webUrl('javascript:alert(1)','meeting link'),/valid HTTPS/);
+ assert.throws(()=>webUrl('https://user:pass@meet.example','meeting link'),/valid HTTPS/);
+});
+
+test('calendar handles DST gaps and folds, preserves wall-clock time across DST, date-only deadlines and UTF-8 safe iCalendar', () => {
  assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);
+ const beforeDst=zonedInstant('2026-03-07T01:30','America/New_York');
+ const afterDst=zonedInstant('2026-03-09T01:30','America/New_York');
+ assert.equal(beforeDst.toISOString(),'2026-03-07T06:30:00.000Z');
+ assert.equal(afterDst.toISOString(),'2026-03-09T05:30:00.000Z');
+ const wallTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ assert.equal(wallTime.format(beforeDst),wallTime.format(afterDst),'the local event time must remain 1:30 across the DST change');
  assert.equal(zonedInstant('2026-11-01T01:30','America/New_York').toISOString(),'2026-11-01T05:30:00.000Z');
  assert.equal(zonedInstant('2026-11-01T01:30','America/New_York','later').toISOString(),'2026-11-01T06:30:00.000Z');
  assert.equal(zonedInstant('2026-04-05T01:45','Australia/Lord_Howe','later')-
@@ -78,6 +94,10 @@ test('calendar handles DST gaps and folds, date-only deadlines and UTF-8 safe iC
   updated_at:'2026-11-25T23:00:00Z'},'https://portal.example');
  const text=renderCalendar([entry]);
  assert.match(text,/DTSTART;VALUE=DATE:20261126\r\nDTEND;VALUE=DATE:20261127/);
+ const eventText=renderCalendar([calendarEntry('event',{id:'5',title:'TMC event',
+  starts_at:'2026-11-27T15:00:00Z',ends_at:'2026-11-27T16:00:00Z',location:'Hall, Room 2',
+  updated_at:'2026-11-26T12:00:00Z'},'https://portal.example')]);
+ assert.match(eventText,/LOCATION:Hall\\, Room 2/);
  assert.match(text,/SUMMARY:One\\, two\\; three\\nATTENDEE:ignored/);
  assert.doesNotMatch(text,/\r\nATTENDEE:/);
  assert.ok(text.split('\r\n').every(line=>Buffer.byteLength(line)<=75));
@@ -124,12 +144,34 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(result.body.onboarding,true);
  });
 
+ await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
+  const previousId=process.env.GOOGLE_CALENDAR_ID,previousCredentials=process.env.GOOGLE_CALENDAR_CREDENTIALS;
+  process.env.GOOGLE_CALENDAR_ID='test@group.calendar.google.com';
+  process.env.GOOGLE_CALENDAR_CREDENTIALS=JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'not-used-in-status-check'});
+  try{
+   const admin=await hub('calendar-sync','admin');
+   assert.equal(admin.status,200);
+   assert.equal(admin.body.configured,true);
+   assert.equal(admin.body.pending,0);
+   assert.equal(admin.body.failed,0);
+   assert.equal(Object.hasOwn(admin.body,'credentials'),false);
+   assert.equal((await hub('calendar-sync','member')).status,403);
+  }finally{
+   if(previousId===undefined)delete process.env.GOOGLE_CALENDAR_ID;else process.env.GOOGLE_CALENDAR_ID=previousId;
+   if(previousCredentials===undefined)delete process.env.GOOGLE_CALENDAR_CREDENTIALS;else process.env.GOOGLE_CALENDAR_CREDENTIALS=previousCredentials;
+  }
+ });
+
  await t.test('events enforce scope, capacity, RSVP changes and attendance',async()=>{
   assert.equal((await hub('events','member','POST',event)).status,403);
   assert.equal((await hub('events','volunteer','POST',event)).status,403);
   const made=await hub('events','events','POST',event);
   assert.equal(made.status,201,JSON.stringify(made.body));
   const id=made.body.item.id;
+  const locations=await hub('events/locations?q=Meet','events');
+  assert.equal(locations.status,200);
+  assert.ok(locations.body.items.includes('Meeting hall'));
+  assert.equal((await hub('events/locations?q=Meet','member')).status,403);
   const summary=(await hub('dashboard','member')).body.events.find(item=>item.id===id);
   assert.deepEqual(Object.keys(summary).sort(),['deadline','id','mode','response','starts_at','title']);
   const rsvp=(account,response)=>hub('events/'+id+'/response',account,'POST',{response});
@@ -185,7 +227,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await call('/api/notifications','member')).body.unread_count,0);
  });
 
- await t.test('public feeds publish only explicit public data and keep cancellation UID stable',async()=>{
+ await t.test('public feeds automatically publish Everyone events and keep cancellation UID stable',async()=>{
   const previous=process.env.TMC_PUBLIC_CALENDAR;
   t.after(()=>{if(previous===undefined)delete process.env.TMC_PUBLIC_CALENDAR;else process.env.TMC_PUBLIC_CALENDAR=previous;});
   process.env.TMC_PUBLIC_CALENDAR='false';
@@ -196,21 +238,40 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(emptyFeed.status,200);
   assert.doesNotMatch(emptyFeed.body,/BEGIN:VEVENT/);
   assert.equal((await hub('events','member')).body.publicCalendar,'/tmc-events.ics');
-  const item=await hub('events','events','POST',{...event,published:true,title:'Public TMC workshop'});
+  const {published:optOut,...automatic}=event;
+  const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop'});
   assert.equal(item.status,201);
   const id=item.body.item.id;
+  assert.equal((await hub('events/'+id,'events')).body.item.published,true);
+  const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',location:'Private meeting address',published:false});
+  assert.equal(privateByChoice.status,201);
+  assert.equal((await hub('events/'+privateByChoice.body.item.id,'events')).body.item.published,false);
+  const privateId=privateByChoice.body.item.id;
+  assert.equal((await hub('events/'+privateId,'events','PATCH',{...automatic,title:'Private by choice',location:'Private meeting address',revision:1})).status,200);
+  assert.equal((await hub('events/'+privateId,'events')).body.item.published,false);
+  const privateGoogle=await hub('calendar/event/'+privateId+'?format=google','member');
+  assert.equal(privateGoogle.status,303);
+  const privateDestination=new URL(privateGoogle.location);
+  assert.equal(privateDestination.searchParams.get('text'),'TMC event');
+  assert.equal(privateDestination.searchParams.has('location'),false);
+  const privateAuto=await hub('events','events','POST',{...automatic,audience:'leadership',title:'Private automatic event'});
+  assert.equal(privateAuto.status,201);
+  assert.equal((await hub('events/'+privateAuto.body.item.id,'events')).body.item.published,false);
   assert.equal((await hub('events','events','POST',{...event,audience:'leadership',published:true})).status,400);
   const feed=await call('/tmc-events.ics');
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
-  assert.doesNotMatch(feed.body,/Private staff meeting|meet\.example|packed lunch|Meeting hall|VALARM/);
+  assert.match(feed.body,/LOCATION:Meeting hall/);
+  assert.doesNotMatch(feed.body,/Private by choice|Private meeting address/);
+  assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const google=await hub('calendar/event/'+id+'?format=google','member');
   assert.equal(google.status,303);
   const destination=new URL(google.location);
   assert.equal(destination.origin,'https://calendar.google.com');
   assert.equal(destination.searchParams.get('text'),'Public TMC workshop');
-  assert.doesNotMatch(google.location,/meet\.example|Meeting hall/);
+  assert.equal(destination.searchParams.get('location'),'Meeting hall');
+  assert.doesNotMatch(google.location,/meet\.example/);
   process.env.TMC_PUBLIC_CALENDAR='false';
   const {published,...edit}=event;
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Rescheduled public TMC workshop',revision:1})).status,200);
@@ -224,7 +285,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const withdrawn=(await call('/tmc-events.ics')).body;
   assert.ok(withdrawn.includes('UID:'+uid));
   assert.match(withdrawn,/STATUS:CANCELLED/);
-  assert.doesNotMatch(withdrawn,/New private title/);
+  assert.doesNotMatch(withdrawn,/New private title|LOCATION:Meeting hall/);
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',published:true,revision:3})).status,200);
   const republished=(await call('/tmc-events.ics')).body;
   assert.match(republished,/SUMMARY:Public again/);
@@ -346,6 +407,14 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(reported.name,'Member A');
   assert.equal((await hub('suggestions/'+reported.id,'engagement','PATCH',{status:'planned'})).status,200);
   assert.equal((await hub('engagement','member')).body.suggestions[0].status,'planned');
+  // All feedback types share the same rolling limit; the limit is per member.
+  for(const kind of ['suggestion','feedback'])assert.equal((await hub('suggestions','member','POST',{...suggestion,kind})).status,201);
+  const blocked=await hub('suggestions','member','POST',suggestion);
+  assert.equal(blocked.status,429);assert.match(blocked.body.error,/three messages every 24 hours/);
+  assert.equal((await hub('suggestions','peer','POST',suggestion)).status,201);
+  await database.query("UPDATE hub_suggestions SET created_at=NOW()-INTERVAL '25 hours' WHERE id=$1",[reported.id]);
+  assert.equal((await hub('suggestions','member','POST',suggestion)).status,201);
+  assert.equal((await hub('suggestions','member','POST',suggestion)).status,429);
  });
 
  await t.test('resource shortcuts are personal and recheck scope and Drive location',async()=>{

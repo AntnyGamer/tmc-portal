@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {sendPendingEmails}=require('../src/notifications/email-delivery');
+const {sendPendingEmails,sendEmail}=require('../src/notifications/email-delivery');
 
 test('email queue joins numeric IDs and delivers one notification',async t=>{
  const pg=await PGlite.create();
@@ -143,4 +143,19 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  await sendPendingEmails(pg);
  assert.equal(calls.length,3,'unactivated recipients never receive task emails');
  assert.equal((await pg.query('SELECT email_attempts FROM notification_recipients WHERE notification_id=5')).rows[0].email_attempts,0);
+});
+
+test('email delivery releases unused provider response bodies on success and rejection',async t=>{
+ const oldKey=process.env.RESEND_API_KEY,oldFrom=process.env.EMAIL_FROM;
+ t.after(()=>{
+  if(oldKey===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=oldKey;
+  if(oldFrom===undefined)delete process.env.EMAIL_FROM;else process.env.EMAIL_FROM=oldFrom;
+ });
+ process.env.RESEND_API_KEY='test-key';process.env.EMAIL_FROM='test@example.org';
+ let cancelled=0,accepted=true;
+ t.mock.method(global,'fetch',async()=>({ok:accepted,body:{cancel:async()=>{cancelled++;}}}));
+ const message={to:'recipient@example.org',subject:'Test',text:'Test',idempotencyKey:'test'};
+ await sendEmail(message);assert.equal(cancelled,1);
+ accepted=false;
+ await assert.rejects(sendEmail(message),{status:503});assert.equal(cancelled,2);
 });

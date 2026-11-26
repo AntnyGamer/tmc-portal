@@ -15,6 +15,81 @@
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
  const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+ const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
+  'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
+  'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
+ let availableZones;
+ const zoneLabelCaches=new Map();
+ const zoneFormatters=new Map();
+ const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
+ function zoneFormatter(id) {
+  if(!zoneFormatters.has(id))zoneFormatters.set(id,new Intl.DateTimeFormat('en-US',{
+   timeZone:id,timeZoneName:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  }));
+  return zoneFormatters.get(id);
+ }
+ function zoneLabel(id,date=new Date(),local=false,occurrence='earlier') {
+  if(!id)return '';
+  if(id==='UTC')return 'UTC (Coordinated Universal Time)';
+  try{
+   const formatter=zoneFormatter(id);
+   let instant=+new Date(date);
+   if(!Number.isFinite(instant))instant=Date.now();
+   if(local){
+    const value=new Date(instant).toISOString().slice(0,16);
+    const matches=localTimeCandidates(value,id);
+    if(matches.length)instant=occurrence==='later'?matches.at(-1):matches[0];
+    else {
+     // A nonexistent wall time has no valid offset; keep the label approximate
+     // while the server reports the actual scheduling validation error.
+     const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+     const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
+     instant+=instant-wall;
+    }
+   }
+   const abbreviation=formatter.formatToParts(instant).find(part=>part.type==='timeZoneName')?.value;
+   return zoneCity(id)+(abbreviation?' ('+abbreviation+')':'');
+  }catch{return zoneCity(id);}
+ }
+ function zoneOptions(current,date) {
+  if(!availableZones){
+   const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
+   availableZones=[...new Set([...commonZones,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
+  }
+  // Retain valid legacy aliases and local zones absent from supportedValuesOf.
+  const instant=date?+new Date(date):Math.floor(Date.now()/60000)*60000;
+  const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
+  return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
+   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(id,instant))+'</option>').join('')+'</select></label>';
+ }
+ function zoneLabelCacheKey(instant,local,occurrence) {
+  const date=new Date(Number.isFinite(instant)?instant:Date.now());
+  const minute=Math.floor(date.getUTCMinutes()/15)*15;
+  return date.toISOString().slice(0,13)+':'+minute+':'+local+':'+occurrence;
+ }
+ function cachedZoneLabel(id,instant,local=false,occurrence='earlier') {
+  const key=zoneLabelCacheKey(instant,local,occurrence);
+  let labels=zoneLabelCaches.get(key);
+  if(!labels){
+   labels=new Map();zoneLabelCaches.set(key,labels);
+   if(zoneLabelCaches.size>8)zoneLabelCaches.delete(zoneLabelCaches.keys().next().value);
+  }
+  if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local,occurrence));
+  return labels.get(id);
+ }
+ function refreshZoneLabels(element,field) {
+  const select=element.elements.namedItem('time_zone');
+  const value=field.value;
+  const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
+  const occurrence=element.elements.namedItem('occurrence')?.value||'earlier';
+  const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
+  if(!select||select.dataset.labelDate===key)return;
+  select.dataset.labelDate=key;
+  for(const option of select.options){
+   const label=cachedZoneLabel(option.value,instant,local,occurrence);
+   if(option.textContent!==label)option.textContent=label;
+  }
+ }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body)});
@@ -27,8 +102,9 @@
   `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
  const input = (name,label,value='',attrs='') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+ const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hub-member-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
- const textarea = (name,label,value='',max=3000) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3">${esc(value)}</textarea></label>`;
+ const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
  const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  const status = text => { $('hubStatus').textContent = text; };
@@ -43,6 +119,7 @@
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
+ let memberSearch=null,locationSearch=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -145,6 +222,7 @@
  async function open(section,id='',preserve=false) {
   if (!authenticated() || !titles[section]) return;
   if(section==='card'&&!canAccessMembershipCard())return;
+  closeMemberSearch();closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
@@ -166,6 +244,7 @@
     return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
    })}:result;
    renderView();
+   if(section==='events'&&!id&&data.isAdmin)void loadCalendarSyncStatus(token,version);
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
@@ -187,31 +266,87 @@
   return earlier<instant && wallTime(earlier)===current ? 'later' : 'earlier';
  }
 
+ function localTimeCandidates(value,timeZone) {
+  if(!value||!timeZone)return [];
+  const reference=Date.parse(value+'Z');
+  if(!Number.isFinite(reference))return [];
+  const formatter=zoneFormatter(timeZone);
+  const wallTime=instant=>{
+   const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+   return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+  };
+  const offsets=new Set([-86400000,86400000].map(delta=>{
+   const sample=reference+delta;
+   return Date.parse(wallTime(sample)+'Z')-sample;
+  }));
+  return [...offsets].map(offset=>reference-offset).filter(candidate=>wallTime(candidate)===value).sort((a,b)=>a-b);
+ }
+
+ function occurrenceControl(name,label,value='earlier',initialValue='',timeZone='UTC') {
+  return '<label class="hub-occurrence hidden" data-occurrence-for="'+name+'">'+esc(label)+
+   '<select name="'+name+'" data-initial-value="'+esc(initialValue)+'" data-initial-zone="'+esc(timeZone)+
+   '" data-initial-occurrence="'+value+'"><option value="earlier"'+(value==='earlier'?' selected':'')+
+   '>First occurrence</option><option value="later"'+(value==='later'?' selected':'')+
+   '>Second occurrence</option></select></label>';
+ }
+
+ function syncOccurrenceControls(element) {
+  const zoneField=element.elements.namedItem('time_zone');
+  if(!zoneField)return;
+  const timeZone=zoneField.value;
+  const fields=element.elements.namedItem('starts')?
+   [['starts','occurrence'],['ends','end_occurrence']]:
+   [[element.elements.namedItem('deadline')?'deadline':'closes','occurrence']];
+  for(const [fieldName,occurrenceName] of fields){
+   const field=element.elements.namedItem(fieldName),select=element.elements.namedItem(occurrenceName);
+   const control=element.querySelector('[data-occurrence-for="'+occurrenceName+'"]');
+   if(!field||!select||!control)continue;
+   const value=field.value;
+   if(select.dataset.lastValue===value&&select.dataset.lastZone===timeZone)continue;
+   const matches=localTimeCandidates(value,timeZone);
+   const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
+   select.value=matches.length>1&&unchanged?select.dataset.initialOccurrence||'earlier':'earlier';
+   control.classList.toggle('hidden',matches.length<2);
+   select.dataset.lastValue=value;select.dataset.lastZone=timeZone;
+  }
+ }
+
  function activityEditor(item) {
   const event=view==='events', timeZone=item?.time_zone || zone();
   // One formatter per editor, initialized only when an existing date needs it.
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
    .format(new Date(date)).replace(' ','T'):'';
-  const when = event ?
-   input('starts','Starts',wallTime(item?.starts_at),'type="datetime-local" required')+
-   input('ends','Ends',wallTime(item?.ends_at),'type="datetime-local" required') :
-   input('deadline','Signup deadline',wallTime(item?.deadline),'type="datetime-local" required');
-  const occurrences = {earlier:'Earlier occurrence',later:'Later occurrence'};
-  return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
-   textarea('description','Description',item?.description) + '<div class="hub-fields">' +
-   select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
-   input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
-   when + input('time_zone','Time zone',timeZone,'maxlength="80" required') + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
-   '</div>' + details('Daylight saving time options',
-    select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,wallTime)) +
-    (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,wallTime)):'')) +
-   (event && data.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
-   (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
-    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +
-   (item?hidden('revision',item.revision):''),item?'Save changes':event?'Create event':'Post opportunity',item?.id);
+  const startValue=item?.starts_at?wallTime(item.starts_at):'';
+  const endValue=item?.ends_at?wallTime(item.ends_at):'';
+  const deadlineValue=item?.deadline?wallTime(item.deadline):'';
+  const startOccurrence=clockChoice(item?.starts_at || item?.deadline,wallTime);
+  const endOccurrence=clockChoice(item?.ends_at,wallTime);
+  const when=event?
+   input('starts','Starts',startValue,'type="datetime-local" required')+
+   input('ends','Ends',endValue,'type="datetime-local" required'):
+   input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
+  const options=event?
+   zoneOptions(timeZone,item?.starts_at || item?.deadline)+
+   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
+   occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
+   check('published','Publish on the public TMC calendar',item?.published??true)+
+   '<p class="muted">Everyone events publish by default. Uncheck to keep this event private.</p>':
+   zoneOptions(timeZone,item?.deadline)+
+   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
+   check('approval_required','Review signups before confirming',item?.approval_required)+
+   check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment);
+  return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
+   textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
+   select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
+   (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
+   input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
+   when+'</div>'+details('More options',options)+
+   (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
+   item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
-
  function activities() {
   const event=view==='events', items=data.item?[data.item]:data.items;
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
@@ -223,13 +358,38 @@
    </label>
    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
     ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
+  const syncStatus=event&&data.isAdmin?details('Google Calendar sync status',
+   '<div id="hubCalendarSyncStatus"><p class="muted">Checking…</p></div>'):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
    (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+syncStatus+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
+ }
+ async function loadCalendarSyncStatus(token,version) {
+  const host=$('hubCalendarSyncStatus');
+  if(!host)return;
+  try{
+   const result=await request('calendar-sync');
+   if(!fresh(token,version)||!host.isConnected)return;
+   if(!result.configured){
+    host.innerHTML='<p class="muted">'+(result.configurationError?'Google Calendar configuration needs attention.':'Google Calendar sync is not configured.')+'</p>';
+    return;
+   }
+   const pending=Number(result.pending||0),failed=Number(result.failed||0);
+   const checked=result.lastAttemptAt?dateTimeString(result.lastAttemptAt):'Not checked yet';
+   const successful=result.lastSuccessAt?dateTimeString(result.lastSuccessAt):'No successful sync yet';
+   host.innerHTML='<p><strong>'+(failed||result.lastError?'Needs attention':pending?'Pending':result.lastSuccessAt?'Up to date':'Not verified yet')+'</strong></p>'+
+    '<p class="muted">'+pending+' pending · '+failed+' failed</p>'+
+    '<p class="muted">Last checked: '+esc(checked)+'</p>'+
+    '<p class="muted">Last successful sync: '+esc(successful)+'</p>'+
+    (result.next_retry_at?'<p class="muted">Next retry: '+esc(dateTimeString(result.next_retry_at))+'</p>':'')+
+    (result.lastError?'<p class="error">'+esc(result.lastError)+'</p>':'');
+  }catch(error){
+   if(fresh(token,version)&&host.isConnected)host.textContent=error.message;
+  }
  }
 
  function calendarView(items) {
@@ -248,7 +408,7 @@
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
-   <p class="muted">${esc(zone())}</p>
+   <p class="muted">${esc(zoneLabel(zone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
    <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
@@ -260,24 +420,31 @@
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
-  const responses=event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
+  const responses=closed?'':event?
+   details(item.response?'Change response':'Respond to event',
+    '<div class="hub-tools hub-response-tools">'+['going','maybe','declined'].map(response=>
+     button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join('')+'</div>'):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
-  const calendar=event&&!archived?calendarLinks('event',item.id):'';
-  return `<article id="hub-item-${esc(item.id)}" tabindex="-1" class="hub-entry${expanded?' hub-highlight':''}">
-   <h3>${heading}</h3><p class="muted">${esc(timeText)} · ${esc(modes[item.mode])}${seats?' · '+esc(seats):''}</p>
-   ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
-   ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
-   ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
-    <p class="muted">Organizer time zone · ${esc(item.time_zone)}</p><div class="hub-tools">
-    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${closed?'':responses}${calendar}
-    ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:''}
-   ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
-    (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div><div id="hubParticipants"></div>'+
-    (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item))):''}
-   </article>`;
+  const calendar=event&&!archived?
+   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
+  const tools=responses+calendar;
+  const manage=expanded&&data.canManage?
+   details(event?'Manage event':'Manage opportunity',
+    '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
+    (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
+    '<div id="hubParticipants"></div>'+
+    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item)))):'';
+  return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
+   '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
+   (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
+   (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
+    '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
+   (expanded?'<div class="hub-event-actions">'+(item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
+    (item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':(tools?'<div class="hub-event-actions">'+tools+'</div>':''))+
+   manage+'</article>';
  }
-
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
   return link(endpoint+'?format=google','Add to Google Calendar')+link(endpoint,'Download ICS');
@@ -396,7 +563,9 @@
   const p=data.person, settings=data.profile;
   const names={assignment:'Assignment completed',event:'Event attended',opportunity:'Volunteer time verified',referral:'Referral verified'};
   const manage=data.canManage?details('Manage membership dates and recognition',
-   form('find-member',input('name','Search by name','','maxlength="100" required'),'Search')+'<div id="hubMemberResults"></div>'):'';
+   form('find-member',input('name','Search by name','','maxlength="100" required autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="hubMemberSuggestions" aria-expanded="false"')+
+    '<div class="hub-member-suggestions hidden"><div id="hubMemberSuggestions" role="listbox" aria-label="Matching members"></div><p class="hub-member-search-status muted" role="status"></p></div>','Search')+
+   '<div id="hubMemberResults"></div>'):'';
   const year = +String(p.member_since || '').slice(0,4);
   const today = new Date().toISOString().slice(0,10);
   const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
@@ -528,11 +697,11 @@
   const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
    ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
-  const editor=details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
+  const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
    check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   input('time_zone','Time zone',zone(),'maxlength="80" required'),'Create poll'));
-  return '<h3>Polls</h3>'+(data.canManage?editor:'')+(polls||empty('No polls to show.'))+
+   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll')):'';
+  return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
    (suggestions||empty('No submissions to show.'));
@@ -549,6 +718,10 @@
  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
   content.innerHTML=renderers[view]();
+  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
+   syncActivityRequirements(editor);syncOccurrenceControls(editor);
+  }
+  for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
 
  async function openResource(id,scope='member') {
@@ -623,7 +796,7 @@
    hubNotices=older?[...hubNotices,...items]:items;
    hubCursor=nextCursor;hubNeedsRefresh=false;
    renderNotices();
-  } catch(error) { if (version===sessionVersion) notice(error.message); }
+  } catch(error) { if (version===sessionVersion && noticeRequest===pending) notice(error.message); }
   finally { if (noticeRequest===pending) noticeRequest=null; }
  }
 
@@ -635,7 +808,8 @@
   const announcementCount=counts.announcement_unread ?? 0;
   if (hubCount!==unreadHub) {
    unreadHub=hubCount;
-   hubNeedsRefresh=true;
+   // A list requested before the count changed may not contain the new state.
+   invalidateNoticeList();
   }
   if (announcementCount!==unreadAnnouncements) {
    if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList();
@@ -656,7 +830,13 @@
   void refreshNotifications({force:true});
  }
 
+ function invalidateNoticeList() {
+  // Ignore list snapshots taken before a successful read mutation.
+  noticeRequest=null;hubNeedsRefresh=true;
+ }
+
  function allNoticesRead() {
+  invalidateNoticeList();
   const at=new Date().toISOString();
   hubNotices=hubNotices.map(item=>({...item,read_at:item.read_at||at}));
   announcementNotices=[];
@@ -675,6 +855,7 @@
   const endpoint=own?'/api/notifications/':'/api/hub/notices/';
   const target=await api(endpoint+id+'/open',{method:'POST'});
   if (version!==sessionVersion) return;
+  if (!own && (!item || !item.read_at)) invalidateNoticeList();
   if (item && !item.read_at) {
    item.read_at=new Date().toISOString();
    if (!own) renderNotices();
@@ -708,6 +889,7 @@
  }
 
  function clear() {
+  closeMemberSearch();closeLocationSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
@@ -826,6 +1008,207 @@
   await open(section,code==='archive'?'':focus,true);
  }
 
+ function closeMemberSearch() {
+  const search=memberSearch;
+  if(!search)return;
+  clearTimeout(search.timer);
+  search.element.querySelector('.hub-member-suggestions').classList.add('hidden');
+  search.field.setAttribute('aria-expanded','false');
+  search.field.removeAttribute('aria-activedescendant');
+  memberSearch=null;
+ }
+
+ function chooseMember(search,index) {
+  const item=search.items[index];
+  if(!item||memberSearch!==search||!search.element.isConnected)return;
+  search.field.value=item.name;
+  closeMemberSearch();
+  $('hubMemberResults').innerHTML='<h4>'+esc(item.name)+'</h4>'+form('member-since',
+   input('member_since','Membership start date',item.member_since,'type="date"')+
+   textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id);
+  $('hubMemberResults').querySelector('input').focus();
+ }
+
+ function highlightMember(search,index) {
+  search.active=index;
+  for(const [i,option] of [...search.list.children].entries())
+   option.setAttribute('aria-selected',String(i===index));
+  const option=search.list.children[index];
+  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
+  else search.field.removeAttribute('aria-activedescendant');
+ }
+
+ function lookupMembers(element,immediate=false) {
+  closeMemberSearch();
+  const field=element.elements.namedItem('name'),query=field.value.trim();
+  status('');
+  $('hubMemberResults').replaceChildren();
+  if(!query)return;
+  const popup=element.querySelector('.hub-member-suggestions');
+  const list=element.querySelector('#hubMemberSuggestions'),message=popup.querySelector('[role=status]');
+  const search={element,field,list,items:[],active:-1,timer:null};
+  memberSearch=search;
+  list.replaceChildren();message.textContent='Searching...';
+  popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
+  const token=revision,version=sessionVersion;
+  const current=()=>memberSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
+  const load=async()=>{
+   if(!current())return;
+   try{
+    const {items}=await request('members?q='+encodeURIComponent(query));
+    if(!current())return;
+    search.items=items;
+    if(immediate&&items.length===1){chooseMember(search,0);return;}
+    const duplicateNames=new Set(),seenNames=new Set();
+    for(const item of items){if(seenNames.has(item.name))duplicateNames.add(item.name);seenNames.add(item.name);}
+    list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubMemberOption-'+i+'" data-member-option="'+i+'">'+esc(item.name)+(duplicateNames.has(item.name)?' <small>Member #'+esc(item.id)+'</small>':'')+'</button>').join('');
+    message.textContent=items.length?'':'No matching active members.';
+   }catch(error){if(current())message.textContent=error.message;}
+  };
+  if(immediate)void load();else search.timer=setTimeout(load,200);
+ }
+
+ content.addEventListener('input',event=>{
+  const element=event.target.form;
+  if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
+  if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
+ });
+ content.addEventListener('focusout',event=>{
+  const search=memberSearch;
+  if(search&&search.element.contains(event.target)&&event.relatedTarget&&!search.element.contains(event.relatedTarget))closeMemberSearch();
+  const locations=locationSearch;
+  if(locations&&locations.element.contains(event.target)&&event.relatedTarget&&!locations.element.contains(event.relatedTarget))closeLocationSearch();
+ });
+ content.addEventListener('keydown',event=>{
+  const search=memberSearch;
+  if(!search||event.target!==search.field)return;
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMemberSearch();return;}
+  if(!search.items.length)return;
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+   event.preventDefault();
+   const last=search.items.length-1;
+   highlightMember(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
+  }else if(event.key==='Enter'&&search.active>=0){
+   event.preventDefault();chooseMember(search,search.active);
+  }
+ });
+ content.addEventListener('keydown',event=>{
+  const search=locationSearch;
+  if(!search||event.target!==search.field)return;
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeLocationSearch();return;}
+  if(!search.items.length)return;
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+   event.preventDefault();
+   const last=search.items.length-1;
+   highlightLocation(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
+  }else if(event.key==='Enter'&&search.active>=0){
+   event.preventDefault();chooseLocation(search,search.active);
+  }
+ });
+ document.addEventListener('click',event=>{
+  const search=memberSearch;
+  if(search){
+   const option=event.target.closest('[data-member-option]');
+   if(option&&search.list.contains(option))chooseMember(search,Number(option.dataset.memberOption));
+   else if(!search.element.contains(event.target))closeMemberSearch();
+  }
+  const locations=locationSearch;
+  if(locations){
+   const option=event.target.closest('[data-location-option]');
+   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
+   else if(!locations.element.contains(event.target))closeLocationSearch();
+  }
+ });
+
+ function closeLocationSearch() {
+  const search=locationSearch;
+  if(!search)return;
+  clearTimeout(search.timer);
+  search.popup.classList.add('hidden');
+  search.field.setAttribute('aria-expanded','false');
+  search.field.removeAttribute('aria-activedescendant');
+  locationSearch=null;
+ }
+ function chooseLocation(search,index) {
+  const value=search.items[index];
+  if(typeof value!=='string'||locationSearch!==search||!search.element.isConnected)return;
+  search.field.value=value;
+  closeLocationSearch();
+ }
+ function highlightLocation(search,index) {
+  search.active=index;
+  for(const [i,option] of [...search.list.children].entries())option.setAttribute('aria-selected',String(i===index));
+  const option=search.list.children[index];
+  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
+  else search.field.removeAttribute('aria-activedescendant');
+ }
+ function lookupLocations(element) {
+  closeLocationSearch();
+  const field=element.elements.namedItem('location'),query=field.value.trim();
+  if(query.length<2)return;
+  const popup=element.querySelector('.hub-location-suggestions');
+  const list=popup.querySelector('[role=listbox]'),message=popup.querySelector('[role=status]');
+  const search={element,field,popup,list,message,items:[],active:-1,timer:null};
+  locationSearch=search;list.replaceChildren();message.textContent='Searching saved TMC locations…';
+  popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
+  const token=revision,version=sessionVersion;
+  const current=()=>locationSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
+  const load=async()=>{
+   if(!current())return;
+   try{
+    const {items}=await request('events/locations?q='+encodeURIComponent(query));
+    if(!current())return;
+    search.items=items;
+    list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubLocationOption-'+i+'" data-location-option="'+i+'">'+esc(item)+'</button>').join('');
+    message.textContent=items.length?'':'No saved TMC locations match.';
+   }catch(error){if(current())message.textContent=error.message;}
+  };
+  search.timer=setTimeout(load,180);
+ }
+ function syncActivityRequirements(element) {
+  const fields=element.elements;
+  if(view!=='events') return;
+  fields.location.required=fields.mode.value!=='remote';
+  fields.meeting_url.required=fields.mode.value!=='in_person';
+  const published=fields.namedItem('published');
+  if(published)published.closest('label').hidden=fields.audience.value!=='all';
+ }
+
+ content.addEventListener('input',event=>{
+  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
+  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
+   syncOccurrenceControls(element);
+ });
+ content.addEventListener('change',event=>{
+  const element=event.target.form;
+  const mode=element?.dataset.hubForm,name=event.target.name;
+  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
+  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
+   syncOccurrenceControls(element);
+   // The shared time-zone label represents the start (or deadline), not the end.
+   if(name!=='ends')refreshZoneLabels(element,event.target);
+  }
+  if((mode==='activity'||mode==='poll')&&name==='time_zone'){
+   const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
+   syncOccurrenceControls(element);
+   if(field)refreshZoneLabels(element,field);
+  }
+  if(mode==='activity'&&name==='occurrence'){
+   const field=element.elements.namedItem(view==='events'?'starts':'deadline');
+   if(field)refreshZoneLabels(element,field);
+  }
+  if(mode==='poll'&&name==='occurrence'){
+   const field=element.elements.namedItem('closes');
+   if(field)refreshZoneLabels(element,field);
+  }
+ });
+ content.addEventListener('invalid',event=>{
+  const element=event.target.form;
+  if(element?.dataset.hubForm!=='activity'||element.querySelector(':invalid')!==event.target)return;
+  const label=event.target.closest('label')?.firstChild?.textContent?.trim();
+  element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
+ },true);
+
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub]');
   if (!target || target.disabled || !authenticated()) return;
@@ -850,17 +1233,34 @@
   const fields=new FormData(element),body=Object.fromEntries(fields);
   const checked=name=>fields.has(name);
   const mode=element.dataset.hubForm;
+  const errorField=element.querySelector('.hub-form-error');
+  const originalLabel=target?.textContent;
+  if(errorField)errorField.textContent='';
   status('');
   try {
    if (mode==='activity') {
+    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
+    const unchanged=name=>{
+     const field=element.elements.namedItem(name);
+     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:field.value===field.defaultValue);
+    };
+    const selectedOccurrence=name=>{
+     const control=element.querySelector('[data-occurrence-for="'+name+'"]');
+     return control&&!control.classList.contains('hidden')?element.elements.namedItem(name).value:'earlier';
+    };
+    if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
+    if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
     body.capacity=body.capacity?Number(body.capacity):null;
-    body.revision=Number(body.revision);
+    if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
-    if (element.elements.namedItem('published')) body.published=checked('published');
+    if(section==='events')body.published=body.audience==='all'&&checked('published');
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;
     void refreshDashboard(true);
-    await open(section,id || result.item.id,true);
+    const nextId=id||result.item.id;
+    await open(section,nextId,true);
+    if(fresh(token+1,version)&&view===section&&focused===nextId&&!$('hubStatus').textContent)
+     status(id?'Changes saved.':section==='events'?'Event created.':'Opportunity posted.');
     return;
    }
    if (mode==='minutes') {
@@ -869,17 +1269,10 @@
     if (fresh(token,version)) await participants(activity);
     return;
    }
-   if (mode==='find-member') {
-    const {items}=await request('members?q='+encodeURIComponent(body.name));
-    if (!fresh(token,version)) return;
-    $('hubMemberResults').innerHTML=items.map(item=>'<h4>'+esc(item.name)+'</h4>'+form('member-since',
-     input('member_since','Membership start date',item.member_since,'type="date"')+
-     textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id)).join('')||empty('No matching active members.');
-    return;
-   }
+   if (mode==='find-member') {lookupMembers(element,true);return;}
    if (mode==='member-since') {
     await request('members/'+id,'PATCH',body);
-    if (fresh(token,version)) status('Membership details saved.');
+    if (fresh(token,version)&&element.isConnected) status('Membership details saved.');
     return;
    }
    if (mode==='onboarding') {
@@ -900,8 +1293,12 @@
     await open(section,focus,true);
     if (sessionVersion===version && dialog.open && view===section && !$('hubStatus').textContent) status('Saved.');
    }
-  } catch(error) { if (fresh(token,version)) status(error.message); }
-  finally { if (target?.isConnected) target.disabled=false; }
+  } catch(error) {
+   if(fresh(token,version)&&element.isConnected){
+    if(errorField)errorField.textContent=error.message;else status(error.message);
+   }
+  }
+  finally { if (target?.isConnected) {target.disabled=false;if(mode==='activity')target.textContent=originalLabel;} }
  });
 
  $('notificationsButton').addEventListener('click',()=>{
@@ -914,7 +1311,7 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){revision++;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};

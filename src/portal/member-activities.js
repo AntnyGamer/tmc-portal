@@ -81,8 +81,9 @@ function activityInput(body, kind) {
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
  if (isEvent && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
- const published = isEvent && body.published === true;
- if (published && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
+ if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
+ // Everyone events are public by default; explicit opt-outs and restricted audiences stay private.
+ const published = isEvent && audience === 'all' && body.published !== false;
  return [title, description, audience, mode, location, meetingUrl, zone, starts, ends, deadline,
   capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published];
 }
@@ -136,7 +137,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
     (COALESCE(a.ends_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
   ORDER BY COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
- [user.personId, kind, manages || user.level === 'admin', user.gateType, focus, start, end, archived, limit]);
+ [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit]);
  return rows;
 }
 
@@ -162,6 +163,16 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
  for (const [kind, area] of [['event','events'], ['opportunity','opportunities']]) {
   const base = '/api/hub/' + area;
   const manager = [...member, requireManager(area)];
+  if (kind === 'event') app.get(base + '/locations', ...manager, async (req,res) => {
+   const query = field(req.query.q, 'location search', 300);
+   if (query.length < 2) return res.json({items:[]});
+   const {rows} = await pool.query(`SELECT location,MAX(updated_at) AS last_used FROM hub_activities
+    WHERE kind='event' AND location<>'' AND POSITION(LOWER($1) IN LOWER(location))>0
+    GROUP BY location
+    ORDER BY (LEFT(LOWER(location),LENGTH($1))=LOWER($1)) DESC,last_used DESC,location
+    LIMIT 8`,[query]);
+   res.json({items:rows.map(row=>row.location)});
+  });
   app.get(base, ...member, async (req, res) => {
    const {start, end, archived, past} = req.query;
    const options = {
@@ -171,7 +182,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
-    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
+    ...(kind==='event'?{publicCalendar:publicCalendarFeed(),isAdmin:req.user.level==='admin'}:{})});
   });
   app.get(base + '/:id', ...member, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
@@ -199,6 +210,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item = await lockedActivity(db, actor, id, kind, true);
     if (item.archived_at) throw problem('This item is archived.', 409);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
+    // Creating an Everyone event defaults to public; editing must preserve a prior opt-out.
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')

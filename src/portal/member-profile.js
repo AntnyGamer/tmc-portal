@@ -244,7 +244,8 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
     CASE WHEN $2 THEN applicant.name END AS referred_name,
     CASE WHEN $2 THEN sponsor.name END AS referrer_name
     FROM hub_referrals r LEFT JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id
-    LEFT JOIN people applicant ON applicant.id=r.referred_id LEFT JOIN people sponsor ON sponsor.id=r.referrer_id
+    LEFT JOIN people applicant ON $2 AND applicant.id=r.referred_id
+    LEFT JOIN people sponsor ON $2 AND sponsor.id=r.referrer_id
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
   const {application} = settings(process.env);

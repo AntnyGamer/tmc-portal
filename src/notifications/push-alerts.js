@@ -85,6 +85,8 @@ async function sendPush(endpoint,link,keys){
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
+ // We only need the HTTP status; discard the unused response body.
+ if(response.body)void response.body.cancel().catch(()=>{});
  if(!response.ok)throw Object.assign(Error('Push provider rejected the request.'),{status:response.status});
 }
 // One generic notification per device per sweep: no private task or announcement
@@ -118,25 +120,28 @@ async function sendPendingPushes(pool){
       JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
       WHERE r.person_id=$1 AND n.id>$2::bigint AND (owner.portal_type=$5::text OR n.kind='unassigned')
       ORDER BY n.id DESC LIMIT 1`;
-    // Read both cursors in one round trip. Disabled categories skip their subqueries.
-    const {rows:[{task_id:taskId,announcement_id:announcementId}]}=await pool.query(`SELECT
+    // Read all three cursors in one round trip. Disabled categories skip their subqueries.
+    const {rows:[{task_id:taskId,announcement_id:announcementId,hub_id:hubId}]}=await pool.query(`SELECT
      CASE WHEN $6::boolean THEN (${latestTask}) END AS task_id,
      CASE WHEN $7::boolean THEN (
       SELECT id::text FROM portal_announcements WHERE id>$3::bigint AND archived=FALSE
        AND ($4::boolean OR audience='all' OR audience=$5::text)
       ORDER BY id DESC LIMIT 1
-     ) END AS announcement_id`,[subscription.person_id,subscription.task_cursor,subscription.announcement_cursor,
-     subscription.is_admin,subscription.portal_type,subscription.tasks_enabled,subscription.announcements_enabled]);
-    const {rows:[hub]}=subscription.hub_enabled?await pool.query(`SELECT id::text FROM hub_notices
-     WHERE person_id=$1 AND id>$2 AND read_at IS NULL ORDER BY id DESC LIMIT 1`,[subscription.person_id,subscription.hub_cursor]):{rows:[]};
-    if(taskId||announcementId||hub){
-     const link=hub?'/#hub-notice-'+hub.id:taskId?'/#notice-'+taskId:'/#announcement-'+announcementId;
+     ) END AS announcement_id,
+     CASE WHEN $8::boolean THEN (
+      SELECT id::text FROM hub_notices WHERE person_id=$1 AND id>$9::bigint AND read_at IS NULL
+      ORDER BY id DESC LIMIT 1
+     ) END AS hub_id`,[subscription.person_id,subscription.task_cursor,subscription.announcement_cursor,
+     subscription.is_admin,subscription.portal_type,subscription.tasks_enabled,subscription.announcements_enabled,
+     Boolean(subscription.hub_enabled),subscription.hub_cursor||'0']);
+    if(taskId||announcementId||hubId){
+     const link=hubId?'/#hub-notice-'+hubId:taskId?'/#notice-'+taskId:'/#announcement-'+announcementId;
      await sendPush(subscription.endpoint,link,{p256dh:subscription.push_p256dh,auth:subscription.push_auth});
      await pool.query(`UPDATE web_push_subscriptions SET
       task_cursor=GREATEST(task_cursor,$2::bigint),
       announcement_cursor=GREATEST(announcement_cursor,$3::bigint),
       hub_cursor=GREATEST(hub_cursor,$4::bigint),failure_count=0,retry_after=NULL
-      WHERE id=$1`,[subscription.id,taskId||subscription.task_cursor,announcementId||subscription.announcement_cursor,hub?.id||subscription.hub_cursor||'0']);
+      WHERE id=$1`,[subscription.id,taskId||subscription.task_cursor,announcementId||subscription.announcement_cursor,hubId||subscription.hub_cursor||'0']);
     }
    }catch(error){
     if(error.status===404||error.status===410){

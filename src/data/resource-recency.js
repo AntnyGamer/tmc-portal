@@ -30,8 +30,8 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   return state.get(scope);
  };
  // One database read provides both the refresh age and the recent count.
- async function readState(scope){
-  const {rows:[row]}=await pool.query(`SELECT
+ async function readState(scope,database=pool){
+  const {rows:[row]}=await database.query(`SELECT
    NOW() AS checked_at,
    (SELECT scanned_at FROM portal_resource_scans WHERE scope=$1) AS scanned_at,
    COUNT(*)::integer AS count,MIN(first_available_at) AS oldest
@@ -61,7 +61,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    // A concurrent instance may have finished a fresher scan while we waited.
    if(previous&&previous>=started){
     await client.query('COMMIT');inTransaction=false;
-    return readState(scope);
+    return await readState(scope,client);
    }
    const baseline=!previous;
    const dates=baseline?files.map(file=>{
@@ -80,7 +80,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
    await client.query('UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1',[scope]);
    await client.query('COMMIT');inTransaction=false;
-   return readState(scope);
+   return await readState(scope,client);
   }catch(error){
    if(inTransaction)try{await client.query('ROLLBACK');}catch{}
    throw error;
