@@ -52,7 +52,7 @@ function eventId(calendarId,row){
 }
 
 function eventData(id,row){
- return {id,summary:row.title,start:{dateTime:new Date(row.starts_at).toISOString()},
+ return {id,summary:row.title,location:row.location||'',start:{dateTime:new Date(row.starts_at).toISOString()},
   end:{dateTime:new Date(row.ends_at).toISOString()},
   extendedProperties:{private:{tmcPortalPublication:id}}};
 }
@@ -103,7 +103,8 @@ async function syncEvent(request,calendarId,row){
  }
  // Google can return equivalent timestamps with a different UTC offset.
  // A successful insert followed by a lost response also needs no second write.
- if(existing.summary===data.summary&&Date.parse(existing.start?.dateTime)===Date.parse(data.start.dateTime)&&
+ if(existing.summary===data.summary&&(existing.location||'')===data.location&&
+  Date.parse(existing.start?.dateTime)===Date.parse(data.start.dateTime)&&
   Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime))return;
  const {id:unused,...patch}=data;
  await request('PATCH',id,patch,existing.etag);
@@ -163,7 +164,7 @@ async function claimPending(pool,id){
    FROM candidates c JOIN hub_activities a ON a.id=c.item_id
    WHERE q.calendar_id=$1 AND q.item_id=c.item_id AND q.publication_revision=c.publication_revision
    RETURNING q.item_id::text,q.publication_revision,q.desired_revision,q.active,
-    CASE WHEN q.active THEN a.title END AS title,a.starts_at,a.ends_at`,[id,token]);
+    CASE WHEN q.active THEN a.title END AS title,a.starts_at,a.ends_at,a.location`,[id,token]);
   await db.query('COMMIT');
   return {token,rows};
  }catch(error){await db.query('ROLLBACK');throw error;}
