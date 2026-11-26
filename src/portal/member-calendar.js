@@ -97,8 +97,9 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
    SELECT item_id::text,'TMC event removed from public calendar',starts_at,ends_at,withdrawn_at,withdrawn_at,revision
     FROM hub_calendar_withdrawals WHERE withdrawn_at>NOW()-INTERVAL '90 days'
    ORDER BY starts_at,id`);
+  const origin=rows.length?publicPortalOrigin():null;
   res.set('Cache-Control','public, max-age=300').type('text/calendar; charset=utf-8')
-   .send(renderCalendar(rows.map(item => ({...calendarEntry('event', item, publicPortalOrigin()),reminder:false}))));
+   .send(renderCalendar(rows.map(item => ({...calendarEntry('event', item, origin),reminder:false}))));
  });
 }
 
