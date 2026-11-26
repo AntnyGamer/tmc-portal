@@ -64,6 +64,14 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(system.status,200);assert.equal(system.body.preferences.appearance,'system');
   const legacy=await request('/api/settings',{method:'PATCH',body:{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},cookie:owner.cookie});
   assert.deepEqual(legacy.body.preferences,chosen);
+  // Non-object stored preferences already read as defaults; saving must repair them.
+  for(const malformed of ['null','[]','42','"legacy"']){
+   await database.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1',[1,malformed]);
+   assert.deepEqual((await request('/api/settings',{cookie:owner.cookie})).body.preferences,firstSettings.body.preferences);
+   const repaired=await request('/api/settings',{method:'PATCH',body:chosen,cookie:owner.cookie});
+   assert.equal(repaired.status,200);assert.deepEqual(repaired.body.preferences,chosen);
+   assert.deepEqual((await database.query('SELECT ui_preferences FROM people WHERE id=1')).rows[0].ui_preferences,chosen);
+  }
   const changedSettings=await request('/api/settings',{method:'PATCH',body:chosen,cookie:owner.cookie});
   assert.equal(changedSettings.status,200);
   assert.deepEqual(changedSettings.body.preferences,chosen);

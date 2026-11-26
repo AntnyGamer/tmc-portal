@@ -484,7 +484,7 @@ app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
 }catch(error){next(error);}});
 app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
  if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
- const {rows}=await pool.query('UPDATE people SET ui_preferences=ui_preferences||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
+ const {rows}=await pool.query('UPDATE people SET ui_preferences=(CASE WHEN jsonb_typeof(ui_preferences)=\'object\' THEN ui_preferences ELSE \'{}\'::jsonb END)||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
   [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
