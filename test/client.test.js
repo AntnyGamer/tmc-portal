@@ -11,9 +11,10 @@ const contentSource=fs.readFileSync(path.join(root,'public/content-features.js')
 const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false}={}){
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia}={}){
  const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
+ if(matchMedia)w.matchMedia=matchMedia;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'));}};
  w.BroadcastChannel=class{
@@ -1542,7 +1543,7 @@ test('personal display settings change dark mode, time and date rendering and re
  p.$('settingsDateFormat').value='dmy';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy',timeZone:'auto'});
  assert.equal(p.w.document.documentElement.dataset.theme,'dark');
  assert.match(p.client.dateTimeString('2026-11-15T13:30:00'),/15\/11\/2026.*13:30/);
  assert.equal(p.client.dateString('2026-11-15'),'15/11/2026');
@@ -1591,10 +1592,70 @@ test('appearance-only changes use CSS without rebuilding task controls',async t=
  p.$('settingsTimeFormat').value='24h';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'short'});
+ assert.deepEqual(saved,{appearance:'dark',timeFormat:'24h',dateFormat:'short',timeZone:'auto'});
  assert.notEqual(p.$('leaders').querySelector('.person'),existing,
   'Changing time format should refresh displayed task timestamps');
 });
+test('system appearance follows OS changes and preferred zone converts instants, not date-only deadlines',async t=>{
+ let saved={appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'auto'},listener;
+ const media={matches:true,addEventListener(type,fn){if(type==='change')listener=fn;}};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'){
+   if(options?.method==='PATCH')saved=JSON.parse(options.body);
+   return json({preferences:saved});
+  }
+ },{matchMedia:()=>media});
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='system';p.$('settingsTimeZone').value='America/Los_Angeles';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(saved.timeZone,'America/Los_Angeles');
+ assert.equal(p.w.document.documentElement.dataset.theme,'dark');
+ assert.match(p.client.dateTimeString('2026-11-01T01:30:00Z'),/2026-10-31.*18:30/);
+ assert.match(p.client.dateTimeString('2026-12-01T01:30:00Z'),/2026-11-30.*17:30/);
+ assert.equal(p.client.dateString('2026-11-01'),'2026-11-01');
+ media.matches=false;listener();assert.equal(p.w.document.documentElement.dataset.theme,'light');
+ p.client.screen('locked');media.matches=true;listener();
+ assert.equal(p.w.document.documentElement.dataset.theme,'light');
+ assert.equal(p.client.getDisplaySettings().timeZone,'auto');
+});
+
+test('preferred time zone places events on the correct calendar day and defaults new event editors',async t=>{
+ const now=new Date();
+ const localMonth=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric'}).formatToParts(now);
+ const year=Number(localMonth.find(part=>part.type==='year').value),month=Number(localMonth.find(part=>part.type==='month').value);
+ const starts=new Date(Date.UTC(year,month,1,1)).toISOString(),ends=new Date(Date.UTC(year,month,1,2)).toISOString();
+ const item={id:'61',kind:'event',title:'Month boundary',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:starts,ends_at:ends,deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const p=await portal(t,url=>{
+  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'America/Los_Angeles'}});
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url.startsWith('/api/hub/events'))return json({items:[item],canManage:true});
+ },{withHub:true});
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('select[name="time_zone"]').value,'America/Los_Angeles');
+ p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
+ const day=p.$('hubDialogContent').querySelector('.hub-cal-event').closest('li').querySelector('time').textContent;
+ assert.equal(Number(day),new Date(Date.UTC(year,month,0)).getUTCDate());
+});
+
+test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
+ const writes=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/account/password'){writes.push(JSON.parse(options.body));return json(writes.length===1?{error:'Incorrect personal password.'}:{ok:true},writes.length===1?403:200);}
+ });
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('changePasswordButton').click();
+ const submit=()=>p.$('changePasswordForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ p.$('currentPassword').value='old-password';p.$('newPassword').value='new-password';p.$('confirmPassword').value='different';
+ submit();assert.equal(writes.length,0);assert.match(p.$('changePasswordMessage').textContent,/do not match/);
+ p.$('confirmPassword').value='new-password';submit();await turn();await turn();
+ assert.equal(writes.length,1);assert.match(p.$('changePasswordMessage').textContent,/Incorrect/);
+ submit();await turn();await turn();
+ assert.equal(writes.length,2);assert.equal(p.client.state.stage,'locked');assert.equal(p.$('changePasswordDialog').open,false);
+ for(const id of ['currentPassword','newPassword','confirmPassword'])assert.equal(p.$(id).value,'');
+});
+
 test('deactivation requires user confirmation and locks the portal on success',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{

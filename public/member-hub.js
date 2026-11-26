@@ -14,7 +14,6 @@
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
- const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
  const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
   'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
   'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
@@ -244,8 +243,8 @@
    const result = await request(path);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
-    const starts=new Date(item.starts_at);
-    return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
+    const starts=displayDateParts(new Date(item.starts_at));
+    return starts.year===month.getUTCFullYear() && starts.month===month.getUTCMonth()+1;
    })}:result;
    renderView();
    if(section==='onboarding'&&expandPreferences){
@@ -323,7 +322,7 @@
  }
 
  function activityEditor(item) {
-  const event=view==='events', timeZone=item?.time_zone || zone();
+  const event=view==='events', timeZone=item?.time_zone || displayZone();
   // One formatter per editor, initialized only when an existing date needs it.
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
@@ -393,7 +392,7 @@
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
   const byDay=new Map();
   for(const item of items){
-   const day=new Date(item.starts_at).getDate();
+   const day=displayDateParts(new Date(item.starts_at)).day;
    if(!byDay.has(day))byDay.set(day,[]);
    byDay.get(day).push(item);
   }
@@ -404,7 +403,7 @@
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
-   <p class="muted">${esc(zoneLabel(zone(),month))}</p>
+   <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
    <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
@@ -696,7 +695,7 @@
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
    check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll')):'';
+   zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated closing time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
@@ -942,8 +941,8 @@
   }
   if (code==='print') return window.print();
   if (code==='activity-calendar') {
-   const now=new Date();
-   past=false;month=new Date(Date.UTC(now.getFullYear(),now.getMonth(),1));
+   const now=displayDateParts(new Date());
+   past=false;month=new Date(Date.UTC(now.year,now.month-1,1));
    return open(view,'',true);
   }
   if (code==='month') {

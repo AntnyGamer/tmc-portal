@@ -86,7 +86,7 @@ const entryButtons=document.querySelectorAll('#login [data-entry-type]');
 let signInPeople=null,renderedSignInMatches=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
-const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 // Reuse the formatters when a page contains dozens of task deadlines.
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
@@ -96,6 +96,22 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
+let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
+const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
+const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
+function applyTheme(){const theme=displaySettings.appearance==='system'?(systemAppearance?.matches?'dark':'light'):displaySettings.appearance;document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=theme;}
+systemAppearance?.addEventListener?.('change',()=>{if(displaySettings.appearance==='system')applyTheme();});
+function configureDisplayZone(zone){
+ if(zone==='auto'){preferredDateFormatter=preferredTimeFormatters=preferredDateParts=null;return;}
+ preferredDateFormatter=new Intl.DateTimeFormat(undefined,{timeZone:zone,month:'short',day:'numeric',year:'numeric'});
+ preferredTimeFormatters={'12h':new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',hour12:true}),'24h':new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',hour12:false})};
+ preferredDateParts=new Intl.DateTimeFormat('en-US',{timeZone:zone,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'});
+}
+function displayDateParts(date){
+ if(!preferredDateParts)return {year:date.getFullYear(),month:date.getMonth()+1,day:date.getDate()};
+ const parts=Object.fromEntries(preferredDateParts.formatToParts(date).map(({type,value})=>[type,value]));
+ return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};
+}
 const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
@@ -188,27 +204,33 @@ function formattedDate(s,withTime=false){
  const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
  const {dateFormat,timeFormat}=displaySettings;
+ const instant=withTime||String(s).includes('T');
  let shown;
- if(dateFormat==='short')shown=shortDateFormatter.format(date);
+ if(dateFormat==='short')shown=(instant&&preferredDateFormatter?preferredDateFormatter:shortDateFormatter).format(date);
  else{
-  const m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0'),y=date.getFullYear();
+  const parts=instant?displayDateParts(date):{year:date.getFullYear(),month:date.getMonth()+1,day:date.getDate()};
+  const m=String(parts.month).padStart(2,'0'),d=String(parts.day).padStart(2,'0'),y=parts.year;
   shown=dateFormat==='dmy'?d+'/'+m+'/'+y:dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
  }
- if(withTime)shown+=' · '+timeFormatters[timeFormat].format(date);
+ if(withTime)shown+=' · '+(preferredTimeFormatters||timeFormatters)[timeFormat].format(date);
  return shown;
 }
 const dateString=s=>formattedDate(s);
 const dateTimeString=s=>formattedDate(s,true);
 function applyDisplaySettings(next,rerender=true){
  const updated={...DEFAULT_DISPLAY,...next};
+ if(updated.timeZone!==displaySettings.timeZone){
+  try{configureDisplayZone(updated.timeZone);}catch{updated.timeZone='auto';configureDisplayZone('auto');}
+ }
  // Theme-only changes are handled entirely by CSS, with no DOM rebuild.
  const changedFormats=updated.timeFormat!==displaySettings.timeFormat||
-  updated.dateFormat!==displaySettings.dateFormat;
+  updated.dateFormat!==displaySettings.dateFormat||updated.timeZone!==displaySettings.timeZone;
  displaySettings=updated;
- document.documentElement.dataset.theme=updated.appearance;
- document.documentElement.style.colorScheme=updated.appearance;
+ applyTheme();
  if(changedFormats&&rerender&&authenticated()){
+  archive.rendered=null;activity.renderDateFormat=null;
   render();
+  if(trash.loaded)renderTrash();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
   window.TMCHub?.onRender();
@@ -292,7 +314,8 @@ function clearPrivateData(){
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
- $('settingsDialog').close();$('deactivateDialog').close();$('settingsForm').reset();$('deactivateForm').reset();
+ $('settingsDialog').close();$('deactivateDialog').close();$('changePasswordDialog').close();$('settingsForm').reset();$('deactivateForm').reset();$('changePasswordForm').reset();
+ $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordButton').disabled=false;
  $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
@@ -1669,6 +1692,19 @@ $('resourcesList').addEventListener('click',async event=>{
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
+function populateSettingsTimeZones(current){
+ const select=$('settingsTimeZone');
+ const common=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
+ const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
+ const ids=[...new Set([...common,...supported,displayZone(),...(current==='auto'?[]:[current])])];
+ const fragment=document.createDocumentFragment();
+ for(const id of ['auto',...ids]){
+  const option=document.createElement('option');option.value=id;
+  option.textContent=id==='auto'?'Automatic (device time zone)':id.replaceAll('_',' ');
+  fragment.append(option);
+ }
+ select.replaceChildren(fragment);select.value=current;
+}
 $('openSettings').addEventListener('click',async()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
@@ -1678,6 +1714,7 @@ $('openSettings').addEventListener('click',async()=>{
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
+ populateSettingsTimeZones(displaySettings.timeZone);
  $('settingsTimeFormat').value=displaySettings.timeFormat;
  $('settingsDateFormat').value=displaySettings.dateFormat;
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
@@ -1686,7 +1723,7 @@ $('openSettings').addEventListener('click',async()=>{
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;
- const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value};
+ const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value,timeZone:$('settingsTimeZone').value};
  const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
  try{
   const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
@@ -1696,6 +1733,30 @@ $('settingsForm').addEventListener('submit',async event=>{
   $('settingsMessage').textContent='Settings saved.';
  }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
  finally{if(version===sessionVersion)button.disabled=false;}
+});
+$('changePasswordButton').addEventListener('click',()=>{
+ if(!authenticated()||$('changePasswordSave').disabled)return;
+ $('changePasswordForm').reset();$('changePasswordMessage').textContent='';
+ $('changePasswordDialog').showModal();$('currentPassword').focus();
+});
+$('changePasswordCancel').addEventListener('click',()=>$('changePasswordDialog').close());
+$('changePasswordDialog').addEventListener('close',()=>{$('changePasswordForm').reset();$('changePasswordMessage').textContent='';});
+$('changePasswordForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=$('changePasswordSave'),opener=$('changePasswordButton');
+ if(!authenticated()||button.disabled)return;
+ const currentPassword=$('currentPassword').value,newPassword=$('newPassword').value;
+ const message=$('changePasswordMessage');
+ if(newPassword!==$('confirmPassword').value){message.textContent='New passwords do not match.';return;}
+ if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
+ const version=sessionVersion;
+ button.disabled=opener.disabled=true;message.textContent='';
+ try{
+  const result=await api('/api/account/password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
+  if(version!==sessionVersion||!result.ok)return;
+  screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
+ }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
+ finally{if(version===sessionVersion)button.disabled=opener.disabled=false;}
 });
 $('deactivateAccount').addEventListener('click',()=>{
  if(!authenticated())return;

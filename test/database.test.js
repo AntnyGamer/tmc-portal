@@ -55,11 +55,15 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal((await request('/api/session',{cookie:legacyCookie})).body.stage,'locked','an expired database session cannot renew');
   await database.query('UPDATE portal_sessions SET expires_at=$2 WHERE id=$1',[ownerSession.sid,new Date(renewedSession.exp)]);
   const firstSettings=await request('/api/settings',{cookie:owner.cookie});
-  assert.deepEqual(firstSettings.body.preferences,{appearance:'light',timeFormat:'12h',dateFormat:'short'});
-  for(const invalid of [{appearance:'neon',timeFormat:'24h',dateFormat:'iso'}, {appearance:'dark',timeFormat:'24h',dateFormat:'iso',is_admin:true}]){
+  assert.deepEqual(firstSettings.body.preferences,{appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
+  for(const invalid of [{appearance:'neon',timeFormat:'24h',dateFormat:'iso'}, {appearance:'dark',timeFormat:'24h',dateFormat:'iso',is_admin:true}, {appearance:'system',timeFormat:'24h',dateFormat:'iso',timeZone:'Invalid/Zone'}, {appearance:'system',timeFormat:'24h',dateFormat:'iso',timeZone:'+05:00'}]){
    assert.equal((await request('/api/settings',{method:'PATCH',body:invalid,cookie:owner.cookie})).status,400);
   }
-  const chosen={appearance:'dark',timeFormat:'24h',dateFormat:'dmy'};
+  const chosen={appearance:'dark',timeFormat:'24h',dateFormat:'dmy',timeZone:'America/New_York'};
+  const system=await request('/api/settings',{method:'PATCH',body:{...chosen,appearance:'system'},cookie:owner.cookie});
+  assert.equal(system.status,200);assert.equal(system.body.preferences.appearance,'system');
+  const legacy=await request('/api/settings',{method:'PATCH',body:{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},cookie:owner.cookie});
+  assert.deepEqual(legacy.body.preferences,chosen);
   const changedSettings=await request('/api/settings',{method:'PATCH',body:chosen,cookie:owner.cookie});
   assert.equal(changedSettings.status,200);
   assert.deepEqual(changedSettings.body.preferences,chosen);
@@ -133,16 +137,33 @@ test('database initialization, session rotation, admin transactions and archive 
   const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
   assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
   assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,401,'a renewed cookie is revoked by permission changes');
-  const member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
+  let member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,
-   {appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},'preferences survive account permission changes');
-  const selfDeactivate=await request('/api/account/deactivate',{method:'POST',body:{password:'INTEGRATION_OWNER',confirm:'DEACTIVATE'},cookie:member.cookie});
+   chosen,'preferences survive account permission changes');
+  const passwordRoute='/api/account/password',newPassword='INTEGRATION_NEW_PASSWORD';
+  assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OWNER',newPassword}})).status,401);
+  const secondDevice=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});
+  assert.equal(secondDevice.status,200);
+  for(const body of [{currentPassword:'INTEGRATION_OWNER',newPassword:'short'},{currentPassword:'INTEGRATION_OWNER',newPassword:'INTEGRATION_OWNER'}]){
+   assert.equal((await request(passwordRoute,{method:'POST',body,cookie:member.cookie})).status,400);
+  }
+  assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword},cookie:member.cookie})).status,403);
+  const changed=await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OWNER',newPassword},cookie:member.cookie});
+  assert.equal(changed.status,200);assert.equal(changed.body.ok,true);assert.equal(changed.cookie,'tmc_session=');
+  for(const cookie of [member.cookie,secondDevice.cookie])assert.equal((await request('/api/overview',{cookie})).status,401);
+  assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}})).status,401);
+  member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:newPassword}});
+  assert.equal(member.status,200);assert.equal(member.body.admin,false);
+  assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,chosen);
+  const audit=await database.query("SELECT detail FROM activity_log WHERE actor_id=1 AND action='person_edited' ORDER BY id DESC LIMIT 1");
+  assert.equal(audit.rows[0].detail,'Personal password changed');
+  const selfDeactivate=await request('/api/account/deactivate',{method:'POST',body:{password:newPassword,confirm:'DEACTIVATE'},cookie:member.cookie});
   assert.equal(selfDeactivate.status,200);
   assert.equal(selfDeactivate.body.ok,true);
   assert.equal((await request('/api/overview',{cookie:member.cookie})).status,401);
   const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=1');
   assert.equal(disabled.rows[0].is_active,false);
-  assert.deepEqual(disabled.rows[0].ui_preferences,{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'});
+  assert.deepEqual(disabled.rows[0].ui_preferences,chosen);
   const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});
   assert.equal(denied.status,403,'deactivated users cannot sign back in');
   const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=1');

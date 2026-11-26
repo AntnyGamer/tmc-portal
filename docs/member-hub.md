@@ -2,6 +2,8 @@
 
 ## Access and management
 
+Settings are saved to the individual account. System appearance follows the device theme; the optional time-zone preference changes displayed timestamps and the event calendar, and defaults new event and poll scheduling to that zone without changing existing schedules or date-only deadlines. Task deadline editing remains in device time. Members can change their personal password in Account & Security after confirming the current one; the change signs out all devices and clears push subscriptions, which must be enabled again. Email preferences and member history are retained.
+
 All active portal accounts can open the hub. It uses the existing sign-in areas, accounts, display preferences, assignment workflow, announcement acknowledgments, and Drive access rules. The dashboard shows actionable items from those existing systems and from the new events and opportunity sections.
 
 | Section | Leadership roles with management access |
