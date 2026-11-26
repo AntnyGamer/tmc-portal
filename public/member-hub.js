@@ -40,7 +40,7 @@
   $('hubReferralEntry').classList.remove('hidden');
  }
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
- let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null;
+ let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, highlightedAssignment=null;
  const renderedLists = new Map();
@@ -93,6 +93,7 @@
  async function refreshDashboard(force=false) {
   if (!authenticated() || (dashboardPending && !force)) return;
   const version = sessionVersion;
+  dashboardCheckedAt=Date.now();
   const pending = request('dashboard');
   dashboardPending = pending;
   try {
@@ -582,6 +583,8 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
+  // Reuse the visible-page notification poll instead of adding another timer.
+  if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;
   if (hubCount!==unreadHub) {
@@ -662,7 +665,7 @@
 
  function clear() {
   revision++;taskRevision++;taskJumpRevision++;highlightedAssignment=null;
-  dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;
+  dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];

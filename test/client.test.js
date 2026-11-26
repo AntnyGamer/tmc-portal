@@ -1683,7 +1683,9 @@ test('member hub initiates authenticated task navigation from one notification a
  const row=p.$('assignment-101');
  assert.match(p.$('hubWelcome').textContent,/Welcome, Synthetic/);
  assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
- assert.equal(p.w.document.querySelector('.hub-nav button:last-child').textContent,'Getting started');
+ assert.equal(p.w.document.querySelector('.hub-nav button:last-child').textContent,'Resources');
+ assert.equal(p.w.document.querySelector('.hub-nav button:last-child').dataset.hub,'library');
+ assert.equal(p.w.document.querySelector('.hub-nav button:last-child').getAttribute('aria-controls'),'resourcesDialog');
  assert.equal(p.w.document.querySelector('.portal-shortcuts button:last-child').textContent,'Getting started');
  assert.ok(p.$('shortcutResources').closest('.hub-utility'));
  p.$('notificationsList').querySelector('button[data-item="8"]').click();
