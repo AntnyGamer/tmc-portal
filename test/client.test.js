@@ -1696,6 +1696,87 @@ test('events opened during a time-zone preference save wait for the new preferen
  assert.equal(p.$('hubDialogContent').querySelector('select[name="time_zone"]').value,'America/Los_Angeles');
 });
 
+test('password visibility controls remain present and remask on resets, submission and lock',async t=>{
+ const p=await portal(t);
+ const fields=[...p.w.document.querySelectorAll('[data-password-input]')];
+ assert.equal(fields.length,8);
+ for(const field of fields){
+  const button=field.parentElement.querySelector('[data-password-toggle]');
+  assert.equal(button.type,'button');assert.equal(button.getAttribute('aria-controls'),field.id);
+  assert.equal(button.getAttribute('aria-label'),'Show password');
+  field.value='test-password';button.click();
+  assert.equal(field.type,'text');assert.equal(field.value,'test-password');
+  assert.equal(button.getAttribute('aria-pressed'),'true');
+  field.blur();assert.equal(button.isConnected,true);
+  button.click();assert.equal(field.type,'password');
+  button.click();field.form.reset();
+  assert.equal(field.type,'password');assert.equal(button.getAttribute('aria-pressed'),'false');
+ }
+ p.client.screen('identity');
+ const field=p.$('memberPassword'),button=field.parentElement.querySelector('button');
+ field.value='test-password';button.click();
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ assert.equal(field.type,'password');
+ button.click();p.client.screen('locked');
+ assert.equal(field.value,'');assert.equal(field.type,'password');
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('changePasswordButton').click();
+ const current=p.$('currentPassword');current.value='old-password';current.parentElement.querySelector('button').click();
+ p.$('changePasswordCancel').click();
+ assert.equal(current.type,'password');assert.equal(current.value,'');
+});
+
+test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
+ const writes=[];
+ const existing={id:'15',question:'Existing poll',options:['Yes','No'],anonymous:true,closes_at:'2027-02-01T18:00:00Z',closed:false,option_index:null};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/engagement')return json({polls:[existing],suggestions:[],canManage:true});
+  if(url==='/api/hub/polls'&&options?.method==='POST'){writes.push(JSON.parse(options.body));return json({item:{id:'16'}},201);}
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),form=content.querySelector('form[data-hub-form="poll"]');
+ assert.match(content.textContent,/Ends /);assert.doesNotMatch(content.textContent,/Closes/);
+ assert.ok(form.textContent.includes('Ends (optional)'));
+ assert.ok(content.querySelector('[data-hub="poll-close"]').textContent==='End poll');
+ const fields=()=>[...form.querySelectorAll('input[name="options"]')];
+ assert.equal(fields().length,3);assert.ok(fields().every(field=>field.value===''&&field.maxLength===130));
+ const add=form.querySelector('[data-poll-add]');assert.equal(add.type,'button');
+ form.closest('details').open=true;
+ fields()[0].value=' First ';fields()[1].value='Second';
+ add.click();assert.equal(fields().length,4);assert.equal(p.w.document.activeElement,fields()[3]);
+ fields()[3].value='Fourth';
+ for(let i=0;i<5;i++)add.click();
+ assert.equal(fields().length,8);assert.equal(add.disabled,true);
+ form.elements.namedItem('question').value='New poll';
+ form.elements.namedItem('closes').value='2027-02-01T13:00';
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(writes.length,1);assert.deepEqual(writes[0].options,['First','Second','Fourth']);
+ assert.equal(writes[0].closes,'2027-02-01T13:00');assert.equal(writes[0].anonymous,true);
+ assert.equal(content.querySelectorAll('form[data-hub-form="poll"] input[name="options"]').length,3);
+});
+
+test('expanded event actions share styling and retain their controls',async t=>{
+ const item={id:'51',kind:'event',title:'Hybrid event',description:'',audience:'all',mode:'hybrid',
+  location:'Hall',meeting_url:'https://meet.example.com/event',time_zone:'America/New_York',
+  starts_at:'2027-02-01T18:00:00Z',ends_at:'2027-02-01T19:00:00Z',capacity:null,taken:0,response:'going',published:true};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:true,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/51')return json({item,canManage:true});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
+ const card=p.$('hub-item-51'),actions=card.querySelector('.hub-event-actions');
+ assert.equal(actions.querySelector(':scope > a').textContent,'Join online');
+ assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
+ assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
+ const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
+ assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/#app \.hub-event-actions>:is\(a,details\),#app \.hub-manage-action\{[^}]*min-height:42px;border:2px solid var\(--hub-border\)/);
+});
+
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
  const writes=[];let resolveChange;
  const p=await portal(t,(url,options)=>{

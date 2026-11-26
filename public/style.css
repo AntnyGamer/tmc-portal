@@ -771,3 +771,21 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .resource-preview-stage .portal-empty-state,
  :is(#login,#identity,#activation) .login-card{border-width:2px}
 }
+
+/* Portal-owned password reveal stays available after focus changes. */
+.password-field{position:relative;min-width:0;width:100%}
+.password-field input{padding-inline-end:48px}
+.password-field input::-ms-reveal,.password-field input::-ms-clear{display:none}
+.password-reveal{position:absolute;inset-inline-end:2px;top:2px;bottom:2px;width:42px;padding:0;border:0;border-radius:6px;display:grid;place-items:center;background:transparent;color:inherit}
+.password-reveal-slash{display:none}
+.password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
+.hub-poll-options{display:grid;gap:8px;min-width:0}
+.hub-poll-add{justify-self:start;min-height:42px}
+/* Match links and expandable event actions without changing their behavior. */
+#app .hub-event-actions>:is(a,details),#app .hub-manage-action{box-sizing:border-box;min-height:42px;border:2px solid var(--hub-border);border-radius:8px;font-size:14px;font-weight:650;line-height:20px;color:inherit}
+#app .hub-event-actions>a{display:inline-flex;align-items:center;padding:9px 12px;text-decoration:none}
+#app .hub-event-actions>details,#app .hub-manage-action{min-width:0;padding:0}
+#app :is(.hub-event-actions>details,.hub-manage-action)>summary{padding:9px 12px;font-size:inherit;line-height:inherit}
+#app :is(.hub-event-actions>details,.hub-manage-action)[open]{padding-bottom:10px}
+#app :is(.hub-event-actions>details,.hub-manage-action)>:not(summary){margin-inline:10px}
+#app .hub-event-actions>a:hover{background:var(--hub-soft)}

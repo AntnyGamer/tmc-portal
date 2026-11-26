@@ -94,7 +94,7 @@
  const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
  const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
- const details = (name,html,expanded=false) => `<details class="hub-details"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
+ const details = (name,html,expanded=false,extraClass='') => `<details class="hub-details${extraClass?' '+extraClass:''}"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
  const optionList = (choices,current) => Object.entries(choices).map(([value,label]) =>
   `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
@@ -422,7 +422,7 @@
     '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
-    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item)))):'';
+    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
@@ -667,6 +667,8 @@
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
 
+ const MAX_POLL_OPTIONS=8;
+ const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
    const answers=Object.fromEntries(poll.options.map((answer,index)=>[index,answer]));
@@ -675,9 +677,9 @@
     form('vote',select('option','Your choice',answers,''),'Vote',poll.id):
     `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
-    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Closes '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
+    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${controls}${results}<div class="hub-tools">
-    ${data.canManage&&!poll.closed?button('poll-close','Close poll',poll.id):''}
+    ${data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):''}
     ${data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):''}</div>
     <div id="hub-poll-${esc(poll.id)}"></div></article>`;
   }).join('');
@@ -686,9 +688,10 @@
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
    ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
-   textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
-   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated closing time','earlier','',displayZone()),'Create poll')):'';
+   '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
+   '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
+   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Ends (optional)','','type="datetime-local"')+
+   zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated end time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
@@ -980,7 +983,7 @@
    return;
   }
   if (code==='archive' && !confirm(view==='events'?'Cancel this event?':'Archive this opportunity?')) return;
-  if (code==='poll-close' && !confirm('Close voting for this poll?')) return;
+  if (code==='poll-close' && !confirm('End voting for this poll?')) return;
   const token=revision,version=sessionVersion,section=view,focus=focused;
   if (code==='rsvp'||code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
@@ -1177,6 +1180,17 @@
   if(published)published.closest('label').hidden=fields.audience.value!=='all';
  }
 
+ content.addEventListener('click',event=>{
+  const add=event.target.closest('[data-poll-add]');
+  if(!add||add.disabled||!authenticated())return;
+  const fields=add.form.querySelector('[data-poll-options]');
+  const count=fields.children.length;
+  if(count>=MAX_POLL_OPTIONS)return;
+  fields.insertAdjacentHTML('beforeend',pollOptionField(count+1));
+  add.disabled=count+1>=MAX_POLL_OPTIONS;
+  fields.lastElementChild.querySelector('input').focus();
+ });
+
  content.addEventListener('input',event=>{
   const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
@@ -1288,7 +1302,7 @@
     return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
    else if (mode==='claim') await request('recruitment/claim', 'POST', body);
-   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:body.options.split(/\n/).map(s=>s.trim()).filter(Boolean)});
+   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
    else if (mode==='suggestion') await request('suggestions','POST',body);
    else if (mode==='moderate') await request('suggestions/'+id,'PATCH',body);

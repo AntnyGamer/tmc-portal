@@ -1,5 +1,26 @@
 'use strict';
 const $=id=>document.getElementById(id);
+function setPasswordVisible(input,visible){
+ const button=input.parentElement.querySelector('[data-password-toggle]');
+ input.type=visible?'text':'password';
+ button.setAttribute('aria-pressed',String(visible));
+ button.setAttribute('aria-label',visible?'Hide password':'Show password');
+}
+function maskPasswords(){
+ for(const input of document.querySelectorAll('[data-password-input][type=text]'))setPasswordVisible(input,false);
+}
+for(const input of document.querySelectorAll('input[type=password]')){
+ input.dataset.passwordInput='';
+ const wrapper=document.createElement('div');
+ wrapper.className='password-field';
+ input.before(wrapper);wrapper.append(input);
+ wrapper.insertAdjacentHTML('beforeend','<button type="button" class="password-reveal" data-password-toggle aria-label="Show password" aria-pressed="false" aria-controls="'+input.id+'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-reveal-slash" d="M3 3l18 18"/></svg></button>');
+ const button=wrapper.lastElementChild;
+ button.addEventListener('click',()=>{if(!input.disabled)setPasswordVisible(input,input.type==='password');});
+ input.form.addEventListener('reset',()=>setPasswordVisible(input,false));
+ input.form.addEventListener('submit',()=>setPasswordVisible(input,false));
+ input.closest('dialog')?.addEventListener('close',()=>{if(!input.closest('dialog').open)setPasswordVisible(input,false);});
+}
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
@@ -326,7 +347,7 @@ function clearPrivateData(){
  signInPeople=null;renderedSignInMatches=null;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
- document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
+ document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
@@ -336,7 +357,7 @@ function clearPrivateData(){
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('settingsDialog').close();$('deactivateDialog').close();$('changePasswordDialog').close();$('settingsForm').reset();$('deactivateForm').reset();$('changePasswordForm').reset();
  $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
- for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=false;
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=false;
  $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
@@ -346,6 +367,7 @@ function toggleAccountMenu(open=false){
  $('accountMenuButton').setAttribute('aria-expanded',String(open));
 }
 function screen(stage){
+ maskPasswords();
  toggleAccountMenu(false);
  const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
  if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
@@ -431,7 +453,7 @@ function renderSignInNames(){
  select.disabled=!matches.length;
  if(selected){
   if(matches.some(person=>person.id===selected))select.value=selected;
-  else $('memberPassword').value='';
+  else {$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);}
  }
  updateActivationPrompt();
 }
@@ -961,7 +983,7 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
 $('memberNameRange').addEventListener('change',renderSignInNames);
-$('memberSelect').addEventListener('change',()=>{updateActivationPrompt();$('memberError').textContent='';});
+$('memberSelect').addEventListener('change',()=>{setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;
@@ -1774,14 +1796,14 @@ $('changePasswordForm').addEventListener('submit',async event=>{
  if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
  const version=sessionVersion;
  button.disabled=opener.disabled=true;button.textContent='Changing password...';message.textContent='';
- for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=true;
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=true;
  try{
   const result=await api('/api/account/password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
   if(version!==sessionVersion||!result.ok)return;
   screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
  }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
  finally{if(version===sessionVersion){button.disabled=opener.disabled=false;button.textContent='Change password';
-  for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=false;
+  for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=false;
  }}
 });
 $('deactivateAccount').addEventListener('click',()=>{
