@@ -1922,12 +1922,32 @@ test('Getting started saves checklist progress independently of participation pr
  assert.equal(p.$('hubSetupCount').textContent,'1 of 5 complete');
  assert.equal(p.$('hubSetupProgress').value,1);
  assert.equal(p.$('hubDashboardSetupCount').textContent,'1 of 5 complete');
- assert.equal(p.w.document.querySelector('[data-hub-form="onboarding"]').closest('details').open,false);
+ const preferences=p.w.document.querySelector('[data-hub-form="onboarding"]');
+ assert.equal(preferences.closest('details').open,false);
+ const recognition=preferences.querySelector('input[name="recognition_enabled"]');
+ assert.equal(recognition.type,'checkbox');
+ assert.equal(recognition.closest('label').className,'hub-check');
+ assert.match(recognition.nextElementSibling.textContent,/Show anniversary and contribution recognition/);
+ assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days/);
+ assert.equal(p.$('hubDialogContent').querySelector('[data-hub="dismiss"]').textContent,'Hide setup reminder');
  const resourcesCheckbox=p.w.document.querySelector('[data-onboarding-step="resources"]');
  resourcesCheckbox.click();await turn();await turn();
  assert.equal(resourcesCheckbox.checked,false);
  assert.equal(p.$('hubSetupCount').textContent,'1 of 5 complete');
  assert.match(p.$('hubStatus').textContent,/Try again/);
+});
+
+test('recruitment prominently displays the referral code',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],referrals:[],canManage:false});
+ },{withHub:true});
+ p.activate();await turn();
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);
+ assert.match(css,/\.hub-check input\[type=checkbox\]\s*\{[^}]*width:17px;height:17px;min-height:0/);
 });
 
 test('membership card shows a recorded date when available and an eight-character ID',async t=>{
@@ -2368,14 +2388,13 @@ test('upcoming deadlines refresh when time crosses a deadline without redraws ot
  assert.match(p.$('leaders').textContent,/No deadlines in the next 7 days/);
 });
 
-test('dashboard links to all four external TMC website pages',async t=>{
+test('dashboard and member profile link to the remaining external TMC website pages',async t=>{
  const p=await portal(t,()=>undefined,{withContent:true});
  p.activate();
  const links=[...p.$('memberDashboard').querySelectorAll('nav.website-links a')];
- assert.deepEqual(links.map(a=>a.textContent.trim()),['Offers','Private events','Member support','Member rules']);
+ assert.deepEqual(links.map(a=>a.textContent.trim()),['Offers','Member support','Member rules']);
  assert.deepEqual(links.map(a=>a.href),[
   'https://www.themoralcoalition.org/offers',
-  'https://www.themoralcoalition.org/private-events',
   'https://www.themoralcoalition.org/member-support',
   'https://www.themoralcoalition.org/member-rules'
  ]);
@@ -2385,6 +2404,8 @@ test('dashboard links to all four external TMC website pages',async t=>{
  }
  assert.equal(p.$('memberDashboard').querySelector('nav.website-links').getAttribute('aria-label'),'TMC website links');
  assert.equal(p.w.document.querySelector('.website-links-label').textContent,'On the TMC website:');
+ assert.equal(p.w.document.querySelector('a[href$="/private-events"]'),null);
+ assert.equal(p.$('personalProfile').querySelectorAll('.profile-external-links a').length,3);
 });
 
 test('unchanged background refresh recalculates dashboard time windows without replacing tasks',async t=>{

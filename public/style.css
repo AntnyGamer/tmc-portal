@@ -445,7 +445,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.hub-check {display:flex;align-items:center;gap:7px}
+.hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
+.hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
+.hub-check span {min-width:0;overflow-wrap:anywhere}
 .hub-setup {border:2px solid var(--hub-border);border-radius:12px;overflow:hidden}
 .hub-setup-progress {
  display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;
@@ -474,6 +476,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  display:flex;align-items:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
  font-size:13px;font-weight:650;text-decoration:underline;text-underline-offset:3px;
 }
+.hub-setup-reminder {margin:14px 0 0;font-size:12px;line-height:1.5}
 .hub-setup-dismiss {min-height:44px}
 .hub-month-nav {display:flex;gap:8px;justify-content:space-between;align-items:center}
 .hub-month-nav h3 {text-align:center}
@@ -484,7 +487,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-cal-event {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-radius:4px;
  background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:24px;padding:4px}
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
-.hub-code {overflow-wrap:anywhere;font-family:monospace}
+.hub-code {display:block;margin:8px 0;font-size:clamp(25px,5vw,32px);font-weight:700;line-height:1.3;letter-spacing:.07em;overflow-wrap:anywhere;font-family:monospace}
 .hub-digital-card {max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
 .hub-card-brand {display:flex;align-items:center;gap:12px}
 .hub-card-brand img {border-radius:6px}
