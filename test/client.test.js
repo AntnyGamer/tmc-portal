@@ -4085,6 +4085,17 @@ test('admins can see Google Calendar synchronization health in Events',async t=>
  assert.match(p.$('hubCalendarSyncStatus').textContent,/2 pending · 1 failed/);
 });
 
+test('empty Google Calendar queue is not reported as verified before any successful sync',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[],canManage:true,isAdmin:true});
+  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:0,failed:0,lastAttemptAt:null,lastSuccessAt:null});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/Not verified yet/);
+ assert.doesNotMatch(p.$('hubCalendarSyncStatus').textContent,/Up to date/);
+});
+
 test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/#app :is\([^)]*\.profile-action[^)]*\.task[^)]*\.portal-shortcut/);
