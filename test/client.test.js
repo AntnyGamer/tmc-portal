@@ -11,8 +11,8 @@ const contentSource=fs.readFileSync(path.join(root,'public/content-features.js')
 const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia}={}){
- const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia,initialUrl='https://portal.example/'}={}){
+ const dom=new JSDOM(html,{url:initialUrl,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  if(matchMedia)w.matchMedia=matchMedia;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -2274,6 +2274,8 @@ test('recruitment prominently displays the referral code',async t=>{
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
  assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
+ assert.match(p.$('hubDialogContent').textContent,/Copy invitation/);
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral/);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);
  assert.match(css,/\.hub-check input\[type=checkbox\]\s*\{[^}]*width:17px;height:17px;min-height:0/);
@@ -3039,11 +3041,13 @@ test('first-time member can activate account using a one-time code without an ad
   }
   if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
   return undefined;
- });
+ },{initialUrl:'https://portal.example/?ref=abcdef23'});
  p.client.state.gateType='other';
  p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
  p.client.screen('identity');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
+ assert.equal(p.$('activationReferral').value,'ABCDEF23');
+ assert.equal(p.$('activationReferral').required,false);
  assert.ok(p.$('activationName').textContent.includes('New Member'));
  p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
@@ -3064,6 +3068,8 @@ test('first-time member can activate account using a one-time code without an ad
  assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,2);
  assert.equal(submitted.entry_type,'other');
+ assert.equal(submitted.referral_code,'ABCDEF23');
+ assert.equal(p.$('activationReferral').value,'');
  assert.equal(p.$('activationPassword').value,'');
 });
 

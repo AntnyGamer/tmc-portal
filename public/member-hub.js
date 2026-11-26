@@ -639,9 +639,6 @@
  }
 
  function recruitment() {
-  const today=new Date().toISOString().slice(0,10);
-  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=today &&
-   item.ends_on>=today).map(item=>[item.id,item.title]));
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
@@ -656,10 +653,9 @@
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
-   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
+   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code to enter during activation.':'Give the applicant your code. They can enter it when activating their account.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="16" autocomplete="off" spellcheck="false" required')+
-    select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
+   <div class="hub-entry"><h3>Invite someone to join</h3><p class="muted">Share your invitation with friends, family or anyone interested in TMC. Ask them to enter your referral code when they activate their portal account.</p><div class="hub-tools">${button('copy-invite','Copy invitation')}</div></div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
@@ -861,10 +857,7 @@
   if (lastHash===hash) return;
   lastHash=hash;
   const match=entryHash.exec(hash);
-  if (!match) {
-   if (!hash && hasReferral) await open('recruitment');
-   return;
-  }
+  if (!match) return;
   const [,kind,id]=match;
   if (kind==='announcement') return;
   try {
@@ -959,9 +952,9 @@
    return;
   }
   if (code==='participants') return participants(id,target);
-  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
+  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar'||code==='copy-invite') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
-   const text=feed?feed.value:code==='copy-link'?data.link:data.code;
+   const text=feed?feed.value:code==='copy-link'?data.link:code==='copy-invite'?`I'd like to invite you to join The Moral Coalition! Get started here: ${data.link}\nMy referral code is ${data.code}. Enter it when you activate your portal account.`:data.code;
    const token=revision,version=sessionVersion;
    if (navigator.clipboard?.writeText) {
     try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}
@@ -1298,7 +1291,6 @@
     status('Preferences saved.');
     return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
-   else if (mode==='claim') await request('recruitment/claim', 'POST', body);
    else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
    else if (mode==='suggestion') await request('suggestions','POST',body);
@@ -1328,6 +1320,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};
+  hasEntryLink:()=>entryHash.test(location.hash)};
  onRender();
 })();

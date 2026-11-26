@@ -11,9 +11,9 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.faff0bc88265.css">
- <script defer src="/assets/app.9e43bfe389c5.js"></script>
+ <script defer src="/assets/app.764362b276f2.js"></script>
  <script defer src="/content-features.js?v=7d3664bf1af3"></script>
- <script defer src="/member-hub.js?v=930b4d01a7ca"></script>
+ <script defer src="/member-hub.js?v=06d03c519121"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -21,7 +21,7 @@
   <div class="login-card">
    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
    <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
-    <p>You have a TMC referral. Save this code for after your portal account is activated.</p>
+    <p>You have a TMC referral. Save this code to enter when you activate your portal account.</p>
     <output id="hubReferralCode" class="hub-code"></output>
     <p><a href="https://www.themoralcoalition.org/?popup=ekd4k" rel="noreferrer">Apply for TMC membership</a></p>
    </aside>
@@ -70,6 +70,7 @@
    <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+   <label for="activationReferral">Referral code (optional)</label><input id="activationReferral" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
    <button class="primary full" type="submit">Activate and sign in</button>
    <button id="activationBack" class="text-btn" type="button">Back to sign in</button>
    <p id="activationError" class="error" role="alert"></p>

@@ -14,6 +14,7 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
+const {recordActivationReferral}=require('./src/portal/member-profile');
 const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
@@ -689,12 +690,28 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
  if(!id||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
  const digest=activationDigest(code);
  const hash=await encodePassword(password);
- const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
+ const referral=req.body?.referral_code;
+ const hasReferral=referral!==undefined&&referral!==null&&referral!=='';
+ const activate=async db=>{
+  const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
    RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
- if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
- const person=rows[0];
+  if(!rows.length)return null;
+  if(hasReferral)await recordActivationReferral(db,id,referral);
+  return rows[0];
+ };
+ let person;
+ if(hasReferral){
+  const db=await pool.connect();
+  try{
+   await db.query('BEGIN');
+   person=await activate(db);
+   await db.query('COMMIT');
+  }catch(error){await db.query('ROLLBACK');throw error;}
+  finally{db.release();}
+ }else person=await activate(pool);
+ if(!person)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});

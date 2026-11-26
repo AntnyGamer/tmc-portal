@@ -365,30 +365,43 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
   assert.equal((await hub('recruitment','member')).body.code,code);
   assert.notEqual((await hub('recruitment','peer')).body.code,code);
-  assert.equal((await hub('recruitment/claim','member','POST',{code})).status,409);
+  assert.equal((await hub('recruitment/claim','member','POST',{code})).status,404);
   const campaign={title:'Fall recruiting',reward:'Leadership verification after activation',
    starts_on:date(Date.now()-86400000),ends_on:date(Date.now()+86400000)};
   assert.equal((await hub('recruitment/campaigns','membership','POST',campaign)).status,201);
   const item=(await hub('recruitment','peer')).body.campaigns[0];
+  const {rows:[applicant]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label)
+   VALUES('New Applicant','Other','{}','other','member') RETURNING id::text`);
+  const id=applicant.id;
+  const issued=await call('/api/people/'+id+'/activation','admin','POST',{});
+  assert.equal(issued.status,201);
+  const activate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',person_id:id,code:issued.body.code,password:'New applicant password',referral_code});
+  assert.equal((await activate('INVALID')).status,400);
+  assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[id])).rows[0].password_hash,null);
+  const unknown=code==='ZZZZZZZZ'?'YYYYYYYY':'ZZZZZZZZ';
+  assert.equal((await activate(unknown)).status,409);
+  assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[id])).rows[0].password_hash,null);
   const grouped=code.slice(0,4).toLowerCase()+'-'+code.slice(4).toLowerCase();
-  assert.equal((await hub('recruitment/claim','peer','POST',{code:grouped,campaign_id:item.id})).status,201);
-  assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,409);
-  assert.equal((await hub('recruitment/referrals/5','member','PATCH',{status:'approved'})).status,403);
-  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'qualifying'})).status,409);
-  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'approved'})).status,200);
-  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'qualifying'})).status,200);
+  assert.equal((await activate(grouped)).status,200);
+  assert.equal((await activate(code)).status,401);
+  assert.equal((await database.query('SELECT campaign_id::text FROM hub_referrals WHERE referred_id=$1',[id])).rows[0].campaign_id,item.id);
+  assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,404);
+  assert.equal((await hub('recruitment/referrals/'+id,'member','PATCH',{status:'approved'})).status,403);
+  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,409);
+  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'approved'})).status,200);
+  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,200);
   const result=(await hub('recruitment','member')).body;
   assert.equal(result.referrals[0].status,'qualifying');
   assert.deepEqual(Object.keys(result.referrals[0]).sort(),['campaign','created_at','status']);
   assert.match(JSON.stringify(result),/"code":/);
-  assert.doesNotMatch(JSON.stringify(result),/Member B|email_address/);
-  assert.equal((await hub('recruitment/referrals/5/reward','member','POST')).status,403);
-  assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
+  assert.doesNotMatch(JSON.stringify(result),/New Applicant|email_address/);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','member','POST')).status,403);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,200);
   const delivered=(await hub('recruitment','member')).body.referrals[0];
   assert.ok(delivered.rewarded_at);
-  assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,200);
   assert.equal((await hub('recruitment','member')).body.referrals[0].rewarded_at,delivered.rewarded_at);
-  assert.equal((await hub('recruitment/claim','events','POST',{code:'12345678-1234-1234-1234-123456789abc'})).status,400);
+  assert.equal((await hub('recruitment/claim','events','POST',{code:'12345678-1234-1234-1234-123456789abc'})).status,404);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{

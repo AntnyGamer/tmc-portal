@@ -995,6 +995,8 @@ $('showActivation').addEventListener('click',()=>{
  if(!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
  $('activationName').textContent=selected?.textContent||'';
  $('activationError').textContent='';$('activationForm').reset();
+ const referral=new URLSearchParams(location.search).get('ref')||'';
+ if(/^[2-9A-HJ-NP-Z]{8}$/i.test(referral))$('activationReferral').value=referral.toUpperCase();
  screen('activation');$('activationCode').focus();
 });
 $('activationBack').addEventListener('click',()=>{
@@ -1010,7 +1012,7 @@ $('activationForm').addEventListener('submit',async event=>{
  button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password
+   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...($('activationReferral').value.trim()?{referral_code:$('activationReferral').value.trim()}:{})
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
   state.gateType=user.gateType||state.gateType;
