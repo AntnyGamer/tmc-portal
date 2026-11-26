@@ -3955,3 +3955,33 @@ test('member search cannot display a previous member save confirmation on a diff
  finishSave(json({ok:true}));await turn();await turn();
  assert.notEqual(p.$('hubStatus').textContent,'Membership details saved.');
 });
+
+test('event time zone selector shows readable abbreviations, UTC and date-sensitive labels',async t=>{
+ const item={id:'42',kind:'event',title:'Winter event',description:'Test',audience:'all',mode:'in_person',location:'Hall',
+  starts_at:'2026-12-01T23:30:00Z',ends_at:'2026-12-02T00:30:00Z',time_zone:'America/New_York',capacity:null,taken:0,revision:1};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/42'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/42')return json({item,canManage:true});
+ },{withHub:true});
+ p.w.location.hash='#event-42';p.activate();await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/Organizer time zone · New York \(EST\)/);
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const picker=editor.elements.time_zone;
+ assert.equal(picker.tagName,'SELECT');assert.equal(picker.value,'America/New_York');
+ const label=id=>[...picker.options].find(option=>option.value===id)?.textContent;
+ assert.equal(label('America/New_York'),'New York (EST)');
+ assert.equal(label('America/Los_Angeles'),'Los Angeles (PST)');
+ assert.match(label('UTC'),/^UTC/);
+ editor.elements.starts.value='2027-07-01T18:30';
+ editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EDT)');
+ assert.equal(label('America/Los_Angeles'),'Los Angeles (PDT)');
+ assert.equal(picker.value,'America/New_York');
+ editor.elements.ends.value='2027-07-01T19:30';
+ picker.value='UTC';
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.time_zone,'UTC');
+ assert.equal(saved.occurrence,'earlier');
+});

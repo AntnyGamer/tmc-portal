@@ -15,6 +15,55 @@
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
  const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+ const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
+  'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
+  'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
+ let availableZones;
+ const zoneFormatters=new Map();
+ const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
+ function zoneFormatter(id) {
+  if(!zoneFormatters.has(id))zoneFormatters.set(id,new Intl.DateTimeFormat('en-US',{
+   timeZone:id,timeZoneName:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  }));
+  return zoneFormatters.get(id);
+ }
+ function zoneLabel(id,date=new Date(),local=false) {
+  if(!id)return '';
+  if(id==='UTC')return 'UTC (Coordinated Universal Time)';
+  try{
+   const formatter=zoneFormatter(id);
+   let instant=+new Date(date);
+   if(!Number.isFinite(instant))instant=Date.now();
+   if(local){
+    // The input is a wall clock, not UTC. Approximate its instant for the
+    // option label; the server still resolves DST gaps/folds authoritatively.
+    const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+    const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
+    instant+=instant-wall;
+   }
+   const abbreviation=formatter.formatToParts(instant).find(part=>part.type==='timeZoneName')?.value;
+   return zoneCity(id)+(abbreviation?' ('+abbreviation+')':'');
+  }catch{return zoneCity(id);}
+ }
+ function zoneOptions(current,date) {
+  if(!availableZones){
+   const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
+   availableZones=[...new Set([...commonZones,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
+  }
+  // Retain valid legacy aliases and local zones absent from supportedValuesOf.
+  const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
+  return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
+   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(zoneLabel(id,date))+'</option>').join('')+'</select></label>';
+ }
+ function refreshZoneLabels(element,field) {
+  const select=element.elements.namedItem('time_zone');
+  const value=field.value;
+  const date=value?new Date(value+'Z'):new Date();
+  const key=value||'now';
+  if(!select||select.dataset.labelDate===key)return;
+  select.dataset.labelDate=key;
+  for(const option of select.options)option.textContent=zoneLabel(option.value,date,Boolean(value));
+ }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body)});
@@ -203,7 +252,7 @@
    textarea('description','Description',item?.description,3000,true) + '<div class="hub-fields">' +
    select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
    input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
-   when + input('time_zone','Time zone',timeZone,'maxlength="80" required') + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
+   when + zoneOptions(timeZone,item?.starts_at || item?.deadline) + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
    '</div>' + hidden('occurrence',clockChoice(item?.starts_at || item?.deadline,wallTime)) +
    (event?hidden('end_occurrence',clockChoice(item?.ends_at,wallTime)):'') +
    (event&&data.publicCalendar?'<p class="muted">Everyone events appear on the public calendar. Restricted events stay in the portal.</p>':'') +
@@ -248,7 +297,7 @@
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
-   <p class="muted">${esc(zone())}</p>
+   <p class="muted">${esc(zoneLabel(zone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
    <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
@@ -269,7 +318,7 @@
    ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
    ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
    ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
-    <p class="muted">Organizer time zone · ${esc(item.time_zone)}</p><div class="hub-tools">
+    <p class="muted">Organizer time zone · ${esc(zoneLabel(item.time_zone,time))}</p><div class="hub-tools">
     ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${closed?'':responses}${calendar}
     ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:''}
    ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
@@ -533,7 +582,7 @@
   const editor=details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
    check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   input('time_zone','Time zone',zone(),'maxlength="80" required'),'Create poll'));
+   zoneOptions(zone()),'Create poll'));
   return '<h3>Polls</h3>'+(data.canManage?editor:'')+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
@@ -936,7 +985,9 @@
 
  content.addEventListener('change',event=>{
   const element=event.target.form;
-  if(element?.dataset.hubForm==='activity'&&event.target.name==='mode') syncActivityRequirements(element);
+  const mode=element?.dataset.hubForm,name=event.target.name;
+  if(mode==='activity'&&name==='mode') syncActivityRequirements(element);
+  if((mode==='activity'&&['starts','deadline'].includes(name))||(mode==='poll'&&name==='closes'))refreshZoneLabels(element,event.target);
  });
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
@@ -976,7 +1027,10 @@
   try {
    if (mode==='activity') {
     if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
-    const unchanged=name=>{const field=element.elements.namedItem(name);return field&&field.value===field.defaultValue;};
+    const unchanged=name=>{
+     const field=element.elements.namedItem(name);
+     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:field.value===field.defaultValue);
+    };
     if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence='earlier';
     if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence='earlier';
     body.capacity=body.capacity?Number(body.capacity):null;
