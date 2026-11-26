@@ -374,6 +374,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('onboarding/resources',null,'PATCH',{complete:true})).status,401);
   assert.equal((await hub('onboarding/unknown','member','PATCH',{complete:true})).status,400);
   assert.equal((await hub('onboarding/resources','member','PATCH',{complete:'true'})).status,400);
+  assert.deepEqual((await hub('onboarding/notifications','events','PATCH',{complete:false})).body.steps,[]);
+  assert.equal((await hub('profile','events','PATCH',{interests:'Planning'})).status,200);
+  assert.equal((await hub('profile','events','PATCH',{skills:'Organizing'})).status,200);
+  const eventProfile=(await hub('profile','events')).body.profile;
+  assert.equal(eventProfile.interests,'Planning');
+  assert.equal(eventProfile.skills,'Organizing');
   assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:true})).body.steps,['resources']);
   assert.deepEqual((await hub('onboarding/rules','member','PATCH',{complete:true})).body.steps,['resources','rules']);
   assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:false})).body.steps,['rules']);
@@ -383,6 +389,13 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('dashboard','member')).body.onboarding,false);
   assert.equal((await hub('profile','peer')).body.profile.interests,'');
   assert.equal((await hub('profile','member')).body.profile.interests,'Outreach');
+  assert.equal((await hub('members/4','membership','PATCH',{recognition_note:'Verified contribution'})).status,200);
+  assert.equal((await hub('profile','member','PATCH',{skills:'Editing'})).status,200);
+  const preserved=(await hub('profile','member')).body.profile;
+  assert.equal(preserved.interests,'Outreach');
+  assert.equal(preserved.skills,'Editing');
+  assert.equal(preserved.recognition_note,'Verified contribution');
+  assert.deepEqual(preserved.onboarding_steps,['resources','rules']);
   assert.equal((await hub('members/4','member','PATCH',{member_since:'2023-10-02'})).status,403);
   assert.equal((await hub('members/4','membership','PATCH',{member_since:'2023-10-02'})).status,200);
   const {body:card}=await hub('card','member');

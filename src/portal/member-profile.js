@@ -78,8 +78,9 @@ function settings(env) {
 async function profileFor(db, id) {
  const existing = await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id]);
  if (existing.rowCount) return existing.rows[0];
- await db.query('INSERT INTO hub_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
- return (await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id])).rows[0];
+ const {rows:[created]} = await db.query('INSERT INTO hub_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING *', [id]);
+ // Another request may have created the profile after the initial lookup.
+ return created ?? (await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id])).rows[0];
 }
 
 function cardSignature(key, data) {
@@ -158,9 +159,13 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   }
   if (!updates.length) throw problem('No profile changes were provided.');
   await transaction(pool,req.user,async (db,actor) => {
-   await profileFor(db,actor.personId);
-   const fields = updates.map(([name],index) => name + '=$' + (index+2));
-   await db.query('UPDATE hub_profiles SET ' + fields.join(',') + ' WHERE person_id=$1', [actor.personId,...updates.map(([,value])=>value)]);
+   // Column names come exclusively from the validated allowlist above.
+   const columns=updates.map(([name])=>name);
+   const placeholders=columns.map((_,index)=>'$'+(index+2));
+   const fields=columns.map(name=>name+'=EXCLUDED.'+name);
+   await db.query('INSERT INTO hub_profiles(person_id,'+columns.join(',')+') VALUES($1,'+
+    placeholders.join(',')+') ON CONFLICT(person_id) DO UPDATE SET '+fields.join(','),
+    [actor.personId,...updates.map(([,value])=>value)]);
   });
   res.json({ok:true});
  });
@@ -169,11 +174,11 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const complete=req.body?.complete;
   if (typeof complete!=='boolean') throw problem('Choose a checklist status.');
   const steps=await transaction(pool,req.user,async (db,actor) => {
-   await profileFor(db,actor.personId);
-   const {rows:[profile]}=await db.query(`UPDATE hub_profiles
-    SET onboarding_steps=CASE WHEN $3 THEN array_append(array_remove(onboarding_steps,$2),$2)
-     ELSE array_remove(onboarding_steps,$2) END
-    WHERE person_id=$1 RETURNING onboarding_steps`,[actor.personId,step,complete]);
+   const {rows:[profile]}=await db.query(`INSERT INTO hub_profiles(person_id,onboarding_steps)
+    VALUES($1,CASE WHEN $3 THEN ARRAY[$2::text] ELSE '{}'::text[] END)
+    ON CONFLICT(person_id) DO UPDATE SET onboarding_steps=CASE
+     WHEN $3 THEN array_append(array_remove(hub_profiles.onboarding_steps,$2),$2)
+     ELSE array_remove(hub_profiles.onboarding_steps,$2) END RETURNING onboarding_steps`,[actor.personId,step,complete]);
    return profile.onboarding_steps;
   });
   res.json({steps});
@@ -219,8 +224,8 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
    const {rows:[person]} = await db.query('UPDATE people SET member_since=COALESCE($2,member_since) WHERE id=$1 AND is_active RETURNING name',[id,date]);
    if (!person) throw problem('Active member not found.',404);
    if (recognition !== null) {
-    await profileFor(db,id);
-    await db.query('UPDATE hub_profiles SET recognition_note=$2 WHERE person_id=$1',[id,recognition]);
+    await db.query(`INSERT INTO hub_profiles(person_id,recognition_note) VALUES($1,$2)
+     ON CONFLICT(person_id) DO UPDATE SET recognition_note=EXCLUDED.recognition_note`,[id,recognition]);
    }
    await recordActivity(db,actor,'membership_profile_updated',person.name);
   },'membership');

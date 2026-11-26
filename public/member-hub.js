@@ -235,8 +235,14 @@
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
-  const days=Array.from({length:count},(_,i)=>i+1).map(day=>{
-   const matches=items.filter(item=>new Date(item.starts_at).getDate()===day);
+  const byDay=new Map();
+  for(const item of items){
+   const day=new Date(item.starts_at).getDate();
+   if(!byDay.has(day))byDay.set(day,[]);
+   byDay.get(day).push(item);
+  }
+  const days=Array.from({length:count},(_,i)=>{
+   const day=i+1,matches=byDay.get(day)||[];
    return `<li class="hub-calendar-day"><time>${day}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`;
   }).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
@@ -479,8 +485,9 @@
  }
 
  function recruitment() {
-  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=new Date().toISOString().slice(0,10) &&
-   item.ends_on>=new Date().toISOString().slice(0,10)).map(item=>[item.id,item.title]));
+  const today=new Date().toISOString().slice(0,10);
+  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=today &&
+   item.ends_on>=today).map(item=>[item.id,item.title]));
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
