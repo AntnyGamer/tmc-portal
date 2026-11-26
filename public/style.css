@@ -438,6 +438,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-item-link:hover {text-decoration:underline}
 .hub-details {margin:10px 0;border:1px solid var(--hub-border);border-radius:8px;padding:10px}
 .hub-details summary {cursor:pointer;font-weight:650}
+.hub-feed-label {display:grid;gap:6px;margin-top:10px;font-size:13px}
 .hub-form,.hub-form label:not(.hub-check) {display:grid;gap:7px;min-width:0}
 .hub-form {margin:10px 0;font-size:13px}
 .hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}

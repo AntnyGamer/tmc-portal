@@ -1721,6 +1721,24 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.equal(p.$('hubEvents').textContent,'');
 });
 
+test('members can access and copy the public calendar URL directly from Events',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[],canManage:false,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ let clipboard='';
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){clipboard=value;}}});
+ p.activate();
+ p.w.document.querySelector('.hub-nav [data-hub="events"]').click();
+ await turn();await turn();
+ assert.equal(p.$('hubCalendarUrl').value,'https://portal.example/tmc-events.ics');
+ p.$('hubCalendarUrl').closest('details').open=true;
+ p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
+ await turn();
+ assert.equal(clipboard,'https://portal.example/tmc-events.ics');
+ assert.equal(p.$('hubStatus').textContent,'Copied.');
+});
+
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
  let saved=null;
  const p=await portal(t,(url,options)=>{

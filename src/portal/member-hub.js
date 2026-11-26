@@ -36,7 +36,6 @@ function registerMemberHub(app, dependencies) {
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId])
   ]);
   res.json({events,opportunities,onboarding:Boolean(onboarding?.show),
-   publicCalendar:process.env.TMC_PUBLIC_CALENDAR==='true',
    canManageEvents:canManage(user,'events'),canManageOpportunities:canManage(user,'opportunities')});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {

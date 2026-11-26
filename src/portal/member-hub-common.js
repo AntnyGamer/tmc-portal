@@ -1,5 +1,8 @@
 'use strict';
 
+const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
+const publicCalendarFeed = () => (process.env.TMC_PUBLIC_CALENDAR ?? 'true') === 'true' ? PUBLIC_CALENDAR_PATH : null;
+
 const managerRoles = {
  events: ['President', 'Vice President', 'Executive Director', 'Events Director'],
  opportunities: ['President', 'Vice President', 'Executive Director', 'Volunteer Coordinator'],
@@ -100,4 +103,5 @@ function zonedInstant(value, zone, occurrence = 'earlier') {
  return new Date(occurrence === 'later' ? matches.at(-1) : matches[0]);
 }
 
-module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant};
+module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
+ publicCalendarFeed, PUBLIC_CALENDAR_PATH};

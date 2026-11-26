@@ -178,7 +178,7 @@
    '</div>' + details('Daylight saving time options',
     select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,timeZone)) +
     (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,timeZone)):'')) +
-   (event && dashboard?.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
+   (event && data.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
    (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
     check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +
    (item?hidden('revision',item.revision):''),item?'Save changes':event?'Create event':'Post opportunity',item?.id);
@@ -188,13 +188,19 @@
   const event=view==='events', items=data.item?[data.item]:data.items;
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
-  const subscribe=event && dashboard?.publicCalendar?link('/tmc-events.ics','TMC calendar feed'):'';
+  const feedPath=event&&data.publicCalendar;
+  const subscription=feedPath?details('Subscribe to public TMC events',`
+   <label class="hub-feed-label">Calendar subscription URL
+    <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
+   </label>
+   <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
+    ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
-   (data.canManage?viewButton('event-archive','Past & cancelled',past):'')+subscribe :
+   (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
 
@@ -628,12 +634,14 @@
    return open(view,'',true);
   }
   if (code==='participants') return participants(id,target);
-  if (code==='copy-link'||code==='copy-referral') {
-   const text=code==='copy-link'?data.link:data.code;
+  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
+   const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
+   const text=feed?feed.value:code==='copy-link'?data.link:data.code;
    if (navigator.clipboard?.writeText) {
     try { await navigator.clipboard.writeText(text);status('Copied.');return; } catch {}
    }
-   status(text);
+   if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
+   else status(text);
    return;
   }
   if (code==='poll-responses') {
@@ -695,7 +703,8 @@
    if (mode==='activity') {
     body.capacity=body.capacity?Number(body.capacity):null;
     body.revision=Number(body.revision);
-    for (const name of ['approval_required','make_assignment','published']) body[name]=checked(name);
+    for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
+    if (element.elements.namedItem('published')) body.published=checked('published');
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;
     void refreshDashboard(true);

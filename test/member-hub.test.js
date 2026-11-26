@@ -169,9 +169,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('public feeds publish only explicit public data and keep cancellation UID stable',async()=>{
+  const previous=process.env.TMC_PUBLIC_CALENDAR;
+  t.after(()=>{if(previous===undefined)delete process.env.TMC_PUBLIC_CALENDAR;else process.env.TMC_PUBLIC_CALENDAR=previous;});
+  process.env.TMC_PUBLIC_CALENDAR='false';
   assert.equal((await call('/tmc-events.ics')).status,404);
-  process.env.TMC_PUBLIC_CALENDAR='true';
-  t.after(()=>delete process.env.TMC_PUBLIC_CALENDAR);
+  assert.equal((await hub('events','member')).body.publicCalendar,null);
+  delete process.env.TMC_PUBLIC_CALENDAR;
+  const emptyFeed=await call('/tmc-events.ics');
+  assert.equal(emptyFeed.status,200);
+  assert.doesNotMatch(emptyFeed.body,/BEGIN:VEVENT/);
+  assert.equal((await hub('events','member')).body.publicCalendar,'/tmc-events.ics');
   const item=await hub('events','events','POST',{...event,published:true,title:'Public TMC workshop'});
   assert.equal(item.status,201);
   const id=item.body.item.id;
@@ -179,7 +186,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const feed=await call('/tmc-events.ics');
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
-  assert.doesNotMatch(feed.body,/Private staff meeting|meet\.example|packed lunch|Meeting hall/);
+  assert.doesNotMatch(feed.body,/Private staff meeting|meet\.example|packed lunch|Meeting hall|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const google=await hub('calendar/event/'+id+'?format=google','member');
   assert.equal(google.status,303);
@@ -187,6 +194,14 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(destination.origin,'https://calendar.google.com');
   assert.equal(destination.searchParams.get('text'),'Public TMC workshop');
   assert.doesNotMatch(google.location,/meet\.example|Meeting hall/);
+  process.env.TMC_PUBLIC_CALENDAR='false';
+  const {published,...edit}=event;
+  assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Rescheduled public TMC workshop',revision:1})).status,200);
+  assert.equal((await hub('events/'+id,'events')).body.item.published,true);
+  delete process.env.TMC_PUBLIC_CALENDAR;
+  const changed=(await call('/tmc-events.ics')).body;
+  assert.ok(changed.includes('UID:'+uid));
+  assert.match(changed,/SUMMARY:Rescheduled public TMC workshop/);
   await hub('events/'+id,'events','DELETE');
   const cancelled=(await call('/tmc-events.ics')).body;
   assert.ok(cancelled.includes('UID:'+uid));

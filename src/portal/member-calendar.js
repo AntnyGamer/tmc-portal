@@ -1,5 +1,5 @@
 'use strict';
-const {problem, requiredId} = require('./member-hub-common');
+const {problem, requiredId, publicCalendarFeed, PUBLIC_CALENDAR_PATH} = require('./member-hub-common');
 const {listActivities} = require('./member-activities');
 const {publicPortalOrigin} = require('../notifications/email-delivery');
 
@@ -87,13 +87,13 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   }
   res.attachment('tmc-' + kind + '.ics').type('text/calendar; charset=utf-8').send(renderCalendar([entry]));
  });
- app.get('/tmc-events.ics', async (req, res) => {
-  if (process.env.TMC_PUBLIC_CALENDAR !== 'true') return res.sendStatus(404);
+ app.get(PUBLIC_CALENDAR_PATH, async (req, res) => {
+  if (!publicCalendarFeed()) return res.sendStatus(404);
   const {rows} = await pool.query(`SELECT id::text,title,starts_at,ends_at,updated_at,archived_at,revision
    FROM hub_activities WHERE kind='event' AND published AND audience='all' AND ends_at > NOW()-INTERVAL '90 days'
    ORDER BY starts_at,id`);
   res.set('Cache-Control','public, max-age=300').type('text/calendar; charset=utf-8')
-   .send(renderCalendar(rows.map(item => calendarEntry('event', item, publicPortalOrigin()))));
+   .send(renderCalendar(rows.map(item => ({...calendarEntry('event', item, publicPortalOrigin()),reminder:false}))));
  });
 }
 

@@ -10,3 +10,6 @@ services:
     startCommand: node server.js
     healthCheckPath: /health
     autoDeployTrigger: commit
+    envVars:
+      - key: TMC_PUBLIC_CALENDAR
+        value: "true"

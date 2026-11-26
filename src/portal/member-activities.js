@@ -1,5 +1,6 @@
 'use strict';
-const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate} = require('./member-hub-common');
+const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
+ publicCalendarFeed} = require('./member-hub-common');
 
 const schema = `
  CREATE TABLE IF NOT EXISTS hub_activities (
@@ -155,13 +156,14 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     archived: archived === '1'
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
-   res.json({items: await listActivities(pool, req.user, kind, options), canManage: canManage(req.user, area)});
+   res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
+    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
   });
   app.get(base + '/:id', ...member, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
    const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManage(req.user, area)});
    if (!item) throw problem('This item is unavailable.', 404);
-   res.json({item, canManage:canManage(req.user, area)});
+   res.json({item,canManage:canManage(req.user,area),...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
   });
   app.post(base, ...manager, async (req, res) => {
    const values = activityInput(req.body || {}, kind);
@@ -183,6 +185,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item = await lockedActivity(db, actor, id, kind, true);
     if (item.archived_at) throw problem('This item is archived.', 409);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
+    if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
       AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
