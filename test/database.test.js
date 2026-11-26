@@ -148,8 +148,12 @@ test('database initialization, session rotation, admin transactions and archive 
    assert.equal((await request(passwordRoute,{method:'POST',body,cookie:member.cookie})).status,400);
   }
   assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword},cookie:member.cookie})).status,403);
+  await database.query("UPDATE people SET email_address='member@example.test',email_enabled=TRUE WHERE id=1");
+  await database.query("INSERT INTO web_push_subscriptions(person_id,endpoint) VALUES(1,'https://push.example.test/one'),($1,'https://push.example.test/two')",[placeholder.body.id]);
   const changed=await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OWNER',newPassword},cookie:member.cookie});
   assert.equal(changed.status,200);assert.equal(changed.body.ok,true);assert.equal(changed.cookie,'tmc_session=');
+  assert.deepEqual((await database.query('SELECT endpoint FROM web_push_subscriptions ORDER BY endpoint')).rows,[{endpoint:'https://push.example.test/two'}]);
+  assert.deepEqual((await database.query('SELECT email_address,email_enabled FROM people WHERE id=1')).rows,[{email_address:'member@example.test',email_enabled:true}]);
   for(const cookie of [member.cookie,secondDevice.cookie])assert.equal((await request('/api/overview',{cookie})).status,401);
   assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}})).status,401);
   member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:newPassword}});
@@ -157,6 +161,8 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,chosen);
   const audit=await database.query("SELECT detail FROM activity_log WHERE actor_id=1 AND action='person_edited' ORDER BY id DESC LIMIT 1");
   assert.equal(audit.rows[0].detail,'Personal password changed');
+  for(let i=0;i<10;i++)assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword:'ANOTHER_PASSWORD'},cookie:member.cookie})).status,403);
+  assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:newPassword,newPassword:'ANOTHER_PASSWORD'},cookie:member.cookie})).status,429);
   const selfDeactivate=await request('/api/account/deactivate',{method:'POST',body:{password:newPassword,confirm:'DEACTIVATE'},cookie:member.cookie});
   assert.equal(selfDeactivate.status,200);
   assert.equal(selfDeactivate.body.ok,true);

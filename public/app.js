@@ -95,7 +95,7 @@ const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
-let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
+let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null;
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
@@ -228,13 +228,16 @@ function applyDisplaySettings(next,rerender=true){
  displaySettings=updated;
  applyTheme();
  if(changedFormats&&rerender&&authenticated()){
-  archive.rendered=null;activity.renderDateFormat=null;
+  archive.rendered=null;
+  // Update the cached history markup before render preserves its open rows.
+  for(const el of $('leaders').querySelectorAll('.cycle-record time[datetime]'))el.textContent=dateString(el.dateTime);
   render();
   if(trash.loaded)renderTrash();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
-  window.TMCHub?.onRender();
-  for(const el of $('resourcesHistoryList').querySelectorAll('time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  window.TMCHub?.onRender();window.TMCHub?.refreshNoticeTimes?.();
+  for(const el of document.querySelectorAll('#resourcesHistoryList time[datetime],#activityEntries time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;
   if(emailPendingState)showPendingEmail(emailPendingState);
  }
 }
@@ -313,9 +316,10 @@ function clearPrivateData(){
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
- settingsPersonId=null;settingsRequest=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('settingsDialog').close();$('deactivateDialog').close();$('changePasswordDialog').close();$('settingsForm').reset();$('deactivateForm').reset();$('changePasswordForm').reset();
- $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordButton').disabled=false;
+ $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=false;
  $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
@@ -928,9 +932,10 @@ function openProgress(t){
 function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
  const dialog=b.closest('dialog');
+ if(dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)return;
  if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
 }));
-document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel'))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
@@ -1711,6 +1716,8 @@ $('openSettings').addEventListener('click',async()=>{
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  const version=sessionVersion;
+ if(settingsSavePending)await settingsSavePending;
+ if(version!==sessionVersion||!$('settingsDialog').open)return;
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -1726,20 +1733,23 @@ $('settingsForm').addEventListener('submit',async event=>{
  const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value,timeZone:$('settingsTimeZone').value};
  const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
  try{
-  const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  const pending=api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  settingsSavePending=pending.then(()=>{},()=>{});
+  const result=await pending;
   if(version!==sessionVersion)return;
   settingsPersonId=String(state.personId);
   applyDisplaySettings(result.preferences);
   $('settingsMessage').textContent='Settings saved.';
  }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion){settingsSavePending=null;button.disabled=false;}}
 });
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;
  $('changePasswordForm').reset();$('changePasswordMessage').textContent='';
  $('changePasswordDialog').showModal();$('currentPassword').focus();
 });
-$('changePasswordCancel').addEventListener('click',()=>$('changePasswordDialog').close());
+$('changePasswordCancel').addEventListener('click',()=>{if(!$('changePasswordSave').disabled)$('changePasswordDialog').close();});
+$('changePasswordDialog').addEventListener('cancel',event=>{if($('changePasswordSave').disabled)event.preventDefault();});
 $('changePasswordDialog').addEventListener('close',()=>{$('changePasswordForm').reset();$('changePasswordMessage').textContent='';});
 $('changePasswordForm').addEventListener('submit',async event=>{
  event.preventDefault();
@@ -1750,13 +1760,16 @@ $('changePasswordForm').addEventListener('submit',async event=>{
  if(newPassword!==$('confirmPassword').value){message.textContent='New passwords do not match.';return;}
  if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
  const version=sessionVersion;
- button.disabled=opener.disabled=true;message.textContent='';
+ button.disabled=opener.disabled=true;button.textContent='Changing password...';message.textContent='';
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=true;
  try{
   const result=await api('/api/account/password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
   if(version!==sessionVersion||!result.ok)return;
   screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
  }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
- finally{if(version===sessionVersion)button.disabled=opener.disabled=false;}
+ finally{if(version===sessionVersion){button.disabled=opener.disabled=false;button.textContent='Change password';
+  for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel'))control.disabled=false;
+ }}
 });
 $('deactivateAccount').addEventListener('click',()=>{
  if(!authenticated())return;
@@ -2183,7 +2196,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span><time datetime="${escapeHtml(c.cycle_started_at)}">${dateString(c.cycle_started_at)}</time> &ndash; <time datetime="${escapeHtml(c.ended_at)}">${dateString(c.ended_at)}</time></span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});

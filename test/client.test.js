@@ -1639,10 +1639,45 @@ test('preferred time zone places events on the correct calendar day and defaults
  assert.equal(Number(day),new Date(Date.UTC(year,month,0)).getUTCDate());
 });
 
-test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
- const writes=[];
+test('event details wait for saved time zone even when event response arrives first',async t=>{
+ let resolveSettings;
+ const pending=new Promise(resolve=>{resolveSettings=resolve;});
+ const item={id:'61',kind:'event',title:'Saved time zone',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
+ const p=await portal(t,url=>{
+  if(url==='/api/settings')return pending;
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/61')return json({item,canManage:true});
+ },{withHub:true});
+ p.w.location.hash='#event-61';p.activate();await turn();await turn();
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Saved time zone/);
+ resolveSettings(json({preferences:{appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'America/Los_Angeles'}}));
+ await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/2026-11-29.*17:30/);
+ assert.equal(p.$('hubDialogContent').querySelector('select[name="time_zone"]').value,'UTC');
+});
+
+test('reopening settings during a pending save waits for the committed values',async t=>{
+ let resolveSave,saved={appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'};
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/account/password'){writes.push(JSON.parse(options.body));return json(writes.length===1?{error:'Incorrect personal password.'}:{ok:true},writes.length===1?403:200);}
+  if(url==='/api/settings'){
+   if(options?.method==='PATCH'){const next=JSON.parse(options.body);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
+   return json({preferences:saved});
+  }
+ });
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('settingsAppearance').value='dark';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ p.$('settingsDialog').querySelector('[data-close]').click();p.$('openSettings').click();await turn();
+ assert.equal(p.$('settingsSave').disabled,true);
+ resolveSave();await turn();await turn();
+ assert.equal(p.$('settingsAppearance').value,'dark');assert.equal(p.$('settingsSave').disabled,false);
+});
+
+test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
+ const writes=[];let resolveChange;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/account/password'){writes.push(JSON.parse(options.body));if(writes.length===1)return json({error:'Incorrect personal password.'},403);return new Promise(resolve=>{resolveChange=()=>resolve(json({ok:true}));});}
  });
  p.activate();p.$('openSettings').click();await turn();await turn();
  p.$('changePasswordButton').click();
@@ -1651,7 +1686,12 @@ test('self-service password form validates confirmation and clears credentials o
  submit();assert.equal(writes.length,0);assert.match(p.$('changePasswordMessage').textContent,/do not match/);
  p.$('confirmPassword').value='new-password';submit();await turn();await turn();
  assert.equal(writes.length,1);assert.match(p.$('changePasswordMessage').textContent,/Incorrect/);
- submit();await turn();await turn();
+ submit();await turn();
+ assert.equal(p.$('changePasswordCancel').disabled,true);
+ assert.equal(p.$('currentPassword').disabled,true);
+ assert.equal(p.$('changePasswordDialog').dispatchEvent(new p.w.Event('cancel',{cancelable:true})),false);
+ assert.equal(p.$('changePasswordDialog').open,true);
+ resolveChange();await turn();await turn();
  assert.equal(writes.length,2);assert.equal(p.client.state.stage,'locked');assert.equal(p.$('changePasswordDialog').open,false);
  for(const id of ['currentPassword','newPassword','confirmPassword'])assert.equal(p.$(id).value,'');
 });

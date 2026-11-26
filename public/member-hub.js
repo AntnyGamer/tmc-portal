@@ -240,7 +240,9 @@
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
    const path = target==='resources' ? 'resources?scope='+resources.scope :
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
-   const result = await request(path);
+   // Load account display preferences alongside the page so deep links never
+   // render timestamps or new editors in the wrong time zone.
+   const [result] = await Promise.all([request(path),loadAccountSettings()]);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
     const starts=displayDateParts(new Date(item.starts_at));
@@ -1323,7 +1325,7 @@
  window.addEventListener('hashchange',openHash);
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
- window.TMCHub={onRender,clear,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
+ window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};
  onRender();
 })();

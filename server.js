@@ -463,7 +463,7 @@ const VALID_UI_PREFERENCES=Object.freeze({
 });
 function validDisplayZone(value){
  if(value==='auto')return true;
- if(typeof value!=='string'||value.length>80||!/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+)$/.test(value))return false;
+ if(typeof value!=='string'||value.length>80||!/^[A-Za-z_][A-Za-z0-9_+./-]*$/.test(value))return false;
  try{new Intl.DateTimeFormat('en-US',{timeZone:value});return true;}catch{return false;}
 }
 function validUiPreference(key,value){return key==='timeZone'?validDisplayZone(value):VALID_UI_PREFERENCES[key]?.includes(value);}
