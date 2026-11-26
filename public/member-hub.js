@@ -244,7 +244,6 @@
     return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
    })}:result;
    renderView();
-   if(section==='events'&&!id&&data.isAdmin)void loadCalendarSyncStatus(token,version);
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
@@ -358,40 +357,14 @@
    </label>
    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
     ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
-  const syncStatus=event&&data.isAdmin?details('Google Calendar sync status',
-   '<div id="hubCalendarSyncStatus"><p class="muted">Checking…</p></div>'):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
    (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+syncStatus+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
- async function loadCalendarSyncStatus(token,version) {
-  const host=$('hubCalendarSyncStatus');
-  if(!host)return;
-  try{
-   const result=await request('calendar-sync');
-   if(!fresh(token,version)||!host.isConnected)return;
-   if(!result.configured){
-    host.innerHTML='<p class="muted">'+(result.configurationError?'Google Calendar configuration needs attention.':'Google Calendar sync is not configured.')+'</p>';
-    return;
-   }
-   const pending=Number(result.pending||0),failed=Number(result.failed||0);
-   const checked=result.lastAttemptAt?dateTimeString(result.lastAttemptAt):'Not checked yet';
-   const successful=result.lastSuccessAt?dateTimeString(result.lastSuccessAt):'No successful sync yet';
-   host.innerHTML='<p><strong>'+(failed||result.lastError?'Needs attention':pending?'Pending':result.lastSuccessAt?'Up to date':'Not verified yet')+'</strong></p>'+
-    '<p class="muted">'+pending+' pending · '+failed+' failed</p>'+
-    '<p class="muted">Last checked: '+esc(checked)+'</p>'+
-    '<p class="muted">Last successful sync: '+esc(successful)+'</p>'+
-    (result.next_retry_at?'<p class="muted">Next retry: '+esc(dateTimeString(result.next_retry_at))+'</p>':'')+
-    (result.lastError?'<p class="error">'+esc(result.lastError)+'</p>':'');
-  }catch(error){
-   if(fresh(token,version)&&host.isConnected)host.textContent=error.message;
-  }
- }
-
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();

@@ -4075,30 +4075,24 @@ test('the later repeated DST time remains selectable only when the clock repeats
  assert.equal(saved.occurrence,'later');
 });
 
-test('admins can see Google Calendar synchronization health in Events',async t=>{
+test('Events omits the Google Calendar status panel and does not request sync health',async t=>{
  const item={id:'61',kind:'event',title:'Admin event',description:'',audience:'all',mode:'in_person',
   location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:new Date(Date.now()+86400000).toISOString(),
   ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const requests=[];
  const p=await portal(t,url=>{
+  requests.push(url);
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events')return json({items:[item],canManage:true,publicCalendar:'/tmc-events.ics',isAdmin:true});
-  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:2,failed:1,lastAttemptAt:'2026-11-26T18:00:00Z',
-   lastSuccessAt:'2026-11-26T17:55:00Z',lastError:'One or more calendar updates failed.'});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
- assert.match(p.$('hubCalendarSyncStatus').textContent,/Needs attention/);
- assert.match(p.$('hubCalendarSyncStatus').textContent,/2 pending · 1 failed/);
-});
-
-test('empty Google Calendar queue is not reported as verified before any successful sync',async t=>{
- const p=await portal(t,url=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/events')return json({items:[],canManage:true,isAdmin:true});
-  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:0,failed:0,lastAttemptAt:null,lastSuccessAt:null});
- },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
- assert.match(p.$('hubCalendarSyncStatus').textContent,/Not verified yet/);
- assert.doesNotMatch(p.$('hubCalendarSyncStatus').textContent,/Up to date/);
+ const content=p.$('hubDialogContent');
+ assert.equal(p.$('hubCalendarSyncStatus'),null);
+ assert.doesNotMatch(content.textContent,/Google Calendar sync status/);
+ assert.equal(requests.includes('/api/hub/calendar-sync'),false);
+ assert.match(content.textContent,/Subscribe to public TMC events/);
+ assert.match(content.textContent,/Create an event/);
+ assert.match(content.textContent,/Admin event/);
 });
 
 test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
