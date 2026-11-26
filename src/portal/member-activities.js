@@ -186,9 +186,10 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
   });
   app.get(base + '/:id', ...member, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
-   const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManage(req.user, area)});
+   const canManageItem=canManage(req.user,area);
+   const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManageItem});
    if (!item) throw problem('This item is unavailable.', 404);
-   res.json({item,canManage:canManage(req.user,area)});
+   res.json({item,canManage:canManageItem});
   });
   app.post(base, ...manager, async (req, res) => {
    const values = activityInput(req.body || {}, kind);

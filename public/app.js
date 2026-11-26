@@ -509,9 +509,11 @@ async function loadOverview({background=false}={}){
   archiveChanged=d.tasks.some(task=>!previousIds.has(String(task.id)));
  }
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
- if(archiveChanged)resetPagedCollection(archive,'tasks');
- if(archiveChanged)resetPagedCollection(trash);
- if(archiveChanged)resetPagedCollection(activity);
+ if(archiveChanged){
+  resetPagedCollection(archive,'tasks');
+  resetPagedCollection(trash);
+  resetPagedCollection(activity);
+ }
  render();window.TMCContent?.onRender();window.TMCHub?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
@@ -557,8 +559,8 @@ async function refreshNotifications({force=false}={}){
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   const latest=data.notifications.slice(0,15);
   const browsing=notifications.expanded||notifications.loadingMore;
-  const knownIds=browsing?new Set(notifications.items.slice(0,15).map(item=>String(item.id))):null;
-  if(browsing&&notifications.items.length&&!latest.some(item=>knownIds.has(String(item.id)))){
+  const recentIds=browsing?new Set(latest.map(item=>String(item.id))):null;
+  if(browsing&&notifications.items.length&&!notifications.items.slice(0,15).some(item=>recentIds.has(String(item.id)))){
    // The newest page no longer overlaps this history. Restart from the fresh
    // cursor rather than silently hide a gap after many incoming notices.
    notifications.moreRevision++;notifications.loadingMore=false;notifications.expanded=false;
@@ -566,7 +568,6 @@ async function refreshNotifications({force=false}={}){
    notifications.historyError='';
   }else if(browsing){
    // Preserve the old page boundary while an older-page fetch is in flight.
-   const recentIds=new Set(latest.map(item=>String(item.id)));
    let older=notifications.items.filter(item=>!recentIds.has(String(item.id)));
    if(data.unread_count===0&&older.some(item=>!item.read_at)){
     const readAt=latest[0]?.read_at||new Date().toISOString();
@@ -597,11 +598,10 @@ async function loadOlderNotifications(){
    (data.next_cursor!==null&&!/^[1-9][0-9]{0,17}$/.test(data.next_cursor)))
    throw Error('Invalid notification history response.');
   const existing=new Set(notifications.items.map(item=>String(item.id)));
-  const older=data.notifications.filter(item=>!existing.has(String(item.id)));
-  if(notifications.unread===0){
-   const readAt=new Date().toISOString();
-   notifications.items.push(...older.map(item=>item.read_at?item:{...item,read_at:readAt}));
-  }else notifications.items.push(...older);
+  const readAt=notifications.unread===0?new Date().toISOString():null;
+  for(const item of data.notifications){
+   if(!existing.has(String(item.id)))notifications.items.push(readAt&&!item.read_at?{...item,read_at:readAt}:item);
+  }
   notifications.nextCursor=data.next_cursor;
   notifications.expanded=true;
   notifications.rendered=null;
