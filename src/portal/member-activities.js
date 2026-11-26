@@ -182,7 +182,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
-    ...(kind==='event'?{publicCalendar:publicCalendarFeed(),isAdmin:req.user.level==='admin'}:{})});
+    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
   });
   app.get(base + '/:id', ...member, async (req, res) => {
    const id = requiredId(req.params.id, safeId);

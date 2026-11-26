@@ -99,6 +99,18 @@ let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=n
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
+const zoneCity=id=>id.split('/').at(-1).replaceAll('_',' ');
+let availableZones;
+function timeZoneIds(current){
+ if(!availableZones){
+  const common=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
+   'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
+   'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
+  const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
+  availableZones=[...new Set([...common,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
+ }
+ return availableZones.includes(current)?availableZones:[current,...availableZones];
+}
 function applyTheme(){const theme=displaySettings.appearance==='system'?(systemAppearance?.matches?'dark':'light'):displaySettings.appearance;document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=theme;}
 systemAppearance?.addEventListener?.('change',()=>{if(displaySettings.appearance==='system')applyTheme();});
 function configureDisplayZone(zone){
@@ -201,10 +213,10 @@ const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 function formattedDate(s,withTime=false){
  if(!s)return '';
- const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
+ const instant=withTime||String(s).includes('T');
+ const date=new Date(instant?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
  const {dateFormat,timeFormat}=displaySettings;
- const instant=withTime||String(s).includes('T');
  let shown;
  if(dateFormat==='short')shown=(instant&&preferredDateFormatter?preferredDateFormatter:shortDateFormatter).format(date);
  else{
@@ -1703,9 +1715,7 @@ $('resourcesList').addEventListener('click',async event=>{
 });
 function populateSettingsTimeZones(current){
  const select=$('settingsTimeZone');
- const common=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
- const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
- const ids=[...new Set([...common,...supported,displayZone(),...(current==='auto'?[]:[current])])];
+ const ids=timeZoneIds(displayZone());
  const fragment=document.createDocumentFragment();
  for(const id of ['auto',...ids]){
   const option=document.createElement('option');option.value=id;

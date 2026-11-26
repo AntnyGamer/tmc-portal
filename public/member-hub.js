@@ -14,13 +14,8 @@
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
- const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
-  'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
-  'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
- let availableZones;
  const zoneLabelCaches=new Map();
  const zoneFormatters=new Map();
- const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
  function zoneFormatter(id) {
   if(!zoneFormatters.has(id))zoneFormatters.set(id,new Intl.DateTimeFormat('en-US',{
    timeZone:id,timeZoneName:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
@@ -51,13 +46,9 @@
   }catch{return zoneCity(id);}
  }
  function zoneOptions(current,date) {
-  if(!availableZones){
-   const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
-   availableZones=[...new Set([...commonZones,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
-  }
   // Retain valid legacy aliases and local zones absent from supportedValuesOf.
   const instant=date?+new Date(date):Math.floor(Date.now()/60000)*60000;
-  const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
+  const ids=timeZoneIds(current);
   const labels=zoneLabelsFor(zoneLabelCacheKey(instant,false,'earlier'));
   return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
    '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(labels,id,instant))+'</option>').join('')+'</select></label>';

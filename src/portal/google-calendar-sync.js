@@ -285,4 +285,4 @@ function startGoogleCalendarSync(pool){
  return ()=>{stopped=true;clearInterval(timer);};
 }
 
-module.exports={schema,config,eventId,eventData,syncEvent,reconcile,calendarSyncStatus,syncPending,startGoogleCalendarSync};
+module.exports={schema,config,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};

@@ -237,7 +237,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const emptyFeed=await call('/tmc-events.ics');
   assert.equal(emptyFeed.status,200);
   assert.doesNotMatch(emptyFeed.body,/BEGIN:VEVENT/);
-  assert.equal((await hub('events','member')).body.publicCalendar,'/tmc-events.ics');
+  const eventsResponse=(await hub('events','member')).body;
+  assert.equal(eventsResponse.publicCalendar,'/tmc-events.ics');
+  assert.equal(Object.hasOwn(eventsResponse,'isAdmin'),false);
   const {published:optOut,...automatic}=event;
   const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop'});
   assert.equal(item.status,201);

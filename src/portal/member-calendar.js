@@ -107,4 +107,4 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  });
 }
 
-module.exports = {calendarEntry, renderCalendar, googleUrl, registerCalendar};
+module.exports = {calendarEntry, renderCalendar, registerCalendar};
