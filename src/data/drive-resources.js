@@ -146,11 +146,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
   const files=[];
-  for(const file of data.files||[]){
-   if(reservedName(file?.name))continue;
+  (data.files||[]).forEach(file=>{
+   if(reservedName(file?.name))return;
    const safe=safeFile(file);
    if(safe)files.push(safe);
-  }
+  });
   return {files,path,nextPageToken:data.nextPageToken||null};
  }
  // Take a complete, validated snapshot of all file IDs below the resource
