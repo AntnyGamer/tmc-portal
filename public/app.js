@@ -1,5 +1,26 @@
 'use strict';
 const $=id=>document.getElementById(id);
+function setPasswordVisible(input,visible){
+ const button=input.parentElement.querySelector('[data-password-toggle]');
+ input.type=visible?'text':'password';
+ button.setAttribute('aria-pressed',String(visible));
+ button.setAttribute('aria-label',visible?'Hide password':'Show password');
+}
+function maskPasswords(){
+ for(const input of document.querySelectorAll('[data-password-input][type=text]'))setPasswordVisible(input,false);
+}
+for(const input of document.querySelectorAll('input[type=password]')){
+ input.dataset.passwordInput='';
+ const wrapper=document.createElement('div');
+ wrapper.className='password-field';
+ input.before(wrapper);wrapper.append(input);
+ wrapper.insertAdjacentHTML('beforeend','<button type="button" class="password-reveal" data-password-toggle aria-label="Show password" aria-pressed="false" aria-controls="'+input.id+'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-reveal-slash" d="M3 3l18 18"/></svg></button>');
+ const button=wrapper.lastElementChild;
+ button.addEventListener('click',()=>{if(!input.disabled)setPasswordVisible(input,input.type==='password');});
+ input.form.addEventListener('reset',()=>setPasswordVisible(input,false));
+ input.form.addEventListener('submit',()=>setPasswordVisible(input,false));
+ input.closest('dialog')?.addEventListener('close',()=>{if(!input.closest('dialog').open)setPasswordVisible(input,false);});
+}
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
@@ -44,10 +65,11 @@ function canAccessMembershipCard(){
  const person=state.people.find(p=>same(p.id,state.personId));
  return person?person.other_label!=='volunteer':state.gateType==='leadership';
 }
+const nameInitials=name=>name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
 function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
- $('portalAvatar').textContent=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+ $('portalAvatar').textContent=nameInitials(name);
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  const personal=state.gateType==='other'&&!state.admin;
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
@@ -86,7 +108,7 @@ const entryButtons=document.querySelectorAll('#login [data-entry-type]');
 let signInPeople=null,renderedSignInMatches=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
-const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 // Reuse the formatters when a page contains dozens of task deadlines.
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
@@ -95,7 +117,35 @@ const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
-let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null;
+let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null;
+let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
+const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
+const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
+const zoneCity=id=>id.split('/').at(-1).replaceAll('_',' ');
+let availableZones;
+function timeZoneIds(current){
+ if(!availableZones){
+  const common=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
+   'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
+   'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
+  const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
+  availableZones=[...new Set([...common,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
+ }
+ return availableZones.includes(current)?availableZones:[current,...availableZones];
+}
+function applyTheme(){const theme=displaySettings.appearance==='system'?(systemAppearance?.matches?'dark':'light'):displaySettings.appearance;document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=theme;}
+systemAppearance?.addEventListener?.('change',()=>{if(displaySettings.appearance==='system')applyTheme();});
+function configureDisplayZone(zone){
+ if(zone==='auto'){preferredDateFormatter=preferredTimeFormatters=preferredDateParts=null;return;}
+ preferredDateFormatter=new Intl.DateTimeFormat(undefined,{timeZone:zone,month:'short',day:'numeric',year:'numeric'});
+ preferredTimeFormatters={'12h':new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',hour12:true}),'24h':new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit',hour12:false})};
+ preferredDateParts=new Intl.DateTimeFormat('en-US',{timeZone:zone,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'});
+}
+function displayDateParts(date){
+ if(!preferredDateParts)return {year:date.getFullYear(),month:date.getMonth()+1,day:date.getDate()};
+ const parts=Object.fromEntries(preferredDateParts.formatToParts(date).map(({type,value})=>[type,value]));
+ return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};
+}
 const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
@@ -185,40 +235,53 @@ const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
 function formattedDate(s,withTime=false){
  if(!s)return '';
- const date=new Date(withTime||String(s).includes('T')?s:String(s).slice(0,10)+'T12:00:00');
+ const instant=withTime||String(s).includes('T');
+ const date=new Date(instant?s:String(s).slice(0,10)+'T12:00:00');
  if(!Number.isFinite(date.getTime()))return '';
  const {dateFormat,timeFormat}=displaySettings;
  let shown;
- if(dateFormat==='short')shown=shortDateFormatter.format(date);
+ if(dateFormat==='short')shown=(instant&&preferredDateFormatter?preferredDateFormatter:shortDateFormatter).format(date);
  else{
-  const m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0'),y=date.getFullYear();
+  const parts=instant?displayDateParts(date):{year:date.getFullYear(),month:date.getMonth()+1,day:date.getDate()};
+  const m=String(parts.month).padStart(2,'0'),d=String(parts.day).padStart(2,'0'),y=parts.year;
   shown=dateFormat==='dmy'?d+'/'+m+'/'+y:dateFormat==='iso'?y+'-'+m+'-'+d:m+'/'+d+'/'+y;
  }
- if(withTime)shown+=' · '+timeFormatters[timeFormat].format(date);
+ if(withTime)shown+=' · '+(preferredTimeFormatters||timeFormatters)[timeFormat].format(date);
  return shown;
 }
 const dateString=s=>formattedDate(s);
 const dateTimeString=s=>formattedDate(s,true);
 function applyDisplaySettings(next,rerender=true){
  const updated={...DEFAULT_DISPLAY,...next};
+ if(updated.timeZone!==displaySettings.timeZone){
+  try{configureDisplayZone(updated.timeZone);}catch{updated.timeZone='auto';configureDisplayZone('auto');}
+ }
  // Theme-only changes are handled entirely by CSS, with no DOM rebuild.
  const changedFormats=updated.timeFormat!==displaySettings.timeFormat||
-  updated.dateFormat!==displaySettings.dateFormat;
+  updated.dateFormat!==displaySettings.dateFormat||updated.timeZone!==displaySettings.timeZone;
  displaySettings=updated;
- document.documentElement.dataset.theme=updated.appearance;
- document.documentElement.style.colorScheme=updated.appearance;
+ applyTheme();
  if(changedFormats&&rerender&&authenticated()){
+  archive.rendered=null;
+  // Update the cached history markup before render preserves its open rows.
+  for(const el of $('leaders').querySelectorAll('.cycle-record time[datetime]'))el.textContent=dateString(el.dateTime);
   render();
+  if(trash.loaded)renderTrash();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
-  window.TMCHub?.onRender();
-  for(const el of $('resourcesHistoryList').querySelectorAll('time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  window.TMCHub?.onRender();window.TMCHub?.refreshNoticeTimes?.();
+  for(const el of document.querySelectorAll('#resourcesHistoryList time[datetime],#activityEntries time[datetime]'))el.textContent=dateTimeString(el.dateTime);
+  activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;
   if(emailPendingState)showPendingEmail(emailPendingState);
  }
 }
 async function loadAccountSettings(){
  if(!authenticated())return null;
  const id=String(state.personId),version=sessionVersion;
+ if(settingsSavePending){
+  await settingsSavePending;
+  if(version!==sessionVersion||id!==String(state.personId)||!authenticated())return null;
+ }
  if(settingsPersonId===id)return displaySettings;
  if(settingsRequest)return settingsRequest;
  const pending=(async()=>{
@@ -284,15 +347,17 @@ function clearPrivateData(){
  signInPeople=null;renderedSignInMatches=null;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
- document.querySelectorAll('input[type="password"],input[type="hidden"]').forEach(input=>{input.value='';});
+ document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
- settingsPersonId=null;settingsRequest=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
- $('settingsDialog').close();$('deactivateDialog').close();$('settingsForm').reset();$('deactivateForm').reset();
+ settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('settingsDialog').close();$('deactivateDialog').close();$('changePasswordDialog').close();$('settingsForm').reset();$('deactivateForm').reset();$('changePasswordForm').reset();
+ $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=false;
  $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
  $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
@@ -302,6 +367,7 @@ function toggleAccountMenu(open=false){
  $('accountMenuButton').setAttribute('aria-expanded',String(open));
 }
 function screen(stage){
+ maskPasswords();
  toggleAccountMenu(false);
  const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
  if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
@@ -387,7 +453,7 @@ function renderSignInNames(){
  select.disabled=!matches.length;
  if(selected){
   if(matches.some(person=>person.id===selected))select.value=selected;
-  else $('memberPassword').value='';
+  else {$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);}
  }
  updateActivationPrompt();
 }
@@ -465,9 +531,11 @@ async function loadOverview({background=false}={}){
   archiveChanged=d.tasks.some(task=>!previousIds.has(String(task.id)));
  }
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
- if(archiveChanged)resetPagedCollection(archive,'tasks');
- if(archiveChanged)resetPagedCollection(trash);
- if(archiveChanged)resetPagedCollection(activity);
+ if(archiveChanged){
+  resetPagedCollection(archive,'tasks');
+  resetPagedCollection(trash);
+  resetPagedCollection(activity);
+ }
  render();window.TMCContent?.onRender();window.TMCHub?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
@@ -513,8 +581,8 @@ async function refreshNotifications({force=false}={}){
   if(hasNew&&!same(newest.actor_id,state.personId))notice(notificationMessage(newest));
   const latest=data.notifications.slice(0,15);
   const browsing=notifications.expanded||notifications.loadingMore;
-  const knownIds=browsing?new Set(notifications.items.slice(0,15).map(item=>String(item.id))):null;
-  if(browsing&&notifications.items.length&&!latest.some(item=>knownIds.has(String(item.id)))){
+  const recentIds=browsing?new Set(latest.map(item=>String(item.id))):null;
+  if(browsing&&notifications.items.length&&!notifications.items.slice(0,15).some(item=>recentIds.has(String(item.id)))){
    // The newest page no longer overlaps this history. Restart from the fresh
    // cursor rather than silently hide a gap after many incoming notices.
    notifications.moreRevision++;notifications.loadingMore=false;notifications.expanded=false;
@@ -522,7 +590,6 @@ async function refreshNotifications({force=false}={}){
    notifications.historyError='';
   }else if(browsing){
    // Preserve the old page boundary while an older-page fetch is in flight.
-   const recentIds=new Set(latest.map(item=>String(item.id)));
    let older=notifications.items.filter(item=>!recentIds.has(String(item.id)));
    if(data.unread_count===0&&older.some(item=>!item.read_at)){
     const readAt=latest[0]?.read_at||new Date().toISOString();
@@ -553,11 +620,10 @@ async function loadOlderNotifications(){
    (data.next_cursor!==null&&!/^[1-9][0-9]{0,17}$/.test(data.next_cursor)))
    throw Error('Invalid notification history response.');
   const existing=new Set(notifications.items.map(item=>String(item.id)));
-  const older=data.notifications.filter(item=>!existing.has(String(item.id)));
-  if(notifications.unread===0){
-   const readAt=new Date().toISOString();
-   notifications.items.push(...older.map(item=>item.read_at?item:{...item,read_at:readAt}));
-  }else notifications.items.push(...older);
+  const readAt=notifications.unread===0?new Date().toISOString():null;
+  for(const item of data.notifications){
+   if(!existing.has(String(item.id)))notifications.items.push(readAt&&!item.read_at?{...item,read_at:readAt}:item);
+  }
   notifications.nextCursor=data.next_cursor;
   notifications.expanded=true;
   notifications.rendered=null;
@@ -664,7 +730,7 @@ function render(){
  if(profileOnly){
   const person=state.people.find(p=>same(p.id,state.personId));
   const name=state.personName||person?.name||'My profile';
-  const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+  const initials=nameInitials(name);
   const participation=person?.participation_mode;
   const ownCurrent=tasksFor({id:state.personId},'current');
   const currentCount=ownCurrent.length,futureCount=tasksFor({id:state.personId},'future').length;
@@ -905,9 +971,10 @@ function openProgress(t){
 function showError(id,e){$(id).textContent=e.message||String(e);}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
  const dialog=b.closest('dialog');
+ if(dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)return;
  if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
 }));
-document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel'))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
@@ -916,7 +983,7 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
 $('memberNameRange').addEventListener('change',renderSignInNames);
-$('memberSelect').addEventListener('change',()=>{updateActivationPrompt();$('memberError').textContent='';});
+$('memberSelect').addEventListener('change',()=>{setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;
@@ -1669,6 +1736,17 @@ $('resourcesList').addEventListener('click',async event=>{
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
+function populateSettingsTimeZones(current){
+ const select=$('settingsTimeZone');
+ const ids=timeZoneIds(displayZone());
+ const fragment=document.createDocumentFragment();
+ for(const id of ['auto',...ids]){
+  const option=document.createElement('option');option.value=id;
+  option.textContent=id==='auto'?'Automatic (device time zone)':id.replaceAll('_',' ');
+  fragment.append(option);
+ }
+ select.replaceChildren(fragment);select.value=current;
+}
 $('openSettings').addEventListener('click',async()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
@@ -1678,6 +1756,7 @@ $('openSettings').addEventListener('click',async()=>{
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
+ populateSettingsTimeZones(displaySettings.timeZone);
  $('settingsTimeFormat').value=displaySettings.timeFormat;
  $('settingsDateFormat').value=displaySettings.dateFormat;
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
@@ -1686,16 +1765,46 @@ $('openSettings').addEventListener('click',async()=>{
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;
- const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value};
+ const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value,timeZone:$('settingsTimeZone').value};
  const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
  try{
-  const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  const pending=api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
+  settingsSavePending=pending.then(()=>{},()=>{});
+  const result=await pending;
   if(version!==sessionVersion)return;
   settingsPersonId=String(state.personId);
   applyDisplaySettings(result.preferences);
   $('settingsMessage').textContent='Settings saved.';
  }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion){settingsSavePending=null;button.disabled=false;}}
+});
+$('changePasswordButton').addEventListener('click',()=>{
+ if(!authenticated()||$('changePasswordSave').disabled)return;
+ $('changePasswordForm').reset();$('changePasswordMessage').textContent='';
+ $('changePasswordDialog').showModal();$('currentPassword').focus();
+});
+$('changePasswordCancel').addEventListener('click',()=>{if(!$('changePasswordSave').disabled)$('changePasswordDialog').close();});
+$('changePasswordDialog').addEventListener('cancel',event=>{if($('changePasswordSave').disabled)event.preventDefault();});
+$('changePasswordDialog').addEventListener('close',()=>{$('changePasswordForm').reset();$('changePasswordMessage').textContent='';});
+$('changePasswordForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=$('changePasswordSave'),opener=$('changePasswordButton');
+ if(!authenticated()||button.disabled)return;
+ const currentPassword=$('currentPassword').value,newPassword=$('newPassword').value;
+ const message=$('changePasswordMessage');
+ if(newPassword!==$('confirmPassword').value){message.textContent='New passwords do not match.';return;}
+ if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
+ const version=sessionVersion;
+ button.disabled=opener.disabled=true;button.textContent='Changing password...';message.textContent='';
+ for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=true;
+ try{
+  const result=await api('/api/account/password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
+  if(version!==sessionVersion||!result.ok)return;
+  screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
+ }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
+ finally{if(version===sessionVersion){button.disabled=opener.disabled=false;button.textContent='Change password';
+  for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=false;
+ }}
 });
 $('deactivateAccount').addEventListener('click',()=>{
  if(!authenticated())return;
@@ -2122,7 +2231,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span>${dateString(c.cycle_started_at)} – ${dateString(c.ended_at)}</span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span><time datetime="${escapeHtml(c.cycle_started_at)}">${dateString(c.cycle_started_at)}</time> &ndash; <time datetime="${escapeHtml(c.ended_at)}">${dateString(c.ended_at)}</time></span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});
@@ -2233,7 +2342,7 @@ $('markNotificationsRead').addEventListener('click',async()=>{
   await api('/api/notifications/read',{method:'POST'});
   notifications.moreRevision++;notifications.loadingMore=false;
   const markedAt=new Date().toISOString();
-  notifications.items=notifications.items.map(item=>({...item,read_at:item.read_at||markedAt}));
+  notifications.items=notifications.items.map(item=>item.read_at?item:{...item,read_at:markedAt});
   notifications.unread=0;notifications.rendered=null;renderNotifications();
   window.TMCHub?.allNoticesRead();
   await refreshNotifications({force:true});

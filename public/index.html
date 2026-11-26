@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.a13c12ded8d4.css">
- <script defer src="/assets/app.ec2b161ab778.js"></script>
+ <link rel="stylesheet" href="/assets/style.bbfe54dc2550.css">
+ <script defer src="/assets/app.dd73572ca882.js"></script>
  <script defer src="/content-features.js?v=7d3664bf1af3"></script>
- <script defer src="/member-hub.js?v=a5739a29ea11"></script>
+ <script defer src="/member-hub.js?v=3157a29e0acd"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -186,8 +186,10 @@
      <div id="profileAvatar" class="profile-avatar" aria-hidden="true"></div>
      <div class="profile-identity">
       <p class="profile-eyebrow">My TMC profile</p>
-      <h1 id="profileHeading"><span id="profileName"></span></h1>
-      <div class="profile-badges"><span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span></div>
+      <div class="profile-name-row">
+       <h1 id="profileHeading"><span id="profileName"></span></h1>
+       <span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span>
+      </div>
      </div>
      <div class="profile-hero-actions">
       <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
@@ -274,8 +276,12 @@
  <dialog id="settingsDialog" data-portal-panel class="modal portal-panel settings-modal" aria-labelledby="settingsHeading">
   <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2><button type="button" class="close" aria-label="Return to overview" data-close><svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5 M12 19l-7-7 7-7"/></svg> Home</button></div>
   <form id="settingsForm" class="form-fields">
-   <label for="settingsAppearance">Appearance</label>
-   <select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option></select>
+   <h3>Appearance</h3>
+   <label for="settingsAppearance">Theme</label>
+   <select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select>
+   <h3>Date &amp; time</h3>
+   <label for="settingsTimeZone">Time zone</label>
+   <select id="settingsTimeZone"><option value="auto">Automatic (device time zone)</option><option value="UTC">UTC</option></select>
    <label for="settingsTimeFormat">Time display</label>
    <select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour / military time (13:30)</option></select>
    <label for="settingsDateFormat">Date display</label>
@@ -289,9 +295,13 @@
    <div class="form-actions"><button id="settingsSave" type="submit" class="primary">Save settings</button></div>
   </form>
   <div class="settings-account-section">
-   <h3>Account</h3>
+   <h3>Notifications</h3>
    <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
    <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
+  </div>
+  <div class="settings-account-section">
+   <h3>Account &amp; security</h3>
+   <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
    <button id="installHomeButton" type="button" class="settings-link">Add TMC Portal to Home Screen</button>
    <a id="downloadBackup" href="/api/admin/export" class="settings-link hidden">Download data backup <span class="muted">(administrators)</span></a>
    <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
@@ -313,7 +323,7 @@
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
-  <button type="button" class="text-btn" data-hub="resources">Favorites &amp; recent files</button>
+  <div class="hub-tools"><button type="button" class="small-btn" data-hub="resources">Favorites &amp; recent files</button></div>
   <div id="resourcesUploadPanel" class="resources-admin hidden"><label id="resourcesUploadLabel" for="resourcesFile">Upload a file</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p id="resourcesUploadTypes" class="muted"></p>
@@ -373,6 +383,18 @@
   <a id="resourcePreviewDownload" class="small-btn resource-preview-download" href="#" download>Download file</a>
  </dialog>
  
+ <dialog id="changePasswordDialog" class="modal" aria-labelledby="changePasswordHeading">
+  <div class="dialog-heading"><h2 id="changePasswordHeading">Change password</h2><button type="button" class="close" aria-label="Close password change" data-close>&times;</button></div>
+  <form id="changePasswordForm" class="form-fields">
+   <p class="muted">Choose a new password of 8 to 128 characters. All devices will be signed out and push notifications must be enabled again.</p>
+   <label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+   <label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+   <label for="confirmPassword">Confirm new password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+   <p id="changePasswordMessage" class="error" role="alert"></p>
+   <div class="form-actions"><button id="changePasswordCancel" class="text-btn" type="button">Cancel</button><button id="changePasswordSave" class="primary" type="submit">Change password</button></div>
+  </form>
+ </dialog>
+
  <dialog id="deactivateDialog" class="modal" aria-labelledby="deactivateHeading">
   <div class="dialog-heading"><h2 id="deactivateHeading">Deactivate your account?</h2><button type="button" class="close" aria-label="Close deactivation" data-close>×</button></div>
   <form id="deactivateForm" class="form-fields">

@@ -130,11 +130,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!data||data.id!==current||data.trashed||data.mimeType!==FOLDER_MIME||
     !Array.isArray(data.parents)||data.parents.length!==1||!validId(data.parents[0]))
     throw failure('Resource folder not found.',404);
-   path.unshift({id:data.id,name:String(data.name||'Untitled').slice(0,160)});
+   path.push({id:data.id,name:String(data.name||'Untitled').slice(0,160)});
    current=data.parents[0];
   }
-  path.unshift({id:folderId,name:'Resources'});
-  return path;
+  path.push({id:folderId,name:'Resources'});
+  return path.reverse();
  }
  async function browse(id=folderId,{pageToken}={}){
   if(pageToken!==undefined&&(typeof pageToken!=='string'||!pageToken||pageToken.length>8192||/[\u0000-\u0020\u007f]/.test(pageToken)))
@@ -268,9 +268,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
   const duration=Number(source.videoMediaMetadata?.durationMillis);
-  const preferCompatible=isVideo(source)&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
+  const video=isVideo(source);
+  const preferCompatible=video&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
-  const playable=isVideo(source)&&(forceCompatible||preferCompatible);
+  const playable=video&&(forceCompatible||preferCompatible);
   const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
   return {source,preferCompatible,playback,poster:playback?poster:null};
  }

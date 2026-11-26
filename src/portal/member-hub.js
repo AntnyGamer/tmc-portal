@@ -4,7 +4,7 @@ const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('.
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
 const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
-const {problem, requiredId, canManage, transaction} = require('./member-hub-common');
+const {problem, requiredId, transaction} = require('./member-hub-common');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
  CREATE TABLE IF NOT EXISTS hub_resource_shortcuts (
@@ -41,8 +41,7 @@ function registerMemberHub(app, dependencies) {
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length])
   ]);
-  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
-   canManageEvents:canManage(user,'events'),canManageOpportunities:canManage(user,'opportunities')});
+  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
@@ -69,8 +68,9 @@ function registerMemberHub(app, dependencies) {
    (SELECT file_id,'recent',viewed_at AS at FROM hub_resource_shortcuts
    WHERE person_id=$1 AND scope=$2 AND viewed_at IS NOT NULL AND $3=0 ORDER BY viewed_at DESC,file_id LIMIT 8)
    ORDER BY at DESC,file_id`,[req.user.personId,scope,offset]);
-  const favorites=storedRows.filter(row=>row.section==='favorites');
-  const rows = [...favorites.slice(0,8),...storedRows.filter(row=>row.section==='recent')];
+  const favorites=[],recent=[];
+  for(const row of storedRows)(row.section==='favorites'?favorites:recent).push(row);
+  const rows = [...favorites.slice(0,8),...recent];
   const checked = new Map();
   const paths = new Map();
   const items = {favorites:[],recent:[],...(favorites.length>8?{nextOffset:offset+8}:{})};

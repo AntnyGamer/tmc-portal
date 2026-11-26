@@ -61,7 +61,7 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
   if (new Set(options.map(option=>option.toLowerCase())).size !== options.length) throw problem('Use distinct options.');
   const audience = choice(body.audience,['all','leadership','other'],'audience');
   const closesAt = body.closes ? zonedInstant(body.closes,body.time_zone,body.occurrence) : null;
-  if (closesAt && closesAt <= new Date()) throw problem('The closing time must be in the future.');
+  if (closesAt && closesAt <= new Date()) throw problem('The end time must be in the future.');
   const item = await transaction(pool,req.user,async (db,actor) => {
    const result = await db.query('INSERT INTO hub_polls(question,options,audience,anonymous,closes_at) VALUES($1,$2,$3,$4,$5) RETURNING id::text',
     [question,options,audience,body.anonymous===true,closesAt]);

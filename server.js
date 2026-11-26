@@ -132,8 +132,8 @@ function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
  const keys=[`${scope}:ip:${ip}`],activation=scope==='activation';
  const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
- const personId=safeId(req.body?.person_id);
- if((scope==='member'||activation)&&personId)keys.push(`${scope}:person:${personId}`);
+ const personId=scope==='password-change'?req.user?.personId:safeId(req.body?.person_id);
+ if((scope==='member'||activation||scope==='password-change')&&personId)keys.push(`${scope}:person:${personId}`);
  // Expire requested counters immediately; sweep all periodically or at cap.
  let missing=0;
  for(const key of keys){if(attempts.get(key)?.until<=now)attempts.delete(key);if(!attempts.has(key))missing++;}
@@ -457,19 +457,25 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{t
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
 // Display preferences belong to the individual account and are shared across devices.
-const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short'});
+const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 const VALID_UI_PREFERENCES=Object.freeze({
- appearance:['light','dark'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+ appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
 });
+function validDisplayZone(value){
+ if(value==='auto')return true;
+ if(typeof value!=='string'||value.length>80||!/^[A-Za-z_][A-Za-z0-9_+./-]*$/.test(value))return false;
+ try{new Intl.DateTimeFormat('en-US',{timeZone:value});return true;}catch{return false;}
+}
+function validUiPreference(key,value){return key==='timeZone'?validDisplayZone(value):VALID_UI_PREFERENCES[key]?.includes(value);}
 function normalizedPreferences(value){
  const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
  return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
-  [key,VALID_UI_PREFERENCES[key].includes(raw[key])?raw[key]:fallback]));
+  [key,validUiPreference(key,raw[key])?raw[key]:fallback]));
 }
 function validPreferencePatch(value){
  return value&&typeof value==='object'&&!Array.isArray(value)&&
-  Object.keys(value).length===3&&
-  Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.prototype.hasOwnProperty.call(value,key)&&VALID_UI_PREFERENCES[key].includes(value[key]));
+  ['appearance','timeFormat','dateFormat'].every(key=>Object.hasOwn(value,key))&&
+  Object.keys(value).every(key=>Object.hasOwn(DEFAULT_UI_PREFERENCES,key)&&validUiPreference(key,value[key]));
 }
 app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
@@ -477,11 +483,39 @@ app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
 app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
- if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, and date format.'});
- const {rows}=await pool.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1 AND is_active=TRUE RETURNING ui_preferences',
-  [req.user.personId,JSON.stringify(req.body)]);
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
+ const {rows}=await pool.query('UPDATE people SET ui_preferences=(CASE WHEN jsonb_typeof(ui_preferences)=\'object\' THEN ui_preferences ELSE \'{}\'::jsonb END)||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
+  [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res,next)=>{try{
+ const {currentPassword,newPassword}=req.body||{};
+ if(!validNewPassword(currentPassword)||!validNewPassword(newPassword)||currentPassword===newPassword)
+  return res.status(400).json({error:'Enter your current password and a different new password of 8 to 128 characters.'});
+ const {rows:[account]}=await pool.query('SELECT password_hash,credential_version FROM people WHERE id=$1 AND is_active=TRUE',[req.user.personId]);
+ if(!account||account.credential_version!==req.user.version)return res.status(401).json({error:'Session expired.'});
+ if(!await verifyPassword(currentPassword,account.password_hash))return res.status(403).json({error:'Incorrect personal password.'});
+ const hash=await encodePassword(newPassword);
+ const client=await pool.connect();
+ let updated=false;
+ try{
+  await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(214,1)');
+  const result=await client.query(`UPDATE people SET password_hash=$2,credential_version=credential_version+1,
+   activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND is_active=TRUE AND credential_version=$3
+   AND password_hash=$4 AND EXISTS(SELECT 1 FROM portal_sessions WHERE id=$5 AND person_id=$1 AND expires_at>NOW())
+   RETURNING name`,[req.user.personId,hash,req.user.version,account.password_hash,req.user.sid]);
+  if(result.rowCount){
+   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+   await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
+   updated=true;
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ if(!updated)return res.status(401).json({error:'Session expired. Sign in again.'});
+ correctLogin(req);clearSession(res);res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res,next)=>{try{
  if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
@@ -527,12 +561,15 @@ app.post('/api/lock',async(req,res,next)=>{try{
 });
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
+ const personFields=req.user.level==='admin'
+  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password'
+  : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
-  pool.query('SELECT id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
+  pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
  ]);
- res.json({ranks:RANKS,people:req.user.level==='admin'?p.rows:p.rows.map(x=>({id:x.id,name:x.name,rank:x.rank,roles:x.roles,portal_type:x.portal_type,other_label:x.other_label,participation_mode:x.participation_mode})),tasks:t.rows});
+ res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 }catch(err){next(err);}});
 app.get('/api/archive',session,requireMember,async(req,res,next)=>{try{
  let cursor;

@@ -14,19 +14,17 @@
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
- const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
- const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
-  'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
-  'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
- let availableZones;
  const zoneLabelCaches=new Map();
  const zoneFormatters=new Map();
- const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
  function zoneFormatter(id) {
   if(!zoneFormatters.has(id))zoneFormatters.set(id,new Intl.DateTimeFormat('en-US',{
    timeZone:id,timeZoneName:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
   }));
   return zoneFormatters.get(id);
+ }
+ function zoneWallTime(formatter,instant){
+  const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+  return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
  }
  function zoneLabel(id,date=new Date(),local=false,occurrence='earlier') {
   if(!id)return '';
@@ -42,8 +40,7 @@
     else {
      // A nonexistent wall time has no valid offset; keep the label approximate
      // while the server reports the actual scheduling validation error.
-     const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
-     const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
+     const wall=Date.parse(zoneWallTime(formatter,instant)+'Z');
      instant+=instant-wall;
     }
    }
@@ -52,28 +49,27 @@
   }catch{return zoneCity(id);}
  }
  function zoneOptions(current,date) {
-  if(!availableZones){
-   const supported=typeof Intl.supportedValuesOf==='function'?Intl.supportedValuesOf('timeZone'):[];
-   availableZones=[...new Set([...commonZones,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
-  }
   // Retain valid legacy aliases and local zones absent from supportedValuesOf.
   const instant=date?+new Date(date):Math.floor(Date.now()/60000)*60000;
-  const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
+  const ids=timeZoneIds(current);
+  const labels=zoneLabelsFor(zoneLabelCacheKey(instant,false,'earlier'));
   return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
-   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(id,instant))+'</option>').join('')+'</select></label>';
+   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(labels,id,instant))+'</option>').join('')+'</select></label>';
  }
  function zoneLabelCacheKey(instant,local,occurrence) {
   const date=new Date(Number.isFinite(instant)?instant:Date.now());
   const minute=Math.floor(date.getUTCMinutes()/15)*15;
   return date.toISOString().slice(0,13)+':'+minute+':'+local+':'+occurrence;
  }
- function cachedZoneLabel(id,instant,local=false,occurrence='earlier') {
-  const key=zoneLabelCacheKey(instant,local,occurrence);
+ function zoneLabelsFor(key) {
   let labels=zoneLabelCaches.get(key);
   if(!labels){
    labels=new Map();zoneLabelCaches.set(key,labels);
    if(zoneLabelCaches.size>8)zoneLabelCaches.delete(zoneLabelCaches.keys().next().value);
   }
+  return labels;
+ }
+ function cachedZoneLabel(labels,id,instant,local=false,occurrence='earlier') {
   if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local,occurrence));
   return labels.get(id);
  }
@@ -85,8 +81,9 @@
   const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
   if(!select||select.dataset.labelDate===key)return;
   select.dataset.labelDate=key;
+  const labels=zoneLabelsFor(key);
   for(const option of select.options){
-   const label=cachedZoneLabel(option.value,instant,local,occurrence);
+   const label=cachedZoneLabel(labels,option.value,instant,local,occurrence);
    if(option.textContent!==label)option.textContent=label;
   }
  }
@@ -97,7 +94,7 @@
  const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
  const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
- const details = (name,html,expanded=false) => `<details class="hub-details"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
+ const details = (name,html,expanded=false,extraClass='') => `<details class="hub-details${extraClass?' '+extraClass:''}"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
  const optionList = (choices,current) => Object.entries(choices).map(([value,label]) =>
   `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
@@ -219,7 +216,7 @@
   return token===revision && version===sessionVersion && dialog.open && authenticated();
  }
 
- async function open(section,id='',preserve=false) {
+ async function open(section,id='',preserve=false,expandPreferences=false) {
   if (!authenticated() || !titles[section]) return;
   if(section==='card'&&!canAccessMembershipCard())return;
   closeMemberSearch();closeLocationSearch();
@@ -237,14 +234,23 @@
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
    const path = target==='resources' ? 'resources?scope='+resources.scope :
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
-   const result = await request(path);
+   // Load account display preferences alongside the page so deep links never
+   // render timestamps or new editors in the wrong time zone.
+   const [result] = await Promise.all([request(path),loadAccountSettings()]);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
-    const starts=new Date(item.starts_at);
-    return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
+    const starts=displayDateParts(new Date(item.starts_at));
+    return starts.year===month.getUTCFullYear() && starts.month===month.getUTCMonth()+1;
    })}:result;
    renderView();
-   if(section==='events'&&!id&&data.isAdmin)void loadCalendarSyncStatus(token,version);
+   if(section==='onboarding'&&expandPreferences){
+    const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
+    if(preferences){
+     preferences.open=true;
+     preferences.querySelector('summary')?.focus({preventScroll:true});
+     preferences.scrollIntoView?.({block:'nearest'});
+    }
+   }
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
@@ -271,10 +277,7 @@
   const reference=Date.parse(value+'Z');
   if(!Number.isFinite(reference))return [];
   const formatter=zoneFormatter(timeZone);
-  const wallTime=instant=>{
-   const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
-   return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
-  };
+  const wallTime=instant=>zoneWallTime(formatter,instant);
   const offsets=new Set([-86400000,86400000].map(delta=>{
    const sample=reference+delta;
    return Date.parse(wallTime(sample)+'Z')-sample;
@@ -312,7 +315,7 @@
  }
 
  function activityEditor(item) {
-  const event=view==='events', timeZone=item?.time_zone || zone();
+  const event=view==='events', timeZone=item?.time_zone || displayZone();
   // One formatter per editor, initialized only when an existing date needs it.
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
@@ -352,52 +355,37 @@
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
-  const subscription=feedPath?details('Subscribe to public TMC events',`
-   <label class="hub-feed-label">Calendar subscription URL
-    <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
-   </label>
-   <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
-    ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
-  const syncStatus=event&&data.isAdmin?details('Google Calendar sync status',
-   '<div id="hubCalendarSyncStatus"><p class="muted">Checking…</p></div>'):'';
+  const subscription=feedPath?details('Subscribe to TMC events',`
+   <p class="muted hub-tools-description">Automatically receive public TMC events in your calendar.</p>
+   <div class="hub-tools" role="group" aria-label="Calendar subscription options">
+    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="google" aria-controls="hubCalendarOptions" aria-expanded="false">Google Calendar</button>
+    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="other" aria-controls="hubCalendarOptions" aria-expanded="false">Other calendars</button>
+   </div>
+   <div id="hubCalendarOptions" class="hidden">
+    <p id="hubGoogleCalendarHelp" class="muted hidden">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone.</p>
+    <p id="hubOtherCalendarHelp" class="muted hidden">Use this URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
+    <label class="hub-feed-label">Calendar subscription URL
+     <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
+    </label>
+    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
+     <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
+     <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
+    </div>
+   </div>`):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
-   (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
+   (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+syncStatus+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
- async function loadCalendarSyncStatus(token,version) {
-  const host=$('hubCalendarSyncStatus');
-  if(!host)return;
-  try{
-   const result=await request('calendar-sync');
-   if(!fresh(token,version)||!host.isConnected)return;
-   if(!result.configured){
-    host.innerHTML='<p class="muted">'+(result.configurationError?'Google Calendar configuration needs attention.':'Google Calendar sync is not configured.')+'</p>';
-    return;
-   }
-   const pending=Number(result.pending||0),failed=Number(result.failed||0);
-   const checked=result.lastAttemptAt?dateTimeString(result.lastAttemptAt):'Not checked yet';
-   const successful=result.lastSuccessAt?dateTimeString(result.lastSuccessAt):'No successful sync yet';
-   host.innerHTML='<p><strong>'+(failed||result.lastError?'Needs attention':pending?'Pending':result.lastSuccessAt?'Up to date':'Not verified yet')+'</strong></p>'+
-    '<p class="muted">'+pending+' pending · '+failed+' failed</p>'+
-    '<p class="muted">Last checked: '+esc(checked)+'</p>'+
-    '<p class="muted">Last successful sync: '+esc(successful)+'</p>'+
-    (result.next_retry_at?'<p class="muted">Next retry: '+esc(dateTimeString(result.next_retry_at))+'</p>':'')+
-    (result.lastError?'<p class="error">'+esc(result.lastError)+'</p>':'');
-  }catch(error){
-   if(fresh(token,version)&&host.isConnected)host.textContent=error.message;
-  }
- }
-
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
   const byDay=new Map();
   for(const item of items){
-   const day=new Date(item.starts_at).getDate();
+   const day=displayDateParts(new Date(item.starts_at)).day;
    if(!byDay.has(day))byDay.set(day,[]);
    byDay.get(day).push(item);
   }
@@ -408,7 +396,7 @@
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
-   <p class="muted">${esc(zoneLabel(zone(),month))}</p>
+   <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
    <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
@@ -434,7 +422,7 @@
     '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
-    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item)))):'';
+    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
@@ -578,7 +566,7 @@
    ${p.category!=='volunteer'?button('card','View membership card','' ,'','small-btn'):''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
-    ${button('onboarding','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
+    ${button('participation-preferences','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
     ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
    </div>
    <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
@@ -679,6 +667,8 @@
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
 
+ const MAX_POLL_OPTIONS=8;
+ const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
    const answers=Object.fromEntries(poll.options.map((answer,index)=>[index,answer]));
@@ -687,9 +677,9 @@
     form('vote',select('option','Your choice',answers,''),'Vote',poll.id):
     `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
-    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Closes '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
+    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${controls}${results}<div class="hub-tools">
-    ${data.canManage&&!poll.closed?button('poll-close','Close poll',poll.id):''}
+    ${data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):''}
     ${data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):''}</div>
     <div id="hub-poll-${esc(poll.id)}"></div></article>`;
   }).join('');
@@ -698,9 +688,10 @@
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
    ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
-   textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
-   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll')):'';
+   '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
+   '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
+   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Ends (optional)','','type="datetime-local"')+
+   zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated end time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
@@ -908,6 +899,7 @@
  }
 
  async function action({hub:code,item:id,value},target) {
+  if (code==='participation-preferences') return open('onboarding','',false,true);
   if (titles[code]) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();
@@ -945,8 +937,8 @@
   }
   if (code==='print') return window.print();
   if (code==='activity-calendar') {
-   const now=new Date();
-   month=new Date(Date.UTC(now.getFullYear(),now.getMonth(),1));
+   const now=displayDateParts(new Date());
+   past=false;month=new Date(Date.UTC(now.year,now.month-1,1));
    return open(view,'',true);
   }
   if (code==='month') {
@@ -957,13 +949,27 @@
    month=null;past=code!=='activity-list';
    return open(view,'',true);
   }
+  if (code==='calendar-subscription') {
+   const wasExpanded=target.getAttribute('aria-expanded')==='true';
+   const show=!wasExpanded,google=value==='google';
+   for(const control of content.querySelectorAll('[data-hub="calendar-subscription"]'))
+    control.setAttribute('aria-expanded',String(show&&control===target));
+   $('hubCalendarOptions').classList.toggle('hidden',!show);
+   $('hubGoogleCalendarHelp').classList.toggle('hidden',!google);
+   $('hubGoogleCalendarLink').classList.toggle('hidden',!google);
+   $('hubOtherCalendarHelp').classList.toggle('hidden',google);
+   $('hubOtherCalendarLink').classList.toggle('hidden',google);
+   return;
+  }
   if (code==='participants') return participants(id,target);
   if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
    const text=feed?feed.value:code==='copy-link'?data.link:data.code;
+   const token=revision,version=sessionVersion;
    if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text);status('Copied.');return; } catch {}
+    try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}
    }
+   if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
    else status(text);
    return;
@@ -977,7 +983,7 @@
    return;
   }
   if (code==='archive' && !confirm(view==='events'?'Cancel this event?':'Archive this opportunity?')) return;
-  if (code==='poll-close' && !confirm('Close voting for this poll?')) return;
+  if (code==='poll-close' && !confirm('End voting for this poll?')) return;
   const token=revision,version=sessionVersion,section=view,focus=focused;
   if (code==='rsvp'||code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
@@ -1174,6 +1180,17 @@
   if(published)published.closest('label').hidden=fields.audience.value!=='all';
  }
 
+ content.addEventListener('click',event=>{
+  const add=event.target.closest('[data-poll-add]');
+  if(!add||add.disabled||!authenticated())return;
+  const fields=add.form.querySelector('[data-poll-options]');
+  const count=fields.children.length;
+  if(count>=MAX_POLL_OPTIONS)return;
+  fields.insertAdjacentHTML('beforeend',pollOptionField(count+1));
+  add.disabled=count+1>=MAX_POLL_OPTIONS;
+  fields.lastElementChild.querySelector('input').focus();
+ });
+
  content.addEventListener('input',event=>{
   const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
@@ -1285,7 +1302,7 @@
     return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
    else if (mode==='claim') await request('recruitment/claim', 'POST', body);
-   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:body.options.split(/\n/).map(s=>s.trim()).filter(Boolean)});
+   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
    else if (mode==='suggestion') await request('suggestions','POST',body);
    else if (mode==='moderate') await request('suggestions/'+id,'PATCH',body);
@@ -1313,7 +1330,7 @@
  window.addEventListener('hashchange',openHash);
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
- window.TMCHub={onRender,clear,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
+ window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};
  onRender();
 })();

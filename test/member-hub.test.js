@@ -142,6 +142,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const result=await hub('dashboard','member');
   assert.deepEqual(result.body.events,[]);
   assert.equal(result.body.onboarding,true);
+  assert.equal(Object.hasOwn(result.body,'canManageEvents'),false);
+  assert.equal(Object.hasOwn(result.body,'canManageOpportunities'),false);
  });
 
  await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
@@ -237,12 +239,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const emptyFeed=await call('/tmc-events.ics');
   assert.equal(emptyFeed.status,200);
   assert.doesNotMatch(emptyFeed.body,/BEGIN:VEVENT/);
-  assert.equal((await hub('events','member')).body.publicCalendar,'/tmc-events.ics');
+  const eventsResponse=(await hub('events','member')).body;
+  assert.equal(eventsResponse.publicCalendar,'/tmc-events.ics');
+  assert.equal(Object.hasOwn(eventsResponse,'isAdmin'),false);
   const {published:optOut,...automatic}=event;
   const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop'});
   assert.equal(item.status,201);
   const id=item.body.item.id;
-  assert.equal((await hub('events/'+id,'events')).body.item.published,true);
+  const detail=(await hub('events/'+id,'events')).body;
+  assert.equal(detail.item.published,true);
+  assert.equal(Object.hasOwn(detail,'publicCalendar'),false);
   const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',location:'Private meeting address',published:false});
   assert.equal(privateByChoice.status,201);
   assert.equal((await hub('events/'+privateByChoice.body.item.id,'events')).body.item.published,false);
