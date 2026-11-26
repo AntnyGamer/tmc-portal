@@ -243,9 +243,17 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(item.status,201);
   const id=item.body.item.id;
   assert.equal((await hub('events/'+id,'events')).body.item.published,true);
-  const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',published:false});
+  const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',location:'Private meeting address',published:false});
   assert.equal(privateByChoice.status,201);
   assert.equal((await hub('events/'+privateByChoice.body.item.id,'events')).body.item.published,false);
+  const privateId=privateByChoice.body.item.id;
+  assert.equal((await hub('events/'+privateId,'events','PATCH',{...automatic,title:'Private by choice',location:'Private meeting address',revision:1})).status,200);
+  assert.equal((await hub('events/'+privateId,'events')).body.item.published,false);
+  const privateGoogle=await hub('calendar/event/'+privateId+'?format=google','member');
+  assert.equal(privateGoogle.status,303);
+  const privateDestination=new URL(privateGoogle.location);
+  assert.equal(privateDestination.searchParams.get('text'),'TMC event');
+  assert.equal(privateDestination.searchParams.has('location'),false);
   const privateAuto=await hub('events','events','POST',{...automatic,audience:'leadership',title:'Private automatic event'});
   assert.equal(privateAuto.status,201);
   assert.equal((await hub('events/'+privateAuto.body.item.id,'events')).body.item.published,false);
@@ -254,7 +262,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
   assert.match(feed.body,/LOCATION:Meeting hall/);
-  assert.doesNotMatch(feed.body,/Private by choice/);
+  assert.doesNotMatch(feed.body,/Private by choice|Private meeting address/);
   assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const google=await hub('calendar/event/'+id+'?format=google','member');
@@ -278,7 +286,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(withdrawn.includes('UID:'+uid));
   assert.match(withdrawn,/STATUS:CANCELLED/);
   assert.doesNotMatch(withdrawn,/New private title|LOCATION:Meeting hall/);
-  assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',revision:3})).status,200);
+  assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',published:true,revision:3})).status,200);
   const republished=(await call('/tmc-events.ics')).body;
   assert.match(republished,/SUMMARY:Public again/);
   assert.doesNotMatch(republished,/STATUS:CANCELLED/);
