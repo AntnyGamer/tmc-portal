@@ -2267,18 +2267,55 @@ test('setup reminder and participation preferences save in place without reopeni
 });
 
 test('recruitment prominently displays the referral code',async t=>{
+ const link='https://portal.example/?ref=ABCDEF23';
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],referrals:[],canManage:false});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,campaigns:[],referrals:[],canManage:false});
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
  assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
  assert.match(p.$('hubDialogContent').textContent,/Copy invitation/);
  assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral/);
+ let copied='',fallback='';
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
+ const invite=p.$('hubDialogContent').querySelector('[data-hub="copy-invite"]');
+ invite.click();await turn();await turn();
+ assert.ok(copied.includes(link));
+ assert.match(copied,/ABCDEF23.*Enter it when you activate/);
+ assert.equal(p.$('hubStatus').textContent,'Copied.');
+ p.w.navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied');};
+ p.w.prompt=(_label,value)=>{fallback=value;};
+ invite.click();await turn();await turn();
+ assert.equal(fallback,copied);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);
  assert.match(css,/\.hub-check input\[type=checkbox\]\s*\{[^}]*width:17px;height:17px;min-height:0/);
+});
+
+test('membership staff can select an overlapping campaign when verifying a referral',async t=>{
+ const campaigns=[{id:'1',title:'First campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
+  {id:'2',title:'Second campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
+  {id:'3',title:'Past campaign',starts_on:'2026-10-01',ends_on:'2026-10-31'}];
+ let saved;
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns,canManage:true,
+   referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:saved?'approved':'pending',
+    campaign:saved?'Second campaign':null,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
+  if(url==='/api/hub/recruitment/referrals/12'){saved=JSON.parse(opts.body);return json({ok:true});}
+ },{withHub:true});
+ p.activate();await turn();
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('[data-hub-form="referral-approve"]');
+ assert.ok(editor);
+ const field=editor.elements.namedItem('campaign_id');
+ assert.deepEqual([...field.options].map(o=>o.value).sort(),['','1','2']);
+ assert.equal(field.value,'');
+ field.value='2';
+ editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.deepEqual(saved,{status:'approved',campaign_id:'2'});
+ assert.ok(p.$('hubDialogContent').querySelector('[data-hub="referral-review"][data-value="qualifying"]'));
 });
 
 test('membership card shows a recorded date when available and an eight-character ID',async t=>{
@@ -3069,6 +3106,7 @@ test('first-time member can activate account using a one-time code without an ad
  assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,2);
  assert.equal(submitted.entry_type,'other');
  assert.equal(submitted.referral_code,'ABCDEF23');
+ assert.equal(new URL(p.w.location.href).searchParams.has('ref'),false);
  assert.equal(p.$('activationReferral').value,'');
  assert.equal(p.$('activationPassword').value,'');
 });

@@ -1007,14 +1007,19 @@ $('activationForm').addEventListener('submit',async event=>{
  event.preventDefault();if(!state.personId&&state.stage!=='activation')return;
  const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
  if(button.disabled)return;
- const password=$('activationPassword').value;
+ const password=$('activationPassword').value,referral=$('activationReferral').value.trim();
  if(password!==$('activationConfirm').value){showError('activationError',Error('Passwords do not match.'));return;}
  button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...($('activationReferral').value.trim()?{referral_code:$('activationReferral').value.trim()}:{})
+   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...(referral?{referral_code:referral}:{})
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
+  const url=new URL(location.href);
+  if(url.searchParams.has('ref')){
+   url.searchParams.delete('ref');history.replaceState(history.state,'',url);
+   $('hubReferralEntry').classList.add('hidden');$('hubReferralCode').textContent='';
+  }
   state.gateType=user.gateType||state.gateType;
   screen(user.admin?'admin':'member');await reload();
   notice('Account activated. Your personal password is now set.');

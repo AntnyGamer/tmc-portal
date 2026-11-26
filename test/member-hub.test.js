@@ -402,6 +402,40 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,200);
   assert.equal((await hub('recruitment','member')).body.referrals[0].rewarded_at,delivered.rewarded_at);
   assert.equal((await hub('recruitment/claim','events','POST',{code:'12345678-1234-1234-1234-123456789abc'})).status,404);
+  assert.equal((await hub('recruitment/campaigns','membership','POST',{...campaign,title:'Overlapping campaign'})).status,201);
+  assert.equal((await hub('recruitment/campaigns','membership','POST',{...campaign,title:'Past campaign',starts_on:date(Date.now()-86400000*10),ends_on:date(Date.now()-86400000*5)})).status,201);
+  const campaigns=(await hub('recruitment','membership')).body.campaigns;
+  const overlap=campaigns.find(c=>c.title==='Overlapping campaign');
+  const past=campaigns.find(c=>c.title==='Past campaign');
+  const {rows:[second]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label)
+   VALUES('Another Applicant','Other','{}','other','member') RETURNING id::text`);
+  const secondCode=await call('/api/people/'+second.id+'/activation','admin','POST',{});
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:second.id,code:secondCode.body.code,password:'Another applicant password',referral_code:code})).status,200);
+  const path='recruitment/referrals/'+second.id;
+  const pending=(await hub('recruitment','membership')).body.referrals.find(r=>r.referred_id===second.id);
+  assert.equal(pending.campaign,null);
+  assert.match(pending.referral_date,/^\d{4}-\d{2}-\d{2}$/);
+  assert.equal((await hub(path,'member','PATCH',{status:'approved',campaign_id:overlap.id})).status,403);
+  assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:past.id})).status,409);
+  assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:overlap.id})).status,200);
+  assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:overlap.id})).status,200);
+  assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:item.id})).status,409);
+  assert.equal((await hub(path,'membership','PATCH',{status:'qualifying'})).status,200);
+  assert.equal((await database.query('SELECT campaign_id::text FROM hub_referrals WHERE referred_id=$1',[second.id])).rows[0].campaign_id,overlap.id);
+  const {rows:[third]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address)
+   VALUES('Third Applicant','Other','{}','other','member','same@example.org') RETURNING id::text`);
+  await database.query("UPDATE people SET email_address='Same@example.org' WHERE id=4");
+  await database.query("INSERT INTO hub_member_codes(person_id,membership_id,referral_code) VALUES($1,'ZZZZZZZY','ZZZZZZZX')",[third.id]);
+  const thirdCode=await call('/api/people/'+third.id+'/activation','admin','POST',{});
+  const thirdActivate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',person_id:third.id,code:thirdCode.body.code,password:'Third applicant password',referral_code});
+  assert.equal((await thirdActivate('ZZZZZZZX')).status,409);
+  assert.equal((await thirdActivate(code)).status,409);
+  assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[third.id])).rows[0].password_hash,null);
+  await database.query("UPDATE people SET email_address=NULL WHERE id=4");
+  await database.query('UPDATE hub_recruitment_campaigns SET archived=TRUE');
+  assert.equal((await thirdActivate(code)).status,200);
+  const thirdReferral=(await database.query('SELECT campaign_id FROM hub_referrals WHERE referred_id=$1',[third.id])).rows[0];
+  assert.equal(thirdReferral.campaign_id,null);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{

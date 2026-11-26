@@ -643,8 +643,13 @@
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
   const referrals=data.referrals.map(item=>{
+   const campaigns=item.status==='pending'&&!item.campaign&&item.referral_date?data.campaigns.filter(c=>c.starts_on<=item.referral_date&&c.ends_on>=item.referral_date):[];
+   const verify=campaigns.length
+    ? details('Verify referral',form('referral-approve',
+      select('campaign_id','Campaign',{'':'No campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Verify',item.referred_id))
+    : button('referral-review','Verify',item.referred_id,'approved');
    const actions=item.referred_id && item.status!=='rejected' && !item.rewarded_at ?
-    (item.status==='pending'?button('referral-review','Verify',item.referred_id,'approved'):
+    (item.status==='pending'?verify:
      item.status==='approved'&&item.campaign?button('referral-review','Mark qualifying',item.referred_id,'qualifying'):'')+
     (item.status==='qualifying'&&item.has_reward?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     button('referral-review','Reject',item.referred_id,'rejected'):'';
@@ -961,7 +966,7 @@
    }
    if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
-   else status(text);
+   else window.prompt('Copy this text',text);
    return;
   }
   if (code==='poll-responses') {
@@ -1291,6 +1296,10 @@
     status('Preferences saved.');
     return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
+   else if (mode==='referral-approve') {
+    await request('recruitment/referrals/'+id,'PATCH',{status:'approved',campaign_id:body.campaign_id||null});
+    if(fresh(token,version))void refreshDashboard(true);
+   }
    else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
    else if (mode==='suggestion') await request('suggestions','POST',body);
