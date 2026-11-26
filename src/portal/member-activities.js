@@ -163,6 +163,16 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
  for (const [kind, area] of [['event','events'], ['opportunity','opportunities']]) {
   const base = '/api/hub/' + area;
   const manager = [...member, requireManager(area)];
+  if (kind === 'event') app.get(base + '/locations', ...manager, async (req,res) => {
+   const query = field(req.query.q, 'location search', 100);
+   if (query.length < 2) return res.json({items:[]});
+   const {rows} = await pool.query(`SELECT location,MAX(updated_at) AS last_used FROM hub_activities
+    WHERE kind='event' AND location<>'' AND POSITION(LOWER($1) IN LOWER(location))>0
+    GROUP BY location
+    ORDER BY (LEFT(LOWER(location),LENGTH($1))=LOWER($1)) DESC,MAX(updated_at) DESC,location
+    LIMIT 8`,[query]);
+   res.json({items:rows.map(row=>row.location)});
+  });
   app.get(base, ...member, async (req, res) => {
    const {start, end, archived, past} = req.query;
    const options = {
