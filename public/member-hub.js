@@ -18,7 +18,7 @@
  const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
   'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
   'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
- let availableZones;
+ let availableZones,zoneLabelCache;
  const zoneFormatters=new Map();
  const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
  function zoneFormatter(id) {
@@ -51,18 +51,29 @@
    availableZones=[...new Set([...commonZones,...supported.sort((a,b)=>zoneCity(a).localeCompare(zoneCity(b)))])];
   }
   // Retain valid legacy aliases and local zones absent from supportedValuesOf.
+  const instant=date?+new Date(date):Math.floor(Date.now()/60000)*60000;
   const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
   return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
-   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(zoneLabel(id,date))+'</option>').join('')+'</select></label>';
+   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(id,instant))+'</option>').join('')+'</select></label>';
+ }
+ function cachedZoneLabel(id,instant,local=false) {
+  const key=instant+':'+local;
+  if(zoneLabelCache?.key!==key)zoneLabelCache={key,labels:new Map()};
+  const labels=zoneLabelCache.labels;
+  if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local));
+  return labels.get(id);
  }
  function refreshZoneLabels(element,field) {
   const select=element.elements.namedItem('time_zone');
   const value=field.value;
-  const date=value?new Date(value+'Z'):new Date();
-  const key=value||'now';
+  const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
+  const key=String(instant);
   if(!select||select.dataset.labelDate===key)return;
   select.dataset.labelDate=key;
-  for(const option of select.options)option.textContent=zoneLabel(option.value,date,Boolean(value));
+  for(const option of select.options){
+   const label=cachedZoneLabel(option.value,instant,Boolean(value));
+   if(option.textContent!==label)option.textContent=label;
+  }
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
@@ -305,21 +316,21 @@
 
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline;
-  const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
+  const archived=Boolean(item.archived_at), closed=archived||(expanded&&+new Date(time)<=Date.now());
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
-  const responses=event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
+  const responses=!expanded||closed?'':event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
-  const calendar=event&&!archived?calendarLinks('event',item.id):'';
+  const calendar=expanded&&event&&!archived?calendarLinks('event',item.id):'';
   return `<article id="hub-item-${esc(item.id)}" tabindex="-1" class="hub-entry${expanded?' hub-highlight':''}">
    <h3>${heading}</h3><p class="muted">${esc(timeText)} · ${esc(modes[item.mode])}${seats?' · '+esc(seats):''}</p>
    ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
    ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
    ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
     <p class="muted">Organizer time zone · ${esc(zoneLabel(item.time_zone,time))}</p><div class="hub-tools">
-    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${closed?'':responses}${calendar}
+    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${responses}${calendar}
     ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:''}
    ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div><div id="hubParticipants"></div>'+

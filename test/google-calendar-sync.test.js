@@ -58,7 +58,7 @@ test('an ambiguous insert retry recovers owned event without duplicates',async()
   if(method==='POST')throw error(409);
   assert.equal(remoteId,id);assert.equal(data.summary,row.title);
  },calendar,row);
- assert.deepEqual(methods,['GET','POST','GET','PATCH']);
+ assert.deepEqual(methods,['GET','POST','GET']);
 });
 test('unrelated entries are never overwritten or deleted and API errors are retriable',async()=>{
  for(const active of [true,false]){
@@ -106,24 +106,37 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await tick();
  const oldId=[...remote.keys()][0];
  assert.equal(remote.get(oldId).summary,'Public original');
- await db.exec("UPDATE hub_activities SET title='Public edit',revision=2 WHERE id=1");
+ const writesBefore=calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length;
+ await db.exec("UPDATE hub_activities SET revision=2 WHERE id=1");
+ await tick();
+ assert.equal(calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length,writesBefore);
+ await db.exec("UPDATE hub_activities SET title='Public edit',revision=3 WHERE id=1");
  await tick();
  assert.equal(remote.get(oldId).summary,'Public edit');
- await db.exec("UPDATE hub_activities SET title='New private title',audience='leadership',published=FALSE,revision=3 WHERE id=1");
+ await db.exec("UPDATE hub_activities SET title='New private title',audience='leadership',published=FALSE,revision=4 WHERE id=1");
  access='reader';
  await assert.rejects(tick(),/not writable/);
  assert.equal(remote.size,1);
  access='writer';await tick();
  assert.equal(remote.size,0);
- await db.exec("UPDATE hub_activities SET title='Published again',audience='all',published=TRUE,revision=4 WHERE id=1");
+ await db.exec("UPDATE hub_activities SET title='Published again',audience='all',published=TRUE,revision=5 WHERE id=1");
  await tick();
  const newId=[...remote.keys()][0];
  assert.notEqual(newId,oldId);assert.equal(remote.get(newId).summary,'Published again');
- await db.exec("UPDATE hub_activities SET archived_at=NOW(),revision=5 WHERE id=1");
+ await db.exec("UPDATE hub_activities SET archived_at=NOW(),revision=6 WHERE id=1");
  await tick();
  assert.equal(remote.size,0);
  assert.doesNotMatch(JSON.stringify(calls),/New private title|Restricted title|Unpublished title|Opportunity/);
  ({rows}=await db.query('SELECT active,desired_revision,synced_revision FROM hub_google_calendar_sync ORDER BY publication_revision'));
  assert.equal(rows.length,2);
  assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision));
+});
+
+test('unchanged public event data avoids a redundant calendar write',async()=>{
+ const id=eventId(calendar,row),methods=[];
+ const existing={...eventData(id,row),start:{dateTime:'2026-12-01T18:30:00-05:00'},end:{dateTime:'2026-12-01T20:00:00-05:00'}};
+ await syncEvent(async(method,remoteId)=>{
+  methods.push(method);assert.equal(remoteId,id);return existing;
+ },calendar,{...row,desired_revision:2,description:'New private notes'});
+ assert.deepEqual(methods,['GET']);
 });

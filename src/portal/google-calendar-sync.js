@@ -81,6 +81,10 @@ async function syncEvent(request,calendarId,row){
   existing=await request('GET',id);
   if(existing.status==='cancelled'||!owned(existing,id))throw Error('Google Calendar event ID conflict.');
  }
+ // Google can return equivalent timestamps with a different UTC offset.
+ // A successful insert followed by a lost response also needs no second write.
+ if(existing.summary===data.summary&&Date.parse(existing.start?.dateTime)===Date.parse(data.start.dateTime)&&
+  Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime))return;
  const {id:unused,...patch}=data;
  await request('PATCH',id,patch,existing.etag);
 }
