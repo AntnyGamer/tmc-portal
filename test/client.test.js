@@ -3979,6 +3979,11 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EDT)');
  assert.equal(label('America/Los_Angeles'),'Los Angeles (PDT)');
+ // Editing an end on the other side of a DST transition cannot relabel the start.
+ editor.elements.ends.value='2027-12-01T19:30';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EDT)');
  assert.equal(picker.value,'America/New_York');
  // Manual typing and the native picker must retain the same wall-clock values.
  editor.elements.starts.value='2027-07-02T18:45';
