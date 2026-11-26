@@ -372,7 +372,7 @@
      <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
     </label>
     <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
-     <span id="hubGoogleCalendarLink" class="hidden">${link('https://calendar.google.com/calendar/r/settings/addbyurl','Open Google Calendar')}</span>
+     <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
      <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
     </div>
    </div>`):'';

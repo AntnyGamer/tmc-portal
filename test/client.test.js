@@ -1945,14 +1945,27 @@ test('members can access and copy the public calendar URL directly from Events',
  assert.ok(options.classList.contains('hidden'));
  google.click();assert.equal(google.getAttribute('aria-expanded'),'true');
  assert.equal(options.classList.contains('hidden'),false);
- assert.equal(p.$('hubGoogleCalendarLink').querySelector('a').href,'https://calendar.google.com/calendar/r/settings/addbyurl');
+ const googleLink=p.$('hubGoogleCalendarLink').querySelector('a');
+ assert.equal(googleLink.href,'https://calendar.google.com/calendar/r/settings/addbyurl');
+ assert.equal(googleLink.target,'_blank');
+ assert.equal(p.$('hubOtherCalendarLink').classList.contains('hidden'),true);
  other.click();assert.equal(google.getAttribute('aria-expanded'),'false');
  assert.equal(other.getAttribute('aria-expanded'),'true');
  assert.equal(p.$('hubOtherCalendarLink').classList.contains('hidden'),false);
+ assert.equal(p.$('hubGoogleCalendarLink').classList.contains('hidden'),true);
+ await turn();other.click();await turn();
+ assert.equal(other.getAttribute('aria-expanded'),'false');
+ assert.equal(options.classList.contains('hidden'),true);
+ other.click();await turn();
  p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
  await turn();
  assert.equal(clipboard,'https://portal.example/tmc-events.ics');
  assert.equal(p.$('hubStatus').textContent,'Copied.');
+ p.w.navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied');};
+ p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();await turn();
+ assert.equal(p.$('hubStatus').textContent,'Calendar URL selected.');
+ assert.equal(p.w.document.activeElement,p.$('hubCalendarUrl'));
+ assert.equal(p.$('hubCalendarUrl').selectionEnd,p.$('hubCalendarUrl').value.length);
 });
 
 test('Getting started saves checklist progress independently of participation preferences',async t=>{
@@ -4118,13 +4131,18 @@ test('resource library favorites and recent files uses a visible button',async t
 test('event archive, calendar, and upcoming tabs remain mutually exclusive',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url.startsWith('/api/hub/events'))return json({items:[],canManage:true});
+  if(url.startsWith('/api/hub/events'))return json({items:[],canManage:true,publicCalendar:null});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ assert.equal(p.$('hubCalendarUrl'),null);
  const select=async action=>{
   p.$('hubDialogContent').querySelector('[data-hub="'+action+'"]').click();await turn();await turn();
   const active=[...p.$('hubDialogContent').querySelectorAll('.hub-view-button[aria-pressed="true"]')];
   assert.deepEqual(active.map(button=>button.dataset.hub),[action]);
+  const url=new URL(p.requests.filter(r=>r.url.startsWith('/api/hub/events')).at(-1).url,'https://portal.example');
+  assert.equal(url.searchParams.has('past'),action==='event-archive');
+  assert.equal(url.searchParams.has('archived'),action==='event-archive');
+  assert.equal(url.searchParams.has('start'),action==='activity-calendar');
  };
  await select('event-archive');await select('activity-calendar');await select('event-archive');await select('activity-list');await select('activity-calendar');await select('activity-list');
 });
