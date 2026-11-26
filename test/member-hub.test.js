@@ -446,6 +446,48 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(thirdReferral.campaign_id,null);
  });
 
+ await t.test('Wix approval provisions one ordinary member and preserves the referral through activation',async()=>{
+  const {approvedApplicant,syncApproved}=require('../src/portal/wix-membership-sync');
+  const now=new Date(),from=new Date(+now-60000).toISOString();
+  const sponsor=(await hub('recruitment','member')).body.code;
+  const id='11111111-1111-4111-8111-111111111111';
+  const approved={id,status:'APPROVED',createdDate:now.toISOString(),loginEmail:'wix-new@example.org',
+   contact:{firstName:'Wix',lastName:'Applicant',customFields:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':{value:sponsor}}}};
+  assert.equal(approvedApplicant({...approved,status:'PENDING'},from),null);
+  assert.equal(approvedApplicant({...approved,createdDate:'2020-01-01'},from),null);
+  assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix',lastName:''}},from),null);
+  const deliveries=[];
+  const request=async(url,opts)=>{
+   assert.equal(url,'https://www.wixapis.com/members/v1/members/query');
+   assert.equal(opts.headers['wix-site-id'],'68de9035-aaf3-48d0-93b5-844476b75552');
+   return {ok:true,json:async()=>({members:[approved,{...approved,id:'22222222-2222-4222-8222-222222222222',status:'PENDING'}],metadata:{total:2}})};
+  };
+  let fail=true;
+  const deliver=async message=>{deliveries.push(message);if(fail)throw Error('simulated delivery failure');};
+  const opts={apiKey:'synthetic',from,key:process.env.SESSION_KEY,request,deliver};
+  const syncPool=new pg.Pool();
+  await syncApproved(syncPool,opts);
+  fail=false;
+  await syncApproved(syncPool,opts);
+  await syncApproved(syncPool,opts);
+  assert.equal(deliveries.length,2);
+  assert.equal(deliveries[0].idempotencyKey,deliveries[1].idempotencyKey);
+  assert.equal(deliveries[0].text,deliveries[1].text);
+  assert.match(deliveries[1].text,new RegExp('ref='+sponsor));
+  const {rows:[person]}=await database.query("SELECT p.id::text,p.is_admin,p.portal_type,p.other_label,p.email_enabled,p.password_hash,w.sent_at FROM people p JOIN wix_member_provisioning w ON w.person_id=p.id WHERE w.wix_id=$1",[id]);
+  assert.ok(person.sent_at);
+  assert.equal(person.is_admin,false);
+  assert.equal(person.portal_type,'other');
+  assert.equal(person.other_label,'member');
+  assert.equal(person.email_enabled,false);
+  assert.equal(person.password_hash,null);
+  const code=deliveries[1].text.match(/activation code is (\d{6})/)[1];
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'})).status,200);
+  const {rows:[referral]}=await database.query('SELECT status FROM hub_referrals WHERE referred_id=$1',[person.id]);
+  assert.equal(referral.status,'pending');
+  assert.equal((await database.query("SELECT count(*)::int AS count FROM people WHERE name='Wix Applicant'")).rows[0].count,1);
+ });
+
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{
   const poll={question:'Which meeting day?',options:['Monday','Friday'],anonymous:true,audience:'all'};
   assert.equal((await hub('polls','member','POST',poll)).status,403);

@@ -2,7 +2,6 @@
 const crypto = require('node:crypto');
 const qrcode = require('qrcode-generator');
 const {problem, requiredId, field, choice, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
-const {publicPortalOrigin} = require('../notifications/email-delivery');
 
 const schema = `
  ALTER TABLE people ADD COLUMN IF NOT EXISTS member_since DATE;
@@ -70,9 +69,9 @@ function referralCode(value) {
  return shortCodePattern.test(short) ? short : null;
 }
 
-async function recordActivationReferral(db,id,value) {
+async function recordActivationReferral(db,id,value,optional=false) {
  const code=referralCode(value);
- if(!code) throw problem('Enter a valid referral code.');
+ if(!code){if(optional)return;throw problem('Enter a valid referral code.');}
  const {rowCount}=await db.query(`INSERT INTO hub_referrals(referred_id,referrer_id,campaign_id)
   SELECT applicant.id,sponsor.person_id,
    (SELECT CASE WHEN COUNT(*)=1 THEN MIN(id) END FROM hub_recruitment_campaigns
@@ -83,7 +82,7 @@ async function recordActivationReferral(db,id,value) {
    AND COALESCE(applicant.member_since,applicant.created_at::date) BETWEEN CURRENT_DATE-90 AND CURRENT_DATE
    AND (p.email_address IS NULL OR applicant.email_address IS NULL OR lower(p.email_address)<>lower(applicant.email_address))
   ON CONFLICT DO NOTHING`,[id,code]);
- if(!rowCount) throw problem('This referral code is ineligible or already recorded.',409);
+ if(!rowCount&&!optional) throw problem('This referral code is ineligible or already recorded.',409);
 }
 
 function settings(env) {
@@ -278,11 +277,11 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
   const {application} = settings(process.env);
-  const share = new URL(application || publicPortalOrigin());
+  const share = new URL(application || 'https://www.themoralcoalition.org/apply-to-join');
   share.searchParams.set('ref',codes.referral_code);
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:codes.referral_code,link:share.href,qr:referralQR(share.href),applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
+  res.json({code:codes.referral_code,link:share.href,qr:referralQR(share.href),applicationConfigured:true,campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
