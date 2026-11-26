@@ -230,7 +230,8 @@
    if(version!==sessionVersion||serial!==f.serial||revision!==f.reportRevision||!alertDialog.open||$('acknowledgmentsReport').classList.contains('hidden'))return;
    $('acknowledgmentsReportHeading').textContent=data.title||'Acknowledgments';
    const persons=Array.isArray(data.people)?data.people:[];
-   const done=persons.filter(p=>p.acknowledged_at).length;
+   let done=0;
+   for(const person of persons)if(person.acknowledged_at)done++;
    $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
     persons.map(p=>`<div class="acknowledgment-row"><span>${escapeHtml(p.name)} <small>${escapeHtml(p.portal_type)}</small></span>
      <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(dateTimeString(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
