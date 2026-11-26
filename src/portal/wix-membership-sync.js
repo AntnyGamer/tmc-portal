@@ -25,7 +25,7 @@ function approvedApplicant(member,from){
  if(!email||!first||!last||name.length>100)return null;
  const code=member.contact?.customFields?.[REFERRAL_FIELD]?.value;
  const referral=typeof code==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(code)?code.toUpperCase():null;
- return {id:member.id,email,name,referral};
+ return {id:member.id,email,name,referral,contactId:uuid.test(member.contactId||'')?member.contactId:null};
 }
 function activationCode(key,id,expires){
  const bytes=crypto.createHmac('sha256',key).update('wix-portal-activation:'+id+':'+new Date(expires).toISOString()).digest();
@@ -51,6 +51,24 @@ async function listApproved(apiKey,from,request=fetch){
   if(offset+data.members.length>=data.metadata.total||!data.members.length)break;
  }
  return applicants;
+}
+
+async function recoverContactReferral(pool,applicant,apiKey,request){
+ if(applicant.referral||!applicant.contactId)return applicant;
+ // A contact-only field may not be included in the Members API response.
+ // Existing accounts already have a stored snapshot; do not reread their contacts.
+ const existing=await pool.query(`SELECT 1 FROM wix_member_provisioning WHERE wix_id=$1
+  UNION ALL SELECT 1 FROM people WHERE lower(name)=lower($2) OR lower(email_address)=lower($3) LIMIT 1`,
+  [applicant.id,applicant.name,applicant.email]);
+ if(existing.rowCount)return applicant;
+ const response=await request('https://www.wixapis.com/contacts/v4/contacts/'+applicant.contactId+'?fields=info.extendedFields',{
+  headers:{Authorization:apiKey,'wix-site-id':SITE_ID},redirect:'error',signal:AbortSignal.timeout(15000)
+ });
+ if(!response.ok)throw Error('Wix contact query failed.');
+ const data=await response.json();
+ if(!data.contact||data.contact.id!==applicant.contactId)throw Error('Unexpected Wix contact response.');
+ const value=data.contact.info?.extendedFields?.items?.[REFERRAL_FIELD];
+ return {...applicant,referral:typeof value==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(value)?value.toUpperCase():null};
 }
 
 async function provision(pool,applicant,key,now=Date.now()){
@@ -100,7 +118,7 @@ async function syncApproved(pool,{apiKey,from,key,request=fetch,deliver=sendEmai
  const applicants=await listApproved(apiKey,from,request);
  for(const applicant of applicants){
   try{
-   const pending=await provision(pool,applicant,key);
+   const pending=await provision(pool,await recoverContactReferral(pool,applicant,apiKey,request),key);
    if(!pending)continue;
    const url=new URL(publicPortalOrigin());
    if(pending.referral)url.searchParams.set('ref',pending.referral);
@@ -115,7 +133,7 @@ function startWixMembershipSync(pool,key){
  // Explicit opt-in, forward-only cutoff, and main branch only. Preview
  // environments must never provision actual members or send activation emails.
  const apiKey=process.env.WIX_MEMBERSHIP_API_KEY,from=process.env.WIX_MEMBERSHIP_SYNC_FROM;
- if(process.env.RENDER_GIT_BRANCH!=='main'||!apiKey||!from||!Number.isFinite(Date.parse(from))||!emailAvailable())return ()=>{};
+ if(process.env.RENDER_GIT_BRANCH!=='main'||process.env.RENDER_IS_PULL_REQUEST==='true'||!apiKey||!from||!Number.isFinite(Date.parse(from))||!emailAvailable())return ()=>{};
  let running=false,stopped=false;
  const tick=async()=>{
   if(running||stopped)return;

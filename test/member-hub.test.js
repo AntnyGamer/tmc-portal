@@ -452,12 +452,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const sponsor=(await hub('recruitment','member')).body.code;
   const id='11111111-1111-4111-8111-111111111111';
   const approved={id,status:'APPROVED',createdDate:now.toISOString(),loginEmail:'wix-new@example.org',
-   contact:{firstName:'Wix',lastName:'Applicant',customFields:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':{value:sponsor}}}};
+   contactId:'33333333-3333-4333-8333-333333333333',contact:{firstName:'Wix',lastName:'Applicant',customFields:{}}};
   assert.equal(approvedApplicant({...approved,status:'PENDING'},from),null);
   assert.equal(approvedApplicant({...approved,createdDate:'2020-01-01'},from),null);
   assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix',lastName:''}},from),null);
   const deliveries=[];
   const request=async(url,opts)=>{
+   if(url.includes('/contacts/v4/contacts/')){
+    assert.equal(url,'https://www.wixapis.com/contacts/v4/contacts/'+approved.contactId+'?fields=info.extendedFields');
+    return {ok:true,json:async()=>({contact:{id:approved.contactId,info:{extendedFields:{items:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':sponsor}}}}})};
+   }
    assert.equal(url,'https://www.wixapis.com/members/v1/members/query');
    assert.equal(opts.headers['wix-site-id'],'68de9035-aaf3-48d0-93b5-844476b75552');
    return {ok:true,json:async()=>({members:[approved,{...approved,id:'22222222-2222-4222-8222-222222222222',status:'PENDING'}],metadata:{total:2}})};
