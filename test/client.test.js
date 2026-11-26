@@ -3595,3 +3595,10 @@ test('portal navigation exposes account overview but not donations to ordinary m
  p.$('profilePortalLink').click();
  assert.equal(p.$('app').dataset.page,'home');
 });
+
+test('assignment empty states have centered, padded text and portal logo backgrounds are transparent',()=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.person:has\(>\.empty\)>\.empty\{[^}]*padding:20px 8px;text-align:center/);
+ assert.match(css,/\.portal-sidebar-brand img\{[^}]*background:transparent/);
+ assert.match(css,/\.portal-member-summary-brand img\{[^}]*background:transparent/);
+});
