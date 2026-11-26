@@ -92,11 +92,11 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  });
  app.get(PUBLIC_CALENDAR_PATH, async (req, res) => {
   if (!publicCalendarFeed()) return res.sendStatus(404);
-  const {rows} = await pool.query(`SELECT id::text,title,starts_at,ends_at,updated_at,archived_at,revision
+  const {rows} = await pool.query(`SELECT id::text,title,starts_at,ends_at,updated_at,archived_at,revision,location
    FROM hub_activities WHERE kind='event' AND published AND audience='all'
     AND COALESCE(archived_at,ends_at)>NOW()-INTERVAL '90 days'
    UNION ALL
-   SELECT item_id::text,'TMC event removed from public calendar',starts_at,ends_at,withdrawn_at,withdrawn_at,revision
+   SELECT item_id::text,'TMC event removed from public calendar',starts_at,ends_at,withdrawn_at,withdrawn_at,revision,''::text AS location
     FROM hub_calendar_withdrawals WHERE withdrawn_at>NOW()-INTERVAL '90 days'
    ORDER BY starts_at,id`);
   const origin=rows.length?publicPortalOrigin():null;
