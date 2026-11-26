@@ -671,3 +671,27 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #portalNotificationsHost #portalAllNotifications{display:none}
 #portalNotificationsHost .notifications-footer{padding:16px 20px}
 #portalNotificationsHost .notifications-footer .small-btn{width:auto;align-self:flex-start}
+
+/* A consistent membership card preview and entry experience. */
+.portal-member-summary{max-width:660px;background:linear-gradient(135deg,#382044,#6a427b);color:white;border-radius:17px;padding:24px 26px;box-shadow:0 8px 22px #38204418}
+.portal-member-summary-brand{display:flex;align-items:center;gap:10px;margin-bottom:23px;font-size:12px;font-weight:700;letter-spacing:.045em;text-transform:uppercase}
+.portal-member-summary-brand img{background:white;border-radius:7px;object-fit:contain;flex:none}
+.portal-member-active{margin-left:auto;border:1px solid #ffffff65;background:#ffffff16;border-radius:999px;padding:5px 9px;font-size:10px;letter-spacing:0;text-transform:none}
+.portal-member-summary h3{font-size:clamp(22px,4vw,29px);margin:0 0 5px;line-height:1.2;overflow-wrap:anywhere}
+.portal-member-summary p{margin:6px 0;color:#ecdfef;font-size:13px;line-height:1.5}
+.portal-member-summary .portal-member-id{font-size:11px;letter-spacing:.035em;margin-top:18px}
+.portal-member-id strong{display:block;color:white;font-family:monospace;font-size:19px;letter-spacing:.1em}
+.portal-member-summary button{margin-top:13px;color:#482b56;background:#fff;border:0;min-height:40px}
+.portal-member-summary button:hover{background:#f2e9f6}
+#login.center-screen,#identity.center-screen,#activation.center-screen{background:radial-gradient(ellipse at 20% 10%,#efe5f6 0,transparent 55%),#f7f6fa;padding:28px 16px}
+#login .login-card,#identity .login-card,#activation .login-card{width:min(100%,410px);padding:30px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #3820440c}
+#login .login-card h1,#identity .login-card h1,#activation .login-card h1{font-size:28px;letter-spacing:-.9px;color:#382044}
+#login .login-card .primary,#identity .login-card .primary,#activation .login-card .primary{min-height:46px;border-radius:10px}
+:root[data-theme=dark] :is(#login,#identity,#activation).center-screen{background:#18141f}
+:root[data-theme=dark] :is(#login,#identity,#activation) .login-card{background:#292232;border-color:#44374e}
+:root[data-theme=dark] :is(#login,#identity,#activation) .login-card h1{color:#eee5f4}
+@media(max-width:480px){
+ .portal-member-summary{padding:20px 16px}
+ .portal-member-summary-brand{gap:8px;font-size:10px}
+ :is(#login,#identity,#activation) .login-card{padding:24px 19px}
+}
