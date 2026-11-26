@@ -201,3 +201,25 @@ test('queue leases prevent overlapping workers from sending duplicate Google eve
  assert.equal(row.claim_token,null);
  assert.equal(row.lease_until,null);
 });
+
+test('calendar queue schema upgrades existing rows without losing publication state',async t=>{
+ const db=await PGlite.create();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE hub_activities(id BIGINT PRIMARY KEY);
+  CREATE TABLE hub_google_calendar_sync(
+   calendar_id TEXT NOT NULL,item_id BIGINT NOT NULL REFERENCES hub_activities(id) ON DELETE CASCADE,
+   publication_revision INTEGER NOT NULL,desired_revision INTEGER NOT NULL,synced_revision INTEGER NOT NULL DEFAULT 0,
+   active BOOLEAN NOT NULL,retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+   PRIMARY KEY(calendar_id,item_id,publication_revision));
+  INSERT INTO hub_activities VALUES(7);
+  INSERT INTO hub_google_calendar_sync(calendar_id,item_id,publication_revision,desired_revision,synced_revision,active)
+   VALUES('legacy@group.calendar.google.com',7,1,2,1,TRUE);`);
+ await db.exec(schema);
+ const {rows:[columns]}=await db.query(`SELECT
+  EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='hub_google_calendar_sync' AND column_name='claim_token') AS has_claim,
+  EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='hub_google_calendar_sync' AND column_name='lease_until') AS has_lease,
+  EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='hub_google_calendar_sync' AND column_name='last_error') AS has_error`);
+ assert.deepEqual(columns,{has_claim:true,has_lease:true,has_error:true});
+ const {rows}=await db.query('SELECT item_id,desired_revision,synced_revision FROM hub_google_calendar_sync');
+ assert.deepEqual(rows,[{item_id:7,desired_revision:2,synced_revision:1}]);
+});
