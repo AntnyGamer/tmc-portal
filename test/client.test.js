@@ -3980,10 +3980,20 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  assert.equal(label('America/New_York'),'New York (EDT)');
  assert.equal(label('America/Los_Angeles'),'Los Angeles (PDT)');
  assert.equal(picker.value,'America/New_York');
- editor.elements.ends.value='2027-07-01T19:30';
+ // Manual typing and the native picker must retain the same wall-clock values.
+ editor.elements.starts.value='2027-07-02T18:45';
+ editor.elements.starts.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.starts.value,'2027-07-02T18:45');
+ editor.elements.ends.value='2027-07-02T19:45';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.ends.value,'2027-07-02T19:45');
  picker.value='UTC';
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(saved.time_zone,'UTC');
+ assert.equal(saved.starts,'2027-07-02T18:45');
+ assert.equal(saved.ends,'2027-07-02T19:45');
  assert.equal(saved.occurrence,'earlier');
 });
 
@@ -4008,7 +4018,7 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
  assert.equal(posted.published,false);
 });
 
-test('event list cards keep RSVP and calendar actions visible',async t=>{
+test('event list cards group RSVP and calendar actions into collapsed controls',async t=>{
  const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',
   location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+86400000).toISOString(),
   ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
@@ -4018,9 +4028,12 @@ test('event list cards keep RSVP and calendar actions visible',async t=>{
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
- assert.ok(card.querySelector('[data-hub="rsvp"][data-value="going"]'));
- assert.ok([...card.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
- assert.ok([...card.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
+ const rsvp=card.querySelector('[data-hub="rsvp"][data-value="going"]');
+ assert.ok(rsvp);assert.equal(rsvp.closest('details').open,false);
+ const calendar=[...card.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
+ assert.ok(calendar);assert.equal(calendar.open,false);
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
 });
 
 test('the later repeated DST time remains selectable only when the clock repeats',async t=>{
@@ -4066,4 +4079,31 @@ test('admins can see Google Calendar synchronization health in Events',async t=>
 test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/#app :is\([^)]*\.profile-action[^)]*\.task[^)]*\.portal-shortcut/);
+});
+
+test('event location editor suggests saved locations and supports keyboard selection',async t=>{
+ const item={id:'71',kind:'event',title:'Location test',description:'Test',audience:'all',mode:'in_person',
+  starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
+  location:'Meeting hall',meeting_url:'',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/71')return json({item,canManage:true});
+  if(url==='/api/hub/events/locations?q=Meet')return json({items:['Meeting hall','Meeting room']});
+  if(url==='/api/hub/events/71'&&options?.method==='PATCH')return json({ok:true});
+ },{withHub:true});
+ p.w.location.hash='#event-71';p.activate();await turn();await turn();
+ const manage=[...p.$('hubDialogContent').querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Manage event');
+ assert.ok(manage);manage.open=true;
+ const edit=[...manage.querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Edit event details');
+ assert.ok(edit);edit.open=true;
+ const form=edit.querySelector('form[data-hub-form="activity"]');
+ const location=form.elements.location;
+ location.value='Meet';location.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
+ assert.equal(options.length,2);
+ location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(location.value,'Meeting hall');
+ assert.equal(location.getAttribute('aria-expanded'),'false');
 });
