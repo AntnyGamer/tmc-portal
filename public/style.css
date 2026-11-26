@@ -740,3 +740,16 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app :is(#resourcesMessage,#announcementsMessage)>.portal-empty-state{margin:0}
 :root[data-theme=dark] .resource-preview-stage .portal-empty-state{background:#292331;border-color:#493d53;color:#b6aebe}
 @media(max-width:550px){#app .portal-empty-state{min-height:44px;padding:10px;font-size:12px}}
+
+/* Make card boundaries clearer in the mobile portal without changing desktop styles. */
+@media screen and (max-width:850px){
+ #app :is(.hub-panel,.hub-utility,.hub-tool-card,.dashboard-metric,.hub-onboarding-tip,.people-list,.profile-hero,.profile-stat,.profile-panel,.resource-row,.donation-grid,.hub-details,.hub-calendar-day,.portal-empty-state),
+ #app .portal-panel[open],
+ #app .portal-panel .announcement-row,
+ #app .portal-more-grid .portal-nav-item,
+ #portalNotificationsHost .notifications-panel,
+ #app #leaders .person:has(>.empty)>.portal-empty-state,
+ #app #leaders>.portal-empty-state,
+ .resource-preview-stage .portal-empty-state,
+ :is(#login,#identity,#activation) .login-card{border-width:2px}
+}
