@@ -3908,3 +3908,50 @@ test('member lookup ignores stale requests and clears suggestions on lock',async
  assert.equal(p.$('hubMemberSuggestions'),null);
  assert.doesNotMatch(p.$('hubDialogContent').textContent,/Private name/);
 });
+
+test('membership notification refresh does not miss a new count during an in-flight list',async t=>{
+ let count=1,loads=0,finishOld;
+ const item=id=>({id,kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null});
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(loads===1)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[item('9'),item('8')],nextCursor:null});
+  }
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ assert.equal(typeof finishOld,'function');
+ count=2;await p.client.refreshNotifications();await turn();
+ finishOld(json({items:[item('8')],nextCursor:null}));await turn();await turn();
+ assert.equal(loads,2);
+ assert.equal(p.w.document.querySelectorAll('.hub-extra-notices .unread').length,2);
+ assert.equal(p.$('notificationBadge').textContent,'2');
+});
+test('member search cannot display a previous member save confirmation on a different editor',async t=>{
+ let finishSave;
+ const item=name=>({id:name==='Alex'?'21':'22',name,member_since:'2026-04-27',recognition_note:''});
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=Alex')return json({items:[item('Alex')]});
+  if(url==='/api/hub/members?q=Ben')return json({items:[item('Ben')]});
+  if(url==='/api/hub/members/21'&&options.method==='PATCH')return new Promise(resolve=>{finishSave=resolve;});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const choose=async name=>{
+  form.elements.name.value=name;
+  form.querySelector('[type=submit]').click();await turn();await turn();
+ };
+ await choose('Alex');
+ p.$('hubMemberResults').querySelector('[type=submit]').click();await turn();
+ assert.equal(typeof finishSave,'function');
+ await choose('Ben');
+ assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'22');
+ finishSave(json({ok:true}));await turn();await turn();
+ assert.notEqual(p.$('hubStatus').textContent,'Membership details saved.');
+});

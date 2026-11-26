@@ -638,7 +638,8 @@
   const announcementCount=counts.announcement_unread ?? 0;
   if (hubCount!==unreadHub) {
    unreadHub=hubCount;
-   hubNeedsRefresh=true;
+   // A list requested before the count changed may not contain the new state.
+   invalidateNoticeList();
   }
   if (announcementCount!==unreadAnnouncements) {
    if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList();
@@ -870,6 +871,7 @@
  function lookupMembers(element,immediate=false) {
   closeMemberSearch();
   const field=element.elements.namedItem('name'),query=field.value.trim();
+  status('');
   $('hubMemberResults').replaceChildren();
   if(!query)return;
   const popup=element.querySelector('.hub-member-suggestions');
@@ -998,7 +1000,7 @@
    if (mode==='find-member') {lookupMembers(element,true);return;}
    if (mode==='member-since') {
     await request('members/'+id,'PATCH',body);
-    if (fresh(token,version)) status('Membership details saved.');
+    if (fresh(token,version)&&element.isConnected) status('Membership details saved.');
     return;
    }
    if (mode==='onboarding') {
@@ -1020,7 +1022,7 @@
     if (sessionVersion===version && dialog.open && view===section && !$('hubStatus').textContent) status('Saved.');
    }
   } catch(error) {
-   if(fresh(token,version)){
+   if(fresh(token,version)&&element.isConnected){
     if(errorField)errorField.textContent=error.message;else status(error.message);
    }
   }
