@@ -246,7 +246,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop'});
   assert.equal(item.status,201);
   const id=item.body.item.id;
-  assert.equal((await hub('events/'+id,'events')).body.item.published,true);
+  const detail=(await hub('events/'+id,'events')).body;
+  assert.equal(detail.item.published,true);
+  assert.equal(Object.hasOwn(detail,'publicCalendar'),false);
   const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',location:'Private meeting address',published:false});
   assert.equal(privateByChoice.status,201);
   assert.equal((await hub('events/'+privateByChoice.body.item.id,'events')).body.item.published,false);

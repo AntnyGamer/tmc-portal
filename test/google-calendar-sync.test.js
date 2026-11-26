@@ -140,7 +140,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  assert.ok(new Date((await calendarSyncStatus(pool,credentials)).next_retry_at)>new Date());
  const beforeRetry=calls.length;await tick();assert.equal(calls.length,beforeRetry);
  await db.exec('UPDATE hub_google_calendar_sync SET retry_at=NOW()');
- const forbidden=Object.assign(Error('PRIVATE_RAW_ERROR'),{response:{status:403,data:{error:{errors:[{reason:'accessNotConfigured',message:'PRIVATE_RAW_ERROR'}]}}}});
+ const forbidden=Object.assign(Error('PRIVATE_RAW_ERROR'),{response:{status:403,data:{error:{errors:[{reason:'unknown'},{reason:'accessNotConfigured',message:'PRIVATE_RAW_ERROR'}],details:[{reason:'forbidden'}]}}}});
  const backoff={failures:1};
  await assert.rejects(syncPending(pool,calendar,async()=>{throw forbidden;},()=>{},backoff),/PRIVATE_RAW_ERROR/);
  const status403=await calendarSyncStatus(pool,credentials);

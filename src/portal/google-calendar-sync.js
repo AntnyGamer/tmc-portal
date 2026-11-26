@@ -67,9 +67,15 @@ function errorLabel(error){
  if(error?.message==='Google Calendar event ownership mismatch.')return 'Calendar event ownership mismatch.';
  const code=statusCode(error);
  const body=error?.response?.data?.error;
- const reasons=[...(Array.isArray(body?.errors)?body.errors.map(e=>e?.reason):[]),...(Array.isArray(body?.details)?body.details.map(e=>e?.reason):[])];
- const reason=reasons.map(r=>googleReasons.get(r)).find(Boolean);
- return code?(reason?reason+' ('+code+').':'Google Calendar request failed ('+code+').'):'Google Calendar synchronization failed.';
+ if(!code)return 'Google Calendar synchronization failed.';
+ for(const entries of [body?.errors,body?.details]){
+  if(!Array.isArray(entries))continue;
+  for(const entry of entries){
+   const reason=googleReasons.get(entry?.reason);
+   if(reason)return reason+' ('+code+').';
+  }
+ }
+ return 'Google Calendar request failed ('+code+').';
 }
 
 function calendarClient({id,credentials}){

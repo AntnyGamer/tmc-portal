@@ -68,8 +68,9 @@ function registerMemberHub(app, dependencies) {
    (SELECT file_id,'recent',viewed_at AS at FROM hub_resource_shortcuts
    WHERE person_id=$1 AND scope=$2 AND viewed_at IS NOT NULL AND $3=0 ORDER BY viewed_at DESC,file_id LIMIT 8)
    ORDER BY at DESC,file_id`,[req.user.personId,scope,offset]);
-  const favorites=storedRows.filter(row=>row.section==='favorites');
-  const rows = [...favorites.slice(0,8),...storedRows.filter(row=>row.section==='recent')];
+  const favorites=[],recent=[];
+  for(const row of storedRows)(row.section==='favorites'?favorites:recent).push(row);
+  const rows = [...favorites.slice(0,8),...recent];
   const checked = new Map();
   const paths = new Map();
   const items = {favorites:[],recent:[],...(favorites.length>8?{nextOffset:offset+8}:{})};

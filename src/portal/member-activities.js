@@ -188,7 +188,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const id = requiredId(req.params.id, safeId);
    const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManage(req.user, area)});
    if (!item) throw problem('This item is unavailable.', 404);
-   res.json({item,canManage:canManage(req.user,area),...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
+   res.json({item,canManage:canManage(req.user,area)});
   });
   app.post(base, ...manager, async (req, res) => {
    const values = activityInput(req.body || {}, kind);

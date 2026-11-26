@@ -2320,7 +2320,7 @@ $('markNotificationsRead').addEventListener('click',async()=>{
   await api('/api/notifications/read',{method:'POST'});
   notifications.moreRevision++;notifications.loadingMore=false;
   const markedAt=new Date().toISOString();
-  notifications.items=notifications.items.map(item=>({...item,read_at:item.read_at||markedAt}));
+  notifications.items=notifications.items.map(item=>item.read_at?item:{...item,read_at:markedAt});
   notifications.unread=0;notifications.rendered=null;renderNotifications();
   window.TMCHub?.allNoticesRead();
   await refreshNotifications({force:true});
