@@ -93,6 +93,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
   (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (4,'opportunity','Opportunity','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
+ await db.exec("UPDATE hub_activities SET location='Private staff room' WHERE id=2");
  const remote=new Map(),calls=[];
  let fail=true,access='writer';
  const request=async(method,id,data)=>{
@@ -144,7 +145,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await db.exec("UPDATE hub_activities SET archived_at=NOW(),revision=6 WHERE id=1");
  await tick();
  assert.equal(remote.size,0);
- assert.doesNotMatch(JSON.stringify(calls),/New private title|Restricted title|Unpublished title|Opportunity/);
+ assert.doesNotMatch(JSON.stringify(calls),/New private title|Restricted title|Unpublished title|Opportunity|Private staff room/);
  ({rows}=await db.query('SELECT active,desired_revision,synced_revision,claim_token,lease_until,last_error FROM hub_google_calendar_sync ORDER BY publication_revision'));
  assert.equal(rows.length,2);
  assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision&&row.claim_token===null&&row.lease_until===null&&!row.last_error));
@@ -177,9 +178,9 @@ test('queue leases prevent overlapping workers from sending duplicate Google eve
  await db.exec(`CREATE TABLE hub_activities (
   id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
   published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
-  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ);
+  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,location TEXT NOT NULL DEFAULT '');
  `+schema);
- await db.exec(`INSERT INTO hub_activities VALUES
+ await db.exec(`INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
   (1,'event','One public event','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
  let beginAccess,releaseAccess;
  const accessStarted=new Promise(resolve=>{beginAccess=resolve;});
