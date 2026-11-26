@@ -4061,6 +4061,11 @@ test('the later repeated DST time remains selectable only when the clock repeats
  editor.elements.occurrence.value='later';
  editor.elements.occurrence.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EST)');
+ // Changing the end time must not reset a deliberately selected repeated start time.
+ editor.elements.ends.value='2026-11-01T03:00';
+ editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.occurrence.value,'later');
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(saved.occurrence,'later');
 });
