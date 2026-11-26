@@ -29,8 +29,8 @@ function registerMemberHub(app, dependencies) {
   const user = req.user;
   const now = new Date();
   const [events,opportunities,{rows:[onboarding]}] = await Promise.all([
-   listActivities(pool,user,'event',{start:now,limit:4}),
-   listActivities(pool,user,'opportunity',{start:now,limit:4}),
+   listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
+   listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
    pool.query(`SELECT COALESCE(p.member_since>=CURRENT_DATE-30 AND NOT COALESCE(h.onboarding_dismissed,FALSE)
     AND COALESCE(cardinality(h.onboarding_steps),0)<$2,FALSE) AS show,
     COALESCE(cardinality(h.onboarding_steps),0) AS completed

@@ -1675,23 +1675,102 @@ test('member hub initiates authenticated task navigation from one notification a
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],onboarding:true});
   if(url==='/api/hub/notices')return json({items:[],nextCursor:null});
   if(url==='/api/notifications')return json({notifications:notices.map(item=>({...item,read_at:opened&&item.id==='8'?'2026-11-26T18:00:00Z':null})),unread_count:opened?1:2});
-  if(url==='/api/notifications/8/open'&&options.method==='POST'){opened=true;return json({id:'101'});}
-  if(url==='/api/tasks/101/detail')return json({task:{id:'101',person_id:'1',owner:'Synthetic Admin',title:'Specific <assignment>',status:'current',due_date:'2026-11-28'}});
+  if(url==='/api/notifications/8/open'&&options.method==='POST'){opened=true;return json({id:'101',status:'current',personId:'1'});}
  },{withHub:true});
  p.activate();await p.client.refreshNotifications();
+ p.client.state.tasks=[{id:'101',person_id:'1',title:'Specific <assignment>',status:'current',due_date:'2026-11-28'}];
+ p.client.render();
+ const row=p.$('assignment-101');
  assert.match(p.$('hubWelcome').textContent,/Welcome, Synthetic/);
  assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
+ assert.equal(p.w.document.querySelector('.hub-nav button:last-child').textContent,'Getting started');
+ assert.equal(p.w.document.querySelector('.portal-shortcuts button:last-child').textContent,'Getting started');
+ assert.ok(p.$('shortcutResources').closest('.hub-utility'));
  p.$('notificationsList').querySelector('button[data-item="8"]').click();
  await turn();await turn();
  assert.ok(opened);
- assert.equal(p.$('hubAssignmentDialog').open,true);
- assert.equal(p.$('hubAssignmentTitle').textContent,'Specific <assignment>');
- assert.equal(p.$('hubAssignmentContent').querySelector('assignment'),null);
+ assert.equal(p.$('hubAssignmentDialog').open,false);
+ assert.equal(p.$('assignment-101'),row,'opening an already visible task reuses its row');
+ assert.equal(p.requests.some(request=>request.url==='/api/tasks/101/detail'||request.url==='/api/overview?active=1'),false);
+ assert.ok(row.querySelector('button[aria-controls="hubAssignmentDialog"]'),'calendar options remain available on the assignment');
  assert.equal(p.$('notificationBadge').textContent,'1');
  assert.equal(p.$('notificationsList').querySelector('.unread button').dataset.item,'7');
- p.$('hubAssignmentContent').querySelector('button[data-hub="task-workspace"]').click();await turn();
  assert.ok(p.$('assignment-101').classList.contains('hub-highlight'));
  assert.equal(p.w.document.activeElement,p.$('assignment-101'));
+ p.client.render();
+ assert.ok(p.$('assignment-101').classList.contains('hub-highlight'));
+ assert.equal(p.w.document.activeElement,p.$('assignment-101'));
+});
+
+test('a notification link after sign-in uses the in-flight overview and opens the future assignment',async t=>{
+ let finishOverview;
+ const future={id:'204',person_id:'1',title:'Future assignment from email',status:'future'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications/9/open'&&options.method==='POST')return json({id:future.id,status:'future',personId:'1'});
+  if(url==='/api/overview?active=1')return new Promise(resolve=>{finishOverview=resolve;});
+ },{withHub:true});
+ p.w.location.hash='#notice-9';
+ await turn();
+ assert.equal(p.requests.some(request=>request.url==='/api/notifications/9/open'),false);
+ p.activate();
+ const initialOverview=p.client.reload({background:true});
+ await turn();
+ finishOverview(json({people:p.client.state.people,tasks:[future],ranks:p.client.state.ranks}));
+ await initialOverview;await turn();
+ assert.ok(p.$('assignment-204').classList.contains('hub-highlight'));
+ assert.equal(p.w.document.activeElement,p.$('assignment-204'));
+ assert.equal(p.$('hubAssignmentDialog').open,false);
+ assert.equal(p.client.state.view,'future');
+ assert.equal(p.requests.filter(request=>request.url==='/api/overview?active=1').length,1);
+ assert.equal(p.requests.some(request=>request.url.startsWith('/api/tasks/')),false);
+});
+
+test('assignment notices open completed tasks in their archive and handle inaccessible targets',async t=>{
+ const completedTask={id:'303',person_id:'1',title:'Older completed assignment',notes:'Saved archive notes',
+  status:'completed',completed_at:'2026-11-03T12:00:00Z',owner:'Synthetic Admin'};
+ const items=[
+  {id:'3',task_id:'303',kind:'completed',task_title:completedTask.title,actor_name:'Synthetic Admin',created_at:'2026-11-26T17:00:00Z'},
+  {id:'2',task_id:'101',kind:'unassigned',task_title:'Assignment handed off',actor_name:'Synthetic Admin',created_at:'2026-11-26T16:00:00Z'}
+ ];
+ const read=new Set();
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:items.map(item=>({...item,read_at:read.has(item.id)?'2026-11-26T18:00:00Z':null})),unread_count:items.length-read.size});
+  if(url==='/api/notifications/3/open'&&options.method==='POST'){read.add('3');return json({id:'303',status:'completed',personId:'1',completedTask});}
+  if(url==='/api/notifications/2/open'&&options.method==='POST'){read.add('2');return json({id:'101',status:null});}
+  if(url==='/api/archive?before=older-page')return json({tasks:[completedTask],nextCursor:null});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ Object.assign(p.client.archive,{loaded:true,nextCursor:'older-page',tasks:[{...completedTask,id:'304',title:'Latest completed assignment'}]});
+ p.$('notificationsList').querySelector('button[data-item="3"]').click();
+ await turn();await turn();
+ assert.equal(p.$('hubAssignmentDialog').open,false);
+ assert.equal(p.$('archiveToggle').open,true);
+ assert.match(p.$('completed-assignment-303').textContent,/Saved archive notes/);
+ assert.equal(p.w.document.activeElement,p.$('completed-assignment-303'));
+ await p.client.loadArchive();
+ assert.equal(p.w.document.querySelectorAll('#completed-assignment-303').length,1);
+ assert.equal(p.w.document.activeElement,p.$('completed-assignment-303'));
+ p.$('notificationsList').querySelector('button[data-item="2"]').click();
+ await turn();await turn();
+ assert.equal(p.$('assignment-101').classList.contains('hub-highlight'),false);
+ assert.match(p.$('notice').textContent,/assignment is unavailable/);
+ assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+ assert.equal(p.requests.some(request=>request.url.startsWith('/api/tasks/')),false);
+});
+
+test('member profile skips the Drive count for the hidden dashboard metric',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[],path:[]});
+ },{withContent:true});
+ Object.assign(p.client.state,{gateType:'other',personId:'1',personName:'Member',people:[{id:'1',name:'Member'}]});
+ p.client.screen('member');await turn();
+ p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.equal(p.requests.some(request=>request.url.startsWith('/api/resources/recent-count')),false);
 });
 
 test('member hub resolves a retained event deep link after sign-in and changes an RSVP',async t=>{

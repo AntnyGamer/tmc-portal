@@ -108,13 +108,15 @@ async function lockedActivity(db, actor, id, kind, manage) {
  return item;
 }
 
-async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100} = {}) {
+async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
- const {rows} = await db.query(`SELECT a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
+ const fields = summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,p.response' :
+  `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
   a.make_assignment,a.published,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
-  (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken
+  (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
+ const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
   WHERE a.kind=$2 AND ($3 OR a.audience='all' OR a.audience=$4)
    AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND a.kind='event' AND p.response IN ('going','maybe')))

@@ -111,7 +111,7 @@
   return pending;
  }
  async function updateNewResourceCount(){
-  if(!authenticated())return;
+  if(!authenticated()||(state.gateType==='other'&&!state.admin))return;
   if(f.newFilesRequest)return f.newFilesRequest;
   const version=sessionVersion,serial=f.serial;
   const pending=(async()=>{

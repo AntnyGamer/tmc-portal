@@ -57,7 +57,9 @@ const pendingRequests=new Map();
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('tmc-session'):null;
 const tasksByPerson=new Map();
 let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity,lastTaskRenderAt=Date.now();
-const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null};
+const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null,focusedId:null,focusedTask:null};
+let overviewRequest=null;
+let highlightedTaskId=null;
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
@@ -72,7 +74,7 @@ function resetPagedCollection(cache,key='items'){
  cache.loading=false;
  cache.revision++;
  if(key==='tasks'){
-  cache.rendered=null;
+  cache.rendered=null;cache.focusedId=null;cache.focusedTask=null;
   clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
  }
 }
@@ -189,7 +191,7 @@ function clearPrivateData(){
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
- overviewLoaded=false;$('overviewError').classList.add('hidden');
+ overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
  $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
@@ -352,7 +354,14 @@ function refreshDeadlines(){
  if(filterChanged&&state.overdueOnly)render();
  window.TMCContent?.onRender();
 }
-async function reload({background=false}={}){
+function reload(options){
+ const pending=loadOverview(options);
+ overviewRequest=pending;
+ const clear=()=>{if(overviewRequest===pending)overviewRequest=null;};
+ void pending.then(clear,clear);
+ return pending;
+}
+async function loadOverview({background=false}={}){
  const version=sessionVersion,revision=++overviewRevision;
  let d;
  try{
@@ -505,8 +514,9 @@ function taskRow(t,p,isOverdue){
  const history=t.has_history?`<details class="cycle-history" data-task-id="${taskId}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
+ const calendar=owns&&(t.due_at||t.due_date)?`<button class="inline-button" type="button" data-hub="task" data-item="${taskId}" aria-haspopup="dialog" aria-controls="hubAssignmentDialog" aria-label="Calendar options for ${taskTitle}">Calendar</button>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- return `<li class="task" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${calendar}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
  if(!authenticated())return;
@@ -520,6 +530,7 @@ function render(){
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const focusedAssignment=highlightedTaskId&&active?.id==='assignment-'+highlightedTaskId?active.id:null;
  const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
@@ -626,6 +637,7 @@ function render(){
   }
  }
  if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ if(focusedAssignment)$(focusedAssignment)?.focus({preventScroll:true});
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
  if(state.admin&&$('activityToggle').open&&!activity.loaded)loadActivity();
@@ -634,7 +646,7 @@ async function loadArchive(){
  if(!authenticated()||archive.loading||(archive.loaded&&!archive.nextCursor))return;
  const version=sessionVersion,revision=archive.revision;
  archive.loading=true;$('loadArchiveMore').disabled=true;
- if(!archive.loaded)$('archivedTasks').textContent='Loading completed tasks…';
+ if(!archive.loaded&&!archive.focusedTask)$('archivedTasks').textContent='Loading completed tasks…';
  try{
   const data=await api('/api/archive'+(archive.nextCursor?'?before='+encodeURIComponent(archive.nextCursor):''));
   if(version!==sessionVersion||revision!==archive.revision||!authenticated())return;
@@ -642,14 +654,16 @@ async function loadArchive(){
   archive.tasks.push(...data.tasks);archive.nextCursor=data.nextCursor;archive.loaded=true;renderArchive();
  }catch(error){
   if(version===sessionVersion&&revision===archive.revision&&authenticated()){
-   if(!archive.loaded)$('archivedTasks').textContent='Unable to load completed tasks.';
+   if(!archive.loaded&&!archive.focusedTask)$('archivedTasks').textContent='Unable to load completed tasks.';
    $('loadArchiveMore').textContent='Retry';$('loadArchiveMore').classList.remove('hidden');notice(error.message);
   }
  }finally{if(version===sessionVersion&&revision===archive.revision){archive.loading=false;$('loadArchiveMore').disabled=false;}}
 }
 function renderArchive(){
  if(!authenticated())return;
- const completed=archive.tasks,now=Date.now(),undoWindow=5*60_000;
+ const includesFocused=archive.focusedTask&&archive.tasks.some(task=>same(task.id,archive.focusedId));
+ const completed=archive.focusedTask&&!includesFocused?[archive.focusedTask,...archive.tasks]:archive.tasks;
+ const now=Date.now(),undoWindow=5*60_000;
  const undoDeadlines=new Map();
  let nextExpiry=Infinity;
  for(const task of completed){
@@ -661,15 +675,23 @@ function renderArchive(){
    nextExpiry=Math.min(nextExpiry,expires);
   }
  }
- const content=JSON.stringify([state.admin,state.personId,completed,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoDeadlines.keys()]]);
+ const content=JSON.stringify([state.admin,state.personId,completed,archive.focusedId,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoDeadlines.keys()]]);
  if(content!==archive.rendered){
+  const focusedRow=archive.focusedId?'completed-assignment-'+archive.focusedId:null;
+  const restoreFocus=focusedRow&&document.activeElement.id===focusedRow;
   const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
    const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
    const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
-   return `<div class="archived"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+   const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
+   return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty">No completed tasks.</p>';
+  if(restoreFocus){
+   const row=$(focusedRow);
+   row?.focus({preventScroll:true});
+   row?.scrollIntoView?.({block:'nearest'});
+  }
   archive.rendered=content;
  }
  clearTimeout(archiveUndoTimer);archiveUndoTimer=null;
@@ -677,6 +699,20 @@ function renderArchive(){
   archiveUndoTimer=setTimeout(()=>{archiveUndoTimer=null;renderArchive();},Math.max(1,nextExpiry-now+1));
  }
  $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
+}
+function archivedTask(id){
+ return archive.tasks.find(task=>same(task.id,id))||(same(archive.focusedTask?.id,id)?archive.focusedTask:null);
+}
+function showArchivedAssignment(task){
+ archive.focusedId=String(task.id);
+ const index=archive.tasks.findIndex(entry=>same(entry.id,task.id));
+ if(index>=0){
+  if(archive.tasks[index]!==task)archive.tasks[index]={...archive.tasks[index],...task};
+  archive.focusedTask=null;
+ }else archive.focusedTask=task;
+ $('archiveToggle').open=true;
+ renderArchive();
+ return $('completed-assignment-'+task.id);
 }
 async function undoCompletion(id){
  if(taskActions.has(String(id)))return;
@@ -2056,7 +2092,7 @@ $('notice').addEventListener('click',async e=>{
 $('loadArchiveMore').addEventListener('click',loadArchive);
 $('archivedTasks').addEventListener('click',async e=>{
  const b=e.target.closest('button[data-action]');if(!b)return;
- const t=archive.tasks.find(t=>same(t.id,b.dataset.id));if(!t)return;
+ const t=archivedTask(b.dataset.id);if(!t)return;
  if(b.dataset.action==='undo'){if(same(t.person_id,state.personId))await undoCompletion(t.id);return;}
  if(b.dataset.action!=='restore'||!state.admin||taskActions.has(String(t.id)))return;
  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;

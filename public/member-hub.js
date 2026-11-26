@@ -42,6 +42,7 @@
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
+ let taskJumpRevision=0, highlightedAssignment=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -67,11 +68,15 @@
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
   $('hubWelcome').textContent = greeting ? 'Welcome, ' + greeting : 'My dashboard';
-  const assigned = state.tasks.filter(task => same(task.person_id,state.personId) && task.status!=='completed');
-  const due = task => task.due_at || task.due_date || task.repeat_at;
-  const byDue = task => due(task) ? Date.parse(due(task)) : Infinity;
-  assigned.sort((a,b)=>byDue(a)-byDue(b) || Number(a.status==='future')-Number(b.status==='future'));
-  const html = assigned.slice(0,3).map(task => {
+  const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
+   ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
+   : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
+  const ranked=assigned.map(task=>{
+   const deadline=Date.parse(task.due_at||task.due_date||task.repeat_at);
+   return {task,deadline:Number.isFinite(deadline)?deadline:Infinity};
+  });
+  ranked.sort((a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future'));
+  const html = ranked.slice(0,3).map(({task}) => {
    const caption = task.due_at ? dateTimeString(task.due_at) : task.due_date ? dateString(task.due_date) : task.repeat_at ? dateTimeString(task.repeat_at) : '';
    return dashboardRow('task',task.title,task.id,caption ? (task.repeat_at?'Resets ':'Due ')+caption : task.status==='future'?'Future assignment':'Ready to work on');
   }).join('');
@@ -252,6 +257,7 @@
 
  async function openTask(id) {
   if (!validId(id)) return;
+  taskJumpRevision++;
   const version=sessionVersion, token=++taskRevision;
   if (dialog.open) dialog.close();
   $('hubAssignmentTitle').textContent='Assignment';
@@ -269,6 +275,66 @@
   } catch(error) { if (version===sessionVersion && token===taskRevision) $('hubAssignmentContent').textContent=error.message; }
  }
  let taskRevision=0;
+
+ async function goToAssignment(id,target={},token=++taskJumpRevision) {
+  if (!validId(id)) return;
+  if (target.status===null) throw Error('This assignment is unavailable.');
+  const version=sessionVersion;
+  const current=()=>version===sessionVersion&&token===taskJumpRevision&&authenticated();
+  const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
+  const cached=()=>{
+   const task=target.status==='completed'?archivedTask(id):activeTask()||(!target.status&&archivedTask(id));
+   return task&&(!target.status||task.status===target.status)&&(!target.personId||same(task.person_id,target.personId))?task:null;
+  };
+  if (dialog.open) dialog.close();
+  if (taskDialog.open) taskDialog.close();
+  let task=target.completedTask||cached();
+  if (!task && target.status!=='completed' && overviewRequest) {
+   await overviewRequest.catch(()=>{});
+   if (!current()) return;
+   task=cached();
+  }
+  if (!task && (target.status==='current'||target.status==='future')) {
+   await reload({background:true});
+   if (!current()) return;
+   task=activeTask();
+  }
+  if (!task) {
+   const {task:detail}=await api('/api/tasks/'+id+'/detail');
+   if (!current()) return;
+   if (detail.status==='completed') task=detail;
+   else {
+    if (!activeTask()) await (overviewRequest||reload({background:true}));
+    if (!current()) return;
+    task=activeTask();
+   }
+  }
+  if (!task) throw Error('This assignment is unavailable.');
+  let row;
+  if (task.status==='completed' && !overviewLoaded && overviewRequest) {
+   await overviewRequest.catch(()=>{});
+   if (!current()) return;
+  }
+  if (highlightedTaskId) $('assignment-'+highlightedTaskId)?.classList.remove('hub-highlight');
+  highlightedTaskId=task.status==='completed'?null:id;
+  if (task.status==='completed') row=showArchivedAssignment(task);
+  else {
+   row=$('assignment-'+id);
+   if (!row) {
+    state.view=task.status;state.overdueOnly=false;state.upcomingOnly=false;
+    state.mineOnly=same(task.person_id,state.personId);state.peopleFilter='all';
+    $('peopleSearch').value='';
+    render();
+    row=$('assignment-'+id);
+   }
+  }
+  if (!row) throw Error('This assignment is unavailable.');
+  if (highlightedAssignment!==row) highlightedAssignment?.classList.remove('hub-highlight');
+  highlightedAssignment=row;
+  row.classList.add('hub-highlight');
+  row.focus({preventScroll:true});
+  row.scrollIntoView?.({block:'center'});
+ }
 
  async function participants(id,initialButton) {
   const token=revision,version=sessionVersion,activeView=view;
@@ -553,6 +619,7 @@
   if (!validId(id)) return;
   const version=sessionVersion;
   const own=action==='notice';
+  const jump=own?++taskJumpRevision:null;
   const cache=own?notifications.items:hubNotices;
   const item=cache.find(entry=>entry.id===id);
   toggleNotifications(false);
@@ -564,7 +631,10 @@
    if (!own) renderNotices();
    noticeRead();
   } else if (!item) void refreshNotifications({force:true});
-  if (own) return openTask(target.id);
+  if (own) {
+   if (jump===taskJumpRevision) return goToAssignment(target.id,target,jump);
+   return;
+  }
   if (target.kind==='resource') return openResource(target.id);
   if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
  }
@@ -584,14 +654,14 @@
   try {
    if (kind==='resource') await openResource(id);
    else if (!validId(id)) return;
-   else if (kind==='task') await openTask(id);
+   else if (kind==='task') await goToAssignment(id);
    else if (kind==='notice'||kind==='hub-notice') await openNotice(kind,id);
    else await open(kind==='event'?'events':'opportunities',id);
   } catch(error) { if (authenticated()) notice(error.message); }
  }
 
  function clear() {
-  revision++;taskRevision++;
+  revision++;taskRevision++;taskJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
@@ -622,22 +692,7 @@
   if (code==='library') return openExternalControl('shortcutResources');
   if (code==='preferences') return openExternalControl('openSettings');
   if (code==='task') return openTask(id);
-  if (code==='task-workspace') {
-   let task=state.tasks.find(task=>same(task.id,id));
-   if (!task) {
-    const version=sessionVersion;
-    await reload({background:true});
-    if (version!==sessionVersion) return;
-    task=state.tasks.find(task=>same(task.id,id));
-   }
-   taskDialog.close();state.view=value==='future'?'future':'current';state.overdueOnly=false;state.upcomingOnly=false;
-   state.mineOnly=Boolean(task&&same(task.person_id,state.personId));
-   $('peopleSearch').value='';state.peopleFilter='all';render();
-   const row=$('assignment-'+id);
-   if (row) { row.classList.add('hub-highlight');row.focus();row.scrollIntoView?.({block:'center'}); }
-   else notice('This assignment is unavailable.');
-   return;
-  }
+  if (code==='task-workspace') return goToAssignment(id,{status:value});
   if (code==='resource') return openResource(id,resources.scope);
   if (code==='more-favorites') {
    const token=revision,version=sessionVersion;

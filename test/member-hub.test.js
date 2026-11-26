@@ -117,6 +117,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const made=await hub('events','events','POST',event);
   assert.equal(made.status,201,JSON.stringify(made.body));
   const id=made.body.item.id;
+  const summary=(await hub('dashboard','member')).body.events.find(item=>item.id===id);
+  assert.deepEqual(Object.keys(summary).sort(),['deadline','id','mode','response','starts_at','title']);
   const rsvp=(account,response)=>hub('events/'+id+'/response',account,'POST',{response});
   assert.equal((await rsvp('member','going')).status,200);
   assert.equal((await rsvp('peer','going')).status,409);
@@ -240,13 +242,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const record=recipient.body.notifications.find(item=>item.task_id===id);
   assert.ok(record);
   assert.equal((await call('/api/notifications/'+record.id+'/open','peer','POST')).status,404);
-  assert.equal((await call('/api/notifications/'+record.id+'/open','member','POST')).body.id,id);
+  const openPath='/api/notifications/'+record.id+'/open';
+  assert.deepEqual((await call(openPath,'member','POST')).body,{id,status:'current',personId:'4'});
   assert.equal((await call('/api/notifications','member')).body.notifications.find(item=>item.id===record.id).read_at!==null,true);
   assert.equal((await hub('calendar/task/'+id,'peer')).status,404);
   assert.match((await hub('calendar/task/'+id,'member')).body,/DTSTART;VALUE=DATE/);
   assert.equal(new URL((await hub('calendar/task/'+id+'?format=google','member')).location).searchParams.get('text'),'TMC assignment deadline');
+  assert.equal((await call('/api/tasks/'+id+'/complete','member','POST')).status,200);
+  const completed=(await call(openPath,'member','POST')).body;
+  assert.equal(completed.status,'completed');
+  assert.equal(completed.completedTask.id,id);
+  assert.equal(completed.completedTask.title,'My private task');
   assert.equal((await call('/api/tasks/'+id,'admin','DELETE')).status,200);
   assert.equal((await call('/api/tasks/'+id+'/detail','member')).status,404);
+  assert.deepEqual((await call(openPath,'member','POST')).body,{id,status:null});
  });
 
  await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{

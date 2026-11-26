@@ -896,7 +896,8 @@ app.get('/api/tasks/:id/detail',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);
  if(!id)return res.status(400).json({error:'Invalid assignment ID.'});
  const {rows:[task]}=await pool.query(`SELECT t.id::text,t.person_id::text,t.title,t.notes,t.status,
-  to_char(t.due_date,'YYYY-MM-DD') AS due_date,t.due_at,t.completed_at,p.name AS owner
+  to_char(t.due_date,'YYYY-MM-DD') AS due_date,t.due_at,COALESCE(t.completed_at,t.created_at) AS completed_at,
+  t.goal_count,t.progress_count,t.repeat_days,p.name AS owner
   FROM tasks t JOIN people p ON p.id=t.person_id WHERE t.id=$1 AND t.deleted_at IS NULL
   AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3)`,
   [id,visibleGroup(req.user),personalProfileId(req.user)]);
@@ -1383,13 +1384,21 @@ app.post('/api/notifications/read',session,requireMember,async(req,res,next)=>{t
 app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);
  if(!id)return res.status(400).json({error:'Invalid notification ID.'});
+ const group=visibleGroup(req.user),self=personalProfileId(req.user);
  const {rows:[notice]}=await pool.query(`UPDATE notification_recipients r SET read_at=COALESCE(r.read_at,NOW())
   FROM task_notifications n JOIN tasks t ON t.id=n.task_id JOIN people p ON p.id=t.person_id
   WHERE r.notification_id=n.id AND n.id=$1 AND r.person_id=$2
-   AND ($3::text IS NULL OR p.portal_type=$3 OR n.kind='unassigned') RETURNING n.task_id::text`,
- [id,req.user.personId,visibleGroup(req.user)]);
+   AND ($3::text IS NULL OR p.portal_type=$3 OR n.kind='unassigned')
+  RETURNING n.task_id::text,t.person_id::text,t.status,t.deleted_at,p.portal_type,
+   CASE WHEN t.status='completed' THEN json_build_object(
+    'id',t.id::text,'person_id',t.person_id::text,'status',t.status,'title',t.title,'notes',t.notes,
+    'completed_at',COALESCE(t.completed_at,t.created_at),'goal_count',t.goal_count,'progress_count',t.progress_count,
+    'due_date',to_char(t.due_date,'YYYY-MM-DD'),'due_at',t.due_at,'repeat_days',t.repeat_days,'owner',p.name) END AS completed_task`,[id,req.user.personId,group]);
  if(!notice)return res.status(404).json({error:'This notification is unavailable.'});
- res.json({id:notice.task_id});
+ const visible=!notice.deleted_at&&(group===null||notice.portal_type===group)&&(self===null||sameId(notice.person_id,self));
+ res.json({id:notice.task_id,status:visible?notice.status:null,
+  ...(visible?{personId:notice.person_id}:{}),
+  ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
 registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,signingKey:SESSION_KEY});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));

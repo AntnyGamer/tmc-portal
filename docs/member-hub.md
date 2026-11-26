@@ -19,7 +19,7 @@ The contribution history shows a member’s completed assignments, completed rec
 
 Cards can be printed or saved as PDFs using the browser print dialog. Membership IDs are eight characters. The verification link reports current status and the signed ID. Cards issued with either ID format remain verifiable until their links expire. Verification expires within 31 days and stops immediately when the account is deactivated, removed, or its credential version changes.
 
-Getting started saves each checklist item as it is checked. Participation and recognition preferences are saved separately. Members can reopen the checklist from Member tools.
+Getting started saves each checklist item as it is checked. Participation and recognition preferences are saved separately. Members can reopen the checklist from the main navigation and find the Resources library under Member tools.
 
 Poll voting allows one vote per account. Anonymous polls reveal aggregate results after closing and omit named responses from organizer tools. The database retains a per-account vote to enforce uniqueness. Feedback and event proposals are available to their submitter and authorized moderators.
 
@@ -42,6 +42,8 @@ The public TMC site opens its application as a Wix popup. The default referral l
 ## Notifications and rollout
 
 In-app notifications mark one item read when it opens, and the existing Mark all read control covers assignments, announcements, and membership updates. Announcement acknowledgment remains a separate action. Rescheduling and cancelling events notify relevant respondents, while ordinary edits preserve read state. A reminder is generated for a Going RSVP within 24 hours of the event while the portal is running. ICS event exports also include a 24-hour reminder, which can fire independently of the portal host.
+
+Assignment notifications jump to the highlighted assignment in Current, Future, or Completed tasks. A member can use the Calendar button on their dated assignment to add it to Google Calendar or download an ICS file.
 
 Email for existing task and announcement categories links directly to the relevant item. Existing VAPID configuration also supports encrypted push deep links on devices that have saved their subscription keys. On older subscriptions, the member can open Settings → Push notifications and save their choices once. Event reminders and membership updates are a separate push opt-in. Devices with older endpoint-only subscriptions continue to receive generic alerts for their existing choices. External mail and push provider delivery require the deployment’s existing credentials and must be verified in a staging environment.
 

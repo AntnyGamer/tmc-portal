@@ -11,9 +11,9 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.47e3efb704d2.css">
- <script defer src="/assets/app.7a7c575c0662.js"></script>
- <script defer src="/content-features.js?v=38b03a2652b9"></script>
- <script defer src="/member-hub.js?v=9c256ea2c424"></script>
+ <script defer src="/assets/app.d7d2e429d949.js"></script>
+ <script defer src="/content-features.js?v=75b8f58fe8bb"></script>
+ <script defer src="/member-hub.js?v=a56f67bc0181"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -105,7 +105,7 @@
     <nav class="hub-nav" aria-label="Member hub">
      <button type="button" data-hub="events">Events</button>
      <button type="button" data-hub="opportunities">Volunteer</button>
-     <button type="button" data-hub="library">Resources</button>
+     <button type="button" data-hub="onboarding" aria-haspopup="dialog" aria-controls="hubDialog">Getting started</button>
     </nav>
     <div class="hub-home-grid">
      <section class="hub-panel" aria-labelledby="hubAssignmentsHeading">
@@ -132,11 +132,11 @@
     <nav class="hub-utility" aria-labelledby="hubToolsHeading">
      <h2 id="hubToolsHeading">Member tools</h2>
      <div>
+      <button id="shortcutResources" type="button" class="text-btn" aria-haspopup="dialog" aria-controls="resourcesDialog">Resources</button>
       <button type="button" class="text-btn" data-hub="profile">Membership history</button>
       <button type="button" class="text-btn" data-hub="resources">Saved &amp; recent files</button>
       <button type="button" class="text-btn" data-hub="engagement">Polls &amp; feedback</button>
       <button type="button" class="text-btn" data-hub="recruitment">Recruitment</button>
-      <button type="button" class="text-btn" data-hub="onboarding">Getting started</button>
      </div>
     </nav>
    </section>
@@ -184,7 +184,7 @@
    <nav class="portal-shortcuts" aria-label="Portal sections">
     <button id="shortcutTasks" type="button" class="portal-shortcut" aria-controls="leaders">My Tasks</button>
     <button id="shortcutUpdates" type="button" class="portal-shortcut" aria-haspopup="dialog" aria-controls="announcementsDialog">Announcements</button>
-    <button id="shortcutResources" type="button" class="portal-shortcut" aria-haspopup="dialog" aria-controls="resourcesDialog">Resources</button>
+    <button type="button" class="portal-shortcut" data-hub="onboarding" aria-haspopup="dialog" aria-controls="hubDialog">Getting started</button>
    </nav>
    <section id="emailPendingNotice" class="email-pending-notice hidden" role="status" aria-live="polite">
     <div class="email-pending-copy">
