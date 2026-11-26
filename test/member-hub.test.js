@@ -253,15 +253,17 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const feed=await call('/tmc-events.ics');
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
+  assert.match(feed.body,/LOCATION:Meeting hall/);
   assert.doesNotMatch(feed.body,/Private by choice/);
-  assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|Meeting hall|VALARM/);
+  assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const google=await hub('calendar/event/'+id+'?format=google','member');
   assert.equal(google.status,303);
   const destination=new URL(google.location);
   assert.equal(destination.origin,'https://calendar.google.com');
   assert.equal(destination.searchParams.get('text'),'Public TMC workshop');
-  assert.doesNotMatch(google.location,/meet\.example|Meeting hall/);
+  assert.equal(destination.searchParams.get('location'),'Meeting hall');
+  assert.doesNotMatch(google.location,/meet\.example/);
   process.env.TMC_PUBLIC_CALENDAR='false';
   const {published,...edit}=event;
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Rescheduled public TMC workshop',revision:1})).status,200);
@@ -275,7 +277,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const withdrawn=(await call('/tmc-events.ics')).body;
   assert.ok(withdrawn.includes('UID:'+uid));
   assert.match(withdrawn,/STATUS:CANCELLED/);
-  assert.doesNotMatch(withdrawn,/New private title/);
+  assert.doesNotMatch(withdrawn,/New private title|LOCATION:Meeting hall/);
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',revision:3})).status,200);
   const republished=(await call('/tmc-events.ics')).body;
   assert.match(republished,/SUMMARY:Public again/);
