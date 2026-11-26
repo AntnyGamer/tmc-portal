@@ -61,11 +61,15 @@ const owned=(event,id)=>event?.id===id&&event.extendedProperties?.private?.tmcPo
 const statusCode=error=>Number(error?.response?.status||error?.status||0);
 const missing=error=>[404,410].includes(statusCode(error));
 
+const googleReasons=new Map([['accessNotConfigured','Calendar API not enabled'],['SERVICE_DISABLED','Calendar API not enabled'],['insufficientPermissions','Insufficient Google permissions'],['ACCESS_TOKEN_SCOPE_INSUFFICIENT','Insufficient Google permissions'],['forbidden','Google access forbidden'],['rateLimitExceeded','Google rate limit exceeded'],['userRateLimitExceeded','Google rate limit exceeded'],['quotaExceeded','Google quota exceeded'],['dailyLimitExceeded','Google quota exceeded'],['calendarUsageLimitsExceeded','Google calendar usage limit exceeded'],['forbiddenForNonOrganizer','Event organizer permission required']]);
 function errorLabel(error){
  if(error?.message==='Google Calendar is not writable.')return 'Google Calendar is not writable.';
  if(error?.message==='Google Calendar event ownership mismatch.')return 'Calendar event ownership mismatch.';
  const code=statusCode(error);
- return code?'Google Calendar request failed ('+code+').':'Google Calendar synchronization failed.';
+ const body=error?.response?.data?.error;
+ const reasons=[...(Array.isArray(body?.errors)?body.errors.map(e=>e?.reason):[]),...(Array.isArray(body?.details)?body.details.map(e=>e?.reason):[])];
+ const reason=reasons.map(r=>googleReasons.get(r)).find(Boolean);
+ return code?(reason?reason+' ('+code+').':'Google Calendar request failed ('+code+').'):'Google Calendar synchronization failed.';
 }
 
 function calendarClient({id,credentials}){
@@ -194,7 +198,7 @@ async function calendarSyncStatus(pool,env=process.env){
   lastSuccessAt:status?.last_success_at??null,lastError:status?.last_error??null};
 }
 
-async function syncPending(pool,id,request,log=console.error){
+async function syncPending(pool,id,request,log=console.error,backoff={failures:0}){
  if(!await reconcile(pool,id))return false;
  const {token,rows}=await claimPending(pool,id);
  // An empty or leased queue does not prove the Google credentials work.
@@ -205,14 +209,18 @@ async function syncPending(pool,id,request,log=console.error){
  try{
   const access=await request('GET',null);
   if(!['writer','owner'].includes(access?.accessRole))throw Error('Google Calendar is not writable.');
+  backoff.failures=0;
  }catch(error){
   const label=errorLabel(error);
-  await pool.query(`UPDATE hub_google_calendar_sync SET claim_token=NULL,lease_until=NULL,last_error=$3
-   WHERE calendar_id=$1 AND claim_token=$2`,[id,token,label]);
+  backoff.failures=Math.min(backoff.failures+1,6);
+  const delay=Math.min(1800,60*2**(backoff.failures-1));
+  await pool.query(`UPDATE hub_google_calendar_sync SET claim_token=NULL,lease_until=NULL,last_error=$3,
+   retry_at=NOW()+$4::int*INTERVAL '1 second'
+   WHERE calendar_id=$1 AND claim_token=$2`,[id,token,label,delay]);
   await updateSyncStatus(pool,id,{success:false,error:label});
   throw error;
  }
- let failed=false,processed=false;
+ let failed=false,processed=false,firstError=null;
  for(const row of rows){
   const keys=[id,row.item_id,row.publication_revision,token,row.desired_revision,row.active];
   try{
@@ -238,8 +246,9 @@ async function syncPending(pool,id,request,log=console.error){
   }catch(error){
    failed=true;
    const label=errorLabel(error);
+   firstError??=label;
    // Never print API request details or credentials. Retry without blocking event saves.
-   log('Google Calendar synchronization failed:',statusCode(error)||'request failed');
+   log('Google Calendar synchronization failed:',label);
    await pool.query(`UPDATE hub_google_calendar_sync SET
     retry_at=CASE WHEN desired_revision=$5 AND active=$6 THEN NOW()+INTERVAL '2 minutes' ELSE retry_at END,
     last_error=CASE WHEN desired_revision=$5 AND active=$6 THEN $7 ELSE NULL END,
@@ -251,7 +260,7 @@ async function syncPending(pool,id,request,log=console.error){
  const {rows:[pending]}=await pool.query(`SELECT COUNT(*)::int AS count FROM hub_google_calendar_sync
   WHERE calendar_id=$1 AND desired_revision<>synced_revision`,[id]);
  await updateSyncStatus(pool,id,{success:processed&&!failed&&pending.count===0,
-  error:failed?'One or more calendar updates failed.':null});
+  error:firstError});
  return true;
 }
 
@@ -262,11 +271,12 @@ function startGoogleCalendarSync(pool){
  let request;
  try{request=calendarClient(settings);}catch{console.error('Google Calendar authentication could not initialize.');return ()=>{};}
  let running=false,stopped=false;
+ const backoff={failures:0};
  const tick=async()=>{
   if(running||stopped)return;
   running=true;
-  try{await syncPending(pool,settings.id,request);}
-  catch(error){console.error('Google Calendar synchronization check failed:',statusCode(error)||'database or request failed');}
+  try{await syncPending(pool,settings.id,request,console.error,backoff);}
+  catch(error){console.error('Google Calendar synchronization check failed:',errorLabel(error));}
   finally{running=false;}
  };
  const timer=setInterval(tick,30000);
