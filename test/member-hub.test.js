@@ -66,8 +66,14 @@ test('membership cards are valid through the next calendar anniversary including
  }
 });
 
-test('calendar handles DST gaps and folds, date-only deadlines and UTF-8 safe iCalendar', () => {
+test('calendar handles DST gaps and folds, preserves wall-clock time across DST, date-only deadlines and UTF-8 safe iCalendar', () => {
  assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);
+ const beforeDst=zonedInstant('2026-03-07T01:30','America/New_York');
+ const afterDst=zonedInstant('2026-03-09T01:30','America/New_York');
+ assert.equal(beforeDst.toISOString(),'2026-03-07T06:30:00.000Z');
+ assert.equal(afterDst.toISOString(),'2026-03-09T05:30:00.000Z');
+ const wallTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ assert.equal(wallTime.format(beforeDst),wallTime.format(afterDst),'the local event time must remain 1:30 across the DST change');
  assert.equal(zonedInstant('2026-11-01T01:30','America/New_York').toISOString(),'2026-11-01T05:30:00.000Z');
  assert.equal(zonedInstant('2026-11-01T01:30','America/New_York','later').toISOString(),'2026-11-01T06:30:00.000Z');
  assert.equal(zonedInstant('2026-04-05T01:45','Australia/Lord_Howe','later')-
@@ -201,6 +207,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(item.status,201);
   const id=item.body.item.id;
   assert.equal((await hub('events/'+id,'events')).body.item.published,true);
+  const privateByChoice=await hub('events','events','POST',{...automatic,title:'Private by choice',published:false});
+  assert.equal(privateByChoice.status,201);
+  assert.equal((await hub('events/'+privateByChoice.body.item.id,'events')).body.item.published,false);
   const privateAuto=await hub('events','events','POST',{...automatic,audience:'leadership',title:'Private automatic event'});
   assert.equal(privateAuto.status,201);
   assert.equal((await hub('events/'+privateAuto.body.item.id,'events')).body.item.published,false);
@@ -208,6 +217,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const feed=await call('/tmc-events.ics');
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
+  assert.doesNotMatch(feed.body,/Private by choice/);
   assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|Meeting hall|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const google=await hub('calendar/event/'+id+'?format=google','member');
