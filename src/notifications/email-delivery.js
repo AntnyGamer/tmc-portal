@@ -27,6 +27,8 @@ async function sendEmail({to,subject,text,idempotencyKey}){
   method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
   body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text}),signal:AbortSignal.timeout(10000)
  });
+ // Delivery only uses the HTTP status. Release the unread response stream.
+ if(response.body)void response.body.cancel().catch(()=>{});
  if(!response.ok){const error=Error('Email provider rejected the request.');error.status=503;throw error;}
 }
 

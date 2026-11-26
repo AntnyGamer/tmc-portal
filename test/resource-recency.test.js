@@ -144,3 +144,29 @@ test('administrator-only resources do not affect the member count',async t=>{
  assert.equal(await counter.recentCount('admin'),1);
  assert.equal(await counter.recentCount('member'),0);
 });
+
+test('resource count refresh reuses the checked-out client rather than waiting on a second pool slot',async t=>{
+ const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
+ let checkedOut=false,poolReads=0,clientReads=0;
+ const pool={
+  async query(...args){
+   assert.equal(checkedOut,false,'pool query while its only client is checked out would deadlock');
+   poolReads++;return pg.query(...args);
+  },
+  async connect(){
+   assert.equal(checkedOut,false);checkedOut=true;
+   return {async query(...args){
+    assert.equal(checkedOut,true,'query must complete before client release');
+    if(String(args[0]).includes('AS checked_at,')&&String(args[0]).includes('COUNT(*)'))clientReads++;
+    return pg.query(...args);
+   },release(){assert.equal(checkedOut,true);checkedOut=false;}};
+  }
+ };
+ const drive={enabled:()=>true,scanResourceFiles:async()=>[file('recent_resource_12345',new Date().toISOString())]};
+ const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal(poolReads,1);assert.equal(clientReads,1);assert.equal(checkedOut,false);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal(poolReads,2);assert.equal(clientReads,2);assert.equal(checkedOut,false);
+});

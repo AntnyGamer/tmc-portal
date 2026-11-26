@@ -108,8 +108,9 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
   const message = field(req.body?.body,'a message',3000,true);
   await transaction(pool,req.user,async (db,actor) => {
    await db.query('SELECT pg_advisory_xact_lock(215,hashtext($1))',[actor.personId]);
-   const {rows:[recent]} = await db.query(`SELECT count(*)::int AS count FROM hub_suggestions
-    WHERE person_id=$1 AND created_at>=NOW()-INTERVAL '24 hours'`,[actor.personId]);
+   const {rows:[recent]} = await db.query(`SELECT count(*)::int AS count FROM (
+    SELECT 1 FROM hub_suggestions WHERE person_id=$1 AND created_at>=NOW()-INTERVAL '24 hours' LIMIT 10
+   ) recent`,[actor.personId]);
    if (recent.count>=10) throw problem('You can submit up to ten messages a day.',429);
    await db.query('INSERT INTO hub_suggestions(person_id,kind,title,body) VALUES($1,$2,$3,$4)',[actor.personId,kind,title,message]);
   });
