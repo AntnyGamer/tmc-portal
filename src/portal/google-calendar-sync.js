@@ -28,6 +28,8 @@ const schema=`
   ON hub_google_calendar_sync(calendar_id,item_id) WHERE active;
  CREATE INDEX IF NOT EXISTS hub_google_calendar_pending
   ON hub_google_calendar_sync(calendar_id,retry_at,lease_until) WHERE desired_revision<>synced_revision;
+ CREATE INDEX IF NOT EXISTS hub_google_calendar_pending_lease
+  ON hub_google_calendar_sync(calendar_id,retry_at,lease_until) WHERE desired_revision<>synced_revision;
  CREATE TABLE IF NOT EXISTS hub_google_calendar_sync_status (
   calendar_id TEXT PRIMARY KEY,
   last_attempt_at TIMESTAMPTZ,
