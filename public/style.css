@@ -752,7 +752,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 /* Make card boundaries clearer in the mobile portal without changing desktop styles. */
 @media screen and (max-width:850px){
- #app :is(.hub-panel,.hub-utility,.hub-tool-card,.dashboard-metric,.hub-onboarding-tip,.people-list,.profile-hero,.profile-stat,.profile-panel,.resource-row,.donation-grid,.hub-details,.hub-calendar-day,.portal-empty-state),
+ #app :is(.hub-panel,.hub-utility,.hub-tool-card,.dashboard-metric,.hub-onboarding-tip,.people-list,.profile-hero,.profile-stat,.profile-panel,.profile-action,.resource-row,.donation-grid,.hub-details,.hub-calendar-day,.portal-empty-state,.task,.portal-shortcut),
  #app .portal-panel[open],
  #app .portal-panel .announcement-row,
  #app .portal-more-grid .portal-nav-item,
