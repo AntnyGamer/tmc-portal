@@ -3807,8 +3807,9 @@ test('event creation works through the real form button and shows errors next to
  editor.closest('details').open=true;
  const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
  assert.doesNotMatch(editor.textContent,/Daylight saving time options/);
- assert.equal(editor.elements.namedItem('published'),null);
- assert.equal(editor.elements.occurrence.type,'hidden');
+ assert.equal(editor.elements.namedItem('published').checked,true);
+ assert.equal(editor.elements.occurrence.tagName,'SELECT');
+ assert.equal(editor.querySelector('[data-occurrence-for="occurrence"]').classList.contains('hidden'),true);
  submit.click();
  assert.equal(attempts,0);
  assert.match(error.textContent,/Title:/);
@@ -3832,7 +3833,7 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(submit.textContent,'Creating event...');
  assert.equal(posted.title,item.title);
  assert.equal(posted.occurrence,'earlier');
- assert.equal(Object.hasOwn(posted,'published'),false);
+ assert.equal(posted.published,true);
  finish(json({error:'The event must end after it starts.'},400));await turn();await turn();
  assert.equal(submit.disabled,false);
  assert.equal(submit.textContent,'Create event');
@@ -3984,4 +3985,82 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(saved.time_zone,'UTC');
  assert.equal(saved.occurrence,'earlier');
+});
+
+test('organizers can keep an Everyone event off the public calendar',async t=>{
+ let posted;
+ const item={id:'43',kind:'event',title:'Private workshop',description:'Details',audience:'all',mode:'in_person',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
+  time_zone:'UTC',capacity:null,taken:0,revision:1,published:false};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'&&options?.method==='POST'){posted=JSON.parse(options.body);return json({item:{id:'43'}},201);}
+  if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/43')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ editor.closest('details').open=true;
+ editor.elements.title.value=item.title;editor.elements.description.value=item.description;
+ editor.elements.starts.value='2027-01-02T14:00';editor.elements.ends.value='2027-01-02T15:00';
+ editor.elements.location.value=item.location;editor.elements.published.checked=false;
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(posted.published,false);
+});
+
+test('event list cards keep RSVP and calendar actions visible',async t=>{
+ const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+86400000).toISOString(),
+  ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:false,publicCalendar:'/tmc-events.ics',isAdmin:false});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const card=p.$('hubDialogContent').querySelector('.hub-entry');
+ assert.ok(card.querySelector('[data-hub="rsvp"][data-value="going"]'));
+ assert.ok([...card.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
+ assert.ok([...card.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
+});
+
+test('the later repeated DST time remains selectable only when the clock repeats',async t=>{
+ const item={id:'52',kind:'event',title:'Fall-back event',description:'Test',audience:'all',mode:'in_person',location:'Hall',
+  starts_at:'2026-11-01T05:30:00Z',ends_at:'2026-11-01T07:00:00Z',time_zone:'America/New_York',
+  capacity:null,taken:0,revision:1,published:true};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/52'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/52')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.w.location.hash='#event-52';p.activate();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const control=editor.querySelector('[data-occurrence-for="occurrence"]');
+ assert.equal(control.classList.contains('hidden'),false);
+ assert.equal(editor.elements.occurrence.value,'earlier');
+ const label=id=>[...editor.elements.time_zone.options].find(option=>option.value===id)?.textContent;
+ assert.equal(label('America/New_York'),'New York (EDT)');
+ editor.elements.starts.value='2026-11-01T01:45';
+ editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.occurrence.value,'earlier');
+ editor.elements.occurrence.value='later';
+ editor.elements.occurrence.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(label('America/New_York'),'New York (EST)');
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.occurrence,'later');
+});
+
+test('admins can see Google Calendar synchronization health in Events',async t=>{
+ const item={id:'61',kind:'event',title:'Admin event',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:new Date(Date.now()+86400000).toISOString(),
+  ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:true,publicCalendar:'/tmc-events.ics',isAdmin:true});
+  if(url==='/api/hub/calendar-sync')return json({configured:true,pending:2,failed:1,lastAttemptAt:'2026-11-26T18:00:00Z',
+   lastSuccessAt:'2026-11-26T17:55:00Z',lastError:'One or more calendar updates failed.'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();await turn();
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/Needs attention/);
+ assert.match(p.$('hubCalendarSyncStatus').textContent,/2 pending · 1 failed/);
 });
