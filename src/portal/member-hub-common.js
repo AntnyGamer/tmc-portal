@@ -43,7 +43,6 @@ function webUrl(value, label) {
  const candidate = /^https?:\/\//i.test(text) ? text : text.startsWith('//') ? 'https:' + text : 'https://' + text;
  let url;
  try { url = new URL(candidate); } catch { throw problem(`Enter a valid HTTPS ${label}.`); }
- if (url.protocol === 'http:') url.protocol = 'https:';
  if (url.protocol !== 'https:' || url.username || url.password || !url.hostname ||
      (!url.hostname.includes('.') && url.hostname !== 'localhost')) throw problem(`Enter a valid HTTPS ${label}.`);
  return url.href;
