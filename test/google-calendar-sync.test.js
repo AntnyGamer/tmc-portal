@@ -151,6 +151,10 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision&&row.claim_token===null&&row.lease_until===null&&!row.last_error));
  const status=await calendarSyncStatus(pool,credentials);
  assert.equal(status.pending,0);assert.equal(status.failed,0);assert.ok(status.lastSuccessAt);
+ const callCount=calls.length;
+ await tick();
+ assert.equal(calls.length,callCount,'an idle queue must not send unnecessary Google requests');
+ assert.deepEqual(await calendarSyncStatus(pool,credentials),status,'an idle queue must not record a fictitious successful sync');
 });
 
 test('unchanged public event data avoids a redundant calendar write',async()=>{
@@ -162,7 +166,7 @@ test('unchanged public event data avoids a redundant calendar write',async()=>{
  assert.deepEqual(methods,['GET']);
 });
 
-test('queue leases prevent overlapping workers from sending duplicate Google events',async t=>{
+test('queue leases prevent duplicates and stale publications after an event becomes private',async t=>{
  const db=await PGlite.create();
  t.after(()=>db.close());
  let transactionOpen=false;
@@ -196,10 +200,21 @@ test('queue leases prevent overlapping workers from sending duplicate Google eve
  const first=syncPending(pool,calendar,request,()=>{});
  await accessStarted;
  await syncPending(pool,calendar,async()=>{throw Error('A leased row must not be requested twice.');},()=>{});
+ // Change the event while the first worker is waiting on Google access.
+ await db.exec("UPDATE hub_activities SET title='Private revision',published=FALSE,revision=2 WHERE id=1");
  releaseAccess();
  await first;
+ assert.equal(calls.filter(method=>method==='POST').length,0);
+ assert.equal(remote.size,0);
+ const credentials={GOOGLE_CALENDAR_ID:calendar,
+  GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
+ assert.equal((await calendarSyncStatus(pool,credentials)).lastSuccessAt,null);
+ await db.exec("UPDATE hub_activities SET title='Public again',published=TRUE,revision=3 WHERE id=1");
+ // Reconciliation now sees the latest public revision, not the stale claimed one.
+ await syncPending(pool,calendar,request,()=>{});
  assert.equal(calls.filter(method=>method==='POST').length,1);
  assert.equal(remote.size,1);
+ assert.equal([...remote.values()][0].summary,'Public again');
  const {rows:[row]}=await db.query('SELECT synced_revision,desired_revision,claim_token,lease_until FROM hub_google_calendar_sync');
  assert.equal(row.synced_revision,row.desired_revision);
  assert.equal(row.claim_token,null);
