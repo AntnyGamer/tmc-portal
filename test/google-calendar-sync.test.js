@@ -220,6 +220,6 @@ test('calendar queue schema upgrades existing rows without losing publication st
   EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='hub_google_calendar_sync' AND column_name='lease_until') AS has_lease,
   EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='hub_google_calendar_sync' AND column_name='last_error') AS has_error`);
  assert.deepEqual(columns,{has_claim:true,has_lease:true,has_error:true});
- const {rows}=await db.query('SELECT item_id,desired_revision,synced_revision FROM hub_google_calendar_sync');
- assert.deepEqual(rows,[{item_id:7,desired_revision:2,synced_revision:1}]);
+ const {rows}=await db.query('SELECT item_id::text AS item_id,desired_revision,synced_revision FROM hub_google_calendar_sync');
+ assert.deepEqual(rows,[{item_id:'7',desired_revision:2,synced_revision:1}]);
 });
