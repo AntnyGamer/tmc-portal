@@ -4064,3 +4064,8 @@ test('admins can see Google Calendar synchronization health in Events',async t=>
  assert.match(p.$('hubCalendarSyncStatus').textContent,/Needs attention/);
  assert.match(p.$('hubCalendarSyncStatus').textContent,/2 pending · 1 failed/);
 });
+
+test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/#app :is\([^)]*\.profile-action[^)]*\.task[^)]*\.portal-shortcut/);
+});
