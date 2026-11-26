@@ -317,23 +317,30 @@
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
    .format(new Date(date)).replace(' ','T'):'';
+  const startValue=item?.starts_at?wallTime(item.starts_at):'';
+  const endValue=item?.ends_at?wallTime(item.ends_at):'';
+  const deadlineValue=item?.deadline?wallTime(item.deadline):'';
+  const startOccurrence=clockChoice(item?.starts_at || item?.deadline,wallTime);
+  const endOccurrence=clockChoice(item?.ends_at,wallTime);
   const when = event ?
-   input('starts','Starts',wallTime(item?.starts_at),'type="datetime-local" required')+
-   input('ends','Ends',wallTime(item?.ends_at),'type="datetime-local" required') :
-   input('deadline','Signup deadline',wallTime(item?.deadline),'type="datetime-local" required');
+   input('starts','Starts',startValue,'type="datetime-local" required')+
+   input('ends','Ends',endValue,'type="datetime-local" required') :
+   input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
   return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
    textarea('description','Description',item?.description,3000,true) + '<div class="hub-fields">' +
    select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
    input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
    when + zoneOptions(timeZone,item?.starts_at || item?.deadline) + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
-   '</div>' + hidden('occurrence',clockChoice(item?.starts_at || item?.deadline,wallTime)) +
-   (event?hidden('end_occurrence',clockChoice(item?.ends_at,wallTime)):'') +
-   (event&&data.publicCalendar?'<p class="muted">Everyone events appear on the public calendar. Restricted events stay in the portal.</p>':'') +
-   (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
-    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +
+   '</div>' + (event?
+    occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
+    occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
+    check('published','Publish on the public TMC calendar',item?.published??true)+
+    '<p class="muted">Everyone events publish by default. Uncheck to keep this event private.</p>':
+    occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
+    check('approval_required','Review signups before confirming',item?.approval_required)+
+    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment))+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
-
  function activities() {
   const event=view==='events', items=data.item?[data.item]:data.items;
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
@@ -345,15 +352,16 @@
    </label>
    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
     ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
+  const syncStatus=event&&data.isAdmin?details('Google Calendar sync status',
+   '<div id="hubCalendarSyncStatus"><p class="muted">Checking…</p></div>'):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
    (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+syncStatus+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
-
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
@@ -378,28 +386,29 @@
 
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline;
-  const archived=Boolean(item.archived_at), closed=archived||(expanded&&+new Date(time)<=Date.now());
+  const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
-  const responses=!expanded||closed?'':event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
+  const responses=closed?'':event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
-  const calendar=expanded&&event&&!archived?calendarLinks('event',item.id):'';
+  const calendar=event&&!archived?calendarLinks('event',item.id):'';
+  const tools=responses+calendar;
   return `<article id="hub-item-${esc(item.id)}" tabindex="-1" class="hub-entry${expanded?' hub-highlight':''}">
    <h3>${heading}</h3><p class="muted">${esc(timeText)} · ${esc(modes[item.mode])}${seats?' · '+esc(seats):''}</p>
    ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
    ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
    ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
     <p class="muted">Organizer time zone · ${esc(zoneLabel(item.time_zone,time))}</p><div class="hub-tools">
-    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${responses}${calendar}
-    ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:''}
+    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${tools}
+    ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:
+    (tools?'<div class="hub-tools">'+tools+'</div>':'')}
    ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div><div id="hubParticipants"></div>'+
     (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item))):''}
    </article>`;
  }
-
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
   return link(endpoint+'?format=google','Add to Google Calendar')+link(endpoint,'Download ICS');
