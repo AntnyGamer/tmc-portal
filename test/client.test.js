@@ -3537,8 +3537,14 @@ test('responsive portal routes major workspaces without modal navigation and pre
  assert.equal(p.$('app').dataset.page,'tasks');
  assert.equal(p.$('resourcesDialog').open,false);
  assert.ok(p.$('assignmentsWorkspace').contains(p.$('leaders')));
+ select(sidebar,'notifications');await turn();
+ assert.equal(p.$('app').dataset.page,'notifications');
+ assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationsHost'));
+ assert.equal(p.$('notificationsPanel').classList.contains('hidden'),false);
  select(mobile,'more');
  assert.equal(p.$('app').dataset.page,'more');
+ assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationAnchor'));
+ assert.equal(p.$('notificationsPanel').classList.contains('hidden'),true);
  select(mobile,'home');
  assert.equal(p.$('app').dataset.page,'home');
  assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');

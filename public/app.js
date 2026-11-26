@@ -5,7 +5,7 @@ const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 // Reuse existing feature components as non-modal pages. Small edits and
 // confirmations retain native modal behavior.
-const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Volunteer opportunities',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',more:'More'};
+const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Volunteer opportunities',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null){
@@ -13,6 +13,10 @@ function navigatePortal(page,panel=null){
  const app=$('app'),changed=app.dataset.page!==page;
  if(changed)portalNavigationRevision++;
  app.dataset.page=page;
+ const noticePanel=$('notificationsPanel'),fullNotifications=page==='notifications';
+ const notificationParent=$(fullNotifications?'portalNotificationsHost':'portalNotificationAnchor');
+ if(noticePanel.parentElement!==notificationParent)notificationParent.append(noticePanel);
+ if(fullNotifications)toggleNotifications(true);
  $('portalPageTitle').textContent=portalPages[page];
  for(const item of app.querySelectorAll('[data-page-link]')){
   const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
@@ -20,7 +24,8 @@ function navigatePortal(page,panel=null){
  }
  for(const id of portalPanelIds){const other=$(id);if(other!==panel&&other.open)other.close();}
  if(changed&&authenticated()){
-  toggleNotifications(false);toggleAccountMenu(false);
+  if(!fullNotifications)toggleNotifications(false);
+  toggleAccountMenu(false);
   $('portalWorkspace').scrollIntoView?.({block:'start'});
  }
 }
@@ -54,6 +59,7 @@ document.addEventListener('click',event=>{
  if(trigger&&authenticated()){
   const action=trigger.dataset.portalAction;
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
+  else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
   else if(action==='donations')$('donationLog').click();
   else if(action==='signout')$('exitButton').click();
@@ -454,7 +460,7 @@ async function loadOverview({background=false}={}){
  if(archiveChanged)resetPagedCollection(activity);
  render();window.TMCContent?.onRender();window.TMCHub?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
-function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
+function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
  const who=same(item.actor_id,state.personId)?'You':item.actor_name;
  const title='“'+item.task_title+'”';
@@ -2193,7 +2199,7 @@ document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{sta
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.upcomingOnly=false;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
 $('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
-$('closeNotifications').addEventListener('click',()=>toggleNotifications(false));
+$('closeNotifications').addEventListener('click',()=>{if($('app').dataset.page==='notifications')navigatePortal('home');else toggleNotifications(false);});
 $('loadNotificationsMore').addEventListener('click',loadOlderNotifications);
 $('markNotificationsRead').addEventListener('click',async()=>{
  const button=$('markNotificationsRead');button.disabled=true;
