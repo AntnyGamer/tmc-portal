@@ -1674,6 +1674,28 @@ test('reopening settings during a pending save waits for the committed values',a
  assert.equal(p.$('settingsAppearance').value,'dark');assert.equal(p.$('settingsSave').disabled,false);
 });
 
+test('events opened during a time-zone preference save wait for the new preference',async t=>{
+ let resolveSave,saved={appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'auto'};
+ const item={id:'61',kind:'event',title:'Time zone change',description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings'){
+   if(options?.method==='PATCH'){const next=JSON.parse(options.body);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
+   return json({preferences:saved});
+  }
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:true});
+ },{withHub:true});
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('settingsTimeZone').value='America/Los_Angeles';
+ p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Time zone change/);
+ resolveSave();await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/2026-11-29.*17:30/);
+ assert.equal(p.$('hubDialogContent').querySelector('select[name="time_zone"]').value,'America/Los_Angeles');
+});
+
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
  const writes=[];let resolveChange;
  const p=await portal(t,(url,options)=>{

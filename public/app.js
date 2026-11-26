@@ -244,6 +244,10 @@ function applyDisplaySettings(next,rerender=true){
 async function loadAccountSettings(){
  if(!authenticated())return null;
  const id=String(state.personId),version=sessionVersion;
+ if(settingsSavePending){
+  await settingsSavePending;
+  if(version!==sessionVersion||id!==String(state.personId)||!authenticated())return null;
+ }
  if(settingsPersonId===id)return displaySettings;
  if(settingsRequest)return settingsRequest;
  const pending=(async()=>{
@@ -1716,8 +1720,6 @@ $('openSettings').addEventListener('click',async()=>{
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  const version=sessionVersion;
- if(settingsSavePending)await settingsSavePending;
- if(version!==sessionVersion||!$('settingsDialog').open)return;
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
