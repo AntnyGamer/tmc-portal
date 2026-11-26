@@ -197,12 +197,9 @@ async function calendarSyncStatus(pool,env=process.env){
 async function syncPending(pool,id,request,log=console.error){
  if(!await reconcile(pool,id))return false;
  const {token,rows}=await claimPending(pool,id);
- if(!rows.length){
-  const {rows:[pending]}=await pool.query(`SELECT COUNT(*)::int AS count FROM hub_google_calendar_sync
-   WHERE calendar_id=$1 AND desired_revision<>synced_revision`,[id]);
-  await updateSyncStatus(pool,id,{success:pending.count===0});
-  return true;
- }
+ // An empty or leased queue does not prove the Google credentials work.
+ // Avoid redundant status writes and preserve the last real sync result.
+ if(!rows.length)return true;
  // Verify access after the claim transaction has committed. A missing event can
  // also mean the calendar is inaccessible, so never acknowledge a 404 blindly.
  try{
@@ -215,11 +212,25 @@ async function syncPending(pool,id,request,log=console.error){
   await updateSyncStatus(pool,id,{success:false,error:label});
   throw error;
  }
- let failed=false;
+ let failed=false,processed=false;
  for(const row of rows){
   const keys=[id,row.item_id,row.publication_revision,token,row.desired_revision,row.active];
   try{
+   // Events may have been changed while checking access or processing earlier rows.
+   // Recheck publication, revision, and lease immediately before sending data.
+   const {rows:[current]}=await pool.query(`SELECT 1 FROM hub_google_calendar_sync q
+    JOIN hub_activities a ON a.id=q.item_id
+    WHERE q.calendar_id=$1 AND q.item_id=$2 AND q.publication_revision=$3
+     AND q.claim_token=$4 AND q.desired_revision=$5 AND q.active=$6 AND q.lease_until>NOW()
+     AND (NOT q.active OR (a.kind='event' AND a.published AND a.audience='all'
+      AND a.archived_at IS NULL AND a.revision=$5))`,keys);
+   if(!current){
+    await pool.query(`UPDATE hub_google_calendar_sync SET claim_token=NULL,lease_until=NULL
+     WHERE calendar_id=$1 AND item_id=$2 AND publication_revision=$3 AND claim_token=$4`,keys.slice(0,4));
+    continue;
+   }
    await syncEvent(request,id,row);
+   processed=true;
    await pool.query(`UPDATE hub_google_calendar_sync SET
     synced_revision=CASE WHEN desired_revision=$5 AND active=$6 THEN $5 ELSE synced_revision END,
     last_error=NULL,claim_token=NULL,lease_until=NULL
@@ -239,7 +250,7 @@ async function syncPending(pool,id,request,log=console.error){
  }
  const {rows:[pending]}=await pool.query(`SELECT COUNT(*)::int AS count FROM hub_google_calendar_sync
   WHERE calendar_id=$1 AND desired_revision<>synced_revision`,[id]);
- await updateSyncStatus(pool,id,{success:!failed&&pending.count===0,
+ await updateSyncStatus(pool,id,{success:processed&&!failed&&pending.count===0,
   error:failed?'One or more calendar updates failed.':null});
  return true;
 }
