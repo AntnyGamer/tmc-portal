@@ -103,6 +103,7 @@
   `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
  const input = (name,label,value='',attrs='') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+ const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hub-member-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
  const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
  const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
@@ -119,7 +120,7 @@
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
- let memberSearch=null;
+ let memberSearch=null,locationSearch=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -222,7 +223,7 @@
  async function open(section,id='',preserve=false) {
   if (!authenticated() || !titles[section]) return;
   if(section==='card'&&!canAccessMembershipCard())return;
-  closeMemberSearch();
+  closeMemberSearch();closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
@@ -323,24 +324,30 @@
   const deadlineValue=item?.deadline?wallTime(item.deadline):'';
   const startOccurrence=clockChoice(item?.starts_at || item?.deadline,wallTime);
   const endOccurrence=clockChoice(item?.ends_at,wallTime);
-  const when = event ?
+  const when=event?
    input('starts','Starts',startValue,'type="datetime-local" required')+
-   input('ends','Ends',endValue,'type="datetime-local" required') :
+   input('ends','Ends',endValue,'type="datetime-local" required'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
-  return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
-   textarea('description','Description',item?.description,3000,true) + '<div class="hub-fields">' +
-   select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
-   input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
-   when + zoneOptions(timeZone,item?.starts_at || item?.deadline) + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
-   '</div>' + (event?
-    occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
-    occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
-    check('published','Publish on the public TMC calendar',item?.published??true)+
-    '<p class="muted">Everyone events publish by default. Uncheck to keep this event private.</p>':
-    occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
-    check('approval_required','Review signups before confirming',item?.approval_required)+
-    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment))+
-   (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',item?'Save changes':event?'Create event':'Post opportunity',item?.id);
+  const options=event?
+   zoneOptions(timeZone,item?.starts_at || item?.deadline)+
+   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
+   occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
+   check('published','Publish on the public TMC calendar',item?.published??true)+
+   '<p class="muted">Everyone events publish by default. Uncheck to keep this event private.</p>':
+   zoneOptions(timeZone,item?.deadline)+
+   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
+   check('approval_required','Review signups before confirming',item?.approval_required)+
+   check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment);
+  return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
+   textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
+   select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
+   (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
+   input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
+   when+'</div>'+details('More options',options)+
+   (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
+   item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
  function activities() {
   const event=view==='events', items=data.item?[data.item]:data.items;
@@ -415,24 +422,30 @@
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
-  const responses=closed?'':event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
+  const responses=closed?'':event?
+   details(item.response?'Change response · '+labels[item.response]:'Respond to event',
+    '<div class="hub-tools hub-response-tools">'+['going','maybe','declined'].map(response=>
+     button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join('')+'</div>'):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
-  const calendar=event&&!archived?calendarLinks('event',item.id):'';
+  const calendar=event&&!archived?
+   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
   const tools=responses+calendar;
-  return `<article id="hub-item-${esc(item.id)}" tabindex="-1" class="hub-entry${expanded?' hub-highlight':''}">
-   <h3>${heading}</h3><p class="muted">${esc(timeText)} · ${esc(modes[item.mode])}${seats?' · '+esc(seats):''}</p>
-   ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
-   ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
-   ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
-    <p class="muted">Organizer time zone · ${esc(zoneLabel(item.time_zone,time))}</p><div class="hub-tools">
-    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${tools}
-    ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:
-    (tools?'<div class="hub-tools">'+tools+'</div>':'')}
-   ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
-    (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div><div id="hubParticipants"></div>'+
-    (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item))):''}
-   </article>`;
+  const manage=expanded&&data.canManage?
+   details(event?'Manage event':'Manage opportunity',
+    '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
+    (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
+    '<div id="hubParticipants"></div>'+
+    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item)))):'';
+  return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
+   '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
+   (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
+   (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
+    '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
+   (expanded?'<div class="hub-event-actions">'+(item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
+    (item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':(tools?'<div class="hub-event-actions">'+tools+'</div>':''))+
+   manage+'</article>';
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
@@ -878,7 +891,7 @@
  }
 
  function clear() {
-  closeMemberSearch();
+  closeMemberSearch();closeLocationSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
@@ -1060,10 +1073,13 @@
  content.addEventListener('input',event=>{
   const element=event.target.form;
   if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
+  if(element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
  });
  content.addEventListener('focusout',event=>{
   const search=memberSearch;
   if(search&&search.element.contains(event.target)&&event.relatedTarget&&!search.element.contains(event.relatedTarget))closeMemberSearch();
+  const locations=locationSearch;
+  if(locations&&locations.element.contains(event.target)&&event.relatedTarget&&!locations.element.contains(event.relatedTarget))closeLocationSearch();
  });
  content.addEventListener('keydown',event=>{
   const search=memberSearch;
@@ -1078,14 +1094,79 @@
    event.preventDefault();chooseMember(search,search.active);
   }
  });
+ content.addEventListener('keydown',event=>{
+  const search=locationSearch;
+  if(!search||event.target!==search.field)return;
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeLocationSearch();return;}
+  if(!search.items.length)return;
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+   event.preventDefault();
+   const last=search.items.length-1;
+   highlightLocation(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
+  }else if(event.key==='Enter'&&search.active>=0){
+   event.preventDefault();chooseLocation(search,search.active);
+  }
+ });
  document.addEventListener('click',event=>{
   const search=memberSearch;
-  if(!search)return;
-  const option=event.target.closest('[data-member-option]');
-  if(option&&search.list.contains(option))chooseMember(search,Number(option.dataset.memberOption));
-  else if(!search.element.contains(event.target))closeMemberSearch();
+  if(search){
+   const option=event.target.closest('[data-member-option]');
+   if(option&&search.list.contains(option))chooseMember(search,Number(option.dataset.memberOption));
+   else if(!search.element.contains(event.target))closeMemberSearch();
+  }
+  const locations=locationSearch;
+  if(locations){
+   const option=event.target.closest('[data-location-option]');
+   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
+   else if(!locations.element.contains(event.target))closeLocationSearch();
+  }
  });
 
+ function closeLocationSearch() {
+  const search=locationSearch;
+  if(!search)return;
+  clearTimeout(search.timer);
+  search.popup.classList.add('hidden');
+  search.field.setAttribute('aria-expanded','false');
+  search.field.removeAttribute('aria-activedescendant');
+  locationSearch=null;
+ }
+ function chooseLocation(search,index) {
+  const value=search.items[index];
+  if(typeof value!=='string'||locationSearch!==search||!search.element.isConnected)return;
+  search.field.value=value;
+  closeLocationSearch();
+ }
+ function highlightLocation(search,index) {
+  search.active=index;
+  for(const [i,option] of [...search.list.children].entries())option.setAttribute('aria-selected',String(i===index));
+  const option=search.list.children[index];
+  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
+  else search.field.removeAttribute('aria-activedescendant');
+ }
+ function lookupLocations(element) {
+  closeLocationSearch();
+  const field=element.elements.namedItem('location'),query=field.value.trim();
+  if(query.length<2)return;
+  const popup=element.querySelector('.hub-location-suggestions');
+  const list=popup.querySelector('[role=listbox]'),message=popup.querySelector('[role=status]');
+  const search={element,field,popup,list,message,items:[],active:-1,timer:null};
+  locationSearch=search;list.replaceChildren();message.textContent='Searching saved TMC locations…';
+  popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
+  const token=revision,version=sessionVersion;
+  const current=()=>locationSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
+  const load=async()=>{
+   if(!current())return;
+   try{
+    const {items}=await request('events/locations?q='+encodeURIComponent(query));
+    if(!current())return;
+    search.items=items;
+    list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubLocationOption-'+i+'" data-location-option="'+i+'">'+esc(item)+'</button>').join('');
+    message.textContent=items.length?'':'No saved TMC locations match.';
+   }catch(error){if(current())message.textContent=error.message;}
+  };
+  search.timer=setTimeout(load,180);
+ }
  function syncActivityRequirements(element) {
   const fields=element.elements;
   if(view!=='events') return;
