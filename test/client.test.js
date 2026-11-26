@@ -3816,6 +3816,7 @@ test('delayed notification opening cannot override newer portal navigation',asyn
 test('responsive portal routes major workspaces without modal navigation and preserves the task workspace',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/opportunities')return json({items:[],canManage:false});
   if(url.startsWith('/api/announcements'))return json({items:[]});
   if(url==='/api/rules')return json({acknowledged:true});
   if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,interests:'',skills:'',recognition_enabled:false},history:[],person:{name:'Synthetic Admin'},canManage:false});
@@ -3825,11 +3826,19 @@ test('responsive portal routes major workspaces without modal navigation and pre
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const mobile=p.w.document.querySelector('.portal-mobile-nav');
  assert.ok(sidebar);assert.equal(mobile.querySelectorAll('button').length,5);
+ assert.equal(mobile.querySelector('[data-page-link="announcements"]').textContent,'Announcements');
+ for(const root of [sidebar,p.$('portalMore'),p.w.document.querySelector('.hub-nav')])assert.equal(root.querySelector('[data-hub="opportunities"]').textContent,'Get Involved');
+ assert.equal(p.$('hubVolunteerHeading').textContent,'Get Involved');
+ assert.equal(p.$('hubUpdatesHeading').parentElement.querySelector('button').textContent,'All announcements');
  assert.equal(sidebar.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
  assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
  assert.equal(sidebar.querySelector('[data-page-link="account"]').hidden,true);
  assert.equal(sidebar.querySelector('[data-page-link="donations"]').hidden,false);
  const select=(root,key)=>root.querySelector('[data-page-link="'+key+'"]').click();
+ select(sidebar,'opportunities');await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'opportunities');
+ assert.equal(p.$('portalPageTitle').textContent,'Get Involved');
+ assert.equal(p.$('hubDialogTitle').textContent,'Get Involved');
  select(sidebar,'announcements');await turn();
  assert.equal(p.$('app').dataset.page,'announcements');
  assert.equal(p.$('announcementsDialog').open,true);
