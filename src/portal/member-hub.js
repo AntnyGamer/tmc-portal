@@ -96,7 +96,9 @@ function registerMemberHub(app, dependencies) {
   const {scope,drive} = resourceContext(req);
   const id = req.params.id;
   const body = req.body || {};
-  if (body.viewed !== true && typeof body.favorite !== 'boolean') throw problem('Choose a resource action.');
+  if ((Object.hasOwn(body,'viewed') && typeof body.viewed !== 'boolean') ||
+      (Object.hasOwn(body,'favorite') && typeof body.favorite !== 'boolean') ||
+      (body.viewed !== true && typeof body.favorite !== 'boolean')) throw problem('Choose a resource action.');
   if (!drive.enabled()) throw problem('This resource is unavailable.',404);
   if (body.favorite !== false || body.viewed === true) await drive.locate(id);
   else if (!/^[A-Za-z0-9_-]{10,120}$/.test(id)) throw problem('Invalid resource ID.');

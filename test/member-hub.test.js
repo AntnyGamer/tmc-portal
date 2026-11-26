@@ -338,6 +338,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
 
  await t.test('resource shortcuts are personal and recheck scope and Drive location',async()=>{
   const file='shared-file-123';
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes',viewed:true})).status,400);
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:'yes'})).status,400);
   assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:true})).status,200);
   const saved=await hub('resources','member');
   assert.equal(saved.body.favorites[0].id,file);

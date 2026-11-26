@@ -42,7 +42,7 @@
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
- let taskJumpRevision=0, highlightedAssignment=null;
+ let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -517,19 +517,25 @@
 
  async function openResource(id,scope='member') {
   if (!resourcePattern.test(id)) return;
-  const version=sessionVersion;
+  const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
+  const current=()=>version===sessionVersion && jump===resourceJumpRevision && authenticated();
   if (dialog.open) dialog.close();
   const result=await request('resources/'+id+'/location?scope='+scope);
-  if (version!==sessionVersion) return;
+  if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
+  $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
   if (!old.open) old.showModal();
   resources.scope=scope;$('resourcesScope').value=scope;
   const folder=result.path.length>1?result.path.at(-1).id:null;
-  await openResourceFolder(folder);
-  if (version!==sessionVersion || !old.open || resources.scope!==scope || resources.folderId!==folder) return;
+  const listing=openResourceFolder(folder), listingRevision=resources.revision;
+  await listing;
+  if (!current() || listingRevision!==resources.revision || !old.open || resources.scope!==scope || resources.folderId!==folder) return;
   if (!resources.fileById.has(id)) {
-   resources.fileById.set(id,result.file);resources.files.unshift(result.file);
+   // The renderer indexes append-only file and card arrays. A deep link can
+   // refer to a later page, so append the verified file without shifting them.
+   resources.fileById.set(id,result.file);resources.files.push(result.file);
    renderResourceFiles();
+   $('resourcesMessage').textContent='';
   }
   const row=$('resource-'+id);
   if (row) { row.classList.add('hub-highlight');row.focus();row.scrollIntoView?.({block:'nearest'}); }
@@ -664,7 +670,7 @@
  }
 
  function clear() {
-  revision++;taskRevision++;taskJumpRevision++;highlightedAssignment=null;
+  revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;

@@ -1802,6 +1802,55 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.equal(p.$('hubEvents').textContent,'');
 });
 
+test('top member Resources opens the library and a later-page resource deep link focuses the right file',async t=>{
+ const first={id:'resource_first_12345',name:'First flyer',mimeType:'image/png'};
+ const linked={id:'resource_linked_12345',name:'Linked guide',mimeType:'application/pdf'};
+ const rootPath=[{id:'resource_root_12345',name:'Resources'}];
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/resources/'+linked.id+'/location?scope=member')return json({file:linked,path:rootPath});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[first],path:rootPath,nextPageToken:'next'});
+  if(url==='/api/resources?scope=member&pageToken=next')return json({configured:true,files:[linked],path:rootPath,nextPageToken:null});
+ },{withHub:true});
+ p.activate();
+ p.w.document.querySelector('.hub-nav [data-hub="library"]').click();await turn();await turn();
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.equal(p.$('hubDialog').open,false);
+ p.$('resourcesDialog').close();
+ p.w.location.hash='#resource-'+linked.id;
+ await turn();await turn();
+ const row=p.$('resource-'+linked.id);
+ assert.ok(row,'a linked file outside the first page is rendered');
+ assert.equal(p.$('resourcesList').querySelectorAll('#resource-'+first.id).length,1);
+ assert.equal(p.w.document.activeElement,row);
+ assert.ok(row.classList.contains('hub-highlight'));
+ p.$('resourcesMore').click();await turn();await turn();
+ assert.equal(p.$('resourcesList').querySelectorAll('#resource-'+linked.id).length,1);
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,2);
+ p.$('resourcesSearch').value='Linked';
+ p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
+ assert.equal(row.hidden,false);
+ assert.equal(p.$('resource-'+first.id).hidden,true);
+});
+
+test('member hub refreshes its dashboard on the existing notification poll after one minute',async t=>{
+ let calls=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard'){
+   calls++;
+   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:'2026-12-01T19:00:00Z'}],opportunities:[]});
+  }
+ },{withHub:true});
+ let clock=Date.now();p.w.Date.now=()=>clock;
+ p.activate();await turn();await turn();
+ assert.equal(calls,1);
+ clock+=30000;await p.client.refreshNotifications({force:true});await turn();
+ assert.equal(calls,1);
+ clock+=31000;await p.client.refreshNotifications({force:true});await turn();
+ assert.equal(calls,2);
+ assert.match(p.$('hubEvents').textContent,/New event/);
+});
+
 test('members can access and copy the public calendar URL directly from Events',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
