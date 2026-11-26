@@ -130,6 +130,24 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(result.body.onboarding,true);
  });
 
+ await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
+  const previousId=process.env.GOOGLE_CALENDAR_ID,previousCredentials=process.env.GOOGLE_CALENDAR_CREDENTIALS;
+  process.env.GOOGLE_CALENDAR_ID='test@group.calendar.google.com';
+  process.env.GOOGLE_CALENDAR_CREDENTIALS=JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'not-used-in-status-check'});
+  try{
+   const admin=await hub('calendar-sync','admin');
+   assert.equal(admin.status,200);
+   assert.equal(admin.body.configured,true);
+   assert.equal(admin.body.pending,0);
+   assert.equal(admin.body.failed,0);
+   assert.equal(Object.hasOwn(admin.body,'credentials'),false);
+   assert.equal((await hub('calendar-sync','member')).status,403);
+  }finally{
+   if(previousId===undefined)delete process.env.GOOGLE_CALENDAR_ID;else process.env.GOOGLE_CALENDAR_ID=previousId;
+   if(previousCredentials===undefined)delete process.env.GOOGLE_CALENDAR_CREDENTIALS;else process.env.GOOGLE_CALENDAR_CREDENTIALS=previousCredentials;
+  }
+ });
+
  await t.test('events enforce scope, capacity, RSVP changes and attendance',async()=>{
   assert.equal((await hub('events','member','POST',event)).status,403);
   assert.equal((await hub('events','volunteer','POST',event)).status,403);
