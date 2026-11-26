@@ -82,15 +82,21 @@ function isoDate(value, label) {
  return value;
 }
 
+const zonedFormatters = new Map();
 function zonedInstant(value, zone, occurrence = 'earlier') {
  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw problem('Enter a local date and time.');
  isoDate(value.slice(0, 10), 'date');
  choice(occurrence, ['earlier', 'later'], 'clock-change occurrence');
  if (typeof zone !== 'string' || zone.length > 80 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone)) throw problem('Enter an IANA time zone such as America/New_York.');
- let formatter;
- try {
-  formatter = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
- } catch { throw problem('Enter a valid IANA time zone.'); }
+ let formatter = zonedFormatters.get(zone);
+ if (!formatter) {
+  try {
+   formatter = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+  } catch { throw problem('Enter a valid IANA time zone.'); }
+  // Bound memory even if an authenticated manager supplies many aliases.
+  if (zonedFormatters.size >= 64) zonedFormatters.delete(zonedFormatters.keys().next().value);
+  zonedFormatters.set(zone, formatter);
+ }
  const wallTime = instant => formatter.format(instant).replace(' ', 'T');
  const reference = Date.parse(value + 'Z');
  if (!Number.isFinite(reference)) throw problem('Enter a valid local date and time.');

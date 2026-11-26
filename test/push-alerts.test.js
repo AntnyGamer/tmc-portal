@@ -151,7 +151,7 @@ test('push queue advances both event cursors only after accepted delivery',async
   assert.equal(announcementCursor,'3');
   const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
   assert.equal(lookups.length,1);
-  assert.deepEqual(lookups[0].params,['7','4','2',false,'other',true,true]);
+  assert.deepEqual(lookups[0].params,['7','4','2',false,'other',true,true,false,'0']);
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
  }finally{
   global.fetch=oldFetch;
@@ -194,4 +194,43 @@ test('encrypted push delivers an opaque deep link using the registered browser k
  });
  await sendPush(ENDPOINT,destination,keys);
  assert.equal(mock.mock.callCount(),1);
+});
+
+test('push worker reads all enabled cursors in one database request and prefers a membership notice',async t=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
+ const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
+ let cursor,lookups=0;
+ const pool={query:async(sql,params=[])=>{
+  if(sql.includes('SELECT s.id::text,s.person_id::text'))return {rows:[{
+   id:'1',person_id:'7',endpoint:ENDPOINT,portal_type:'other',is_admin:false,
+   tasks_enabled:true,announcements_enabled:true,hub_enabled:true,
+   task_cursor:'4',announcement_cursor:'2',hub_cursor:'8',
+   push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')
+  }]};
+  if(sql.includes('END AS task_id')){
+   lookups++;assert.match(sql,/CASE WHEN \$8::boolean THEN/);assert.match(sql,/read_at IS NULL/);
+   assert.deepEqual(params,['7','4','2',false,'other',true,true,true,'8']);
+   return {rows:[{task_id:'5',announcement_id:'3',hub_id:'9'}]};
+  }
+  if(sql.includes('FROM hub_notices'))throw Error('Unexpected second notice lookup');
+  if(sql.includes('task_cursor=GREATEST('))cursor=params;
+  return {rowCount:1,rows:[]};
+ }};
+ const mock=t.mock.method(global,'fetch',async(_url,options)=>{
+  const body=options.body,size=body[20],sender=body.subarray(21,21+size),salt=body.subarray(0,16);
+  const derive=(secret,key,info,size)=>crypto.hkdfSync('sha256',secret,key,info,size);
+  const shared=derive(receiver.computeSecret(sender),auth,Buffer.concat([Buffer.from('WebPush: info\0'),pub,sender]),32);
+  const key=derive(shared,salt,'Content-Encoding: aes128gcm\0',16);
+  const nonce=derive(shared,salt,'Content-Encoding: nonce\0',12);
+  const decipher=crypto.createDecipheriv('aes-128-gcm',key,nonce);
+  decipher.setAuthTag(body.subarray(-16));
+  const plain=Buffer.concat([decipher.update(body.subarray(21+size,-16)),decipher.final()]);
+  assert.deepEqual(JSON.parse(plain.subarray(0,-1)),{url:'/#hub-notice-9'});
+  return {ok:true,status:201};
+ });
+ await sendPendingPushes(pool);
+ assert.equal(lookups,1);assert.equal(mock.mock.callCount(),1);
+ assert.deepEqual(cursor,['1','5','3','9']);
 });
