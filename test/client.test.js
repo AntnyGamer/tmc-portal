@@ -43,6 +43,20 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 }
 
 
+test('navigation uses accessible SVG arrows instead of text glyphs',()=>{
+ const document=new JSDOM(html).window.document;
+ const homes=document.querySelectorAll('[data-portal-panel] .close');
+ const homeButtons=[...homes].filter(button=>button.getAttribute('aria-label')==='Return to overview');
+ assert.equal(homeButtons.length,5);
+ for(const button of homeButtons){assert.equal(button.textContent.trim(),'Home');assert.ok(button.querySelector('svg.ui-arrow[aria-hidden="true"] path'));}
+ assert.equal(document.querySelectorAll('.archive-toggle summary svg.arrow[aria-hidden="true"]').length,3);
+ assert.equal(document.querySelectorAll('.public-roles-link svg.ui-arrow[aria-hidden="true"]').length,2);
+ assert.ok(document.querySelector('.rules-acknowledgment a svg.ui-arrow'));
+ const roles=new JSDOM(fs.readFileSync(path.join(root,'public/roles.html'),'utf8')).window.document;
+ assert.ok(roles.querySelector('.portal-link svg.ui-arrow[aria-hidden="true"] path'));
+ assert.ok(roles.querySelector('.public-footer a svg.ui-arrow[aria-hidden="true"] path'));
+});
+
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
   json({people:[{id:'2',name:'New Member',has_password:false},{id:'3',name:'Existing Member',has_password:true}]}):undefined);
@@ -2594,6 +2608,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
+ assert.ok(p.$('resourcesPath').querySelector('.separator[aria-hidden="true"] svg.ui-arrow path'));
  const uploaded=p.$('resourcesList').querySelector('a[download]');
  assert.match(uploaded.href,/scope=member/);
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();

@@ -1039,7 +1039,7 @@ function renderResourcePath(){
  path.forEach((folder,index)=>{
   if(index){
    const separator=document.createElement('span');separator.className='separator';
-   separator.textContent='›';separator.setAttribute('aria-hidden','true');nav.append(separator);
+   separator.innerHTML='<svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>';separator.setAttribute('aria-hidden','true');nav.append(separator);
   }
   const button=document.createElement('button');
   button.type='button';button.className='text-btn';
@@ -2145,7 +2145,8 @@ async function loadActivity(){
   const added=data.items.filter(item=>!seen.has(item.id));
   activity.items.push(...added);
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
-  const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${escapeHtml(item.detail)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
+  const detailMarkup=item=>escapeHtml(item.detail).split('; ').map(part=>((item.action==='person_edited'&&part.startsWith('Roles: '))||(['task_edited','task_reassigned'].includes(item.action)&&part.startsWith('Status: ')))?part.replaceAll(' → ',' <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="to" focusable="false"><path d="M5 12h14 M12 5l7 7-7 7"/></svg> '):part).join('; ');
+  const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${detailMarkup(item)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
   const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&
    activity.renderDateFormat===displaySettings.dateFormat&&activity.renderTimeFormat===displaySettings.timeFormat;
   if(append){
