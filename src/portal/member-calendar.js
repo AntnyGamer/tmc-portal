@@ -86,7 +86,8 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   const entry = calendarEntry(kind, item, publicPortalOrigin());
   if (req.query.format === 'google') {
    if (entry.cancelled) throw problem('This event was cancelled.',404);
-   return res.redirect(303, googleUrl(entry, item.published ? entry.title : kind === 'event' ? 'TMC event' : 'TMC assignment deadline'));
+   return res.redirect(303, googleUrl(item.published ? entry : {...entry,location:''},
+    item.published ? entry.title : kind === 'event' ? 'TMC event' : 'TMC assignment deadline'));
   }
   res.attachment('tmc-' + kind + '.ics').type('text/calendar; charset=utf-8').send(renderCalendar([entry]));
  });
