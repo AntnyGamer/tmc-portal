@@ -178,25 +178,25 @@
   return new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+delta,1));
  }
 
- function wallTime(date,timeZone) {
-  return date ? new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
-   .format(new Date(date)).replace(' ','T') : '';
- }
-
- function clockChoice(date, timeZone) {
+ function clockChoice(date, wallTime) {
   if (!date) return 'earlier';
   const instant=+new Date(date), previous=instant-86400000;
-  const currentWall=Date.parse(wallTime(instant,timeZone)+'Z'), previousWall=Date.parse(wallTime(previous,timeZone)+'Z');
+  const current=wallTime(instant);
+  const currentWall=Date.parse(current+'Z'), previousWall=Date.parse(wallTime(previous)+'Z');
   const earlier=currentWall-(previousWall-previous);
-  return earlier<instant && wallTime(earlier,timeZone)===wallTime(instant,timeZone) ? 'later' : 'earlier';
+  return earlier<instant && wallTime(earlier)===current ? 'later' : 'earlier';
  }
 
  function activityEditor(item) {
   const event=view==='events', timeZone=item?.time_zone || zone();
+  // One formatter per editor, initialized only when an existing date needs it.
+  let formatter;
+  const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
+   .format(new Date(date)).replace(' ','T'):'';
   const when = event ?
-   input('starts','Starts',wallTime(item?.starts_at,timeZone),'type="datetime-local" required')+
-   input('ends','Ends',wallTime(item?.ends_at,timeZone),'type="datetime-local" required') :
-   input('deadline','Signup deadline',wallTime(item?.deadline,timeZone),'type="datetime-local" required');
+   input('starts','Starts',wallTime(item?.starts_at),'type="datetime-local" required')+
+   input('ends','Ends',wallTime(item?.ends_at),'type="datetime-local" required') :
+   input('deadline','Signup deadline',wallTime(item?.deadline),'type="datetime-local" required');
   const occurrences = {earlier:'Earlier occurrence',later:'Later occurrence'};
   return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
    textarea('description','Description',item?.description) + '<div class="hub-fields">' +
@@ -204,8 +204,8 @@
    input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
    when + input('time_zone','Time zone',timeZone,'maxlength="80" required') + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
    '</div>' + details('Daylight saving time options',
-    select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,timeZone)) +
-    (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,timeZone)):'')) +
+    select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,wallTime)) +
+    (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,wallTime)):'')) +
    (event && data.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
    (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
     check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +

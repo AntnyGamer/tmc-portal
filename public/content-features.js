@@ -60,7 +60,8 @@
     if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
     // Reads are permanent for this account, even when an announcement is
     // edited. An older GET may finish after a successful read POST.
-    const alreadyRead=new Set(f.items.filter(item=>item.is_read).map(item=>item.id));
+    const alreadyRead=new Set();
+    for(const item of f.items)if(item.is_read)alreadyRead.add(item.id);
     f.items=Array.isArray(result.items)?result.items.map(item=>
      !item.is_read&&alreadyRead.has(item.id)?{...item,is_read:true}:item):[];
     recalc();
@@ -295,7 +296,8 @@
  });
  $('announcementsList').addEventListener('click',async event=>{
   const button=event.target.closest('button[data-ann-action]');if(!button||!authenticated())return;
-  const id=button.dataset.id,action=button.dataset.annAction,item=f.items.find(x=>x.id===decodeURIComponent(id));
+  const id=button.dataset.id,action=button.dataset.annAction,decodedId=decodeURIComponent(id);
+  const item=f.items.find(x=>x.id===decodedId);
   if(!item)return;
   if(action==='edit'){if(state.admin)editAnnouncement(item);return;}
   if(action==='report'){if(state.admin)openReport('announcement',item.id);return;}

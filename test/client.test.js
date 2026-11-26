@@ -1861,6 +1861,23 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.equal(p.$('hubEvents').textContent,'');
 });
 
+test('event editor preserves both occurrences of a repeated local time',async t=>{
+ const item={id:'42',kind:'event',title:'Clock change',description:'Test DST',mode:'remote',
+  starts_at:'2026-11-01T05:30:00.000Z',ends_at:'2026-11-01T06:30:00.000Z',
+  location:'',meeting_url:'',time_zone:'America/New_York',capacity:null,taken:0};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
+  if(url==='/api/hub/events/42')return json({item,canManage:true});
+ },{withHub:true});
+ p.w.location.hash='#event-42';p.activate();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ assert.ok(editor);
+ assert.equal(editor.elements.starts.value,'2026-11-01T01:30');
+ assert.equal(editor.elements.ends.value,'2026-11-01T01:30');
+ assert.equal(editor.elements.occurrence.value,'earlier');
+ assert.equal(editor.elements.end_occurrence.value,'later');
+});
+
 test('top member Resources opens the library and a later-page resource deep link focuses the right file',async t=>{
  const first={id:'resource_first_12345',name:'First flyer',mimeType:'image/png'};
  const linked={id:'resource_linked_12345',name:'Linked guide',mimeType:'application/pdf'};
