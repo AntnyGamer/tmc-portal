@@ -87,7 +87,11 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  let fail=true,access='writer';
  const request=async(method,id,data)=>{
   calls.push({method,id,data});
-  if(method==='GET'&&!id)return {accessRole:access};
+  if(method==='GET'&&!id){
+   const {rows:[setting]}=await db.query("SELECT current_setting('idle_in_transaction_session_timeout') AS timeout");
+   assert.equal(setting.timeout,'90s','remote requests must not inherit the portal\'s 15-second idle transaction timeout');
+   return {accessRole:access};
+  }
   if(method==='GET'){if(!remote.has(id))throw error(404);return remote.get(id);}
   if(method==='POST'){
    if(fail){fail=false;throw error(503);}

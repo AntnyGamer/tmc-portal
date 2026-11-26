@@ -136,6 +136,11 @@ async function syncPending(pool,id,request,log=console.error){
   // A missing event can also mean the calendar is inaccessible. Verify
   // writable access before treating a 404 as an acknowledged deletion.
   if(rows.length){
+   // The normal portal pool has a 15-second idle transaction limit. A single
+   // synchronization can require several sequential, individually bounded
+   // Google requests. Extend only this transaction, preserving the normal
+   // timeout for every other route and releasing the lock at commit.
+   await db.query("SET LOCAL idle_in_transaction_session_timeout = '90s'");
    const access=await request('GET',null);
    if(!['writer','owner'].includes(access?.accessRole))throw Error('Google Calendar is not writable.');
   }
