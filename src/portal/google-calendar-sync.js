@@ -164,7 +164,8 @@ async function claimPending(pool,id){
    FROM candidates c JOIN hub_activities a ON a.id=c.item_id
    WHERE q.calendar_id=$1 AND q.item_id=c.item_id AND q.publication_revision=c.publication_revision
    RETURNING q.item_id::text,q.publication_revision,q.desired_revision,q.active,
-    CASE WHEN q.active THEN a.title END AS title,a.starts_at,a.ends_at,a.location`,[id,token]);
+    CASE WHEN q.active THEN a.title END AS title,a.starts_at,a.ends_at,
+     CASE WHEN q.active THEN a.location END AS location`,[id,token]);
   await db.query('COMMIT');
   return {token,rows};
  }catch(error){await db.query('ROLLBACK');throw error;}
