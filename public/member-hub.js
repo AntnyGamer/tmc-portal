@@ -689,7 +689,7 @@
   const editor=details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
    check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   zoneOptions(zone()),'Create poll'));
+   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll'));
   return '<h3>Polls</h3>'+(data.canManage?editor:'')+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
@@ -707,7 +707,10 @@
  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
   content.innerHTML=renderers[view]();
-  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')) syncActivityRequirements(editor);
+  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
+   syncActivityRequirements(editor);syncOccurrenceControls(editor);
+  }
+  for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
 
  async function openResource(id,scope='member') {
@@ -1088,13 +1091,35 @@
   if(view!=='events') return;
   fields.location.required=fields.mode.value!=='remote';
   fields.meeting_url.required=fields.mode.value!=='in_person';
+  const published=fields.namedItem('published');
+  if(published)published.closest('label').hidden=fields.audience.value!=='all';
  }
 
+ content.addEventListener('input',event=>{
+  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
+  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
+   syncOccurrenceControls(element);
+ });
  content.addEventListener('change',event=>{
   const element=event.target.form;
   const mode=element?.dataset.hubForm,name=event.target.name;
-  if(mode==='activity'&&name==='mode') syncActivityRequirements(element);
-  if((mode==='activity'&&['starts','deadline'].includes(name))||(mode==='poll'&&name==='closes'))refreshZoneLabels(element,event.target);
+  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
+  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
+   refreshZoneLabels(element,event.target);syncOccurrenceControls(element);
+  }
+  if((mode==='activity'||mode==='poll')&&name==='time_zone'){
+   const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
+   if(field)refreshZoneLabels(element,field);
+   syncOccurrenceControls(element);
+  }
+  if(mode==='activity'&&['occurrence','end_occurrence'].includes(name)){
+   const field=element.elements.namedItem(name==='end_occurrence'?'ends':view==='events'?'starts':'deadline');
+   if(field)refreshZoneLabels(element,field);
+  }
+  if(mode==='poll'&&name==='occurrence'){
+   const field=element.elements.namedItem('closes');
+   if(field)refreshZoneLabels(element,field);
+  }
  });
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
@@ -1138,11 +1163,16 @@
      const field=element.elements.namedItem(name);
      return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:field.value===field.defaultValue);
     };
-    if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence='earlier';
-    if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence='earlier';
+    const selectedOccurrence=name=>{
+     const control=element.querySelector('[data-occurrence-for="'+name+'"]');
+     return control&&!control.classList.contains('hidden')?element.elements.namedItem(name).value:'earlier';
+    };
+    if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
+    if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
     body.capacity=body.capacity?Number(body.capacity):null;
     if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
+    if(section==='events')body.published=body.audience==='all'&&checked('published');
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;
     void refreshDashboard(true);
