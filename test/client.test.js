@@ -3602,3 +3602,16 @@ test('assignment empty states have centered, padded text and portal logo backgro
  assert.match(css,/\.portal-sidebar-brand img\{[^}]*background:transparent/);
  assert.match(css,/\.portal-member-summary-brand img\{[^}]*background:transparent/);
 });
+
+test('member tools retain all five actions in descriptive shortcut cards',async t=>{
+ const p=await portal(t);
+ const grid=p.w.document.querySelector('.hub-tool-grid');
+ assert.equal(grid.querySelectorAll('button.hub-tool-card').length,5);
+ assert.equal(p.$('shortcutResources').closest('.hub-tool-grid'),grid);
+ assert.deepEqual([...grid.querySelectorAll('[data-hub]')].map(el=>el.dataset.hub),['profile','resources','engagement','recruitment']);
+ for(const card of grid.querySelectorAll('button')){
+  assert.ok(card.querySelector('.hub-tool-copy strong').textContent.trim());
+  assert.ok(card.querySelector('.hub-tool-copy small').textContent.trim());
+  assert.ok(card.querySelector('svg[aria-hidden="true"]'));
+ }
+});
