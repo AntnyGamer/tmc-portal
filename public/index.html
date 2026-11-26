@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.602c1693df2d.css">
+ <link rel="stylesheet" href="/assets/style.25a063e6da7b.css">
  <script defer src="/assets/app.7a7c575c0662.js"></script>
  <script defer src="/content-features.js?v=38b03a2652b9"></script>
- <script defer src="/member-hub.js?v=dd42979d127b"></script>
+ <script defer src="/member-hub.js?v=4d385dfe64a6"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -100,39 +100,45 @@
    <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
     <div class="hub-hero">
      <h1 id="hubWelcome">My dashboard</h1>
-     <button type="button" class="small-btn" data-hub="card">Membership card</button>
+     <button type="button" class="small-btn hub-card-button" data-hub="card">Membership card</button>
     </div>
     <nav class="hub-nav" aria-label="Member hub">
      <button type="button" data-hub="events">Events</button>
      <button type="button" data-hub="opportunities">Volunteer</button>
-     <button type="button" data-hub="recruitment">Recruitment</button>
-     <button type="button" data-hub="engagement">Polls &amp; feedback</button>
-     <button type="button" data-hub="profile">Membership history</button>
-     <button type="button" data-hub="onboarding">Getting started</button>
+     <button type="button" data-hub="library">Resources</button>
     </nav>
-    <div id="hubGettingStarted" class="hub-onboarding-tip hidden">
-     <button type="button" class="small-btn" data-hub="onboarding">Finish setting up your membership</button>
-    </div>
     <div class="hub-home-grid">
      <section class="hub-panel" aria-labelledby="hubAssignmentsHeading">
-      <header><h2 id="hubAssignmentsHeading">My assignments</h2><button type="button" class="text-btn" data-hub="tasks">View all</button></header>
+      <header><h2 id="hubAssignmentsHeading">My assignments</h2><button type="button" class="text-btn" data-hub="tasks">All assignments</button></header>
       <div id="hubAssignments"></div>
      </section>
      <section class="hub-panel" aria-labelledby="hubEventsHeading">
-      <header><h2 id="hubEventsHeading">Upcoming events</h2><button type="button" class="text-btn" data-hub="events">See events</button></header>
+      <header><h2 id="hubEventsHeading">Upcoming events</h2></header>
       <div id="hubEvents"></div>
      </section>
-     <section class="hub-panel" aria-labelledby="hubVolunteerHeading">
-      <header><h2 id="hubVolunteerHeading">Volunteer opportunities</h2><button type="button" class="text-btn" data-hub="opportunities">Browse</button></header>
-      <div id="hubVolunteer"></div>
-     </section>
      <section class="hub-panel" aria-labelledby="hubUpdatesHeading">
-      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button type="button" class="text-btn" data-hub="announcements">See announcements</button></header>
+      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button type="button" class="text-btn" data-hub="announcements">All updates</button></header>
       <div id="hubUpdates"></div>
      </section>
+     <section class="hub-panel" aria-labelledby="hubVolunteerHeading">
+      <header><h2 id="hubVolunteerHeading">Volunteer opportunities</h2></header>
+      <div id="hubVolunteer"></div>
+     </section>
     </div>
-    <div class="hub-resource-link"><button type="button" class="text-btn" data-hub="library">Resource library</button>
-     <button type="button" class="text-btn" data-hub="resources">Favorites &amp; recent files</button></div>
+    <div id="hubGettingStarted" class="hub-onboarding-tip hidden">
+     <strong>Finish setting up your membership</strong>
+     <button type="button" class="small-btn" data-hub="onboarding">Continue checklist</button>
+    </div>
+    <nav class="hub-utility" aria-labelledby="hubToolsHeading">
+     <h2 id="hubToolsHeading">Member tools</h2>
+     <div>
+      <button type="button" class="text-btn" data-hub="profile">Membership history</button>
+      <button type="button" class="text-btn" data-hub="resources">Saved &amp; recent files</button>
+      <button type="button" class="text-btn" data-hub="engagement">Polls &amp; feedback</button>
+      <button type="button" class="text-btn" data-hub="recruitment">Recruitment</button>
+      <button type="button" class="text-btn" data-hub="onboarding">Getting started</button>
+     </div>
+    </nav>
    </section>
    
    <section id="personalProfile" class="personal-profile hidden" aria-labelledby="profileHeading">

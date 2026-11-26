@@ -20,6 +20,7 @@
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body)});
  const empty = text => '<p class="muted hub-empty">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
+ const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
  const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
  const details = (name,html,expanded=false) => `<details class="hub-details"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
  const optionList = (choices,current) => Object.entries(choices).map(([value,label]) =>
@@ -189,9 +190,10 @@
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const subscribe=event && dashboard?.publicCalendar?link('/tmc-events.ics','TMC calendar feed'):'';
   const controls=event?
-   button('activity-list','Upcoming')+button('activity-calendar','Calendar')+subscribe :
-   button('activity-list',past?'Show open opportunities':'Show past opportunities');
-  return '<div class="hub-tools">'+controls+(event&&data.canManage?button('event-archive',past?'Upcoming only':'Past & cancelled'):'')+'</div>'+
+   viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
+   (data.canManage?viewButton('event-archive','Past & cancelled',past):'')+subscribe :
+   viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
+  return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
    editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
@@ -621,8 +623,8 @@
    month=adjacentMonth(month,Number(value));
    return open(view,'',true);
   }
-  if (code==='activity-list' || code==='event-archive') {
-   month=null;past=code==='event-archive'||view==='opportunities'?!past:false;
+  if (['activity-list','event-archive','opportunity-past'].includes(code)) {
+   month=null;past=code!=='activity-list';
    return open(view,'',true);
   }
   if (code==='participants') return participants(id,target);
