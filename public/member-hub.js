@@ -18,7 +18,8 @@
  const commonZones=['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles',
   'America/Phoenix','America/Anchorage','Pacific/Honolulu','America/Toronto','America/Vancouver',
   'Europe/London','Europe/Paris','Africa/Lagos','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
- let availableZones,zoneLabelCache;
+ let availableZones;
+ const zoneLabelCaches=new Map();
  const zoneFormatters=new Map();
  const zoneCity=id=>id==='UTC'?'UTC':id.split('/').at(-1).replaceAll('_',' ');
  function zoneFormatter(id) {
@@ -27,7 +28,7 @@
   }));
   return zoneFormatters.get(id);
  }
- function zoneLabel(id,date=new Date(),local=false) {
+ function zoneLabel(id,date=new Date(),local=false,occurrence='earlier') {
   if(!id)return '';
   if(id==='UTC')return 'UTC (Coordinated Universal Time)';
   try{
@@ -35,11 +36,16 @@
    let instant=+new Date(date);
    if(!Number.isFinite(instant))instant=Date.now();
    if(local){
-    // The input is a wall clock, not UTC. Approximate its instant for the
-    // option label; the server still resolves DST gaps/folds authoritatively.
-    const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
-    const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
-    instant+=instant-wall;
+    const value=new Date(instant).toISOString().slice(0,16);
+    const matches=localTimeCandidates(value,id);
+    if(matches.length)instant=occurrence==='later'?matches.at(-1):matches[0];
+    else {
+     // A nonexistent wall time has no valid offset; keep the label approximate
+     // while the server reports the actual scheduling validation error.
+     const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+     const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
+     instant+=instant-wall;
+    }
    }
    const abbreviation=formatter.formatToParts(instant).find(part=>part.type==='timeZoneName')?.value;
    return zoneCity(id)+(abbreviation?' ('+abbreviation+')':'');
@@ -56,22 +62,32 @@
   return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
    '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(id,instant))+'</option>').join('')+'</select></label>';
  }
- function cachedZoneLabel(id,instant,local=false) {
-  const key=instant+':'+local;
-  if(zoneLabelCache?.key!==key)zoneLabelCache={key,labels:new Map()};
-  const labels=zoneLabelCache.labels;
-  if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local));
+ function zoneLabelCacheKey(instant,local,occurrence) {
+  const date=new Date(Number.isFinite(instant)?instant:Date.now());
+  const minute=Math.floor(date.getUTCMinutes()/15)*15;
+  return date.toISOString().slice(0,13)+':'+minute+':'+local+':'+occurrence;
+ }
+ function cachedZoneLabel(id,instant,local=false,occurrence='earlier') {
+  const key=zoneLabelCacheKey(instant,local,occurrence);
+  let labels=zoneLabelCaches.get(key);
+  if(!labels){
+   labels=new Map();zoneLabelCaches.set(key,labels);
+   if(zoneLabelCaches.size>8)zoneLabelCaches.delete(zoneLabelCaches.keys().next().value);
+  }
+  if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local,occurrence));
   return labels.get(id);
  }
  function refreshZoneLabels(element,field) {
   const select=element.elements.namedItem('time_zone');
   const value=field.value;
   const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
-  const key=String(instant);
+  const occurrenceName=field.name==='ends'?'end_occurrence':'occurrence';
+  const occurrence=element.elements.namedItem(occurrenceName)?.value||'earlier';
+  const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
   if(!select||select.dataset.labelDate===key)return;
   select.dataset.labelDate=key;
   for(const option of select.options){
-   const label=cachedZoneLabel(option.value,instant,Boolean(value));
+   const label=cachedZoneLabel(option.value,instant,local,occurrence);
    if(option.textContent!==label)option.textContent=label;
   }
  }
@@ -247,6 +263,52 @@
   const currentWall=Date.parse(current+'Z'), previousWall=Date.parse(wallTime(previous)+'Z');
   const earlier=currentWall-(previousWall-previous);
   return earlier<instant && wallTime(earlier)===current ? 'later' : 'earlier';
+ }
+
+ function localTimeCandidates(value,timeZone) {
+  if(!value||!timeZone)return [];
+  const reference=Date.parse(value+'Z');
+  if(!Number.isFinite(reference))return [];
+  const formatter=zoneFormatter(timeZone);
+  const wallTime=instant=>{
+   const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+   return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+  };
+  const offsets=new Set([-86400000,0,86400000].map(delta=>{
+   const sample=reference+delta;
+   return Date.parse(wallTime(sample)+'Z')-sample;
+  }));
+  return [...offsets].map(offset=>reference-offset).filter(candidate=>wallTime(candidate)===value).sort((a,b)=>a-b);
+ }
+
+ function occurrenceControl(name,label,value='earlier',initialValue='',timeZone='UTC') {
+  return '<label class="hub-occurrence hidden" data-occurrence-for="'+name+'">'+esc(label)+
+   '<select name="'+name+'" data-initial-value="'+esc(initialValue)+'" data-initial-zone="'+esc(timeZone)+
+   '" data-initial-occurrence="'+value+'"><option value="earlier"'+(value==='earlier'?' selected':'')+
+   '>First occurrence</option><option value="later"'+(value==='later'?' selected':'')+
+   '>Second occurrence</option></select></label>';
+ }
+
+ function syncOccurrenceControls(element) {
+  const zoneField=element.elements.namedItem('time_zone');
+  if(!zoneField)return;
+  const timeZone=zoneField.value;
+  const fields=element.elements.namedItem('starts')?
+   [['starts','occurrence'],['ends','end_occurrence']]:
+   [[element.elements.namedItem('deadline')?'deadline':'closes','occurrence']];
+  for(const [fieldName,occurrenceName] of fields){
+   const field=element.elements.namedItem(fieldName),select=element.elements.namedItem(occurrenceName);
+   const control=element.querySelector('[data-occurrence-for="'+occurrenceName+'"]');
+   if(!field||!select||!control)continue;
+   const value=field.value,matches=localTimeCandidates(value,timeZone);
+   const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
+   if(matches.length>1){
+    if(unchanged)select.value=select.dataset.initialOccurrence||'earlier';
+    else if(select.dataset.lastValue!==value||select.dataset.lastZone!==timeZone)select.value='earlier';
+    control.classList.remove('hidden');
+   }else control.classList.add('hidden');
+   select.dataset.lastValue=value;select.dataset.lastZone=timeZone;
+  }
  }
 
  function activityEditor(item) {
