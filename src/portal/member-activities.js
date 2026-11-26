@@ -137,7 +137,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
     (COALESCE(a.ends_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
   ORDER BY COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
- [user.personId, kind, manages || user.level === 'admin', user.gateType, focus, start, end, archived, limit]);
+ [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit]);
  return rows;
 }
 
@@ -169,7 +169,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const {rows} = await pool.query(`SELECT location,MAX(updated_at) AS last_used FROM hub_activities
     WHERE kind='event' AND location<>'' AND POSITION(LOWER($1) IN LOWER(location))>0
     GROUP BY location
-    ORDER BY (LEFT(LOWER(location),LENGTH($1))=LOWER($1)) DESC,MAX(updated_at) DESC,location
+    ORDER BY (LEFT(LOWER(location),LENGTH($1))=LOWER($1)) DESC,last_used DESC,location
     LIMIT 8`,[query]);
    res.json({items:rows.map(row=>row.location)});
   });
