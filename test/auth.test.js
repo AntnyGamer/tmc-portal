@@ -201,6 +201,38 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
  }
 }));
 
+test('legacy portal page links redirect only after the canonical custom origin is configured',()=>withServer(async base=>{
+ const previous=process.env.PUBLIC_BASE_URL,host='tmc-leadership-portal.onrender.com';
+ const get=(path,method='GET',override=host)=>new Promise((resolve,reject)=>{
+  const request=require('node:http').request(base+path,{method,headers:{Host:override}},response=>{
+   response.resume();response.on('end',()=>resolve({status:response.statusCode,headers:new Headers(response.headers)}));
+  });
+  request.on('error',reject);request.end();
+ });
+ try{
+  delete process.env.PUBLIC_BASE_URL;
+  assert.equal((await get('/?ref=ABCDEF23')).status,200);
+  process.env.PUBLIC_BASE_URL='https://portal.themoralcoalition.org';
+  for(const path of ['/?ref=ABCDEF23&x=1','/roles','/roles.html','/index.html','/email/verify?token=abc','/verify-membership?card=abc']){
+   const result=await get(path);
+   assert.equal(result.status,302);
+   assert.equal(result.headers.get('location'),process.env.PUBLIC_BASE_URL+path);
+   assert.equal(result.headers.get('cache-control'),'no-store');
+  }
+  assert.equal((await get('/','HEAD')).status,302);
+  assert.equal((await get('/health')).status,200);
+  assert.equal((await get('/sw.js')).status,200);
+  assert.notEqual((await get('/tmc-events.ics')).status,302);
+  assert.notEqual((await get('/api/session')).status,302);
+  assert.equal((await get('/','GET','portal.themoralcoalition.org')).status,200);
+  assert.equal((await get('/','GET','tmc-leadership-portal-pr-55.onrender.com')).status,200);
+  assert.notEqual((await get('/email/verify','POST')).status,302);
+ }finally{
+  if(previous===undefined)delete process.env.PUBLIC_BASE_URL;
+  else process.env.PUBLIC_BASE_URL=previous;
+ }
+}));
+
 test('rank hierarchy, multiple roles and hashing',async()=>{
  assert.equal(RANKS.length,19);assert.equal(RANKS[0],'President');assert.equal(RANKS.at(-1),'Standards Director');
  assert.deepEqual(sortedRoles(['Secretary','President']),['President','Secretary']);

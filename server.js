@@ -52,6 +52,17 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
+// Redirect only browser-facing pages from the legacy host after the new origin
+// is configured. Old calendar subscriptions, worker requests, and API clients
+// continue to work on their original URLs.
+app.use((req,res,next)=>{
+ if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
+  !/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)?$/i.test(req.path))return next();
+ const origin=publicPortalOrigin();
+ if(origin!=='https://portal.themoralcoalition.org')return next();
+ res.setHeader('Cache-Control','no-store');
+ res.redirect(302,origin+req.originalUrl);
+});
 app.use('/api',restrictOrigin,(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});

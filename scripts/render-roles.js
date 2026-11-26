@@ -20,7 +20,7 @@ const html=`<!doctype html>
  <meta name="theme-color" content="#ffffff">
  <title>Leadership Roles · The Moral Coalition</title>
  <meta name="description" content="The Moral Coalition's leadership positions, responsibilities, example duties, and leadership hierarchy.">
- <link rel="canonical" href="https://tmc-leadership-portal.onrender.com/roles">
+ <link rel="canonical" href="https://portal.themoralcoalition.org/roles">
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/style.css?v=8">
 </head>
