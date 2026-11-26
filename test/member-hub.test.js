@@ -164,6 +164,10 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const made=await hub('events','events','POST',event);
   assert.equal(made.status,201,JSON.stringify(made.body));
   const id=made.body.item.id;
+  const locations=await hub('events/locations?q=Meet','events');
+  assert.equal(locations.status,200);
+  assert.ok(locations.body.items.includes('Meeting hall'));
+  assert.equal((await hub('events/locations?q=Meet','member')).status,403);
   const summary=(await hub('dashboard','member')).body.events.find(item=>item.id===id);
   assert.deepEqual(Object.keys(summary).sort(),['deadline','id','mode','response','starts_at','title']);
   const rsvp=(account,response)=>hub('events/'+id+'/response',account,'POST',{response});
