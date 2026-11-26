@@ -34,7 +34,7 @@
  const status = text => { $('hubStatus').textContent = text; };
  const validId = id => idPattern.test(id || '');
  const refCode = new URLSearchParams(location.search).get('ref') || '';
- const hasReferral = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(refCode);
+ const hasReferral = /^(?:[2-9A-HJ-NP-Z]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(refCode);
  if (hasReferral) {
   $('hubReferralCode').textContent=refCode;
   $('hubReferralEntry').classList.remove('hidden');
@@ -78,6 +78,7 @@
   cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
   if (!dashboard) return;
   $('hubGettingStarted').classList.toggle('hidden',!dashboard.onboarding);
+  $('hubDashboardSetupCount').textContent=dashboard.onboarding ? setupProgress(dashboard.onboardingCompleted??0) : '';
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
    dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''))).join(''),'No upcoming events are scheduled.');
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
@@ -290,7 +291,7 @@
   return `<div class="hub-digital-card"><div class="hub-card-brand">
    <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
    </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category)}</p>
-   <dl><div><dt>Member since</dt><dd>${data.member_since?esc(dateString(data.member_since)):'Date pending verification'}</dd></div>
+   <dl>${data.member_since?`<div><dt>Member since</dt><dd>${esc(dateString(data.member_since))}</dd></div>`:''}
     <div><dt>Valid through</dt><dd>${esc(dateString(new Date(Date.parse(data.expires_on+'T00:00Z')-86400000).toISOString().slice(0,10)))}</dd></div>
     <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div></dl>
    <a href="${esc(data.verification)}">Verify active membership</a></div>
@@ -307,7 +308,7 @@
   const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
   const recognition = settings.recognition_enabled && anniversaries>0 ?
    `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with TMC.</p>`:'';
-  return `<div class="hub-entry"><h3>${esc(p.name)}</h3><p>${p.member_since?'Member since '+esc(dateString(p.member_since)):'Membership start date pending verification'}</p>
+  return `<div class="hub-entry"><h3>${esc(p.name)}</h3>${p.member_since?'<p>Member since '+esc(dateString(p.member_since))+'</p>':''}
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="hub-tools">${button('card','Membership card')}${button('onboarding','Participation preferences')}</div></div>
    <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
@@ -315,24 +316,64 @@
    ${manage}`;
  }
 
+ const setupSteps = [
+  ['rules','Read the member rules','Member rules','https://www.themoralcoalition.org/member-rules'],
+  ['resources','Explore member resources','Open resources','library'],
+  ['notifications','Choose your notifications','Open settings','preferences'],
+  ['communication','Connect on Discord or WhatsApp','Get connected','https://www.themoralcoalition.org/member-support'],
+  ['participation','Find a way to take part','Browse opportunities','opportunities']
+ ];
+ const setupProgress = completed => completed + ' of ' + setupSteps.length + ' complete';
+
  function onboarding() {
   const settings=data.profile;
-  const steps=[
-   ['rules','Read the member rules',link('https://www.themoralcoalition.org/member-rules','Member rules')],
-   ['resources','Explore the resource library',button('library','Open resources')],
-   ['notifications','Set notification preferences',button('preferences','Account settings')],
-   ['communication','Connect with TMC on Discord or WhatsApp',link('https://www.themoralcoalition.org/member-support','Get connection details')],
-   ['participation','Find a way to participate',button('events','View events')+button('opportunities','Volunteer')]
-  ];
-  const checklist=steps.map(([key,label,actions])=>`<div class="hub-entry">${check('steps',label,settings.onboarding_steps.includes(key))
-   .replace('type="checkbox"','type="checkbox" value="'+key+'"')}<div class="hub-tools">${actions}</div></div>`).join('');
-  return form('onboarding',checklist+
-   '<h3>How you’d like to help</h3>'+textarea('interests','Interests',settings.interests,400)+textarea('skills','Skills',settings.skills,400)+
-   select('participation','Preferred participation',{'':'No preference',...modes},settings.participation ?? '')+
+  const completed=settings.onboarding_steps.length;
+  const checklist=setupSteps.map(([key,title,label,target])=>{
+   const action=target.startsWith('https:') ?
+    `<a href="${esc(target)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` :
+    button(target,label,'','','text-btn');
+   return `<li><label><input type="checkbox" data-onboarding-step="${key}"${settings.onboarding_steps.includes(key)?' checked':''}>
+    <span>${esc(title)}</span></label>${action}</li>`;
+  }).join('');
+  const preferences=form('onboarding','<div class="hub-fields">'+textarea('interests','Interests',settings.interests,400)+
+   textarea('skills','Skills',settings.skills,400)+'</div>'+
+   select('participation','Preferred participation',{'':'No preference',...modes},settings.participation??'')+
    check('recognition_enabled','Show anniversary and contribution recognition on my profile',settings.recognition_enabled),
-  'Save preferences')+'<div class="hub-tools">'+button('dismiss',settings.onboarding_dismissed?'Show checklist on dashboard':'Dismiss dashboard reminder',
-   '',settings.onboarding_dismissed?'no':'yes')+'</div>';
+  'Save preferences');
+  return `<div class="hub-setup">
+   <div class="hub-setup-progress"><label for="hubSetupProgress">Your progress</label>
+    <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
+    <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
+   <ul class="hub-setup-list">${checklist}</ul></div>
+   ${details('Participation preferences',preferences)}
+   ${button('dismiss',settings.onboarding_dismissed?'Show dashboard reminder':'Hide dashboard reminder',
+    '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
  }
+
+ content.addEventListener('change',async event=>{
+  const input=event.target.closest('input[data-onboarding-step]');
+  if (!input || view!=='onboarding' || !authenticated()) return;
+  const token=revision,version=sessionVersion,step=input.dataset.onboardingStep,complete=input.checked;
+  input.disabled=true;
+  status('');
+  try {
+   await request('onboarding/'+step,'PATCH',{complete});
+   if (!fresh(token,version)) return;
+   const steps=new Set(data.profile.onboarding_steps);
+   const wasComplete=steps.size===setupSteps.length;
+   if (complete) steps.add(step);else steps.delete(step);
+   data.profile.onboarding_steps=[...steps];
+   $('hubSetupCount').textContent=setupProgress(steps.size);
+   $('hubSetupProgress').value=steps.size;
+   if (wasComplete || steps.size===setupSteps.length) void refreshDashboard(true);
+   else if (dashboard) {
+    dashboard.onboardingCompleted=steps.size;
+    renderDashboard();
+   }
+  } catch (error) {
+   if (fresh(token,version)) { input.checked=!complete;status(error.message); }
+  } finally { if (input.isConnected) input.disabled=false; }
+ });
 
  function campaignForm(item) {
   return form('campaign',input('title','Campaign name',item?.title,'maxlength="160" required')+
@@ -360,7 +401,7 @@
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="36" required')+
+   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="36" autocomplete="off" spellcheck="false" required')+
     select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
@@ -559,6 +600,7 @@
   $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
   for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates']) $(id).replaceChildren();
   extraNotices.replaceChildren();$('hubGettingStarted').classList.add('hidden');
+  $('hubDashboardSetupCount').textContent='';
  }
 
  function openExternalControl(id) {
@@ -732,7 +774,7 @@
    }
    if (mode==='onboarding') {
     await request('profile','PATCH',{interests:body.interests,skills:body.skills,participation:body.participation||null,
-     onboarding_steps:fields.getAll('steps'),recognition_enabled:checked('recognition_enabled')});
+     recognition_enabled:checked('recognition_enabled')});
     void refreshDashboard(true);
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
    else if (mode==='claim') await request('recruitment/claim', 'POST', body);

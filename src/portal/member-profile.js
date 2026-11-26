@@ -17,6 +17,11 @@ const schema = `
   recognition_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   recognition_note VARCHAR(400) NOT NULL DEFAULT ''
  );
+ CREATE TABLE IF NOT EXISTS hub_member_codes (
+  person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  membership_id VARCHAR(8) NOT NULL UNIQUE CHECK(length(membership_id)=8),
+  referral_code VARCHAR(8) NOT NULL UNIQUE CHECK(length(referral_code)=8)
+ );
  CREATE TABLE IF NOT EXISTS hub_recruitment_campaigns (
   id BIGSERIAL PRIMARY KEY,
   title VARCHAR(160) NOT NULL,
@@ -42,6 +47,33 @@ const schema = `
 
 const onboardingSteps = ['rules','resources','notifications','communication','participation'];
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const codeAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const shortCodePattern = new RegExp('^[' + codeAlphabet + ']{8}$');
+
+function shortCode() {
+ return Array.from(crypto.randomBytes(8),byte => codeAlphabet[byte & 31]).join('');
+}
+
+async function codesFor(db, id) {
+ const lookup = 'SELECT membership_id,referral_code FROM hub_member_codes WHERE person_id=$1';
+ for (let attempt=0;attempt<8;attempt++) {
+  const {rows:[existing]} = await db.query(lookup,[id]);
+  if (existing) return existing;
+  const {rows:[created]} = await db.query(`INSERT INTO hub_member_codes(person_id,membership_id,referral_code)
+   VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING membership_id,referral_code`,[id,shortCode(),shortCode()]);
+  if (created) return created;
+ }
+ throw problem('Membership codes are temporarily unavailable. Please try again.',503);
+}
+
+function referralCode(value) {
+ if (typeof value!=='string' || value.length>50) return null;
+ const trimmed=value.trim();
+ if (uuidPattern.test(trimmed)) return trimmed;
+ const short=trimmed.toUpperCase().replace(/[\s-]/g,'');
+ return shortCodePattern.test(short) ? short : null;
+}
+
 function settings(env) {
  let application = '';
  try { application = webUrl(env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link'); } catch {}
@@ -68,7 +100,7 @@ function cardToken(key, person, profile, now = Date.now()) {
 function verifyCard(key, token, now = Date.now()) {
  if (typeof token !== 'string' || token.length > 150) return null;
  const [id, version, expiration, signature, ...extra] = token.split('.');
- if (!uuidPattern.test(id || '') || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
+ if (!(uuidPattern.test(id || '') || shortCodePattern.test(id || '')) || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
   Number(expiration) <= Math.floor(now / 86400000) || !/^[\w-]{43}$/.test(signature || '') || extra.length) return null;
  const expected = cardSignature(key, [id,version,expiration].join('.'));
  if (!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(signature))) return null;
@@ -82,9 +114,9 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const personId = req.user.personId;
   const [profile, {rows:[person]}, {rows:history}] = await Promise.all([
    profileFor(pool,personId),
-   pool.query(`SELECT name,to_char(member_since,'YYYY-MM-DD') AS member_since,other_label,portal_type,
-    participation_mode,credential_version FROM people WHERE id=$1 AND is_active
-    AND password_hash IS NOT NULL AND credential_version=$2`,[personId,req.user.version]),
+   pool.query(`SELECT p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,p.other_label,p.portal_type,
+    p.participation_mode,c.membership_id FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
+    WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[personId,req.user.version]),
    pool.query(`SELECT kind,title,at,minutes FROM (
     SELECT 'assignment' AS kind,title,COALESCE(completed_at,created_at) AS at,NULL::integer AS minutes
     FROM tasks WHERE person_id=$1 AND status='completed' AND deleted_at IS NULL
@@ -100,8 +132,9 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
    ) contributions ORDER BY at DESC LIMIT 100`, [personId])
   ]);
   if (!person) throw problem('Please sign in again.',401);
-  const {interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,recognition_note,membership_id} = profile;
-  res.json({person:{name:person.name, member_since:person.member_since, participation_mode:person.participation_mode,
+  const {interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,recognition_note} = profile;
+  const membership_id=person.membership_id ?? (await codesFor(pool,personId)).membership_id;
+  res.json({person:{name:person.name,member_since:person.member_since,participation_mode:person.participation_mode,
    category:person.other_label || (person.portal_type === 'leadership' ? 'Leadership' : 'Member'), membership_id},
    profile:{interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,
     recognition_note:recognition_enabled?recognition_note:''}, history,
@@ -130,22 +163,38 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   });
   res.json({ok:true});
  });
+ app.patch('/api/hub/onboarding/:step', ...member, async (req,res) => {
+  const step=choice(req.params.step,onboardingSteps,'checklist item');
+  const complete=req.body?.complete;
+  if (typeof complete!=='boolean') throw problem('Choose a checklist status.');
+  const steps=await transaction(pool,req.user,async (db,actor) => {
+   await profileFor(db,actor.personId);
+   const {rows:[profile]}=await db.query(`UPDATE hub_profiles
+    SET onboarding_steps=CASE WHEN $3 THEN array_append(array_remove(onboarding_steps,$2),$2)
+     ELSE array_remove(onboarding_steps,$2) END
+    WHERE person_id=$1 RETURNING onboarding_steps`,[actor.personId,step,complete]);
+   return profile.onboarding_steps;
+  });
+  res.json({steps});
+ });
  app.get('/api/hub/card', ...member, async (req,res) => {
-  const {rows:[person]} = await pool.query(`SELECT name,credential_version,to_char(member_since,'YYYY-MM-DD') AS member_since,
-   CASE WHEN portal_type='leadership' THEN 'Leadership' ELSE COALESCE(other_label,'member') END AS category
-   FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND credential_version=$2`, [req.user.personId,req.user.version]);
+  const {rows:[person]} = await pool.query(`SELECT p.name,p.credential_version,to_char(p.member_since,'YYYY-MM-DD') AS member_since,c.membership_id,
+   CASE WHEN p.portal_type='leadership' THEN 'Leadership' ELSE COALESCE(p.other_label,'member') END AS category
+   FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
+   WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[req.user.personId,req.user.version]);
   if (!person) throw problem('Please sign in again.',401);
-  const profile = await profileFor(pool,req.user.personId);
-  const token = cardToken(signingKey,person,profile);
+  const codes = person.membership_id ? person : await codesFor(pool,req.user.personId);
+  const token = cardToken(signingKey,person,codes);
   const expiration = Number(token.split('.')[2]);
-  res.json({name:person.name, member_since:person.member_since, category:person.category, membership_id:profile.membership_id,
+  res.json({name:person.name,member_since:person.member_since,category:person.category,membership_id:codes.membership_id,
    expires_on:new Date(expiration*86400000).toISOString().slice(0,10), verification:'/verify-membership?card=' + token});
  });
  app.get('/verify-membership', async (req,res) => {
   res.set('Cache-Control','no-store');
   const card = verifyCard(signingKey,req.query.card);
   if (!card) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
-  const {rowCount} = await pool.query(`SELECT 1 FROM hub_profiles h JOIN people p ON p.id=h.person_id
+  const idTable = uuidPattern.test(card.id) ? 'hub_profiles' : 'hub_member_codes';
+  const {rowCount} = await pool.query(`SELECT 1 FROM ${idTable} h JOIN people p ON p.id=h.person_id
    WHERE h.membership_id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL`,[card.id,card.version]);
   if (!rowCount) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   res.type('text').send('Verified active TMC membership.\nMembership ID: ' + card.id);
@@ -178,8 +227,8 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.get('/api/hub/recruitment', ...member, async (req,res) => {
   const id = req.user.personId;
   const manages = canManage(req.user,'membership');
-  const [profile, campaigns, referrals] = await Promise.all([
-   profileFor(pool,id),
+  const [codes, campaigns, referrals] = await Promise.all([
+   codesFor(pool,id),
    pool.query(`SELECT id::text,title,reward,to_char(starts_on,'YYYY-MM-DD') AS starts_on,
     to_char(ends_on,'YYYY-MM-DD') AS ends_on,archived FROM hub_recruitment_campaigns
     WHERE $1 OR (NOT archived AND CURRENT_DATE BETWEEN starts_on AND ends_on) ORDER BY id DESC LIMIT 50`,[manages]),
@@ -193,19 +242,20 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   ]);
   const {application} = settings(process.env);
   const share = new URL(application || publicPortalOrigin());
-  share.searchParams.set('ref',profile.referral_code);
+  share.searchParams.set('ref',codes.referral_code);
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:profile.referral_code,link:share.href,applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
+  res.json({code:codes.referral_code,link:share.href,applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.post('/api/hub/recruitment/claim', ...member, async (req,res) => {
-  const code = req.body?.code;
-  if (typeof code !== 'string' || !uuidPattern.test(code)) throw problem('Enter a valid referral code.');
+  const code = referralCode(req.body?.code);
+  if (!code) throw problem('Enter a valid referral code.');
+  const codeTable=uuidPattern.test(code)?'hub_profiles':'hub_member_codes';
   const campaign = req.body?.campaign_id ? requiredId(req.body.campaign_id,safeId) : null;
   await transaction(pool,req.user,async (db,actor) => {
    const {rows:[eligible]} = await db.query(`SELECT sponsor.person_id::text AS referrer,
     COALESCE(applicant.member_since,applicant.created_at::date) BETWEEN CURRENT_DATE-90 AND CURRENT_DATE AS recent
-    FROM hub_profiles sponsor JOIN people p ON p.id=sponsor.person_id
+    FROM ${codeTable} sponsor JOIN people p ON p.id=sponsor.person_id
     JOIN people applicant ON applicant.id=$1 WHERE sponsor.referral_code=$2 AND p.is_active
     AND p.password_hash IS NOT NULL
     AND (p.email_address IS NULL OR applicant.email_address IS NULL OR lower(p.email_address)<>lower(applicant.email_address))`,
@@ -279,4 +329,4 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.patch('/api/hub/recruitment/campaigns/:id', ...manager, saveCampaign);
 }
 
-module.exports = {schema, registerMemberProfile, cardToken, verifyCard};
+module.exports = {schema,registerMemberProfile,cardToken,verifyCard,onboardingSteps};

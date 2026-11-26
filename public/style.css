@@ -405,9 +405,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-empty {margin:0;padding:13px 14px;border-top:1px solid var(--hub-rule,#eee6f1)}
 .hub-onboarding-tip {
  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
- margin-top:14px;padding:10px 14px;background:var(--hub-soft);border-left:4px solid var(--hub-accent);border-radius:6px;
+ margin-top:14px;padding:10px 14px;border:2px solid var(--hub-border);border-radius:10px;
 }
-.hub-onboarding-tip .small-btn {min-height:38px}
+.hub-onboarding-tip > div {display:grid;gap:3px}
+.hub-onboarding-tip span {font-size:13px;color:var(--hub-muted)}
+.hub-onboarding-tip .small-btn {min-height:42px}
 .hub-utility {margin-top:20px;padding-top:12px;border-top:2px solid var(--hub-border)}
 .hub-utility > div {display:flex;flex-wrap:wrap;column-gap:18px}
 .hub-utility button {min-height:44px;padding:4px 0;color:var(--hub-accent);text-decoration:underline;text-underline-offset:3px}
@@ -445,6 +447,35 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-form button[type=submit] {justify-self:start}
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:center;gap:7px}
+.hub-setup {border:2px solid var(--hub-border);border-radius:12px;overflow:hidden}
+.hub-setup-progress {
+ display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;
+ padding:15px 16px;background:var(--hub-soft);font-size:14px;font-weight:650;
+}
+.hub-setup-progress output {color:var(--hub-accent);font-variant-numeric:tabular-nums}
+.hub-setup-progress progress {
+ grid-column:1/-1;display:block;width:100%;height:8px;appearance:none;
+ background:var(--hub-surface);border:0;border-radius:6px;overflow:hidden;color:var(--hub-accent);
+}
+.hub-setup-progress progress::-webkit-progress-bar {background:var(--hub-surface)}
+.hub-setup-progress progress::-webkit-progress-value {background:var(--hub-accent)}
+.hub-setup-progress progress::-moz-progress-bar {background:var(--hub-accent)}
+.hub-setup-list {padding:0;margin:0;list-style:none}
+.hub-setup-list li {
+ display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;
+ padding:3px 14px;border-top:1px solid var(--hub-rule);
+}
+.hub-setup-list label {
+ display:flex;align-items:center;gap:11px;min-height:48px;font-size:14px;font-weight:600;cursor:pointer;
+}
+.hub-setup-list input[type=checkbox] {
+ width:21px;height:21px;min-height:0;flex:none;padding:0;margin:0;accent-color:var(--hub-accent);cursor:pointer;
+}
+.hub-setup-list :is(a,.text-btn) {
+ display:flex;align-items:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
+ font-size:13px;font-weight:650;text-decoration:underline;text-underline-offset:3px;
+}
+.hub-setup-dismiss {min-height:44px}
 .hub-month-nav {display:flex;gap:8px;justify-content:space-between;align-items:center}
 .hub-month-nav h3 {text-align:center}
 .hub-calendar,.hub-weekday {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;padding:0}
@@ -482,8 +513,15 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .hub-panel .text-btn {font-size:12px}
  .hub-utility > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;text-align:left}
  .hub-utility button {text-align:left}
+ .hub-setup-list li {grid-template-columns:minmax(0,1fr) minmax(0,auto);padding-inline:12px}
+ .hub-setup-list :is(a,.text-btn) {max-width:7rem;text-align:right}
  .hub-month-nav .small-btn {font-size:11px;padding:6px}
  .hub-calendar-day {min-height:36px;padding:2px}
+}
+@media(max-width:360px) {
+ .hub-setup-list li {grid-template-columns:1fr;gap:0;padding:0 12px 5px}
+ .hub-setup-list label {min-height:43px}
+ .hub-setup-list :is(a,.text-btn) {width:fit-content;max-width:none;margin-left:32px;text-align:left}
 }
 @media print {
  body:has(.hub-card-dialog[open]) > :not(.hub-card-dialog) {display:none!important}

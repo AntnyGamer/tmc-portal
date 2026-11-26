@@ -36,6 +36,8 @@ pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this
 const {app,encodePassword,initializeDatabase} = require('../server');
 const {zonedInstant} = require('../src/portal/member-hub-common');
 const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');
+const {cardToken} = require('../src/portal/member-profile');
+const shortCode = /^[2-9A-HJ-NP-Z]{8}$/;
 
 const tomorrow = new Date(Date.now()+36*3600000).toISOString().slice(0,16);
 const reminderTime = new Date(Date.now()+3*3600000).toISOString().slice(0,16);
@@ -248,13 +250,19 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{
-  const code=(await hub('recruitment','member')).body.code;
+  const recruitment=(await hub('recruitment','member')).body;
+  const code=recruitment.code;
+  assert.match(code,shortCode);
+  assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
+  assert.equal((await hub('recruitment','member')).body.code,code);
+  assert.notEqual((await hub('recruitment','peer')).body.code,code);
   assert.equal((await hub('recruitment/claim','member','POST',{code})).status,409);
   const campaign={title:'Fall recruiting',reward:'Leadership verification after activation',
    starts_on:date(Date.now()-86400000),ends_on:date(Date.now()+86400000)};
   assert.equal((await hub('recruitment/campaigns','membership','POST',campaign)).status,201);
   const item=(await hub('recruitment','peer')).body.campaigns[0];
-  assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,201);
+  const grouped=code.slice(0,4).toLowerCase()+'-'+code.slice(4).toLowerCase();
+  assert.equal((await hub('recruitment/claim','peer','POST',{code:grouped,campaign_id:item.id})).status,201);
   assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,409);
   assert.equal((await hub('recruitment/referrals/5','member','PATCH',{status:'approved'})).status,403);
   assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'qualifying'})).status,409);
@@ -271,6 +279,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(delivered.rewarded_at);
   assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
   assert.equal((await hub('recruitment','member')).body.referrals[0].rewarded_at,delivered.rewarded_at);
+  const {rows:[legacy]}=await database.query('SELECT referral_code FROM hub_profiles WHERE person_id=4');
+  assert.equal((await hub('recruitment/claim','events','POST',{code:legacy.referral_code})).status,201);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{
@@ -314,6 +324,13 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('onboarding honors member preferences and cards revoke on deactivation',async()=>{
+  assert.equal((await hub('onboarding/resources',null,'PATCH',{complete:true})).status,401);
+  assert.equal((await hub('onboarding/unknown','member','PATCH',{complete:true})).status,400);
+  assert.equal((await hub('onboarding/resources','member','PATCH',{complete:'true'})).status,400);
+  assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:true})).body.steps,['resources']);
+  assert.deepEqual((await hub('onboarding/rules','member','PATCH',{complete:true})).body.steps,['resources','rules']);
+  assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:false})).body.steps,['rules']);
+  assert.equal((await hub('dashboard','member')).body.onboardingCompleted,1);
   assert.equal((await hub('profile','member','PATCH',{interests:'Outreach',skills:'Writing',participation:'remote',
    onboarding_steps:['resources','rules'],onboarding_dismissed:true,recognition_enabled:true})).status,200);
   assert.equal((await hub('dashboard','member')).body.onboarding,false);
@@ -324,12 +341,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const {body:card}=await hub('card','member');
   assert.equal(card.name,'Member A');
   assert.equal(card.member_since,'2023-10-02');
+  assert.match(card.membership_id,shortCode);
+  assert.equal((await hub('profile','member')).body.person.membership_id,card.membership_id);
+  assert.notEqual((await hub('card','peer')).body.membership_id,card.membership_id);
   assert.equal((await hub('card','member')).body.membership_id,card.membership_id);
   assert.equal((await call(card.verification)).status,200);
   assert.doesNotMatch((await call(card.verification)).body,/Member A|2023-10-02/);
   assert.equal((await call(card.verification+'bad')).status,404);
+  const {rows:[legacy]}=await database.query(`SELECT p.credential_version,h.membership_id
+   FROM people p JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=4`);
+  const legacyLink='/verify-membership?card='+cardToken(process.env.SESSION_KEY,legacy,legacy);
+  assert.equal((await call(legacyLink)).status,200);
   assert.equal((await call('/api/people/4/active','admin','PATCH',{active:false})).status,200);
   assert.equal((await call(card.verification)).status,404);
+  assert.equal((await call(legacyLink)).status,404);
   assert.equal((await hub('card','member')).status,401);
  });
 });

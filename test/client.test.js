@@ -1739,6 +1739,53 @@ test('members can access and copy the public calendar URL directly from Events',
  assert.equal(p.$('hubStatus').textContent,'Copied.');
 });
 
+test('Getting started saves checklist progress independently of participation preferences',async t=>{
+ const saved=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],onboarding:true,onboardingCompleted:0});
+  if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,
+   interests:'',skills:'',recognition_enabled:false}});
+  if(url==='/api/hub/onboarding/rules'&&options.method==='PATCH'){
+   saved.push(JSON.parse(options.body));return json({steps:['rules']});
+  }
+  if(url==='/api/hub/onboarding/resources'&&options.method==='PATCH')return json({error:'Try again.'},503);
+ },{withHub:true});
+ p.activate();await turn();
+ p.$('hubGettingStarted').querySelector('button').click();
+ await turn();await turn();
+ assert.equal(p.$('hubSetupCount').textContent,'0 of 5 complete');
+ const rules=p.w.document.querySelector('[data-onboarding-step="rules"]');
+ rules.click();await turn();await turn();
+ assert.deepEqual(saved,[{complete:true}]);
+ assert.equal(p.$('hubSetupCount').textContent,'1 of 5 complete');
+ assert.equal(p.$('hubSetupProgress').value,1);
+ assert.equal(p.$('hubDashboardSetupCount').textContent,'1 of 5 complete');
+ assert.equal(p.w.document.querySelector('[data-hub-form="onboarding"]').closest('details').open,false);
+ const resourcesCheckbox=p.w.document.querySelector('[data-onboarding-step="resources"]');
+ resourcesCheckbox.click();await turn();await turn();
+ assert.equal(resourcesCheckbox.checked,false);
+ assert.equal(p.$('hubSetupCount').textContent,'1 of 5 complete');
+ assert.match(p.$('hubStatus').textContent,/Try again/);
+});
+
+test('membership card shows a recorded date when available and an eight-character ID',async t=>{
+ let memberSince=null;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/card')return json({name:'Test member',category:'member',member_since:memberSince,
+   membership_id:'ABCDEF23',expires_on:'2027-01-01',verification:'/verify-membership?card=example'});
+ },{withHub:true});
+ p.activate();
+ const card=p.$('hubHome').querySelector('[data-hub="card"]');
+ card.click();await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/ABCDEF23/);
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Member since|pending verification/i);
+ p.$('hubDialog').close();
+ memberSince='2023-10-02';
+ card.click();await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/Member sinceOct 2, 2023/);
+});
+
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
  let saved=null;
  const p=await portal(t,(url,options)=>{

@@ -1,6 +1,6 @@
 'use strict';
 const {schema:activitiesSchema, registerActivities, listActivities, queueEventReminders} = require('./member-activities');
-const {schema:profileSchema, registerMemberProfile} = require('./member-profile');
+const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('./member-profile');
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
 const {problem, requiredId, canManage, transaction} = require('./member-hub-common');
@@ -31,11 +31,12 @@ function registerMemberHub(app, dependencies) {
   const [events,opportunities,{rows:[onboarding]}] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:4}),
    listActivities(pool,user,'opportunity',{start:now,limit:4}),
-   pool.query(`SELECT COALESCE(member_since>=CURRENT_DATE-30 AND NOT COALESCE(h.onboarding_dismissed,FALSE)
-    AND cardinality(COALESCE(h.onboarding_steps,'{}'))<5,FALSE) AS show
-    FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId])
+   pool.query(`SELECT COALESCE(p.member_since>=CURRENT_DATE-30 AND NOT COALESCE(h.onboarding_dismissed,FALSE)
+    AND COALESCE(cardinality(h.onboarding_steps),0)<$2,FALSE) AS show,
+    COALESCE(cardinality(h.onboarding_steps),0) AS completed
+    FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length])
   ]);
-  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),
+  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
    canManageEvents:canManage(user,'events'),canManageOpportunities:canManage(user,'opportunities')});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
