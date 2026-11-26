@@ -57,9 +57,19 @@
    <strong>${esc(title)}</strong><span>${esc(caption)}</span></button>`;
  }
 
+ function firstUnread(items,limit) {
+  const result=[];
+  for (const item of items) {
+   if (item.is_read) continue;
+   result.push(item);
+   if (result.length===limit) break;
+  }
+  return result;
+ }
+
  function announcements(items) {
   if (!authenticated()) return;
-  const html = items.filter(item=>!item.is_read).slice(0,3).map(item=>
+  const html = firstUnread(items,3).map(item=>
    dashboardRow('announcement',item.title,item.id,item.requires_ack&&!item.is_acknowledged?'Acknowledgment requested':dateString(item.created_at))).join('');
   cardList($('hubUpdates'),html,'You’re caught up.');
  }
@@ -67,23 +77,33 @@
  function renderDashboard() {
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
-  $('hubWelcome').textContent = greeting ? 'Welcome, ' + greeting : 'My dashboard';
+  const welcome=greeting?'Welcome, '+greeting:'My dashboard';
+  if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
   const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
    : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
-  const ranked=assigned.map(task=>{
+  // Keep only the three earliest tasks. Equal ranks retain input order,
+  // just as in the previous stable full-array sort.
+  const ranked=[];
+  const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
+  for (const task of assigned) {
    const deadline=Date.parse(task.due_at||task.due_date||task.repeat_at);
-   return {task,deadline:Number.isFinite(deadline)?deadline:Infinity};
-  });
-  ranked.sort((a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future'));
-  const html = ranked.slice(0,3).map(({task}) => {
+   const entry={task,deadline:Number.isFinite(deadline)?deadline:Infinity};
+   let index=ranked.findIndex(other=>compare(entry,other)<0);
+   if(index<0)index=ranked.length;
+   if(index>=3)continue;
+   ranked.splice(index,0,entry);
+   if(ranked.length>3)ranked.pop();
+  }
+  const html = ranked.map(({task}) => {
    const caption = task.due_at ? dateTimeString(task.due_at) : task.due_date ? dateString(task.due_date) : task.repeat_at ? dateTimeString(task.repeat_at) : '';
    return dashboardRow('task',task.title,task.id,caption ? (task.repeat_at?'Resets ':'Due ')+caption : task.status==='future'?'Future assignment':'Ready to work on');
   }).join('');
   cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
   if (!dashboard) return;
   $('hubGettingStarted').classList.toggle('hidden',!dashboard.onboarding);
-  $('hubDashboardSetupCount').textContent=dashboard.onboarding ? setupProgress(dashboard.onboardingCompleted??0) : '';
+  const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
+  if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
    dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''))).join(''),'No upcoming events are scheduled.');
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
@@ -103,7 +123,7 @@
    renderDashboard();
   } catch {
    if (version===sessionVersion && !dashboard) {
-    for (const id of ['hubEvents','hubVolunteer']) $(id).innerHTML=empty('Use the section link to try again.');
+    if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
    }
   } finally { if (dashboardPending===pending) dashboardPending=null; }
  }
@@ -381,9 +401,8 @@
    ${p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
    ${button('card','View membership card','' ,'','small-btn')}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
-   <div class="hub-tools">${button('onboarding','Participation preferences')}</div>
-   <div class="portal-profile-links" aria-label="Member shortcuts">
-    ${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
+   <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
+    ${button('onboarding','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
     ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
    </div>
    <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
@@ -519,8 +538,8 @@
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
+ const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
-  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
   content.innerHTML=renderers[view]();
  }
 
@@ -574,12 +593,15 @@
   if (!authenticated()) return;
   const items=[
    ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
-   ...announcementNotices.filter(item=>!item.is_read).slice(0,8).map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
+   ...firstUnread(announcementNotices,8).map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
   ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
-  if (extraNotices.innerHTML!==html) extraNotices.innerHTML=html;
+  if(renderedLists.get(extraNotices)!==html){
+   extraNotices.innerHTML=html;
+   renderedLists.set(extraNotices,html);
+  }
  }
 
  async function loadNotices(older=false) {

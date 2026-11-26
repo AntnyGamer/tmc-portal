@@ -672,8 +672,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  body:has(.hub-card-dialog[open]) #app .hub-card-dialog[open]{border:0;padding:0;box-shadow:none;background:white}
 }
 
-#app .portal-profile-links{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0 24px}
-#app .portal-profile-links button{min-height:42px}
+#app .portal-profile-links{display:flex;flex-wrap:nowrap;gap:7px;margin:14px 0 24px;padding:2px 2px 5px;overflow-x:auto;scrollbar-width:thin}
+#app .portal-profile-links button{flex:0 0 auto;min-height:42px;padding:7px 10px;white-space:nowrap}
+@media(max-width:550px){#app .portal-profile-links{gap:5px}#app .portal-profile-links button{font-size:12px;padding:7px 8px}}
 #app .portal-mobile-nav [data-page-link=more][aria-current=page]{background:var(--portal-soft);color:var(--portal-accent)}
 
 #app:not([data-page=notifications]) #portalNotificationsHost{display:none}

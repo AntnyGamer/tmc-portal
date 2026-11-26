@@ -3641,3 +3641,35 @@ test('recruitment and announcement empty states are styled without changing norm
  assert.match(css,/\.portal-empty-state\{/);
  assert.match(css,/\.portal-empty-state::before\{/);
 });
+
+test('profile shortcuts are grouped in a single compact row',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{onboarding_steps:[]},history:[],canManage:false});
+ },{withHub:true});
+ p.activate();await turn();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="profile"]').click();await turn();await turn();
+ const links=p.$('hubDialogContent').querySelector('.portal-profile-links');
+ assert.deepEqual([...links.querySelectorAll('button')].map(b=>b.textContent),['Participation preferences','Resources','Recruitment','Account settings']);
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/#app \.portal-profile-links\{[^}]*flex-wrap:nowrap/);
+});
+
+test('dashboard selects the same three earliest tasks, preserving stable ties and undated order',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+ },{withHub:true});
+ p.activate();
+ const current=(id,title,due_date)=>({id,person_id:'1',title,status:'current',due_date});
+ p.client.state.tasks=[
+  current('101','Later','2027-03-01'),current('102','First tie','2027-01-01'),
+  {...current('103','Future tie','2027-01-01'),status:'future'},
+  current('104','Second tie','2027-01-01'),current('105','Undated',null)
+ ];
+ p.client.render();p.w.TMCHub.onRender();
+ const titles=()=>[...p.$('hubAssignments').querySelectorAll('strong')].map(el=>el.textContent);
+ assert.deepEqual(titles(),['First tie','Second tie','Future tie']);
+ p.client.state.tasks=[current('106','First undated',null),{...current('107','Future undated',null),status:'future'},current('108','Second undated',null),current('109','Third undated',null)];
+ p.client.render();p.w.TMCHub.onRender();
+ assert.deepEqual(titles(),['First undated','Second undated','Third undated']);
+});
