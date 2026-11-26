@@ -9,6 +9,7 @@ function calendarText(value) {
 }
 
 function foldLine(line) {
+ if (Buffer.byteLength(line) <= 75) return line;
  let result = '', bytes = 0;
  for (const char of line) {
   const length = Buffer.byteLength(char);

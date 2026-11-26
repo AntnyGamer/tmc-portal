@@ -1171,7 +1171,7 @@ test('older activity pages append without rebuilding displayed entries',async t=
 });
 
 test('activity history stays collapsed and administrator-only until opened',async t=>{
- const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
+ const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member; Status: future → current; Renamed from <old → name>',created_at:'2026-11-14T21:00:00Z'},{id:'2',actor_name:'Test Admin',action:'person_edited',subject:'Member',detail:'Roles: Secretary → President',created_at:'2026-11-14T20:00:00Z'},{id:'3',actor_name:'Test Admin',action:'task_created',subject:'Other',detail:'Keep literal → in this text',created_at:'2026-11-14T19:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
  assert.equal(p.$('activityToggle').open,false);
  assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,0);
@@ -1179,6 +1179,13 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  await turn();await turn();
  assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,1);
  assert.match(p.$('activityEntries').textContent,/Test Admin.*Prepare event/);
+ const entries=p.$('activityEntries').querySelectorAll('.activity-entry');
+ assert.equal(entries[0].querySelectorAll('svg[role="img"][aria-label="to"]').length,1);
+ assert.match(entries[0].textContent,/<old → name>/);
+ assert.equal(entries[0].querySelector('old'),null);
+ assert.ok(entries[1].querySelector('svg[aria-label="to"] path'));
+ assert.equal(entries[2].querySelector('svg'),null);
+ assert.match(entries[2].textContent,/Keep literal → in this text/);
  await p.client.lockPortal();
  assert.equal(p.$('activityEntries').textContent,'');
  assert.equal(p.$('activityToggle').open,false);
@@ -3466,7 +3473,10 @@ test('members and volunteers share a private profile-only layout',async t=>{
    tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
           {id:'42',person_id:'22',title:'Private peer assignment',status:'current'},
           {id:'43',person_id:'21',title:'Upcoming assignment',status:'future'},
-          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'}]});
+          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'},
+          {id:'45',person_id:'22',title:'Overdue peer assignment',status:'current',due_date:'2020-01-01'},
+          {id:'46',person_id:'21',title:'Completed assignment',status:'completed',due_date:'2020-01-01'},
+          {id:'47',person_id:'21',title:'Repeating assignment',status:'current',repeat_days:7,due_date:'2020-01-01'}]});
   p.client.screen('member');
   assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
   assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
@@ -3476,7 +3486,7 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
   assert.equal(p.$('profileParticipation').textContent,'Remote');
-  assert.equal(p.$('profileCurrent').textContent,'2');
+  assert.equal(p.$('profileCurrent').textContent,'3');
   assert.equal(p.$('profileFuture').textContent,'1');
   assert.equal(p.$('profileOverdue').textContent,'1');
   assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);
