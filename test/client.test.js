@@ -292,6 +292,7 @@ test('navigation and login-area buttons use clear labels',async t=>{
  assert.equal(p.$('shortcutUpdates').getAttribute('aria-haspopup'),'dialog');
  assert.equal(p.$('shortcutResources').getAttribute('aria-controls'),'resourcesDialog');
  assert.equal(p.$('shortcutResources').getAttribute('aria-haspopup'),'dialog');
+ assert.equal(p.$('shortcutResources').querySelector('.hub-tool-copy strong').textContent,'Resources');
  assert.equal(p.$('accountMenu').querySelector('a[href="/roles"]').textContent.trim(),'Leadership Roles');
  assert.equal(p.$('personPortalType').querySelector('option[value="other"]').textContent.trim(),'Members & volunteers');
  assert.equal(p.w.document.querySelector('label[for="personOtherLabel"]').textContent.trim(),'Member type');
@@ -3620,4 +3621,23 @@ test('member tool cards remain compact on desktop and mobile',()=>{
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/#app \.hub-tool-card\{[^}]*min-height:48px;padding:7px 9px/);
  assert.match(css,/@media\(max-width:550px\)\{#app \.hub-utility\{padding:12px\}#app \.hub-tool-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});
+
+test('recruitment and announcement empty states are styled without changing normal descriptions',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],referrals:[],canManage:false});
+  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+ },{withHub:true,withContent:true});
+ p.activate();await turn();await turn();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="recruitment"]').click();await turn();await turn();
+ const empty=[...p.$('hubDialogContent').querySelectorAll('.portal-empty-state')].map(el=>el.textContent);
+ assert.deepEqual(empty,['No recruitment campaigns to show.','No referrals recorded yet.']);
+ assert.equal(p.$('hubDialogContent').querySelector('.hub-entry .muted').classList.contains('portal-empty-state'),false);
+ p.$('shortcutUpdates').click();await turn();await turn();
+ assert.equal(p.$('announcementsMessage').querySelector('.portal-empty-state').textContent,'There are no announcements yet.');
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.portal-empty-state\{/);
+ assert.match(css,/\.portal-empty-state::before\{/);
 });

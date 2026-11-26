@@ -493,7 +493,7 @@ function renderNotifications(){
  $('notificationsHistoryError').classList.toggle('hidden',!errors);
  $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!errors);
  const content=JSON.stringify(notifications.items);
- if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><button type="button" class="hub-notice" data-hub="notice" data-item="${escapeHtml(item.id)}"><span>${escapeHtml(notificationMessage(item))}</span><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></button></article>`).join(''):'<p class="notifications-empty">No notifications for assignments.</p>';notifications.rendered=content;}
+ if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><button type="button" class="hub-notice" data-hub="notice" data-item="${escapeHtml(item.id)}"><span>${escapeHtml(notificationMessage(item))}</span><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></button></article>`).join(''):'<p class="notifications-empty portal-empty-state">No notifications for assignments.</p>';notifications.rendered=content;}
 }
 async function refreshNotifications({force=false}={}){
  if(!authenticated()||(notifications.loading&&!force)||document.visibilityState==='hidden')return;
@@ -697,8 +697,8 @@ function render(){
   const assigned=tasksFor(p,state.view);
   const tasks=state.overdueOnly?assigned.filter(isOverdue):state.upcomingOnly?upcomingFor(p):assigned;
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
- ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty">No ${state.view} tasks</p>`}</section>`;
- }).join(''):`<p class="no-people">${emptyPeopleMessage}</p>`;
+ ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
+ }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
   for(const details of leaders.querySelectorAll('.cycle-history')){
    const saved=histories.get(details.dataset.taskId);
@@ -760,7 +760,7 @@ function renderArchive(){
    const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
    const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
    return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
-  }).join(''):'<p class="archive-empty">No completed tasks.</p>';
+  }).join(''):'<p class="archive-empty portal-empty-state">No completed tasks.</p>';
   if(restoreFocus){
    const row=$(focusedRow);
    row?.focus({preventScroll:true});
@@ -800,7 +800,7 @@ async function undoCompletion(id){
 }
 function renderTrash(){
  if(!state.admin||!authenticated())return;
- $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty">No deleted tasks.</p>';
+ $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty portal-empty-state">No deleted tasks.</p>';
  $('loadTrashMore').textContent='Show more';$('loadTrashMore').classList.toggle('hidden',!trash.nextCursor);
 }
 async function loadTrash(){
@@ -1103,7 +1103,7 @@ function renderResourceFiles(){
  const previousCount=resources.cards.length;
  if(!resources.emptyMessage){
   const emptyMessage=document.createElement('p');
-  emptyMessage.className='resource-search-empty';
+  emptyMessage.className='resource-search-empty portal-empty-state';
   emptyMessage.textContent='No matching resources.';
   emptyMessage.hidden=true;
   $('resourcesList').append(emptyMessage);
@@ -1340,7 +1340,7 @@ async function openResourcePreview(file){
   img.alt='Google Drive preview of '+file.name;
   img.src=resourcePath('/'+id+'/thumbnail');
   img.addEventListener('error',()=>{
-   if(dialog.open)stage.textContent='No preview is available for this file. Download it to open it.';
+   if(dialog.open)stage.innerHTML='<p class="portal-empty-state">No preview is available for this file. Download it to open it.</p>';
   },{once:true});
   stage.append(img);
   $('resourcePreviewMessage').textContent='Thumbnail preview only. Download the file to view its full contents.';
@@ -1388,7 +1388,8 @@ async function loadResources(){
   resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
   renderResourcePath();
-  $('resourcesMessage').textContent=resources.files.length?'':resources.nextPageToken?'Show more files to continue browsing.':folderId?'This folder is empty.':'No resources have been added yet.';
+  if(resources.files.length||resources.nextPageToken)$('resourcesMessage').textContent=resources.files.length?'':'Show more files to continue browsing.';
+   else $('resourcesMessage').innerHTML='<span class="portal-empty-state">'+(folderId?'This folder is empty.':'No resources have been added yet.')+'</span>';
   renderResourceFiles();
   if(scope==='member'&&!folderId)window.TMCContent?.onResources();
   if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
@@ -1459,10 +1460,11 @@ async function loadResourceActivity(more=false,refresh=false){
    const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
    entry.append(text,date);fragment.append(entry);
   }
+  if(fragment.children.length)$('resourcesHistoryList').querySelector('.portal-empty-state')?.remove();
   $('resourcesHistoryList').append(fragment);
   resources.historyCursor=result.nextCursor||null;resources.historyLoaded=true;
   moreButton.classList.toggle('hidden',!resources.historyCursor);
-  if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').textContent='No resource changes yet.';
+  if(!$('resourcesHistoryList').children.length)$('resourcesHistoryList').innerHTML='<p class="portal-empty-state">No resource changes yet.</p>';
  }catch(error){if(version===sessionVersion&&historyRevision===resources.historyRevision&&$('resourcesDialog').open)$('resourcesMessage').textContent=error.message;}
  finally{
   if(version===sessionVersion&&historyRevision===resources.historyRevision){
@@ -2144,7 +2146,7 @@ async function loadActivity(){
    // formatting and parsing. A display-format change still rebuilds all rows.
    if(added.length)$('activityEntries').insertAdjacentHTML('beforeend',added.map(itemMarkup).join(''));
   }else{
-   $('activityEntries').innerHTML=activity.items.length?activity.items.map(itemMarkup).join(''):'<p class="archive-empty">No activity yet.</p>';
+   $('activityEntries').innerHTML=activity.items.length?activity.items.map(itemMarkup).join(''):'<p class="archive-empty portal-empty-state">No activity yet.</p>';
   }
   activity.renderedCount=activity.items.length;
   activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;

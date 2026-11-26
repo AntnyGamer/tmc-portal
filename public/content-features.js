@@ -66,7 +66,8 @@
     recalc();
     renderAnnouncements();
     $('announcementsList').hidden=false;
-    $('announcementsMessage').textContent=f.items.length?'':'There are no announcements yet.';
+    if(f.items.length)$('announcementsMessage').textContent='';
+    else $('announcementsMessage').innerHTML='<span class="portal-empty-state">There are no announcements yet.</span>';
     if(f.targetAnnouncementId&&alertDialog.open){
      const id=f.targetAnnouncementId;f.targetAnnouncementId=null;
      const row=document.getElementById('announcement-'+id);
