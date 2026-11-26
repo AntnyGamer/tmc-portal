@@ -43,6 +43,7 @@
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
+ let memberSearch=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -145,6 +146,7 @@
  async function open(section,id='',preserve=false) {
   if (!authenticated() || !titles[section]) return;
   if(section==='card'&&!canAccessMembershipCard())return;
+  closeMemberSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
@@ -394,7 +396,9 @@
   const p=data.person, settings=data.profile;
   const names={assignment:'Assignment completed',event:'Event attended',opportunity:'Volunteer time verified',referral:'Referral verified'};
   const manage=data.canManage?details('Manage membership dates and recognition',
-   form('find-member',input('name','Search by name','','maxlength="100" required'),'Search')+'<div id="hubMemberResults"></div>'):'';
+   form('find-member',input('name','Search by name','','maxlength="100" required autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="hubMemberSuggestions" aria-expanded="false"')+
+    '<div class="hub-member-suggestions hidden"><div id="hubMemberSuggestions" role="listbox" aria-label="Matching members"></div><p class="hub-member-search-status muted" role="status"></p></div>','Search')+
+   '<div id="hubMemberResults"></div>'):'';
   const year = +String(p.member_since || '').slice(0,4);
   const today = new Date().toISOString().slice(0,10);
   const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
@@ -714,6 +718,7 @@
  }
 
  function clear() {
+  closeMemberSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
@@ -832,6 +837,94 @@
   await open(section,code==='archive'?'':focus,true);
  }
 
+ function closeMemberSearch() {
+  const search=memberSearch;
+  if(!search)return;
+  clearTimeout(search.timer);
+  search.element.querySelector('.hub-member-suggestions').classList.add('hidden');
+  search.field.setAttribute('aria-expanded','false');
+  search.field.removeAttribute('aria-activedescendant');
+  memberSearch=null;
+ }
+
+ function chooseMember(search,index) {
+  const item=search.items[index];
+  if(!item||memberSearch!==search||!search.element.isConnected)return;
+  search.field.value=item.name;
+  closeMemberSearch();
+  $('hubMemberResults').innerHTML='<h4>'+esc(item.name)+'</h4>'+form('member-since',
+   input('member_since','Membership start date',item.member_since,'type="date"')+
+   textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id);
+  $('hubMemberResults').querySelector('input').focus();
+ }
+
+ function highlightMember(search,index) {
+  search.active=index;
+  for(const [i,option] of [...search.list.children].entries())
+   option.setAttribute('aria-selected',String(i===index));
+  const option=search.list.children[index];
+  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
+  else search.field.removeAttribute('aria-activedescendant');
+ }
+
+ function lookupMembers(element,immediate=false) {
+  closeMemberSearch();
+  const field=element.elements.namedItem('name'),query=field.value.trim();
+  $('hubMemberResults').replaceChildren();
+  if(!query)return;
+  const popup=element.querySelector('.hub-member-suggestions');
+  const list=element.querySelector('#hubMemberSuggestions'),message=popup.querySelector('[role=status]');
+  const search={element,field,list,items:[],active:-1,timer:null};
+  memberSearch=search;
+  list.replaceChildren();message.textContent='Searching...';
+  popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
+  const token=revision,version=sessionVersion;
+  const current=()=>memberSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
+  const load=async()=>{
+   if(!current())return;
+   try{
+    const {items}=await request('members?q='+encodeURIComponent(query));
+    if(!current())return;
+    search.items=items;
+    if(immediate&&items.length===1){chooseMember(search,0);return;}
+    const duplicateNames=new Set(),seenNames=new Set();
+    for(const item of items){if(seenNames.has(item.name))duplicateNames.add(item.name);seenNames.add(item.name);}
+    list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubMemberOption-'+i+'" data-member-option="'+i+'">'+esc(item.name)+(duplicateNames.has(item.name)?' <small>Member #'+esc(item.id)+'</small>':'')+'</button>').join('');
+    message.textContent=items.length?'':'No matching active members.';
+   }catch(error){if(current())message.textContent=error.message;}
+  };
+  if(immediate)void load();else search.timer=setTimeout(load,200);
+ }
+
+ content.addEventListener('input',event=>{
+  const element=event.target.form;
+  if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
+ });
+ content.addEventListener('focusout',event=>{
+  const search=memberSearch;
+  if(search&&search.element.contains(event.target)&&event.relatedTarget&&!search.element.contains(event.relatedTarget))closeMemberSearch();
+ });
+ content.addEventListener('keydown',event=>{
+  const search=memberSearch;
+  if(!search||event.target!==search.field)return;
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMemberSearch();return;}
+  if(!search.items.length)return;
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+   event.preventDefault();
+   const last=search.items.length-1;
+   highlightMember(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
+  }else if(event.key==='Enter'&&search.active>=0){
+   event.preventDefault();chooseMember(search,search.active);
+  }
+ });
+ document.addEventListener('click',event=>{
+  const search=memberSearch;
+  if(!search)return;
+  const option=event.target.closest('[data-member-option]');
+  if(option&&search.list.contains(option))chooseMember(search,Number(option.dataset.memberOption));
+  else if(!search.element.contains(event.target))closeMemberSearch();
+ });
+
  function syncActivityRequirements(element) {
   const fields=element.elements;
   if(view!=='events') return;
@@ -902,14 +995,7 @@
     if (fresh(token,version)) await participants(activity);
     return;
    }
-   if (mode==='find-member') {
-    const {items}=await request('members?q='+encodeURIComponent(body.name));
-    if (!fresh(token,version)) return;
-    $('hubMemberResults').innerHTML=items.map(item=>'<h4>'+esc(item.name)+'</h4>'+form('member-since',
-     input('member_since','Membership start date',item.member_since,'type="date"')+
-     textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id)).join('')||empty('No matching active members.');
-    return;
-   }
+   if (mode==='find-member') {lookupMembers(element,true);return;}
    if (mode==='member-since') {
     await request('members/'+id,'PATCH',body);
     if (fresh(token,version)) status('Membership details saved.');
@@ -951,7 +1037,7 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){revision++;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};

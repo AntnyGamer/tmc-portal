@@ -3843,3 +3843,68 @@ test('event creation works through the real form button and shows errors next to
  assert.match(p.$('hubDialogContent').textContent,/Synthetic event/);
  assert.equal(p.$('hubStatus').textContent,'Event created.');
 });
+
+test('member lookup suggests matching names while typing and opens the selected member editor',async t=>{
+ const items=[{id:'21',name:'Alex <Member>',member_since:'2026-04-27',recognition_note:'Private note'},{id:'22',name:'Alex Other',member_since:'2026-05-03',recognition_note:''}];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=Alex')return json({items});
+  if(url==='/api/hub/members/22'&&options.method==='PATCH')return json({ok:true});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const search=form.elements.name;
+ search.focus();
+ for(const value of ['A','Al','Alex']){search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));}
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ assert.deepEqual(p.requests.filter(r=>r.url.startsWith('/api/hub/members?')).map(r=>r.url),['/api/hub/members?q=Alex']);
+ const options=p.$('hubMemberSuggestions').querySelectorAll('[role=option]');
+ assert.equal(options.length,2);
+ assert.equal(options[0].textContent,'Alex <Member>');
+ assert.equal(options[0].querySelector('member'),null);
+ assert.equal(search.getAttribute('aria-expanded'),'true');
+ for(let i=0;i<2;i++)search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ assert.equal(options[1].getAttribute('aria-selected'),'true');
+ search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(search.value,'Alex Other');
+ assert.equal(search.getAttribute('aria-expanded'),'false');
+ const editor=p.$('hubMemberResults').querySelector('form');
+ assert.equal(editor.dataset.item,'22');
+ assert.equal(editor.elements.member_since.value,'2026-05-03');
+ editor.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/members/22').length,1);
+ assert.equal(p.$('hubStatus').textContent,'Membership details saved.');
+ search.value='Alex';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ p.$('hubMemberSuggestions').firstElementChild.click();
+ assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'21');
+ assert.equal(p.$('hubMemberResults').querySelector('textarea').value,'Private note');
+});
+test('member lookup ignores stale requests and clears suggestions on lock',async t=>{
+ let finishOld,finishLocked;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/members?q=A')return new Promise(resolve=>{finishOld=resolve;});
+  if(url==='/api/hub/members?q=Ab')return json({items:[{id:'2',name:'Abigail'}]});
+  if(url==='/api/hub/members?q=Z')return new Promise(resolve=>{finishLocked=resolve;});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
+ form.closest('details').open=true;
+ const search=form.elements.name;
+ const type=async value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,250));await turn();};
+ await type('A');assert.equal(typeof finishOld,'function');
+ await type('Ab');
+ finishOld(json({items:[{id:'1',name:'Old result'}]}));await turn();await turn();
+ assert.equal(p.$('hubMemberSuggestions').textContent,'Abigail');
+ search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ assert.equal(search.getAttribute('aria-expanded'),'false');
+ await type('Z');assert.equal(typeof finishLocked,'function');
+ await p.client.lockPortal();
+ finishLocked(json({items:[{id:'9',name:'Private name'}]}));await turn();await turn();
+ assert.equal(p.$('hubMemberSuggestions'),null);
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Private name/);
+});
