@@ -223,7 +223,7 @@
   return token===revision && version===sessionVersion && dialog.open && authenticated();
  }
 
- async function open(section,id='',preserve=false) {
+ async function open(section,id='',preserve=false,expandPreferences=false) {
   if (!authenticated() || !titles[section]) return;
   if(section==='card'&&!canAccessMembershipCard())return;
   closeMemberSearch();closeLocationSearch();
@@ -248,6 +248,10 @@
     return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
    })}:result;
    renderView();
+   if(section==='onboarding'&&expandPreferences){
+    const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
+    if(preferences){preferences.open=true;preferences.scrollIntoView?.({block:'nearest'});}
+   }
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
@@ -566,7 +570,7 @@
    ${p.category!=='volunteer'?button('card','View membership card','' ,'','small-btn'):''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
-    ${button('onboarding','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
+    ${button('participation-preferences','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
     ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
    </div>
    <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
@@ -896,6 +900,7 @@
  }
 
  async function action({hub:code,item:id,value},target) {
+  if (code==='participation-preferences') return open('onboarding','',false,true);
   if (titles[code]) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();

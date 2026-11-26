@@ -3703,6 +3703,9 @@ test('profile shortcuts are grouped in a single compact row',async t=>{
  p.w.document.querySelector('.portal-sidebar [data-page-link="profile"]').click();await turn();await turn();
  const links=p.$('hubDialogContent').querySelector('.portal-profile-links');
  assert.deepEqual([...links.querySelectorAll('button')].map(b=>b.textContent),['Participation preferences','Resources','Recruitment','Account settings']);
+ links.querySelector('[data-hub="participation-preferences"]').click();await turn();await turn();
+ const preferences=p.$('hubDialogContent').querySelector('form[data-hub-form="onboarding"]').closest('details');
+ assert.equal(preferences.open,true);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/#app \.portal-profile-links\{[^}]*flex-wrap:nowrap/);
 });
