@@ -52,7 +52,13 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name,has_password:!!p.password_hash}));
   return {rows,rowCount:rows.length};
  }
- if(q.includes('SELECT id::text,name,rank,roles,is_admin,'))return {rows:people.map(x=>({...x,has_password:!!x.password_hash}))};
+ if(q.startsWith('SELECT id::text,name,rank,roles,')){
+  const rows=people.filter(p=>(!params[0]||p.portal_type===params[0])&&(!params[1]||p.id===String(params[1]))).map(p=>{
+   const basic={id:p.id,name:p.name,rank:p.rank,roles:p.roles,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null};
+   return q.includes('is_admin,is_active,')?{...basic,is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash}:basic;
+  });
+  return {rows};
+ }
  if(q.includes("WHERE status='completed' AND")){
   const rows=tasks.filter(x=>x.status==='completed').map(x=>({...x,notes:'',due_date:null,completed_at:x.completed_at||'2026-01-01T00:00:00.000000Z',cursor_at:x.completed_at||'2026-01-01T00:00:00.000000Z'}));
   rows.sort((a,b)=>b.cursor_at.localeCompare(a.cursor_at)||(BigInt(a.id)<BigInt(b.id)?1:-1));

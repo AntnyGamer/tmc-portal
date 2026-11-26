@@ -54,6 +54,7 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    }
    other=await login('other',otherId,'OTHER_PERSONAL');otherTwo=await login('other',otherTwoId,'OTHER_PERSONAL');
    const all=await request('/api/overview','GET',undefined,admin);assert.equal(all.body.people.length,4);
+   assert.ok(all.body.people.every(p=>Object.keys(p).sort().join(',')==='has_password,id,is_active,is_admin,name,other_label,participation_mode,portal_type,rank,roles'));
    assert.deepEqual(all.body.people.filter(p=>p.portal_type==='other').map(p=>p.other_label).sort(),['member','volunteer']);
    assert.equal((await request('/api/donation-log','GET',undefined,admin)).status,200);
    for(const [person,title] of [[otherId,'Other private'],['2','Leadership private']]){
@@ -81,6 +82,7 @@ test('Leadership and member sign-in, current schema and server isolation',async 
     for(const endpoint of ['/api/overview','/api/overview?active=1']){
      const r=await request(endpoint,'GET',undefined,cookie);assert.equal(r.status,200);
      assert.deepEqual(r.body.people.map(p=>p.id).sort(),ids.sort());assert.ok(r.body.tasks.every(task=>ids.includes(task.person_id)));
+     assert.ok(r.body.people.every(p=>Object.keys(p).sort().join(',')==='id,name,other_label,participation_mode,portal_type,rank,roles'));
     }
     assert.equal((await request(`/api/tasks/${hidden}/history`,'GET',undefined,cookie)).status,404);
    }
