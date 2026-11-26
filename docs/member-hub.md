@@ -17,7 +17,7 @@ Confirming a volunteer signup can create one existing-style personal assignment.
 
 The contribution history shows a member’s completed assignments, completed recurring goals, attendance, verified volunteer time, and verified referrals. The portal records a start date on code activation. Membership leadership can record existing members’ start dates from verified organizational records. Cards and history show the start date when one is on file. Optional anniversary and contribution recognition are visible in the member’s own history.
 
-Cards can be printed or saved as PDFs using the browser print dialog. Membership IDs are eight characters. The verification link reports current status and the signed ID. Cards issued with either ID format remain verifiable until their links expire. Verification expires within 31 days and stops immediately when the account is deactivated, removed, or its credential version changes.
+Cards can be printed or saved as PDFs using the browser print dialog. Membership IDs are eight characters. The verification link reports current status and the signed ID. Cards issued with either ID format remain verifiable until their links expire. New cards are valid through the same calendar date the following year (February 28 for a February 29 issue date in a non-leap year). Previously issued verification links retain their original expiration. Verification stops immediately when the account is deactivated, removed, or its credential version changes.
 
 Getting started saves each checklist item as it is checked. Participation and recognition preferences are saved separately. Members can reopen the checklist from Portal sections and find the Resources library in the top member navigation or under Member tools.
 

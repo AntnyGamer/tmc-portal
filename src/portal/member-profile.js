@@ -92,7 +92,13 @@ function cardSignature(key, data) {
 }
 
 function cardToken(key, person, profile, now = Date.now()) {
- const expiration = Math.floor(now / 86400000) + 31;
+ // Valid through the same calendar date next year (UTC). February 29
+ // renews through February 28 in a non-leap year; the token expires the next day.
+ const anniversary = new Date(Math.floor(now / 86400000) * 86400000);
+ const month = anniversary.getUTCMonth();
+ anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
+ if (anniversary.getUTCMonth() !== month) anniversary.setUTCDate(0);
+ const expiration = Math.floor(+anniversary / 86400000) + 1;
  const payload = [profile.membership_id, person.credential_version, expiration].join('.');
  return payload + '.' + cardSignature(key, payload);
 }

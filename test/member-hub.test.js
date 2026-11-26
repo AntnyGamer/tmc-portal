@@ -36,7 +36,7 @@ pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this
 const {app,encodePassword,initializeDatabase} = require('../server');
 const {zonedInstant} = require('../src/portal/member-hub-common');
 const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');
-const {cardToken} = require('../src/portal/member-profile');
+const {cardToken,verifyCard} = require('../src/portal/member-profile');
 const shortCode = /^[2-9A-HJ-NP-Z]{8}$/;
 
 const tomorrow = new Date(Date.now()+36*3600000).toISOString().slice(0,16);
@@ -52,6 +52,17 @@ const opportunity = {
  title:'Help prepare materials',description:'Prepare reading materials.',audience:'other',mode:'remote',
  time_zone:'UTC',deadline:tomorrow,capacity:1,approval_required:true,make_assignment:true
 };
+
+test('membership cards are valid through the next calendar anniversary including leap-day issues', () => {
+ const key='test-signing-key',person={credential_version:1},profile={membership_id:'ABCDEF23'};
+ for(const [issued,expires] of [['2026-11-26T13:20:00Z','2027-11-27'],['2028-02-29T23:59:59Z','2029-03-01'],['2027-03-01T00:00:00Z','2028-03-02']]){
+  const token=cardToken(key,person,profile,Date.parse(issued));
+  const expiration=Number(token.split('.')[2])*86400000;
+  assert.equal(date(expiration),expires);
+  assert.deepEqual(verifyCard(key,token,expiration-1),{id:profile.membership_id,version:1});
+  assert.equal(verifyCard(key,token,expiration),null);
+ }
+});
 
 test('calendar handles DST gaps and folds, date-only deadlines and UTF-8 safe iCalendar', () => {
  assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);

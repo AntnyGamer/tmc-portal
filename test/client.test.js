@@ -1639,6 +1639,38 @@ test('announcement email deep link opens its exact notice after member sign-in',
  assert.match(p.$('announcementsMessage').textContent,/not available to your account/);
 });
 
+test('announcement opened from portal notifications does not rebuild or jump on the read refresh',async t=>{
+ let read=false,finishRead,finishRefresh;
+ const linked={id:'5',title:'Notification announcement',body:'Please review.',audience:'all',requires_ack:true,
+  pinned:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements/5/read'&&options?.method==='POST')return new Promise(resolve=>{finishRead=()=>{read=true;resolve(json({ok:true}));};});
+  if(url==='/api/announcements?focus=5'&&read)return new Promise(resolve=>{finishRefresh=()=>resolve(json({items:[{...linked,is_read:true}]}));});
+  if(url.startsWith('/api/announcements'))return json({items:[{...linked,is_read:read}]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:read?0:1,announcement_unread:read?0:1});
+  if(url==='/api/rules')return json({acknowledged:true});
+ },{withContent:true,withHub:true});
+ p.activate();await turn();await turn();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();
+ const notification=p.w.document.querySelector('[data-hub="announcement"][data-item="5"]');
+ assert.ok(notification);notification.click();await turn();await turn();
+ const row=p.$('announcement-5');
+ assert.ok(row);assert.equal(p.$('announcementsDialog').open,true);
+ assert.equal(p.w.document.activeElement,row);
+ assert.ok(row.classList.contains('hub-highlight'));
+ finishRead();await turn();await turn();
+ assert.equal(p.$('announcement-5'),row);
+ assert.equal(row.querySelector('[data-ann-action="read"]'),null);
+ const refresh=p.w.TMCContent.refreshAnnouncementList(true);await turn();
+ assert.equal(p.$('announcementsMessage').textContent,'');
+ assert.equal(p.$('announcement-5'),row);
+ finishRefresh();await refresh;await turn();
+ assert.equal(p.$('announcement-5'),row,'same data must not replace the focused row');
+ assert.equal(p.w.document.activeElement,row);
+ assert.ok(row.classList.contains('hub-highlight'));
+ assert.ok(row.querySelector('[data-ann-action="ack"]'));
+});
+
 test('older deep-linked announcement remains available after marking it read',async t=>{
  let read=false;
  const linked={id:'5',title:'Older notice',body:'Please review.',audience:'all',requires_ack:true,
