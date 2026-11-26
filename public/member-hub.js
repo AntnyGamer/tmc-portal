@@ -260,7 +260,6 @@
   if (!validId(id)) return;
   taskJumpRevision++;
   const version=sessionVersion, token=++taskRevision;
-  if (dialog.open) dialog.close();
   $('hubAssignmentTitle').textContent='Assignment';
   $('hubAssignmentContent').textContent='Loading…';
   if (!taskDialog.open) taskDialog.showModal();
@@ -281,17 +280,15 @@
   if (!validId(id)) return;
   if (target.status===null) throw Error('This assignment is unavailable.');
   const version=sessionVersion;
-  // Closing the previous page can change navigation before the lookup starts.
-  let navigation;
+  navigatePortal('tasks');
+  const navigation=portalNavigationRevision;
   const current=()=>version===sessionVersion&&token===taskJumpRevision&&navigation===portalNavigationRevision&&authenticated();
   const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
   const cached=()=>{
    const task=target.status==='completed'?archivedTask(id):activeTask()||(!target.status&&archivedTask(id));
    return task&&(!target.status||task.status===target.status)&&(!target.personId||same(task.person_id,target.personId))?task:null;
   };
-  if (dialog.open) dialog.close();
   if (taskDialog.open) taskDialog.close();
-  navigation=portalNavigationRevision;
   let task=target.completedTask||cached();
   if (!task && target.status!=='completed' && overviewRequest) {
    await overviewRequest.catch(()=>{});
@@ -319,7 +316,6 @@
    await overviewRequest.catch(()=>{});
    if (!current()) return;
   }
-  navigatePortal('tasks');
   if (highlightedTaskId) $('assignment-'+highlightedTaskId)?.classList.remove('hub-highlight');
   highlightedTaskId=task.status==='completed'?null:id;
   if (task.status==='completed') row=showArchivedAssignment(task);
@@ -531,7 +527,6 @@
  async function openResource(id,scope='member') {
   if (!resourcePattern.test(id)) return;
   const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
-  if (dialog.open) dialog.close();
   let navigation=portalNavigationRevision;
   const current=()=>version===sessionVersion && jump===resourceJumpRevision && navigation===portalNavigationRevision && authenticated();
   const result=await request('resources/'+id+'/location?scope='+scope);
@@ -641,9 +636,9 @@
 
  async function openNotice(action,id) {
   if (!validId(id)) return;
-  const version=sessionVersion;
+  const version=sessionVersion,navigation=portalNavigationRevision;
   const own=action==='notice';
-  const jump=own?++taskJumpRevision:null;
+  const jump=++taskJumpRevision;
   const cache=own?notifications.items:hubNotices;
   const item=cache.find(entry=>entry.id===id);
   toggleNotifications(false);
@@ -655,10 +650,8 @@
    if (!own) renderNotices();
    noticeRead();
   } else if (!item) void refreshNotifications({force:true});
-  if (own) {
-   if (jump===taskJumpRevision) return goToAssignment(target.id,target,jump);
-   return;
-  }
+  if (jump!==taskJumpRevision || navigation!==portalNavigationRevision || !authenticated()) return;
+  if (own) return goToAssignment(target.id,target,jump);
   if (target.kind==='resource') return openResource(target.id);
   if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
  }
@@ -698,7 +691,6 @@
  }
 
  function openExternalControl(id) {
-  if (dialog.open) dialog.close();
   if (id==='shortcutResources' && $('resourcesDialog').open) return;
   $(id).click();
  }
@@ -709,7 +701,6 @@
   if (code==='tasks') return openMyTasks();
   if (code==='announcement' && validId(id)) {
    toggleNotifications(false);
-   if (dialog.open) dialog.close();
    return window.TMCContent?.focusAnnouncement(id,true);
   }
   if (code==='announcements') return openExternalControl('shortcutUpdates');

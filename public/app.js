@@ -11,7 +11,7 @@ let portalNavigationRevision=0;
 function navigatePortal(page,panel=null){
  if(!Object.hasOwn(portalPages,page))return;
  const app=$('app'),changed=app.dataset.page!==page;
- if(changed)portalNavigationRevision++;
+ portalNavigationRevision++;
  app.dataset.page=page;
  const noticePanel=$('notificationsPanel'),fullNotifications=page==='notifications';
  const notificationParent=$(fullNotifications?'portalNotificationsHost':'portalNotificationAnchor');
@@ -22,7 +22,10 @@ function navigatePortal(page,panel=null){
   const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
   if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
  }
- for(const id of portalPanelIds){const other=$(id);if(other!==panel&&other.open)other.close();}
+ for(const id of portalPanelIds){
+  const other=$(id);
+  if(other!==panel&&other.open){delete other.dataset.activePage;other.close();}
+ }
  if(changed&&authenticated()){
   if(!fullNotifications)toggleNotifications(false);
   toggleAccountMenu(false);
@@ -45,13 +48,13 @@ function updatePortalIdentity(){
  const personal=state.gateType==='other'&&!state.admin;
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
- if(!personal&&$('app').dataset.page==='account')navigatePortal('home');
+ if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home');
 }
 for(const id of portalPanelIds){
  const panel=$(id);
  panel.addEventListener('close',()=>{
   if(panel.open||!authenticated())return;
-  if(panel.dataset.activePage===$('app').dataset.page)navigatePortal('home');
+  if(panel.dataset.activePage===$('app').dataset.page){delete panel.dataset.activePage;navigatePortal('home');}
  });
 }
 document.addEventListener('click',event=>{
@@ -67,7 +70,7 @@ document.addEventListener('click',event=>{
  const anchor=event.target.closest('#personalProfile a[href="#taskPageTitle"],#profilePortalLink');
  if(anchor&&authenticated()){
   event.preventDefault();
-  if(anchor.id==='profilePortalLink')navigatePortal('account');
+  if(anchor.id==='profilePortalLink')navigatePortal('home');
   else openMyTasks();
  }
 });
@@ -896,7 +899,10 @@ function openProgress(t){
  if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
 }
 function showError(id,e){$(id).textContent=e.message||String(e);}
-document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
+ const dialog=b.closest('dialog');
+ if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
+}));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel'))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
@@ -1592,6 +1598,7 @@ $('resourcesList').addEventListener('error',event=>{
 },true);
 window.addEventListener('pagehide',closeVideoView);
 $('resourcesDialog').addEventListener('close',()=>{
+ if($('resourcesDialog').open)return;
  // A response started in an earlier dialog session must not populate a newly
  // opened activity list or block its next page request.
  resources.historyRevision++;

@@ -72,9 +72,9 @@
      const row=document.getElementById('announcement-'+id);
      if(row){
       row.classList.add('hub-highlight');row.focus({preventScroll:true});
-      // The focused endpoint returns this announcement first. Scroll only
-      // the inner list instead of moving the outer modal and page.
+      // Keep the linked announcement visible below persistent navigation.
       $('announcementsList').scrollTop=0;
+      row.scrollIntoView?.({block:'nearest'});
       const item=f.items.find(entry=>entry.id===id);
       if(item&&!item.is_read){
        try{

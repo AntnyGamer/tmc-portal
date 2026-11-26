@@ -2065,7 +2065,7 @@ test('first-time setup opens a skippable four-option notification form',async t=
  });
  p.activate();
  const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
- assert.deepEqual(ids,['signedInName','notifications-area','account-menu-area']);
+ assert.deepEqual(ids,['signedInName','portalNotificationAnchor','account-menu-area']);
  p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
  assert.equal(p.$('notificationSetupDialog').open,true);
@@ -3510,6 +3510,22 @@ test('transparent PNG and WebP keep alpha styling in tiles and full preview',asy
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.resource-thumbnail-area\.resource-alpha \.resource-thumbnail\{background:transparent\}/);
  assert.match(css,/\.resource-preview-stage\.resource-alpha/);
+});
+
+test('delayed notification opening cannot override newer portal navigation',async t=>{
+ let finish;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/notices')return json({items:[],nextCursor:null});
+  if(url==='/api/notifications')return json({notifications:[{id:'8',task_id:'101',kind:'assigned',task_title:'Private task',actor_name:'Another member',created_at:'2026-11-26T17:00:00Z'}],unread_count:1});
+  if(url==='/api/notifications/8/open'&&options.method==='POST')return new Promise(resolve=>{finish=()=>resolve(json({id:'101',status:'current',personId:'1'}));});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications({force:true});
+ p.$('notificationsButton').click();
+ p.$('notificationsList').querySelector('button[data-item="8"]').click();await turn();
+ p.w.document.querySelector('.portal-mobile-nav [data-page-link="more"]').click();
+ finish();await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'more');
 });
 
 test('responsive portal routes major workspaces without modal navigation and preserves the task workspace',async t=>{

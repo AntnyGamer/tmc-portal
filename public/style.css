@@ -695,3 +695,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .portal-member-summary-brand{gap:8px;font-size:10px}
  :is(#login,#identity,#activation) .login-card{padding:24px 19px}
 }
+
+/* Keep linked items and keyboard focus clear of persistent navigation. */
+#app :is(.announcement-row,.hub-entry,.resource-row,.task,.archive-row){scroll-margin-block:84px 90px}
+#app .portal-nav-item:focus-visible{outline-offset:-3px}
+.portal-sidebar .portal-nav-item:focus-visible{outline-color:#fff}
+@media(max-width:850px){#app .portal-panel .hub-digital-card{padding:20px 16px}#app .portal-panel .dialog-heading{flex-wrap:wrap}}
