@@ -250,7 +250,11 @@
    renderView();
    if(section==='onboarding'&&expandPreferences){
     const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
-    if(preferences){preferences.open=true;preferences.scrollIntoView?.({block:'nearest'});}
+    if(preferences){
+     preferences.open=true;
+     preferences.querySelector('summary')?.focus({preventScroll:true});
+     preferences.scrollIntoView?.({block:'nearest'});
+    }
    }
    status('');
    if (focused) {
@@ -966,9 +970,11 @@
   if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
    const text=feed?feed.value:code==='copy-link'?data.link:data.code;
+   const token=revision,version=sessionVersion;
    if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text);status('Copied.');return; } catch {}
+    try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}
    }
+   if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
    else status(text);
    return;

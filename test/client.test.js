@@ -1966,6 +1966,12 @@ test('members can access and copy the public calendar URL directly from Events',
  assert.equal(p.$('hubStatus').textContent,'Calendar URL selected.');
  assert.equal(p.w.document.activeElement,p.$('hubCalendarUrl'));
  assert.equal(p.$('hubCalendarUrl').selectionEnd,p.$('hubCalendarUrl').value.length);
+ let resolveCopy;
+ p.w.navigator.clipboard.writeText=()=>new Promise(resolve=>{resolveCopy=resolve;});
+ p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
+ p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
+ resolveCopy();await turn();
+ assert.notEqual(p.$('hubStatus').textContent,'Copied.');
 });
 
 test('Getting started saves checklist progress independently of participation preferences',async t=>{
@@ -2022,6 +2028,7 @@ test('setup reminder and participation preferences save in place without reopeni
  const reminder=p.w.document.querySelector('[data-hub="dismiss"]');
  const form=p.w.document.querySelector('[data-hub-form="onboarding"]');
  const details=form.closest('details');
+ assert.equal(details.open,false);
  details.open=true;
  form.elements.namedItem('interests').value='Unsaved interests';
  const checklist=p.$('hubSetupCount');
@@ -3719,6 +3726,7 @@ test('profile shortcuts are grouped in a single compact row',async t=>{
  links.querySelector('[data-hub="participation-preferences"]').click();await turn();await turn();
  const preferences=p.$('hubDialogContent').querySelector('form[data-hub-form="onboarding"]').closest('details');
  assert.equal(preferences.open,true);
+ assert.equal(p.w.document.activeElement,preferences.querySelector('summary'));
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/#app \.portal-profile-links\{[^}]*flex-wrap:nowrap/);
 });
@@ -4120,12 +4128,21 @@ test('Events omits the Google Calendar status panel and does not request sync he
 });
 
 test('resource library favorites and recent files uses a visible button',async t=>{
- const p=await portal(t,()=>undefined,{withHub:true});
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url.startsWith('/api/hub/resources?'))return json({favorites:[],recent:[]});
+ },{withHub:true});
  const button=p.$('resourcesDialog').querySelector('button[data-hub="resources"]');
  assert.ok(button);
  assert.equal(button.classList.contains('small-btn'),true);
  assert.equal(button.classList.contains('text-btn'),false);
  assert.equal(button.textContent,'Favorites & recent files');
+ p.activate();await turn();p.$('shortcutResources').click();await turn();
+ button.click();await turn();await turn();
+ assert.equal(p.$('hubDialogTitle').textContent,'Favorites & recent files');
+ assert.equal(p.$('hubDialog').open,true);
+ assert.equal(p.$('resourcesDialog').open,false);
+ assert.match(p.$('hubDialogContent').textContent,/Recently viewed/);
 });
 
 test('event archive, calendar, and upcoming tabs remain mutually exclusive',async t=>{
