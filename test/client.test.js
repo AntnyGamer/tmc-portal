@@ -3736,3 +3736,53 @@ test('volunteers cannot see or open membership card controls but members can',as
  p.client.render();
  assert.equal(p.$('hubHome').querySelector('[data-hub="card"]').hidden,false);
 });
+
+test('mark all read invalidates an in-flight membership notification list',async t=>{
+ let marked=false,finishOld,loads=0;
+ const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:marked?0:1,hub_unread:marked?0:1});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(!marked)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{...item,read_at:'2026-11-26T18:00:00Z'}],nextCursor:null});
+  }
+  if(url==='/api/notifications/read'&&options.method==='POST'){marked=true;return json({ok:true});}
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ assert.equal(typeof finishOld,'function');
+ p.$('markNotificationsRead').click();await turn();await turn();
+ finishOld(json({items:[item],nextCursor:null}));await turn();await turn();
+ assert.equal(loads,2,'marking everything read must trigger a fresh membership notification request');
+ assert.ok(p.w.document.querySelector('.hub-extra-notices [data-item="8"]'));
+ assert.equal(p.w.document.querySelector('.hub-extra-notices .unread'),null);
+ assert.equal(p.$('notificationBadge').classList.contains('hidden'),true);
+});
+
+test('opening a membership notification ignores an outdated unread snapshot',async t=>{
+ let opened=false,count=1,loads=0,finishOld;
+ const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
+  if(url==='/api/hub/notices'){
+   loads++;
+   if(loads===2)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{...item,read_at:opened?'2026-11-26T18:00:00Z':null}],nextCursor:null});
+  }
+  if(url==='/api/hub/notices/8/open'&&options.method==='POST'){
+   opened=true;count=1;return json({kind:'event',id:'10'});
+  }
+  if(url==='/api/hub/events/10')return json({item:{id:'10',kind:'event',title:'Test event',mode:'remote',capacity:null,starts_at:'2026-11-27T17:00:00Z',ends_at:'2026-11-27T18:00:00Z',time_zone:'America/New_York'},canManage:false});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ count=2;await p.client.refreshNotifications();await turn();
+ assert.equal(typeof finishOld,'function');
+ p.w.document.querySelector('.hub-extra-notices [data-item="8"]').click();await turn();await turn();
+ assert.equal(opened,true);
+ finishOld(json({items:[item],nextCursor:null}));await turn();await turn();
+ assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="8"]').classList.contains('unread'),false);
+});

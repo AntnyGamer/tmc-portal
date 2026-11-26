@@ -623,7 +623,7 @@
    hubNotices=older?[...hubNotices,...items]:items;
    hubCursor=nextCursor;hubNeedsRefresh=false;
    renderNotices();
-  } catch(error) { if (version===sessionVersion) notice(error.message); }
+  } catch(error) { if (version===sessionVersion && noticeRequest===pending) notice(error.message); }
   finally { if (noticeRequest===pending) noticeRequest=null; }
  }
 
@@ -656,7 +656,13 @@
   void refreshNotifications({force:true});
  }
 
+ function invalidateNoticeList() {
+  // Ignore list snapshots taken before a successful read mutation.
+  noticeRequest=null;hubNeedsRefresh=true;
+ }
+
  function allNoticesRead() {
+  invalidateNoticeList();
   const at=new Date().toISOString();
   hubNotices=hubNotices.map(item=>({...item,read_at:item.read_at||at}));
   announcementNotices=[];
@@ -675,6 +681,7 @@
   const endpoint=own?'/api/notifications/':'/api/hub/notices/';
   const target=await api(endpoint+id+'/open',{method:'POST'});
   if (version!==sessionVersion) return;
+  if (!own && (!item || !item.read_at)) invalidateNoticeList();
   if (item && !item.read_at) {
    item.read_at=new Date().toISOString();
    if (!own) renderNotices();
