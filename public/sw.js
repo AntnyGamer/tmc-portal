@@ -3,20 +3,29 @@
 // It enables home-screen installation, but an internet connection is still required.
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+function pushDestination(raw){
+ return typeof raw==='string'&&/^\/#(?:notice|announcement|hub-notice)-[1-9][0-9]{0,17}$/.test(raw)?raw:'/';
+}
 self.addEventListener('push',event=>{
  // Never display task or member names on the device lock screen.
+ let destination='/';
+ try{destination=pushDestination(event.data?.json()?.url);}catch{}
  event.waitUntil(self.registration.showNotification('TMC Portal',{
-  body:'You have a new task update or announcement. Open your portal to view it.',
+  body:'You have a new portal update.',
   icon:'/assets/tmc-logo-222.e0b7ce65176a.webp',tag:'tmc-portal-update',
-  data:{url:'/'}
+  data:{url:destination}
  }));
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
  event.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(async clients=>{
   const existing=clients.find(client=>new URL(client.url).origin===self.location.origin);
-  if(existing){await existing.focus();return;}
-  if(self.clients.openWindow)await self.clients.openWindow(self.location.origin+'/');
+  const destination=pushDestination(event.notification.data?.url);
+  if(existing){
+   if(destination!=='/')await existing.navigate(self.location.origin+destination);
+   await existing.focus();return;
+  }
+  if(self.clients.openWindow)await self.clients.openWindow(self.location.origin+destination);
  }));
 });
 self.addEventListener('fetch',event=>{

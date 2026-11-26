@@ -1,0 +1,914 @@
+'use strict';
+(() => {
+ const dialog = $('hubDialog');
+ const content = $('hubDialogContent');
+ const taskDialog = $('hubAssignmentDialog');
+ const titles = {events:'Events',opportunities:'Volunteer opportunities',profile:'Membership history',
+  onboarding:'Getting started',card:'Membership card',recruitment:'Recruitment',engagement:'Polls & feedback',
+  resources:'Favorites & recent files'};
+ const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
+ const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
+  withdrawn:'Withdrawn',denied:'Not approved',qualifying:'Qualifying',rejected:'Rejected',
+  submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'};
+ const audience = {all:'Everyone',leadership:'Leadership',other:'Members & volunteers'};
+ const idPattern = /^[1-9][0-9]{0,17}$/;
+ const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
+ const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
+ const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+ const esc = escapeHtml;
+ const apiRoot = '/api/hub/';
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body)});
+ const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
+ const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
+ const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
+ const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
+ const details = (name,html,expanded=false) => `<details class="hub-details"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
+ const optionList = (choices,current) => Object.entries(choices).map(([value,label]) =>
+  `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
+ const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
+ const input = (name,label,value='',attrs='') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+ const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
+ const textarea = (name,label,value='',max=3000) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3">${esc(value)}</textarea></label>`;
+ const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
+ const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
+ const status = text => { $('hubStatus').textContent = text; };
+ const validId = id => idPattern.test(id || '');
+ const refCode = new URLSearchParams(location.search).get('ref') || '';
+ const hasReferral = /^(?:[2-9A-HJ-NP-Z]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(refCode);
+ if (hasReferral) {
+  $('hubReferralCode').textContent=refCode;
+  $('hubReferralEntry').classList.remove('hidden');
+ }
+ let view = '', focused = '', data = null, revision = 0, month = null, past = false;
+ let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
+ let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
+ let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
+ const renderedLists = new Map();
+
+ function cardList(target,html,label) {
+  const next=html || empty(label);
+  if (renderedLists.get(target)===next) return;
+  target.innerHTML=next;
+  renderedLists.set(target,next);
+ }
+
+ function dashboardRow(action,title,id,caption) {
+  return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
+   <strong>${esc(title)}</strong><span>${esc(caption)}</span></button>`;
+ }
+
+ function firstUnread(items,limit) {
+  const result=[];
+  for (const item of items) {
+   if (item.is_read) continue;
+   result.push(item);
+   if (result.length===limit) break;
+  }
+  return result;
+ }
+
+ function announcements(items) {
+  if (!authenticated()) return;
+  const html = firstUnread(items,3).map(item=>
+   dashboardRow('announcement',item.title,item.id,item.requires_ack&&!item.is_acknowledged?'Acknowledgment requested':dateString(item.created_at))).join('');
+  cardList($('hubUpdates'),html,'You’re caught up.');
+ }
+
+ function renderDashboard() {
+  if (!authenticated()) return;
+  const greeting = state.personName?.trim().split(/\s+/)[0];
+  const welcome=greeting?'Welcome, '+greeting:'My dashboard';
+  if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
+  const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
+   ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
+   : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
+  // Keep only the three earliest tasks. Equal ranks retain input order,
+  // just as in the previous stable full-array sort.
+  const ranked=[];
+  const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
+  for (const task of assigned) {
+   const deadline=Date.parse(task.due_at||task.due_date||task.repeat_at);
+   const entry={task,deadline:Number.isFinite(deadline)?deadline:Infinity};
+   let index=ranked.findIndex(other=>compare(entry,other)<0);
+   if(index<0)index=ranked.length;
+   if(index>=3)continue;
+   ranked.splice(index,0,entry);
+   if(ranked.length>3)ranked.pop();
+  }
+  const html = ranked.map(({task}) => {
+   const caption = task.due_at ? dateTimeString(task.due_at) : task.due_date ? dateString(task.due_date) : task.repeat_at ? dateTimeString(task.repeat_at) : '';
+   return dashboardRow('task',task.title,task.id,caption ? (task.repeat_at?'Resets ':'Due ')+caption : task.status==='future'?'Future assignment':'Ready to work on');
+  }).join('');
+  cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
+  if (!dashboard) return;
+  $('hubGettingStarted').classList.toggle('hidden',!dashboard.onboarding);
+  const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
+  if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
+  cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
+   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''))).join(''),'No upcoming events are scheduled.');
+  cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
+   (labels[item.response] || 'Sign up by '+dateTimeString(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are open right now.');
+ }
+
+ async function refreshDashboard(force=false) {
+  if (!authenticated() || (dashboardPending && !force)) return;
+  const version = sessionVersion;
+  dashboardCheckedAt=Date.now();
+  const pending = request('dashboard');
+  dashboardPending = pending;
+  try {
+   const result = await pending;
+   if (version!==sessionVersion || dashboardPending!==pending) return;
+   dashboard = result;
+   renderDashboard();
+  } catch {
+   if (version===sessionVersion && !dashboard) {
+    if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
+   }
+  } finally { if (dashboardPending===pending) dashboardPending=null; }
+ }
+
+ function onRender() {
+  if (!authenticated()) return;
+  renderDashboard();
+  if (dashboardPerson!==String(state.personId)) {
+   dashboardPerson = String(state.personId);
+   void refreshDashboard();
+  }
+  void openHash();
+ }
+
+ function fresh(token,version) {
+  return token===revision && version===sessionVersion && dialog.open && authenticated();
+ }
+
+ async function open(section,id='',preserve=false) {
+  if (!authenticated() || !titles[section]) return;
+  if (!preserve) { month=null; past=false; }
+  view=section;focused=id;data=null;
+  const token=++revision,version=sessionVersion;
+  toggleAccountMenu(false);
+  content.replaceChildren();$('hubDialogTitle').textContent=titles[section];
+  dialog.classList.toggle('hub-card-dialog',section==='card');
+  status('Loading…');
+  showPortalPage(dialog,section);
+  try {
+   const target = section==='onboarding' ? 'profile' : section;
+   const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
+   const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
+   const path = target==='resources' ? 'resources?scope='+resources.scope :
+    id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
+   const result = await request(path);
+   if (!fresh(token,version)) return;
+   data=month && result.items?{...result,items:result.items.filter(item=>{
+    const starts=new Date(item.starts_at);
+    return starts.getFullYear()===month.getUTCFullYear() && starts.getMonth()===month.getUTCMonth();
+   })}:result;
+   renderView();
+   status('');
+   if (focused) {
+    const row=$('hub-item-'+focused);
+    row?.focus();row?.scrollIntoView?.({block:'nearest'});
+   }
+  } catch (error) { if (fresh(token,version)) status(error.message); }
+ }
+
+ function adjacentMonth(date,delta) {
+  return new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+delta,1));
+ }
+
+ function wallTime(date,timeZone) {
+  return date ? new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+   .format(new Date(date)).replace(' ','T') : '';
+ }
+
+ function clockChoice(date, timeZone) {
+  if (!date) return 'earlier';
+  const instant=+new Date(date), previous=instant-86400000;
+  const currentWall=Date.parse(wallTime(instant,timeZone)+'Z'), previousWall=Date.parse(wallTime(previous,timeZone)+'Z');
+  const earlier=currentWall-(previousWall-previous);
+  return earlier<instant && wallTime(earlier,timeZone)===wallTime(instant,timeZone) ? 'later' : 'earlier';
+ }
+
+ function activityEditor(item) {
+  const event=view==='events', timeZone=item?.time_zone || zone();
+  const when = event ?
+   input('starts','Starts',wallTime(item?.starts_at,timeZone),'type="datetime-local" required')+
+   input('ends','Ends',wallTime(item?.ends_at,timeZone),'type="datetime-local" required') :
+   input('deadline','Signup deadline',wallTime(item?.deadline,timeZone),'type="datetime-local" required');
+  const occurrences = {earlier:'Earlier occurrence',later:'Later occurrence'};
+  return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
+   textarea('description','Description',item?.description) + '<div class="hub-fields">' +
+   select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
+   input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
+   when + input('time_zone','Time zone',timeZone,'maxlength="80" required') + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
+   '</div>' + details('Daylight saving time options',
+    select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,timeZone)) +
+    (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,timeZone)):'')) +
+   (event && data.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
+   (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
+    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +
+   (item?hidden('revision',item.revision):''),item?'Save changes':event?'Create event':'Post opportunity',item?.id);
+ }
+
+ function activities() {
+  const event=view==='events', items=data.item?[data.item]:data.items;
+  if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
+  const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
+  const feedPath=event&&data.publicCalendar;
+  const subscription=feedPath?details('Subscribe to public TMC events',`
+   <label class="hub-feed-label">Calendar subscription URL
+    <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
+   </label>
+   <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
+    ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
+  const controls=event?
+   viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
+   (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
+   viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
+  return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
+   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
+ }
+
+ function calendarView(items) {
+  const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
+  const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
+  const days=Array.from({length:count},(_,i)=>i+1).map(day=>{
+   const matches=items.filter(item=>new Date(item.starts_at).getDate()===day);
+   return `<li class="hub-calendar-day"><time>${day}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`;
+  }).join('');
+  const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
+  const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
+  return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
+   <p class="muted">${esc(zone())}</p>
+   <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
+    ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
+   <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
+ }
+
+ function activityCard(item,expanded) {
+  const event=item.kind==='event', time=item.starts_at||item.deadline;
+  const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
+  const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
+  const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
+  const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
+  const responses=event?['going','maybe','declined'].map(response=>button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join(''):
+   ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
+   item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
+  const calendar=event&&!archived?calendarLinks('event',item.id):'';
+  return `<article id="hub-item-${esc(item.id)}" tabindex="-1" class="hub-entry${expanded?' hub-highlight':''}">
+   <h3>${heading}</h3><p class="muted">${esc(timeText)} · ${esc(modes[item.mode])}${seats?' · '+esc(seats):''}</p>
+   ${archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':''}
+   ${item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':''}
+   ${expanded?`<p class="hub-copy">${esc(item.description)}</p>${item.location?'<p>'+esc(item.location)+'</p>':''}
+    <p class="muted">Organizer time zone · ${esc(item.time_zone)}</p><div class="hub-tools">
+    ${item.meeting_url&&!archived?link(item.meeting_url,'Join online'):''}${closed?'':responses}${calendar}
+    ${item.task_id?button('task','Open assignment',item.task_id):''}</div>`:''}
+   ${expanded&&data.canManage?'<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
+    (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div><div id="hubParticipants"></div>'+
+    (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item))):''}
+   </article>`;
+ }
+
+ function calendarLinks(kind,id) {
+  const endpoint=apiRoot+'calendar/'+kind+'/'+id;
+  return link(endpoint+'?format=google','Add to Google Calendar')+link(endpoint,'Download ICS');
+ }
+
+ async function openTask(id) {
+  if (!validId(id)) return;
+  taskJumpRevision++;
+  const version=sessionVersion, token=++taskRevision;
+  $('hubAssignmentTitle').textContent='Assignment';
+  $('hubAssignmentContent').textContent='Loading…';
+  if (!taskDialog.open) taskDialog.showModal();
+  try {
+   const {task}=await api('/api/tasks/'+id+'/detail');
+   if (version!==sessionVersion || token!==taskRevision || !taskDialog.open) return;
+   $('hubAssignmentTitle').textContent=task.title;
+   const due=task.due_at||task.due_date;
+   $('hubAssignmentContent').innerHTML=`<div class="hub-entry hub-highlight"><p class="muted">${esc(task.owner)} · ${esc(task.status)}</p>
+    <p class="hub-copy">${esc(task.notes)}</p>${due?'<p>Due '+esc(task.due_at?dateTimeString(due):dateString(due))+'</p>':''}</div>
+    <div class="hub-tools">${due&&same(task.person_id,state.personId)?calendarLinks('task',id):''}
+    ${task.status!=='completed'?button('task-workspace','Go to assignment',id,task.status):''}</div>`;
+  } catch(error) { if (version===sessionVersion && token===taskRevision) $('hubAssignmentContent').textContent=error.message; }
+ }
+ let taskRevision=0;
+
+ async function goToAssignment(id,target={},token=++taskJumpRevision) {
+  if (!validId(id)) return;
+  if (target.status===null) throw Error('This assignment is unavailable.');
+  const version=sessionVersion;
+  navigatePortal('tasks');
+  const navigation=portalNavigationRevision;
+  const current=()=>version===sessionVersion&&token===taskJumpRevision&&navigation===portalNavigationRevision&&authenticated();
+  const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
+  const cached=()=>{
+   const task=target.status==='completed'?archivedTask(id):activeTask()||(!target.status&&archivedTask(id));
+   return task&&(!target.status||task.status===target.status)&&(!target.personId||same(task.person_id,target.personId))?task:null;
+  };
+  if (taskDialog.open) taskDialog.close();
+  let task=target.completedTask||cached();
+  if (!task && target.status!=='completed' && overviewRequest) {
+   await overviewRequest.catch(()=>{});
+   if (!current()) return;
+   task=cached();
+  }
+  if (!task && (target.status==='current'||target.status==='future')) {
+   await reload({background:true});
+   if (!current()) return;
+   task=activeTask();
+  }
+  if (!task) {
+   const {task:detail}=await api('/api/tasks/'+id+'/detail');
+   if (!current()) return;
+   if (detail.status==='completed') task=detail;
+   else {
+    if (!activeTask()) await (overviewRequest||reload({background:true}));
+    if (!current()) return;
+    task=activeTask();
+   }
+  }
+  if (!task) throw Error('This assignment is unavailable.');
+  let row;
+  if (task.status==='completed' && !overviewLoaded && overviewRequest) {
+   await overviewRequest.catch(()=>{});
+   if (!current()) return;
+  }
+  if (highlightedTaskId) $('assignment-'+highlightedTaskId)?.classList.remove('hub-highlight');
+  highlightedTaskId=task.status==='completed'?null:id;
+  if (task.status==='completed') row=showArchivedAssignment(task);
+  else {
+   row=$('assignment-'+id);
+   if (!row) {
+    state.view=task.status;state.overdueOnly=false;state.upcomingOnly=false;
+    state.mineOnly=same(task.person_id,state.personId);state.peopleFilter='all';
+    $('peopleSearch').value='';
+    render();
+    row=$('assignment-'+id);
+   }
+  }
+  if (!row) throw Error('This assignment is unavailable.');
+  if (highlightedAssignment!==row) highlightedAssignment?.classList.remove('hub-highlight');
+  highlightedAssignment=row;
+  row.classList.add('hub-highlight');
+  row.focus({preventScroll:true});
+  row.scrollIntoView?.({block:'center'});
+ }
+
+ async function participants(id,initialButton) {
+  const token=revision,version=sessionVersion,activeView=view;
+  const {items}=await request(activeView+'/'+id+'/participants');
+  if (!fresh(token,version)) return;
+  const event=activeView==='events';
+  const archived=Boolean(data?.item?.archived_at);
+  $('hubParticipants').innerHTML=items.map(person=>{
+   const key=id+'/'+person.person_id;
+   const actions=archived?'':event?button('attendance',person.attended_at?'Remove attendance':'Mark attended',key,person.attended_at?'no':'yes'):
+    person.response==='pending'?button('decision','Approve',key,'approved')+button('decision','Decline',key,'denied'):
+     person.response==='approved'?form('minutes',input('minutes','Verified minutes',person.verified_minutes??'','type="number" min="0" max="60000" required'),'Save',key)+
+      button('decision','Withdraw signup',key,'withdrawn'):'';
+   return `<div class="hub-entry"><strong>${esc(person.name)}</strong><p class="muted">${esc(labels[person.response])}${person.attended_at?' · Attended':''}</p><div class="hub-tools">${actions}</div></div>`;
+  }).join('') || empty('No responses yet.');
+  if (initialButton) $('hubParticipants').firstElementChild?.scrollIntoView?.({block:'nearest'});
+ }
+
+ function memberCard() {
+  return `<div class="hub-digital-card"><div class="hub-card-brand">
+   <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
+   </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category)}</p>
+   <dl>${data.member_since?`<div><dt>Member since</dt><dd>${esc(dateString(data.member_since))}</dd></div>`:''}
+    <div><dt>Valid through</dt><dd>${esc(dateString(new Date(Date.parse(data.expires_on+'T00:00Z')-86400000).toISOString().slice(0,10)))}</dd></div>
+    <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div></dl>
+   <a href="${esc(data.verification)}">Verify active membership</a></div>
+   <div class="hub-tools hub-print-actions">${button('print','Print or save as PDF','','','primary')}</div>`;
+ }
+
+ function profile() {
+  const p=data.person, settings=data.profile;
+  const names={assignment:'Assignment completed',event:'Event attended',opportunity:'Volunteer time verified',referral:'Referral verified'};
+  const manage=data.canManage?details('Manage membership dates and recognition',
+   form('find-member',input('name','Search by name','','maxlength="100" required'),'Search')+'<div id="hubMemberResults"></div>'):'';
+  const year = +String(p.member_since || '').slice(0,4);
+  const today = new Date().toISOString().slice(0,10);
+  const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
+  const recognition = settings.recognition_enabled && anniversaries>0 ?
+   `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with TMC.</p>`:'';
+  return `<div class="portal-member-summary">
+   <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
+   <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since '+esc(dateString(p.member_since)):''}</p>
+   ${p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
+   ${button('card','View membership card','' ,'','small-btn')}</div>
+   ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
+   <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
+    ${button('onboarding','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
+    ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
+   </div>
+   <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
+    <p class="muted">${names[item.kind]} · ${esc(dateString(item.at))}${item.minutes!==null?' · '+esc(formatNumber(item.minutes/60))+' hours':''}</p></article>`).join('') || empty('Verified contributions will appear here.')}
+   ${manage}`;
+ }
+
+ const setupSteps = [
+  ['rules','Read the member rules','Member rules','https://www.themoralcoalition.org/member-rules'],
+  ['resources','Explore member resources','Open resources','library'],
+  ['notifications','Choose your notifications','Open settings','preferences'],
+  ['communication','Connect on Discord or WhatsApp','Get connected','https://www.themoralcoalition.org/member-support'],
+  ['participation','Find a way to take part','Browse opportunities','opportunities']
+ ];
+ const setupProgress = completed => completed + ' of ' + setupSteps.length + ' complete';
+
+ function onboarding() {
+  const settings=data.profile;
+  const completed=settings.onboarding_steps.length;
+  const checklist=setupSteps.map(([key,title,label,target])=>{
+   const action=target.startsWith('https:') ?
+    `<a href="${esc(target)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` :
+    button(target,label,'','','text-btn');
+   return `<li><label><input type="checkbox" data-onboarding-step="${key}"${settings.onboarding_steps.includes(key)?' checked':''}>
+    <span>${esc(title)}</span></label>${action}</li>`;
+  }).join('');
+  const preferences=form('onboarding','<div class="hub-fields">'+textarea('interests','Interests',settings.interests,400)+
+   textarea('skills','Skills',settings.skills,400)+'</div>'+
+   select('participation','Preferred participation',{'':'No preference',...modes},settings.participation??'')+
+   check('recognition_enabled','Show anniversary and contribution recognition on my profile',settings.recognition_enabled),
+  'Save preferences');
+  return `<div class="hub-setup">
+   <div class="hub-setup-progress"><label for="hubSetupProgress">Your progress</label>
+    <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
+    <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
+   <ul class="hub-setup-list">${checklist}</ul></div>
+   ${details('Participation preferences',preferences)}
+   <p class="hub-setup-reminder muted">The setup checklist reminder appears on your dashboard during your first 30 days, until you finish the checklist.</p>
+   ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
+    '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
+ }
+
+ content.addEventListener('change',async event=>{
+  const input=event.target.closest('input[data-onboarding-step]');
+  if (!input || view!=='onboarding' || !authenticated()) return;
+  const token=revision,version=sessionVersion,step=input.dataset.onboardingStep,complete=input.checked;
+  input.disabled=true;
+  status('');
+  try {
+   await request('onboarding/'+step,'PATCH',{complete});
+   if (!fresh(token,version)) return;
+   const steps=new Set(data.profile.onboarding_steps);
+   const wasComplete=steps.size===setupSteps.length;
+   if (complete) steps.add(step);else steps.delete(step);
+   data.profile.onboarding_steps=[...steps];
+   $('hubSetupCount').textContent=setupProgress(steps.size);
+   $('hubSetupProgress').value=steps.size;
+   if (wasComplete || steps.size===setupSteps.length) void refreshDashboard(true);
+   else if (dashboard) {
+    dashboard.onboardingCompleted=steps.size;
+    renderDashboard();
+   }
+  } catch (error) {
+   if (fresh(token,version)) { input.checked=!complete;status(error.message); }
+  } finally { if (input.isConnected) input.disabled=false; }
+ });
+
+ function campaignForm(item) {
+  return form('campaign',input('title','Campaign name',item?.title,'maxlength="160" required')+
+   textarea('reward','Reward and qualifying criteria',item?.reward,500)+'<div class="hub-fields">'+
+   input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div>'+
+   check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
+ }
+
+ function recruitment() {
+  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=new Date().toISOString().slice(0,10) &&
+   item.ends_on>=new Date().toISOString().slice(0,10)).map(item=>[item.id,item.title]));
+  const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
+   ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
+   <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
+  const referrals=data.referrals.map(item=>{
+   const actions=item.referred_id && item.status!=='rejected' && !item.rewarded_at ?
+    (item.status==='pending'?button('referral-review','Verify',item.referred_id,'approved'):
+     item.status==='approved'&&item.campaign?button('referral-review','Mark qualifying',item.referred_id,'qualifying'):'')+
+    (item.status==='qualifying'&&item.has_reward?button('reward-referral','Mark reward delivered',item.referred_id):'')+
+    button('referral-review','Reject',item.referred_id,'rejected'):'';
+   const label=item.referred_name?item.referred_name+' · Referred by '+item.referrer_name:item.campaign||'Membership referral';
+   return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='approved'?'Approved':labels[item.status] || item.status)} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
+    <div class="hub-tools">${actions}</div></article>`;
+  }).join('');
+  return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
+   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
+   <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
+   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="36" autocomplete="off" spellcheck="false" required')+
+    select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
+   <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
+   <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
+ }
+
+ function engagement() {
+  const polls=data.polls.map(poll=>{
+   const answers=Object.fromEntries(poll.options.map((answer,index)=>[index,answer]));
+   const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)} · ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
+   const controls=poll.closed?'':poll.option_index===null?
+    form('vote',select('option','Your choice',answers,''),'Vote',poll.id):
+    `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
+   return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
+    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Closes '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
+    ${controls}${results}<div class="hub-tools">
+    ${data.canManage&&!poll.closed?button('poll-close','Close poll',poll.id):''}
+    ${data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):''}</div>
+    <div id="hub-poll-${esc(poll.id)}"></div></article>`;
+  }).join('');
+  const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};
+  const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
+   ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
+   ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
+  const editor=details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
+   textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
+   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
+   input('time_zone','Time zone',zone(),'maxlength="80" required'),'Create poll'));
+  return '<h3>Polls</h3>'+(data.canManage?editor:'')+(polls||empty('No polls to show.'))+
+   '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
+   input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
+   (suggestions||empty('No submissions to show.'));
+ }
+
+ function resourceShortcuts() {
+  const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
+   dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
+  const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
+  return group('Favorites',data.favorites,'Save files from the resource library to find them here.')+more+
+   group('Recently viewed',data.recent,'Files you open will appear here.');
+ }
+
+ const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function renderView() {
+  content.innerHTML=renderers[view]();
+ }
+
+ async function openResource(id,scope='member') {
+  if (!resourcePattern.test(id)) return;
+  const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
+  let navigation=portalNavigationRevision;
+  const current=()=>version===sessionVersion && jump===resourceJumpRevision && navigation===portalNavigationRevision && authenticated();
+  const result=await request('resources/'+id+'/location?scope='+scope);
+  if (!current() || initialListing!==resources.revision) return;
+  const old=$('resourcesDialog');
+  $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+  showPortalPage(old,'library');
+  navigation=portalNavigationRevision;
+  resources.scope=scope;$('resourcesScope').value=scope;
+  const folder=result.path.length>1?result.path.at(-1).id:null;
+  const listing=openResourceFolder(folder), listingRevision=resources.revision;
+  await listing;
+  if (!current() || listingRevision!==resources.revision || !old.open || resources.scope!==scope || resources.folderId!==folder) return;
+  if (!resources.fileById.has(id)) {
+   // The renderer indexes append-only file and card arrays. A deep link can
+   // refer to a later page, so append the verified file without shifting them.
+   resources.fileById.set(id,result.file);resources.files.push(result.file);
+   renderResourceFiles();
+   $('resourcesMessage').textContent='';
+  }
+  const row=$('resource-'+id);
+  if (row) { row.classList.add('hub-highlight');row.focus();row.scrollIntoView?.({block:'nearest'}); }
+ }
+
+ function viewedResource(id) {
+  if (!authenticated()) return;
+  void request('resources/'+id+'?scope='+resources.scope,'PATCH',{viewed:true}).catch(()=>{});
+ }
+
+ const extraNotices=document.createElement('div');
+ extraNotices.className='hub-extra-notices';
+ $('notificationsList').before(extraNotices);
+ const noticeText = {
+  resource:'A file was added to the resource library.',
+  approved:'Your volunteer signup was approved.',
+  denied:'Your volunteer signup was reviewed.',
+  archived:'A volunteer opportunity you signed up for was archived.',
+  withdrawn:'An organizer withdrew your volunteer signup.',
+  cancelled:'An event you responded to was cancelled.',
+  reminder:'An event you’re attending starts within 24 hours.',
+  rescheduled:'An event you responded to was rescheduled.'
+ };
+ let announcementNotices=[];
+ function renderNotices() {
+  if (!authenticated()) return;
+  const items=[
+   ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...firstUnread(announcementNotices,8).map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
+  ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+  const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
+   <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
+   (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
+  if(renderedLists.get(extraNotices)!==html){
+   extraNotices.innerHTML=html;
+   renderedLists.set(extraNotices,html);
+  }
+ }
+
+ async function loadNotices(older=false) {
+  if (!authenticated() || noticeRequest || (older && !hubCursor)) return;
+  const version=sessionVersion;
+  const pending=request('notices'+(older?'?before='+hubCursor:''));
+  noticeRequest=pending;
+  try {
+   const {items,nextCursor}=await pending;
+   if (version!==sessionVersion || noticeRequest!==pending) return;
+   hubNotices=older?[...hubNotices,...items]:items;
+   hubCursor=nextCursor;hubNeedsRefresh=false;
+   renderNotices();
+  } catch(error) { if (version===sessionVersion) notice(error.message); }
+  finally { if (noticeRequest===pending) noticeRequest=null; }
+ }
+
+ let unreadAnnouncements=null;
+ function onNotificationCounts(counts) {
+  // Reuse the visible-page notification poll instead of adding another timer.
+  if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
+  const hubCount=counts.hub_unread ?? 0;
+  const announcementCount=counts.announcement_unread ?? 0;
+  if (hubCount!==unreadHub) {
+   unreadHub=hubCount;
+   hubNeedsRefresh=true;
+  }
+  if (announcementCount!==unreadAnnouncements) {
+   if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList();
+   unreadAnnouncements=announcementCount;
+  }
+  if (hubNeedsRefresh && !$('notificationsPanel').classList.contains('hidden')) void loadNotices();
+ }
+
+ function updateAnnouncements(items) {
+  announcements(items);
+  announcementNotices=items;
+  renderNotices();
+ }
+
+ function noticeRead() {
+  notifications.unread=Math.max(0,notifications.unread-1);
+  renderNotifications();
+  void refreshNotifications({force:true});
+ }
+
+ function allNoticesRead() {
+  const at=new Date().toISOString();
+  hubNotices=hubNotices.map(item=>({...item,read_at:item.read_at||at}));
+  announcementNotices=[];
+  renderNotices();
+  void window.TMCContent?.refreshAnnouncementList(true);
+ }
+
+ async function openNotice(action,id) {
+  if (!validId(id)) return;
+  const version=sessionVersion,navigation=portalNavigationRevision;
+  const own=action==='notice';
+  const jump=++taskJumpRevision;
+  const cache=own?notifications.items:hubNotices;
+  const item=cache.find(entry=>entry.id===id);
+  toggleNotifications(false);
+  const endpoint=own?'/api/notifications/':'/api/hub/notices/';
+  const target=await api(endpoint+id+'/open',{method:'POST'});
+  if (version!==sessionVersion) return;
+  if (item && !item.read_at) {
+   item.read_at=new Date().toISOString();
+   if (!own) renderNotices();
+   noticeRead();
+  } else if (!item) void refreshNotifications({force:true});
+  if (jump!==taskJumpRevision || navigation!==portalNavigationRevision || !authenticated()) return;
+  if (own) return goToAssignment(target.id,target,jump);
+  if (target.kind==='resource') return openResource(target.id);
+  if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
+ }
+
+ async function openHash() {
+  if (!authenticated()) return;
+  const hash=location.hash;
+  if (lastHash===hash) return;
+  lastHash=hash;
+  const match=entryHash.exec(hash);
+  if (!match) {
+   if (!hash && hasReferral) await open('recruitment');
+   return;
+  }
+  const [,kind,id]=match;
+  if (kind==='announcement') return;
+  try {
+   if (kind==='resource') await openResource(id);
+   else if (!validId(id)) return;
+   else if (kind==='task') await goToAssignment(id);
+   else if (kind==='notice'||kind==='hub-notice') await openNotice(kind,id);
+   else await open(kind==='event'?'events':'opportunities',id);
+  } catch(error) { if (authenticated()) notice(error.message); }
+ }
+
+ function clear() {
+  revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
+  dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
+  view='';focused='';data=null;month=null;past=false;renderedLists.clear();
+  unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
+  hubNeedsRefresh=true;announcementNotices=[];
+  dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
+  $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
+  for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates']) $(id).replaceChildren();
+  extraNotices.replaceChildren();$('hubGettingStarted').classList.add('hidden');
+  $('hubDashboardSetupCount').textContent='';
+ }
+
+ function openExternalControl(id) {
+  if (id==='shortcutResources' && $('resourcesDialog').open) return;
+  $(id).click();
+ }
+
+ async function action({hub:code,item:id,value},target) {
+  if (titles[code]) return open(code,validId(id)?id:'');
+  if (code==='back') return open(value);
+  if (code==='tasks') return openMyTasks();
+  if (code==='announcement' && validId(id)) {
+   toggleNotifications(false);
+   return window.TMCContent?.focusAnnouncement(id,true);
+  }
+  if (code==='announcements') return openExternalControl('shortcutUpdates');
+  if (code==='library') return openExternalControl('shortcutResources');
+  if (code==='preferences') return openExternalControl('openSettings');
+  if (code==='task') return openTask(id);
+  if (code==='task-workspace') return goToAssignment(id,{status:value});
+  if (code==='resource') return openResource(id,resources.scope);
+  if (code==='more-favorites') {
+   const token=revision,version=sessionVersion;
+   const page=await request('resources?scope='+resources.scope+'&offset='+encodeURIComponent(value));
+   if (!fresh(token,version)) return;
+   data={...data,favorites:[...data.favorites,...page.favorites],nextOffset:page.nextOffset};
+   renderView();
+   content.querySelector('[data-hub="more-favorites"]')?.focus();
+   return;
+  }
+  if (code==='notice'||code==='hub-notice') return openNotice(code,id);
+  if (code==='older-hub') return loadNotices(true);
+  if (code==='favorite') {
+   const scope=resources.scope;
+   const favorite=target.getAttribute('aria-pressed')!=='true';
+   await request('resources/'+id+'?scope='+scope,'PATCH',{favorite});
+   if (scope!==resources.scope || !target.isConnected) return;
+   if (favorite) resources.favoriteIds?.add(id);else resources.favoriteIds?.delete(id);
+   if (scope==='member') memberResourcesRequest=null;
+   target.setAttribute('aria-pressed',String(favorite));
+   target.textContent=favorite?'Remove favorite':'Favorite';
+   return;
+  }
+  if (code==='print') return window.print();
+  if (code==='activity-calendar') {
+   const now=new Date();
+   month=new Date(Date.UTC(now.getFullYear(),now.getMonth(),1));
+   return open(view,'',true);
+  }
+  if (code==='month') {
+   month=adjacentMonth(month,Number(value));
+   return open(view,'',true);
+  }
+  if (['activity-list','event-archive','opportunity-past'].includes(code)) {
+   month=null;past=code!=='activity-list';
+   return open(view,'',true);
+  }
+  if (code==='participants') return participants(id,target);
+  if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
+   const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
+   const text=feed?feed.value:code==='copy-link'?data.link:data.code;
+   if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text);status('Copied.');return; } catch {}
+   }
+   if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
+   else status(text);
+   return;
+  }
+  if (code==='poll-responses') {
+   const token=revision,version=sessionVersion;
+   const {items}=await request('polls/'+id+'/responses');
+   if (!fresh(token,version)) return;
+   const poll=data.polls.find(p=>p.id===id);
+   $('hub-poll-'+id).innerHTML=items.map(item=>'<p>'+esc(item.name+' · '+poll.options[item.option_index])+'</p>').join('')||empty('No votes yet.');
+   return;
+  }
+  if (code==='archive' && !confirm(view==='events'?'Cancel this event?':'Archive this opportunity?')) return;
+  if (code==='poll-close' && !confirm('Close voting for this poll?')) return;
+  const token=revision,version=sessionVersion,section=view,focus=focused;
+  if (code==='rsvp'||code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
+  else if (code==='archive') await request(section+'/'+id,'DELETE');
+  else if (code==='attendance'||code==='decision') {
+   const [activity,person]=id.split('/');
+   await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});
+   if (fresh(token,version)) await participants(activity);
+   void refreshDashboard(true);
+   return;
+  } else if (code==='dismiss') {
+   const dismissed=value==='yes';
+   status('');
+   await request('profile','PATCH',{onboarding_dismissed:dismissed});
+   if (!fresh(token,version)) return;
+   // Only the reminder changed; preserve the checklist and any unsaved fields.
+   data.profile.onboarding_dismissed=dismissed;
+   target.dataset.value=dismissed?'no':'yes';
+   target.textContent=dismissed?'Show setup reminder':'Hide setup reminder';
+   void refreshDashboard(true);
+   return;
+  } else if (code==='poll-close') await request('polls/'+id+'/close','POST');
+  else if (code==='referral-review') await request('recruitment/referrals/'+id,'PATCH',{status:value});
+  else if (code==='reward-referral') await request('recruitment/referrals/'+id+'/reward','POST');
+  else return;
+  if (!fresh(token,version)) return;
+  void refreshDashboard(true);
+  if (code==='signup') void reload({background:true}).catch(()=>{});
+  await open(section,code==='archive'?'':focus,true);
+ }
+
+ document.addEventListener('click',async event=>{
+  const target=event.target.closest('button[data-hub]');
+  if (!target || target.disabled || !authenticated()) return;
+  const version=sessionVersion;
+  target.disabled=true;
+  try { await action(target.dataset,target); }
+  catch(error) {
+   if (version!==sessionVersion) return;
+   if (dialog.open) status(error.message);else notice(error.message);
+  } finally { if (target.isConnected) target.disabled=false; }
+ });
+
+ content.addEventListener('submit',async event=>{
+  const element=event.target;
+  if (!element.dataset.hubForm) return;
+  event.preventDefault();
+  const target=event.submitter || element.querySelector('[type=submit]');
+  if (target?.disabled) return;
+  if (target) target.disabled=true;
+  const token=revision,version=sessionVersion,section=view,focus=focused;
+  const id=element.dataset.item;
+  const fields=new FormData(element),body=Object.fromEntries(fields);
+  const checked=name=>fields.has(name);
+  const mode=element.dataset.hubForm;
+  status('');
+  try {
+   if (mode==='activity') {
+    body.capacity=body.capacity?Number(body.capacity):null;
+    body.revision=Number(body.revision);
+    for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
+    if (element.elements.namedItem('published')) body.published=checked('published');
+    const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
+    if (!fresh(token,version)) return;
+    void refreshDashboard(true);
+    await open(section,id || result.item.id,true);
+    return;
+   }
+   if (mode==='minutes') {
+    const [activity,person]=id.split('/');
+    await request(section+'/'+activity+'/participants/'+person,'PATCH',{minutes:Number(body.minutes)});
+    if (fresh(token,version)) await participants(activity);
+    return;
+   }
+   if (mode==='find-member') {
+    const {items}=await request('members?q='+encodeURIComponent(body.name));
+    if (!fresh(token,version)) return;
+    $('hubMemberResults').innerHTML=items.map(item=>'<h4>'+esc(item.name)+'</h4>'+form('member-since',
+     input('member_since','Membership start date',item.member_since,'type="date"')+
+     textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id)).join('')||empty('No matching active members.');
+    return;
+   }
+   if (mode==='member-since') {
+    await request('members/'+id,'PATCH',body);
+    if (fresh(token,version)) status('Membership details saved.');
+    return;
+   }
+   if (mode==='onboarding') {
+    const preferences={interests:body.interests.trim(),skills:body.skills.trim(),participation:body.participation||null,
+     recognition_enabled:checked('recognition_enabled')};
+    await request('profile','PATCH',preferences);
+    if (!fresh(token,version)) return;
+    Object.assign(data.profile,preferences);
+    status('Preferences saved.');
+    return;
+   } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
+   else if (mode==='claim') await request('recruitment/claim', 'POST', body);
+   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:body.options.split(/\n/).map(s=>s.trim()).filter(Boolean)});
+   else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
+   else if (mode==='suggestion') await request('suggestions','POST',body);
+   else if (mode==='moderate') await request('suggestions/'+id,'PATCH',body);
+   if (fresh(token,version)) {
+    await open(section,focus,true);
+    if (sessionVersion===version && dialog.open && view===section && !$('hubStatus').textContent) status('Saved.');
+   }
+  } catch(error) { if (fresh(token,version)) status(error.message); }
+  finally { if (target?.isConnected) target.disabled=false; }
+ });
+
+ $('notificationsButton').addEventListener('click',()=>{
+  if (!$('notificationsPanel').classList.contains('hidden')) {
+   renderNotices();
+   if (hubNeedsRefresh) void loadNotices();
+  }
+ });
+ document.addEventListener('visibilitychange',()=>{
+  if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
+ });
+ window.addEventListener('hashchange',openHash);
+ dialog.addEventListener('close',()=>{if(!dialog.open){revision++;content.replaceChildren();}});
+ taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
+ window.TMCHub={onRender,clear,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
+  hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};
+ onRender();
+})();

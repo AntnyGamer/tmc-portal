@@ -13,10 +13,11 @@ const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-res
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
+const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
-const {vapidKey,available:pushAvailable,validEndpoint,sendPendingPushes}=require('./src/notifications/push-alerts');
+const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
@@ -329,9 +330,14 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
+ ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_cursor BIGINT NOT NULL DEFAULT 0;
+ ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_p256dh VARCHAR(87);
+ ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_auth VARCHAR(22);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
+ ${MEMBER_HUB_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -347,7 +353,7 @@ async function session(req,res,next){
  try{
   // Signed-in routes already initialize the database as part of session validation.
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active,p.other_label
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active,p.other_label,p.roles
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
@@ -361,7 +367,7 @@ async function session(req,res,next){
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
    }
-   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
    return next();
   }
   clearSession(res);req.user=null;next();
@@ -646,7 +652,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
  const digest=activationDigest(code);
  const hash=await encodePassword(password);
  const {rows}=await pool.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
-   activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND portal_type=$2
+   activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
    RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
  if(!rows.length)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
@@ -886,12 +892,25 @@ app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,r
  res.status(result.status).json(result.body);
 }catch(err){next(err);}});
 
+app.get('/api/tasks/:id/detail',session,requireMember,async(req,res)=>{
+ const id=safeId(req.params.id);
+ if(!id)return res.status(400).json({error:'Invalid assignment ID.'});
+ const {rows:[task]}=await pool.query(`SELECT t.id::text,t.person_id::text,t.title,t.notes,t.status,
+  to_char(t.due_date,'YYYY-MM-DD') AS due_date,t.due_at,COALESCE(t.completed_at,t.created_at) AS completed_at,
+  t.goal_count,t.progress_count,t.repeat_days,p.name AS owner
+  FROM tasks t JOIN people p ON p.id=t.person_id WHERE t.id=$1 AND t.deleted_at IS NULL
+  AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3)`,
+  [id,visibleGroup(req.user),personalProfileId(req.user)]);
+ if(!task)return res.status(404).json({error:'This assignment is unavailable.'});
+ res.json({task});
+});
 app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
  // Only the newest-page poll needs to generate deadline reminders or count unread items.
- if(before===undefined)await queueDeadlineReminders(pool,req.user.personId);
+ if(before===undefined)await Promise.all([queueDeadlineReminders(pool,req.user.personId),
+  queueEventReminders(pool,req.user.personId)]);
  const group=visibleGroup(req.user);
  const scoped=group!==null;
  // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
@@ -902,7 +921,7 @@ app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
        AND (assignee.portal_type=$3 OR event.kind='unassigned')`
   : 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL';
- const fields='n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
+ const fields='n.task_id::text,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
  // Administrators can select the page from the recipient index first. Members must filter by area first.
  const latest=scoped?`
    SELECT n.id::text,CASE WHEN actor.portal_type=$3 THEN n.actor_id::text ELSE NULL END AS actor_id,
@@ -922,10 +941,22 @@ app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
    CASE WHEN $2::bigint IS NOT NULL THEN 0
     WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
     ELSE (${unreadCountQuery})
-   END AS unread_count FROM latest`,[req.user.personId,before??null,...(scoped?[group]:[])]);
+   END AS unread_count,
+   CASE WHEN $2::bigint IS NULL THEN
+    (SELECT COUNT(*)::int FROM hub_notices WHERE person_id=$1 AND read_at IS NULL) END AS hub_unread,
+   CASE WHEN $2::bigint IS NULL THEN
+    (SELECT COUNT(*)::int FROM portal_announcements a WHERE NOT a.archived
+     AND ($3::text IS NULL OR a.audience='all' OR a.audience=$3)
+     AND NOT EXISTS(SELECT 1 FROM portal_announcement_reads r WHERE r.announcement_id=a.id AND r.person_id=$1))
+   END AS announcement_unread FROM latest`,[req.user.personId,before??null,group]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
- if(before===undefined)page.unread_count=result.rows[0].unread_count;
+ if(before===undefined){
+  const {unread_count,hub_unread,announcement_unread}=result.rows[0];
+  page.unread_count=unread_count+hub_unread+announcement_unread;
+  if(hub_unread)page.hub_unread=hub_unread;
+  if(announcement_unread)page.announcement_unread=announcement_unread;
+ }
  res.json(page);
 }catch(error){next(error);}});
 // Browser Push API: an endpoint belongs to one signed-in person on one device.
@@ -938,29 +969,32 @@ app.post('/api/push/status',session,requireMember,async(req,res,next)=>{try{
  if(!pushAvailable())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
- const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled FROM web_push_subscriptions
+ const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled FROM web_push_subscriptions
   WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
-  tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false});
+  tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
+  hubEnabled:rows[0]?.hub_enabled??false});
 }catch(error){next(error);}});
 app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
  if(!pushAvailable())return res.status(503).json({error:'Push notifications are not configured yet.'});
- const {endpoint,tasksEnabled,announcementsEnabled}=req.body||{};
- if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean')
+ const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled=null,keys}=req.body||{};
+ if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
+  (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
   return res.status(400).json({error:'Choose valid device notification settings.'});
  // New or transferred subscriptions start at the current events, never at
  // another account's historical task or announcement activity.
  const {rows:latest}=await pool.query(`SELECT
   COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
-  COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id`,
+  COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id,
+  COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,
   [req.user.personId]);
  const {rows:deviceCount}=await pool.query(
   'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',
   [req.user.personId,endpoint]);
  if(deviceCount[0].count>=5)return res.status(400).json({error:'You can enable notifications on up to five devices.'});
  await pool.query(`INSERT INTO web_push_subscriptions
-  (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor)
-  VALUES($1,$2,$3,$4,$5,$6)
+  (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor,hub_enabled,hub_cursor,push_p256dh,push_auth)
+  VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,FALSE),$8,$9,$10)
   ON CONFLICT(endpoint) DO UPDATE SET
    person_id=EXCLUDED.person_id,
    tasks_enabled=EXCLUDED.tasks_enabled,announcements_enabled=EXCLUDED.announcements_enabled,
@@ -968,8 +1002,14 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
      THEN web_push_subscriptions.task_cursor ELSE EXCLUDED.task_cursor END,
    announcement_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.announcements_enabled
      THEN web_push_subscriptions.announcement_cursor ELSE EXCLUDED.announcement_cursor END,
+   hub_enabled=COALESCE($7,CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id THEN web_push_subscriptions.hub_enabled ELSE FALSE END),
+   hub_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.hub_enabled
+     THEN web_push_subscriptions.hub_cursor ELSE EXCLUDED.hub_cursor END,
+   push_p256dh=COALESCE(EXCLUDED.push_p256dh,web_push_subscriptions.push_p256dh),
+   push_auth=COALESCE(EXCLUDED.push_auth,web_push_subscriptions.push_auth),
    retry_after=NULL,failure_count=0,claimed_at=NULL`,
-  [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id]);
+  [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id,
+   hubEnabled,latest[0].hub_id,keys?.p256dh??null,keys?.auth??null]);
  res.json({subscribed:true,tasksEnabled,announcementsEnabled});
 }catch(error){next(error);}});
 app.delete('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
@@ -1107,8 +1147,13 @@ app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const canManage=req.user.level==='admin';
  if(!drive.enabled())return res.json({configured:false,files:[],canManage,scope});
- const {files,path,nextPageToken}=await drive.browse(req.query.folder,{pageToken:req.query.pageToken});
- res.json({configured:true,files,path,nextPageToken,canManage,scope,upload:uploadPolicy(req.user)});
+ const [{files,path,nextPageToken},{rows:favorites}]=await Promise.all([
+  drive.browse(req.query.folder,{pageToken:req.query.pageToken}),
+  req.query.pageToken?Promise.resolve({rows:[]}):pool.query(
+   'SELECT file_id FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2 AND favorited_at IS NOT NULL',
+   [req.user.personId,scope])
+ ]);
+ res.json({configured:true,files,path,nextPageToken,canManage,scope,upload:uploadPolicy(req.user),favoriteIds:favorites.map(row=>row.file_id)});
 }catch(error){next(error);}});
 // Count resources first made available in the shared portal library within
 // seven days. Historical Drive creation timestamps are only used for migration.
@@ -1287,6 +1332,11 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
   drive.upload({name,filePath,folder:req.query.folder,signal,...policy}));
  resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_added',file.name,scope);
+ if(scope==='member')try{
+  await pool.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
+   SELECT id,'resource',$1,'added' FROM people WHERE id<>$2 AND is_active AND password_hash IS NOT NULL
+   ON CONFLICT DO NOTHING`,[file.id,req.user.personId]);
+ }catch(error){console.error('Resource notification could not be recorded:',error.code||error.name);}
  res.status(201).json({file});
 }catch(error){if(!res.destroyed)next(error);}});
 app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
@@ -1322,8 +1372,35 @@ app.patch('/api/donation-sheet',session,requireMember,async(req,res,next)=>{
  }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
 });
 app.post('/api/notifications/read',session,requireMember,async(req,res,next)=>{try{
- await pool.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL',[req.user.personId]);res.json({ok:true});
+ await pool.query(`WITH task_reads AS (
+  UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL
+ ), hub_reads AS (
+  UPDATE hub_notices SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL
+ ) INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
+ SELECT $1,id,revision FROM portal_announcements WHERE NOT archived AND ($2 OR audience='all' OR audience=$3)
+ ON CONFLICT DO NOTHING`,[req.user.personId,req.user.level==='admin',req.user.gateType]);
+ res.json({ok:true});
 }catch(error){next(error);}});
+app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
+ const id=safeId(req.params.id);
+ if(!id)return res.status(400).json({error:'Invalid notification ID.'});
+ const group=visibleGroup(req.user),self=personalProfileId(req.user);
+ const {rows:[notice]}=await pool.query(`UPDATE notification_recipients r SET read_at=COALESCE(r.read_at,NOW())
+  FROM task_notifications n JOIN tasks t ON t.id=n.task_id JOIN people p ON p.id=t.person_id
+  WHERE r.notification_id=n.id AND n.id=$1 AND r.person_id=$2
+   AND ($3::text IS NULL OR p.portal_type=$3 OR n.kind='unassigned')
+  RETURNING n.task_id::text,t.person_id::text,t.status,t.deleted_at,p.portal_type,
+   CASE WHEN t.status='completed' THEN json_build_object(
+    'id',t.id::text,'person_id',t.person_id::text,'status',t.status,'title',t.title,'notes',t.notes,
+    'completed_at',COALESCE(t.completed_at,t.created_at),'goal_count',t.goal_count,'progress_count',t.progress_count,
+    'due_date',to_char(t.due_date,'YYYY-MM-DD'),'due_at',t.due_at,'repeat_days',t.repeat_days,'owner',p.name) END AS completed_task`,[id,req.user.personId,group]);
+ if(!notice)return res.status(404).json({error:'This notification is unavailable.'});
+ const visible=!notice.deleted_at&&(group===null||notice.portal_type===group)&&(self===null||sameId(notice.person_id,self));
+ res.json({id:notice.task_id,status:visible?notice.status:null,
+  ...(visible?{personId:notice.person_id}:{}),
+  ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
+});
+registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
 app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
@@ -1345,7 +1422,7 @@ if(require.main===module)initDb().then(()=>{
   if(pushRunning)return;
   pushRunning=true;
   try{
-   await queueDeadlineReminders(pool);
+   await Promise.all([queueDeadlineReminders(pool),queueEventReminders(pool)]);
    await sendPendingPushes(pool);
   }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
   finally{pushRunning=false;}

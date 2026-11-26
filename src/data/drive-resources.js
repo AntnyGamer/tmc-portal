@@ -211,6 +211,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function lookup(id){
   return safeFile(await checkedMetadata(id));
  }
+ async function locate(id,paths=new Map()){
+  const data=await readMetadata(id);
+  if(data.mimeType===FOLDER_MIME)throw failure('Resource not found.',404);
+  const parent=data.parents[0];
+  if(!paths.has(parent))paths.set(parent,folderPath(parent));
+  return {file:safeFile(data),path:await paths.get(parent)};
+ }
  async function findVideoAsset(source,extension){
   const name=previewAssetName(source.id,source.md5Checksum,extension);
   if(!name)return null;
@@ -567,6 +574,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,browse,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata,safeName};
