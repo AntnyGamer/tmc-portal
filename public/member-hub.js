@@ -305,8 +305,8 @@
    const value=field.value,matches=localTimeCandidates(value,timeZone);
    const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
    if(matches.length>1){
-    if(unchanged)select.value=select.dataset.initialOccurrence||'earlier';
-    else if(select.dataset.lastValue!==value||select.dataset.lastZone!==timeZone)select.value='earlier';
+    if(select.dataset.lastValue!==value||select.dataset.lastZone!==timeZone)
+     select.value=unchanged?select.dataset.initialOccurrence||'earlier':'earlier';
     control.classList.remove('hidden');
    }else control.classList.add('hidden');
    select.dataset.lastValue=value;select.dataset.lastZone=timeZone;
@@ -1073,7 +1073,7 @@
  content.addEventListener('input',event=>{
   const element=event.target.form;
   if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
-  if(element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
+  if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
  });
  content.addEventListener('focusout',event=>{
   const search=memberSearch;
