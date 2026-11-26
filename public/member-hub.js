@@ -81,8 +81,7 @@
   const select=element.elements.namedItem('time_zone');
   const value=field.value;
   const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
-  const occurrenceName=field.name==='ends'?'end_occurrence':'occurrence';
-  const occurrence=element.elements.namedItem(occurrenceName)?.value||'earlier';
+  const occurrence=element.elements.namedItem('occurrence')?.value||'earlier';
   const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
   if(!select||select.dataset.labelDate===key)return;
   select.dataset.labelDate=key;
@@ -302,13 +301,12 @@
    const field=element.elements.namedItem(fieldName),select=element.elements.namedItem(occurrenceName);
    const control=element.querySelector('[data-occurrence-for="'+occurrenceName+'"]');
    if(!field||!select||!control)continue;
-   const value=field.value,matches=localTimeCandidates(value,timeZone);
+   const value=field.value;
+   if(select.dataset.lastValue===value&&select.dataset.lastZone===timeZone)continue;
+   const matches=localTimeCandidates(value,timeZone);
    const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
-   if(matches.length>1){
-    if(select.dataset.lastValue!==value||select.dataset.lastZone!==timeZone)
-     select.value=unchanged?select.dataset.initialOccurrence||'earlier':'earlier';
-    control.classList.remove('hidden');
-   }else control.classList.add('hidden');
+   select.value=matches.length>1&&unchanged?select.dataset.initialOccurrence||'earlier':'earlier';
+   control.classList.toggle('hidden',matches.length<2);
    select.dataset.lastValue=value;select.dataset.lastZone=timeZone;
   }
  }
@@ -699,11 +697,11 @@
   const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
    ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
-  const editor=details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
+  const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    textarea('options','Options, one per line','',1047)+select('audience','Audience',audience,'all')+
    check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Closes (optional)','','type="datetime-local"')+
-   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll'));
-  return '<h3>Polls</h3>'+(data.canManage?editor:'')+(polls||empty('No polls to show.'))+
+   zoneOptions(zone())+occurrenceControl('occurrence','Repeated closing time','earlier','',zone()),'Create poll')):'';
+  return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
    input('title','Title','','maxlength="180" required')+textarea('body','Message'),'Send message'))+
    (suggestions||empty('No submissions to show.'));
@@ -1186,15 +1184,17 @@
   const mode=element?.dataset.hubForm,name=event.target.name;
   if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
-   refreshZoneLabels(element,event.target);syncOccurrenceControls(element);
+   syncOccurrenceControls(element);
+   // The shared time-zone label represents the start (or deadline), not the end.
+   if(name!=='ends')refreshZoneLabels(element,event.target);
   }
   if((mode==='activity'||mode==='poll')&&name==='time_zone'){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
-   if(field)refreshZoneLabels(element,field);
    syncOccurrenceControls(element);
+   if(field)refreshZoneLabels(element,field);
   }
-  if(mode==='activity'&&['occurrence','end_occurrence'].includes(name)){
-   const field=element.elements.namedItem(name==='end_occurrence'?'ends':view==='events'?'starts':'deadline');
+  if(mode==='activity'&&name==='occurrence'){
+   const field=element.elements.namedItem(view==='events'?'starts':'deadline');
    if(field)refreshZoneLabels(element,field);
   }
   if(mode==='poll'&&name==='occurrence'){
