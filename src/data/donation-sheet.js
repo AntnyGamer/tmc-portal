@@ -49,7 +49,8 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  };
  async function metadata(){
   const {data}=await request({url:BASE,method:'GET',params:{fields:'properties(title),sheets(properties(sheetId,title,hidden,gridProperties))'}});
-  const sheets=(data.sheets||[]).map(s=>s.properties).filter(s=>!s.hidden&&s.gridProperties);
+  const sheets=[];
+  for(const {properties} of data.sheets||[])if(!properties.hidden&&properties.gridProperties)sheets.push(properties);
   if(!sheets.length)throw failure('No visible donation log tab is available.');
   return {title:data.properties.title,sheets};
  }

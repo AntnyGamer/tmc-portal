@@ -59,21 +59,24 @@
   // Retain valid legacy aliases and local zones absent from supportedValuesOf.
   const instant=date?+new Date(date):Math.floor(Date.now()/60000)*60000;
   const ids=availableZones.includes(current)?availableZones:[current,...availableZones];
+  const labels=zoneLabelsFor(zoneLabelCacheKey(instant,false,'earlier'));
   return '<label>Time zone<select name="time_zone" required>'+ids.map(id=>
-   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(id,instant))+'</option>').join('')+'</select></label>';
+   '<option value="'+esc(id)+'"'+(id===current?' selected':'')+'>'+esc(cachedZoneLabel(labels,id,instant))+'</option>').join('')+'</select></label>';
  }
  function zoneLabelCacheKey(instant,local,occurrence) {
   const date=new Date(Number.isFinite(instant)?instant:Date.now());
   const minute=Math.floor(date.getUTCMinutes()/15)*15;
   return date.toISOString().slice(0,13)+':'+minute+':'+local+':'+occurrence;
  }
- function cachedZoneLabel(id,instant,local=false,occurrence='earlier') {
-  const key=zoneLabelCacheKey(instant,local,occurrence);
+ function zoneLabelsFor(key) {
   let labels=zoneLabelCaches.get(key);
   if(!labels){
    labels=new Map();zoneLabelCaches.set(key,labels);
    if(zoneLabelCaches.size>8)zoneLabelCaches.delete(zoneLabelCaches.keys().next().value);
   }
+  return labels;
+ }
+ function cachedZoneLabel(labels,id,instant,local=false,occurrence='earlier') {
   if(!labels.has(id))labels.set(id,zoneLabel(id,instant,local,occurrence));
   return labels.get(id);
  }
@@ -85,8 +88,9 @@
   const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
   if(!select||select.dataset.labelDate===key)return;
   select.dataset.labelDate=key;
+  const labels=zoneLabelsFor(key);
   for(const option of select.options){
-   const label=cachedZoneLabel(option.value,instant,local,occurrence);
+   const label=cachedZoneLabel(labels,option.value,instant,local,occurrence);
    if(option.textContent!==label)option.textContent=label;
   }
  }
@@ -351,15 +355,26 @@
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
-  const subscription=feedPath?details('Subscribe to public TMC events',`
-   <label class="hub-feed-label">Calendar subscription URL
-    <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
-   </label>
-   <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}${link(feedPath,'Download ICS')}
-    ${link('https://support.google.com/calendar/answer/37100','Google Calendar setup')}</div>`):'';
+  const subscription=feedPath?details('Subscribe to TMC events',`
+   <p class="muted hub-tools-description">Automatically receive public TMC events in your calendar.</p>
+   <div class="hub-tools" role="group" aria-label="Calendar subscription options">
+    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="google" aria-controls="hubCalendarOptions" aria-expanded="false">Google Calendar</button>
+    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="other" aria-controls="hubCalendarOptions" aria-expanded="false">Other calendars</button>
+   </div>
+   <div id="hubCalendarOptions" class="hidden">
+    <p id="hubGoogleCalendarHelp" class="muted hidden">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone.</p>
+    <p id="hubOtherCalendarHelp" class="muted hidden">Use this URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
+    <label class="hub-feed-label">Calendar subscription URL
+     <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
+    </label>
+    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
+     <span id="hubGoogleCalendarLink" class="hidden">${link('https://calendar.google.com/calendar/r/settings/addbyurl','Open Google Calendar')}</span>
+     <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
+    </div>
+   </div>`):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
-   (data.canManage?viewButton('event-archive','Past & cancelled',past):'') :
+   (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
    subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
@@ -919,7 +934,7 @@
   if (code==='print') return window.print();
   if (code==='activity-calendar') {
    const now=new Date();
-   month=new Date(Date.UTC(now.getFullYear(),now.getMonth(),1));
+   past=false;month=new Date(Date.UTC(now.getFullYear(),now.getMonth(),1));
    return open(view,'',true);
   }
   if (code==='month') {
@@ -929,6 +944,18 @@
   if (['activity-list','event-archive','opportunity-past'].includes(code)) {
    month=null;past=code!=='activity-list';
    return open(view,'',true);
+  }
+  if (code==='calendar-subscription') {
+   const wasExpanded=target.getAttribute('aria-expanded')==='true';
+   const show=!wasExpanded,google=value==='google';
+   for(const control of content.querySelectorAll('[data-hub="calendar-subscription"]'))
+    control.setAttribute('aria-expanded',String(show&&control===target));
+   $('hubCalendarOptions').classList.toggle('hidden',!show);
+   $('hubGoogleCalendarHelp').classList.toggle('hidden',!google);
+   $('hubGoogleCalendarLink').classList.toggle('hidden',!google);
+   $('hubOtherCalendarHelp').classList.toggle('hidden',google);
+   $('hubOtherCalendarLink').classList.toggle('hidden',google);
+   return;
   }
   if (code==='participants') return participants(id,target);
   if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {

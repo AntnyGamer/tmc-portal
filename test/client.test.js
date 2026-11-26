@@ -1941,6 +1941,14 @@ test('members can access and copy the public calendar URL directly from Events',
  await turn();await turn();
  assert.equal(p.$('hubCalendarUrl').value,'https://portal.example/tmc-events.ics');
  p.$('hubCalendarUrl').closest('details').open=true;
+ const options=p.$('hubCalendarOptions'),google=p.$('hubDialogContent').querySelector('[data-value="google"][data-hub="calendar-subscription"]'),other=p.$('hubDialogContent').querySelector('[data-value="other"][data-hub="calendar-subscription"]');
+ assert.ok(options.classList.contains('hidden'));
+ google.click();assert.equal(google.getAttribute('aria-expanded'),'true');
+ assert.equal(options.classList.contains('hidden'),false);
+ assert.equal(p.$('hubGoogleCalendarLink').querySelector('a').href,'https://calendar.google.com/calendar/r/settings/addbyurl');
+ other.click();assert.equal(google.getAttribute('aria-expanded'),'false');
+ assert.equal(other.getAttribute('aria-expanded'),'true');
+ assert.equal(p.$('hubOtherCalendarLink').classList.contains('hidden'),false);
  p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
  await turn();
  assert.equal(clipboard,'https://portal.example/tmc-events.ics');
@@ -4090,9 +4098,32 @@ test('Events omits the Google Calendar status panel and does not request sync he
  assert.equal(p.$('hubCalendarSyncStatus'),null);
  assert.doesNotMatch(content.textContent,/Google Calendar sync status/);
  assert.equal(requests.includes('/api/hub/calendar-sync'),false);
- assert.match(content.textContent,/Subscribe to public TMC events/);
+ assert.match(content.textContent,/Subscribe to TMC events/);
  assert.match(content.textContent,/Create an event/);
  assert.match(content.textContent,/Admin event/);
+});
+
+test('resource library favorites and recent files uses a visible button',async t=>{
+ const p=await portal(t,()=>undefined,{withHub:true});
+ const button=p.$('resourcesDialog').querySelector('button[data-hub="resources"]');
+ assert.ok(button);
+ assert.equal(button.classList.contains('small-btn'),true);
+ assert.equal(button.classList.contains('text-btn'),false);
+ assert.equal(button.textContent,'Favorites & recent files');
+});
+
+test('event archive, calendar, and upcoming tabs remain mutually exclusive',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url.startsWith('/api/hub/events'))return json({items:[],canManage:true});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const select=async action=>{
+  p.$('hubDialogContent').querySelector('[data-hub="'+action+'"]').click();await turn();await turn();
+  const active=[...p.$('hubDialogContent').querySelectorAll('.hub-view-button[aria-pressed="true"]')];
+  assert.deepEqual(active.map(button=>button.dataset.hub),[action]);
+ };
+ await select('event-archive');await select('activity-calendar');await select('event-archive');await select('activity-list');await select('activity-calendar');await select('activity-list');
 });
 
 test('mobile border treatment includes profile actions, task cards and portal shortcuts',()=>{
