@@ -3673,3 +3673,22 @@ test('dashboard selects the same three earliest tasks, preserving stable ties an
  p.client.render();p.w.TMCHub.onRender();
  assert.deepEqual(titles(),['First undated','Second undated','Third undated']);
 });
+
+test('volunteers cannot see or open membership card controls but members can',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Volunteer',category:'volunteer',membership_id:null},profile:{onboarding_steps:[]},history:[],canManage:false});
+ },{withHub:true});
+ p.activate();
+ Object.assign(p.client.state,{admin:false,gateType:'other',personId:'2',personName:'Synthetic Volunteer',people:[{id:'2',name:'Synthetic Volunteer',portal_type:'other',other_label:'volunteer'}]});
+ p.client.screen('member');
+ for(const el of p.w.document.querySelectorAll('[data-hub="card"]'))assert.equal(el.hidden,true);
+ p.$('hubHome').querySelector('[data-hub="card"]').click();await turn();
+ assert.equal(p.requests.some(r=>r.url==='/api/hub/card'),false);
+ p.w.document.querySelector('.portal-sidebar [data-page-link="profile"]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('[data-hub="card"]'),null);
+ assert.equal(p.$('hubDialogContent').querySelector('.portal-member-id'),null);
+ p.client.state.people[0].other_label='member';
+ p.client.render();
+ assert.equal(p.$('hubHome').querySelector('[data-hub="card"]').hidden,false);
+});

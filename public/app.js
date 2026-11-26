@@ -40,6 +40,10 @@ function showPortalPage(panel,page){
   if(typeof panel.show==='function')panel.show();else panel.open=true;
  }
 }
+function canAccessMembershipCard(){
+ const person=state.people.find(p=>same(p.id,state.personId));
+ return person?person.other_label!=='volunteer':state.gateType==='leadership';
+}
 function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
@@ -48,6 +52,9 @@ function updatePortalIdentity(){
  const personal=state.gateType==='other'&&!state.admin;
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
+ const cardAllowed=canAccessMembershipCard();
+ for(const item of $('app').querySelectorAll('[data-hub="card"]'))item.hidden=!cardAllowed;
+ if(!cardAllowed&&$('app').dataset.page==='card')navigatePortal('home');
  if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home');
 }
 for(const id of portalPanelIds){

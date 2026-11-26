@@ -139,7 +139,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   ]);
   if (!person) throw problem('Please sign in again.',401);
   const {interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,recognition_note} = profile;
-  const membership_id=person.membership_id ?? (await codesFor(pool,personId)).membership_id;
+  const membership_id=person.other_label==='volunteer'?null:(person.membership_id ?? (await codesFor(pool,personId)).membership_id);
   res.json({person:{name:person.name,member_since:person.member_since,participation_mode:person.participation_mode,
    category:person.other_label || (person.portal_type === 'leadership' ? 'Leadership' : 'Member'), membership_id},
    profile:{interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,
@@ -189,7 +189,8 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
    FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
    WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[req.user.personId,req.user.version]);
   if (!person) throw problem('Please sign in again.',401);
-  const codes = person.membership_id ? person : await codesFor(pool,req.user.personId);
+  if (person.category==='volunteer') throw problem('Membership cards are available only to members and leadership.',403);
+   const codes = person.membership_id ? person : await codesFor(pool,req.user.personId);
   const token = cardToken(signingKey,person,codes);
   const expiration = Number(token.split('.')[2]);
   res.json({name:person.name,member_since:person.member_since,category:person.category,membership_id:codes.membership_id,
@@ -201,7 +202,8 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   if (!card) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   const idTable = uuidPattern.test(card.id) ? 'hub_profiles' : 'hub_member_codes';
   const {rowCount} = await pool.query(`SELECT 1 FROM ${idTable} h JOIN people p ON p.id=h.person_id
-   WHERE h.membership_id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL`,[card.id,card.version]);
+   WHERE h.membership_id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL
+    AND p.other_label IS DISTINCT FROM 'volunteer'`,[card.id,card.version]);
   if (!rowCount) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   res.type('text').send('Verified active TMC membership.\nMembership ID: ' + card.id);
  });

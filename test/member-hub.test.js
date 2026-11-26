@@ -391,7 +391,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(card.member_since,'2023-10-02');
   assert.match(card.membership_id,shortCode);
   assert.equal((await hub('profile','member')).body.person.membership_id,card.membership_id);
-  assert.notEqual((await hub('card','peer')).body.membership_id,card.membership_id);
+  assert.equal((await hub('card','peer')).status,403);
+   assert.equal((await hub('profile','peer')).body.person.membership_id,null);
+   assert.notEqual((await hub('card','admin')).body.membership_id,card.membership_id);
   assert.equal((await hub('card','member')).body.membership_id,card.membership_id);
   assert.equal((await call(card.verification)).status,200);
   assert.doesNotMatch((await call(card.verification)).body,/Member A|2023-10-02/);
@@ -400,6 +402,11 @@ test('member hub supports authenticated member and organizer workflows',async t 
    FROM people p JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=4`);
   const legacyLink='/verify-membership?card='+cardToken(process.env.SESSION_KEY,legacy,legacy);
   assert.equal((await call(legacyLink)).status,200);
+   await database.query("UPDATE people SET other_label='volunteer' WHERE id=4");
+   assert.equal((await hub('card','member')).status,403);
+   assert.equal((await call(card.verification)).status,404);
+   assert.equal((await call(legacyLink)).status,404);
+   await database.query("UPDATE people SET other_label='member' WHERE id=4");
   assert.equal((await call('/api/people/4/active','admin','PATCH',{active:false})).status,200);
   assert.equal((await call(card.verification)).status,404);
   assert.equal((await call(legacyLink)).status,404);
