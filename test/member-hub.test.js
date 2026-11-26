@@ -94,6 +94,10 @@ test('calendar handles DST gaps and folds, preserves wall-clock time across DST,
   updated_at:'2026-11-25T23:00:00Z'},'https://portal.example');
  const text=renderCalendar([entry]);
  assert.match(text,/DTSTART;VALUE=DATE:20261126\r\nDTEND;VALUE=DATE:20261127/);
+ const eventText=renderCalendar([calendarEntry('event',{id:'5',title:'TMC event',
+  starts_at:'2026-11-27T15:00:00Z',ends_at:'2026-11-27T16:00:00Z',location:'Hall, Room 2',
+  updated_at:'2026-11-26T12:00:00Z'},'https://portal.example')]);
+ assert.match(eventText,/LOCATION:Hall\\, Room 2/);
  assert.match(text,/SUMMARY:One\\, two\\; three\\nATTENDEE:ignored/);
  assert.doesNotMatch(text,/\r\nATTENDEE:/);
  assert.ok(text.split('\r\n').every(line=>Buffer.byteLength(line)<=75));
