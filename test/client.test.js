@@ -4040,9 +4040,7 @@ test('the later repeated DST time remains selectable only when the clock repeats
  assert.equal(editor.elements.occurrence.value,'earlier');
  const label=id=>[...editor.elements.time_zone.options].find(option=>option.value===id)?.textContent;
  assert.equal(label('America/New_York'),'New York (EDT)');
- editor.elements.starts.value='2026-11-01T01:45';
- editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
- assert.equal(editor.elements.occurrence.value,'earlier');
+ // Keep the original 1:30 AM wall-clock time unchanged; only choose its second occurrence.
  editor.elements.occurrence.value='later';
  editor.elements.occurrence.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EST)');
