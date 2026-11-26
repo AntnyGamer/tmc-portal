@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
+const qrcode = require('qrcode-generator');
 const {problem, requiredId, field, choice, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
-const {publicPortalOrigin} = require('../notifications/email-delivery');
 
 const schema = `
  ALTER TABLE people ADD COLUMN IF NOT EXISTS member_since DATE;
@@ -69,10 +69,37 @@ function referralCode(value) {
  return shortCodePattern.test(short) ? short : null;
 }
 
+async function recordActivationReferral(db,id,value,optional=false) {
+ const code=referralCode(value);
+ if(!code){if(optional)return;throw problem('Enter a valid referral code.');}
+ const {rowCount}=await db.query(`INSERT INTO hub_referrals(referred_id,referrer_id,campaign_id)
+  SELECT applicant.id,sponsor.person_id,
+   (SELECT CASE WHEN COUNT(*)=1 THEN MIN(id) END FROM hub_recruitment_campaigns
+    WHERE NOT archived AND CURRENT_DATE BETWEEN starts_on AND ends_on)
+  FROM hub_member_codes sponsor JOIN people p ON p.id=sponsor.person_id
+  JOIN people applicant ON applicant.id=$1 WHERE sponsor.referral_code=$2 AND p.is_active
+   AND p.password_hash IS NOT NULL AND sponsor.person_id<>applicant.id
+   AND COALESCE(applicant.member_since,applicant.created_at::date) BETWEEN CURRENT_DATE-90 AND CURRENT_DATE
+   AND (p.email_address IS NULL OR applicant.email_address IS NULL OR lower(p.email_address)<>lower(applicant.email_address))
+  ON CONFLICT DO NOTHING`,[id,code]);
+ if(!rowCount&&!optional) throw problem('This referral code is ineligible or already recorded.',409);
+}
+
 function settings(env) {
  let application = '';
  try { application = webUrl(env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link'); } catch {}
  return {application};
+}
+
+function referralQR(link) {
+ // QR byte mode at level M supports up to 2331 bytes. Keep sharing available
+ // even if an unusually long configured application URL cannot be encoded.
+ if(Buffer.byteLength(link)>2331)return null;
+ const qr=qrcode(0,'M');
+ qr.addData(link,'Byte');
+ qr.make();
+ const size=qr.getModuleCount();
+ return Array.from({length:size},(_,row)=>Array.from({length:size},(_,col)=>qr.isDark(row,col)?'1':'0').join(''));
 }
 
 async function profileFor(db, id) {
@@ -241,6 +268,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
     WHERE $1 OR (NOT archived AND CURRENT_DATE BETWEEN starts_on AND ends_on) ORDER BY id DESC LIMIT 50`,[manages]),
    pool.query(`SELECT r.created_at,r.status,r.rewarded_at,c.title AS campaign,COALESCE(c.reward<>'',FALSE) AS has_reward,
     CASE WHEN $2 THEN r.referred_id::text END AS referred_id,
+    CASE WHEN $2 THEN to_char(r.created_at::date,'YYYY-MM-DD') END AS referral_date,
     CASE WHEN $2 THEN applicant.name END AS referred_name,
     CASE WHEN $2 THEN sponsor.name END AS referrer_name
     FROM hub_referrals r LEFT JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id
@@ -249,51 +277,35 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
   const {application} = settings(process.env);
-  const share = new URL(application || publicPortalOrigin());
+  const share = new URL(application || 'https://www.themoralcoalition.org/apply-to-join');
   share.searchParams.set('ref',codes.referral_code);
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:codes.referral_code,link:share.href,applicationConfigured:Boolean(application),campaigns:campaigns.rows,referrals:rows,canManage:manages});
- });
- app.post('/api/hub/recruitment/claim', ...member, async (req,res) => {
-  const code = referralCode(req.body?.code);
-  if (!code) throw problem('Enter a valid referral code.');
-  const campaign = req.body?.campaign_id ? requiredId(req.body.campaign_id,safeId) : null;
-  await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[eligible]} = await db.query(`SELECT sponsor.person_id::text AS referrer,
-    COALESCE(applicant.member_since,applicant.created_at::date) BETWEEN CURRENT_DATE-90 AND CURRENT_DATE AS recent
-    FROM hub_member_codes sponsor JOIN people p ON p.id=sponsor.person_id
-    JOIN people applicant ON applicant.id=$1 WHERE sponsor.referral_code=$2 AND p.is_active
-    AND p.password_hash IS NOT NULL
-    AND (p.email_address IS NULL OR applicant.email_address IS NULL OR lower(p.email_address)<>lower(applicant.email_address))`,
-   [actor.personId,code]);
-   if (!eligible?.recent || eligible.referrer === actor.personId) throw problem('This referral is ineligible.',409);
-   if (campaign) {
-    const {rowCount} = await db.query(`SELECT 1 FROM hub_recruitment_campaigns WHERE id=$1 AND NOT archived
-     AND CURRENT_DATE BETWEEN starts_on AND ends_on FOR SHARE`,[campaign]);
-    if (!rowCount) throw problem('This campaign is unavailable.',404);
-   }
-   const {rowCount} = await db.query(`INSERT INTO hub_referrals(referred_id,referrer_id,campaign_id)
-    VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[actor.personId,eligible.referrer,campaign]);
-   if (!rowCount) throw problem('A referral is already recorded for this account.',409);
-  });
-  res.status(201).json({ok:true});
+  res.json({code:codes.referral_code,link:share.href,qr:referralQR(share.href),applicationConfigured:true,campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   const status = choice(req.body?.status,['approved','qualifying','rejected'],'review outcome');
+  const campaign = req.body?.campaign_id == null ? null : requiredId(req.body.campaign_id,safeId);
+  if(campaign && status!=='approved') throw problem('A campaign can only be selected when verifying a referral.');
   await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[record]} = await db.query(`SELECT r.status,r.referrer_id::text,r.referred_id::text,r.campaign_id,r.rewarded_at,
+   const {rows:[record]} = await db.query(`SELECT r.status,r.referrer_id::text,r.referred_id::text,r.campaign_id::text,r.rewarded_at,
     p.is_active AND p.password_hash IS NOT NULL AND sponsor.is_active AND sponsor.password_hash IS NOT NULL
     AND (p.email_address IS NULL OR sponsor.email_address IS NULL OR lower(p.email_address)<>lower(sponsor.email_address)) AS eligible
     FROM hub_referrals r JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
     WHERE r.referred_id=$1 FOR UPDATE OF r`,[id]);
    if (!record) throw problem('Referral not found.',404);
    if (record.referrer_id === actor.personId || record.referred_id === actor.personId) throw problem('Another reviewer must verify your referral.',403);
-   if (status === record.status) return;
+   if (status===record.status && (!campaign || campaign===record.campaign_id)) return;
+   if (campaign && (record.campaign_id || record.status!=='pending')) throw problem('This referral already has a campaign or has been reviewed.',409);
    if (record.rewarded_at || record.status === 'rejected' || (status === 'qualifying' && (record.status !== 'approved' || !record.campaign_id)) ||
        (status === 'approved' && record.status !== 'pending') || (status !== 'rejected' && !record.eligible)) throw problem('This referral cannot move to that status.',409);
-   await db.query('UPDATE hub_referrals SET status=$2,reviewed_by=$3,reviewed_at=NOW() WHERE referred_id=$1',[id,status,actor.personId]);
+   if(campaign){
+    const {rowCount}=await db.query(`SELECT 1 FROM hub_recruitment_campaigns c JOIN hub_referrals r ON r.referred_id=$2
+     WHERE c.id=$1 AND r.created_at::date BETWEEN c.starts_on AND c.ends_on FOR SHARE OF c`,[campaign,id]);
+    if(!rowCount) throw problem('This campaign did not cover the referral date.',409);
+   }
+   await db.query('UPDATE hub_referrals SET status=$2,reviewed_by=$3,reviewed_at=NOW(),campaign_id=COALESCE(campaign_id,$4) WHERE referred_id=$1',[id,status,actor.personId,campaign]);
    await recordActivity(db,actor,'referral_reviewed','Recruitment referral',status);
   },'membership');
   res.json({ok:true});
@@ -336,4 +348,4 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.patch('/api/hub/recruitment/campaigns/:id', ...manager, saveCampaign);
 }
 
-module.exports = {schema,registerMemberProfile,cardToken,verifyCard,onboardingSteps};
+module.exports = {schema,registerMemberProfile,cardToken,verifyCard,onboardingSteps,recordActivationReferral};

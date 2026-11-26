@@ -638,16 +638,27 @@
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
 
+ function referralQR(rows) {
+  if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
+  const size=rows.length+8,path=[];
+  for(let y=0;y<rows.length;y++){
+   for(let x=0;x<rows.length;x++)if(rows[y][x]==='1')path.push(`M${x+4} ${y+4}h1v1h-1z`);
+  }
+  return `<svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>`;
+ }
+
  function recruitment() {
-  const today=new Date().toISOString().slice(0,10);
-  const active=Object.fromEntries(data.campaigns.filter(item=>!item.archived && item.starts_on<=today &&
-   item.ends_on>=today).map(item=>[item.id,item.title]));
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
   const referrals=data.referrals.map(item=>{
+   const campaigns=item.status==='pending'&&!item.campaign&&item.referral_date?data.campaigns.filter(c=>c.starts_on<=item.referral_date&&c.ends_on>=item.referral_date):[];
+   const verify=campaigns.length
+    ? details('Verify referral',form('referral-approve',
+      select('campaign_id','Campaign',{'':'No campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Verify',item.referred_id))
+    : button('referral-review','Verify',item.referred_id,'approved');
    const actions=item.referred_id && item.status!=='rejected' && !item.rewarded_at ?
-    (item.status==='pending'?button('referral-review','Verify',item.referred_id,'approved'):
+    (item.status==='pending'?verify:
      item.status==='approved'&&item.campaign?button('referral-review','Mark qualifying',item.referred_id,'qualifying'):'')+
     (item.status==='qualifying'&&item.has_reward?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     button('referral-review','Reject',item.referred_id,'rejected'):'';
@@ -656,10 +667,9 @@
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
-   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code.':'Give the applicant your code. They can enter it after activation.'}</p>
+   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code to enter during activation.':'Give the applicant your code. They can enter it when activating their account.'}</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
-   ${details('I was referred',form('claim',input('code','Referral code',hasReferral?refCode:'','maxlength="16" autocomplete="off" spellcheck="false" required')+
-    select('campaign_id','Campaign',{'':'No campaign',...active},''),'Submit referral'),hasReferral)}
+   <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
@@ -861,10 +871,7 @@
   if (lastHash===hash) return;
   lastHash=hash;
   const match=entryHash.exec(hash);
-  if (!match) {
-   if (!hash && hasReferral) await open('recruitment');
-   return;
-  }
+  if (!match) return;
   const [,kind,id]=match;
   if (kind==='announcement') return;
   try {
@@ -968,7 +975,7 @@
    }
    if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
-   else status(text);
+   else window.prompt('Copy this text',text);
    return;
   }
   if (code==='poll-responses') {
@@ -1298,7 +1305,10 @@
     status('Preferences saved.');
     return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
-   else if (mode==='claim') await request('recruitment/claim', 'POST', body);
+   else if (mode==='referral-approve') {
+    await request('recruitment/referrals/'+id,'PATCH',{status:'approved',campaign_id:body.campaign_id||null});
+    if(fresh(token,version))void refreshDashboard(true);
+   }
    else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
    else if (mode==='suggestion') await request('suggestions','POST',body);
@@ -1328,6 +1338,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  hasEntryLink:()=>hasReferral||entryHash.test(location.hash)};
+  hasEntryLink:()=>entryHash.test(location.hash)};
  onRender();
 })();

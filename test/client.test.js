@@ -11,8 +11,8 @@ const contentSource=fs.readFileSync(path.join(root,'public/content-features.js')
 const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia}={}){
- const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia,initialUrl='https://portal.example/'}={}){
+ const dom=new JSDOM(html,{url:initialUrl,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  if(matchMedia)w.matchMedia=matchMedia;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -2266,17 +2266,59 @@ test('setup reminder and participation preferences save in place without reopeni
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&(!r.options.method||r.options.method==='GET')).length,1);
 });
 
-test('recruitment prominently displays the referral code',async t=>{
+test('recruitment displays a personal QR code and supports copying the referral link',async t=>{
+ const link='https://portal.example/?ref=ABCDEF23';
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],referrals:[],canManage:false});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link,qr:['101','010','101'],campaigns:[],referrals:[],canManage:false});
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
  assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
+ const qr=p.$('hubDialogContent').querySelector('svg.hub-referral-qr');
+ assert.ok(qr);
+ assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
+ assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
+ assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z');
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral|Copy invitation/);
+ let copied='',fallback='';
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
+ const copyLink=p.$('hubDialogContent').querySelector('[data-hub="copy-link"]');
+ copyLink.click();await turn();await turn();
+ assert.equal(copied,link);
+ assert.equal(p.$('hubStatus').textContent,'Copied.');
+ p.w.navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied');};
+ p.w.prompt=(_label,value)=>{fallback=value;};
+ copyLink.click();await turn();await turn();
+ assert.equal(fallback,copied);
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);
  assert.match(css,/\.hub-check input\[type=checkbox\]\s*\{[^}]*width:17px;height:17px;min-height:0/);
+});
+
+test('membership staff can select an overlapping campaign when verifying a referral',async t=>{
+ const campaigns=[{id:'1',title:'First campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
+  {id:'2',title:'Second campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
+  {id:'3',title:'Past campaign',starts_on:'2026-10-01',ends_on:'2026-10-31'}];
+ let saved;
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns,canManage:true,
+   referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:saved?'approved':'pending',
+    campaign:saved?'Second campaign':null,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
+  if(url==='/api/hub/recruitment/referrals/12'){saved=JSON.parse(opts.body);return json({ok:true});}
+ },{withHub:true});
+ p.activate();await turn();
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('[data-hub-form="referral-approve"]');
+ assert.ok(editor);
+ const field=editor.elements.namedItem('campaign_id');
+ assert.deepEqual([...field.options].map(o=>o.value).sort(),['','1','2']);
+ assert.equal(field.value,'');
+ field.value='2';
+ editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.deepEqual(saved,{status:'approved',campaign_id:'2'});
+ assert.ok(p.$('hubDialogContent').querySelector('[data-hub="referral-review"][data-value="qualifying"]'));
 });
 
 test('membership card shows a recorded date when available and an eight-character ID',async t=>{
@@ -3039,11 +3081,13 @@ test('first-time member can activate account using a one-time code without an ad
   }
   if(url==='/api/overview?active=1')return json({ranks:[],people:[{id:'2',name:'New Member',roles:[],portal_type:'other'}],tasks:[]});
   return undefined;
- });
+ },{initialUrl:'https://portal.example/?ref=abcdef23'});
  p.client.state.gateType='other';
  p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
  p.client.screen('identity');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
+ assert.equal(p.$('activationReferral').value,'ABCDEF23');
+ assert.equal(p.$('activationReferral').required,false);
  assert.ok(p.$('activationName').textContent.includes('New Member'));
  p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
@@ -3064,6 +3108,9 @@ test('first-time member can activate account using a one-time code without an ad
  assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.requests.filter(x=>x.url==='/api/activate').length,2);
  assert.equal(submitted.entry_type,'other');
+ assert.equal(submitted.referral_code,'ABCDEF23');
+ assert.equal(new URL(p.w.location.href).searchParams.has('ref'),false);
+ assert.equal(p.$('activationReferral').value,'');
  assert.equal(p.$('activationPassword').value,'');
 });
 
