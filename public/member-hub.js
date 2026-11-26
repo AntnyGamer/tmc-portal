@@ -275,7 +275,7 @@
    const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
    return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
   };
-  const offsets=new Set([-86400000,0,86400000].map(delta=>{
+  const offsets=new Set([-86400000,86400000].map(delta=>{
    const sample=reference+delta;
    return Date.parse(wallTime(sample)+'Z')-sample;
   }));
