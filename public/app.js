@@ -2143,10 +2143,13 @@ async function loadActivity(){
   activity.items.push(...added);
   activity.nextCursor=data.nextCursor||null;activity.loaded=true;
   const detailMarkup=item=>{
-   const detail=escapeHtml(item.detail);
+   const detail=String(item.detail??'');
    const prefix=item.action==='person_edited'?'Roles: ':item.action==='task_edited'||item.action==='task_reassigned'?'Status: ':null;
-   if(!prefix||!detail.includes(' → '))return detail;
-   return detail.split('; ').map(part=>part.startsWith(prefix)?part.replaceAll(' → ',' <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="to" focusable="false"><path d="M5 12h14 M12 5l7 7-7 7"/></svg> '):part).join('; ');
+   if(!prefix||!detail.includes(' → '))return escapeHtml(detail);
+   return detail.split('; ').map(part=>{
+    const escaped=escapeHtml(part);
+    return part.startsWith(prefix)?escaped.replaceAll(' → ',' <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="to" focusable="false"><path d="M5 12h14 M12 5l7 7-7 7"/></svg> '):escaped;
+   }).join('; ');
   };
   const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${detailMarkup(item)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
   const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&

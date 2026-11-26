@@ -1171,7 +1171,7 @@ test('older activity pages append without rebuilding displayed entries',async t=
 });
 
 test('activity history stays collapsed and administrator-only until opened',async t=>{
- const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member; Status: future → current; Renamed from <old → name>',created_at:'2026-11-14T21:00:00Z'},{id:'2',actor_name:'Test Admin',action:'person_edited',subject:'Member',detail:'Roles: Secretary → President',created_at:'2026-11-14T20:00:00Z'},{id:'3',actor_name:'Test Admin',action:'task_created',subject:'Other',detail:'Keep literal → in this text',created_at:'2026-11-14T19:00:00Z'}],nextCursor:null}):undefined);
+ const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member; Status: future → current; Renamed from <old → name>',created_at:'2026-11-14T21:00:00Z'},{id:'2',actor_name:'Test Admin',action:'person_edited',subject:'Member',detail:'Roles: Historical & <Special> Secretary → President',created_at:'2026-11-14T20:00:00Z'},{id:'3',actor_name:'Test Admin',action:'task_created',subject:'Other',detail:'Keep literal → in this text',created_at:'2026-11-14T19:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
  assert.equal(p.$('activityToggle').open,false);
  assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,0);
@@ -1184,6 +1184,8 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  assert.match(entries[0].textContent,/<old → name>/);
  assert.equal(entries[0].querySelector('old'),null);
  assert.ok(entries[1].querySelector('svg[aria-label="to"] path'));
+ assert.match(entries[1].textContent,/Historical & <Special> Secretary/);
+ assert.equal(entries[1].querySelector('special'),null);
  assert.equal(entries[2].querySelector('svg'),null);
  assert.match(entries[2].textContent,/Keep literal → in this text/);
  await p.client.lockPortal();
