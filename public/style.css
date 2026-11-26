@@ -11,7 +11,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 @media(max-width:520px){.header{height:66px;padding:10px 16px}.brand img{width:36px}.brand strong{font-size:13px}.header-actions{gap:8px}.content{padding:28px 17px 64px}.page-heading h1{font-size:21px}.person{padding:17px 0}.modal{padding:19px}}
 
 .task-extras{margin:7px 0 0;border-top:1px solid #eeeaf0;padding-top:10px}.task-extras summary{color:#7d7184;font-size:12px;cursor:pointer}.task-extras label{display:block;margin:13px 0 7px}
-/* Individual login and multiple role controls */
 .signed-in{font-size:12px;color:#6c6270;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .role{display:inline-block;margin:0 8px 5px 0;white-space:normal}.you{font-size:10px;color:#63346c;background:#f4eef7;padding:2px 6px;border-radius:5px;font-weight:500;vertical-align:middle}.needs-password{font-size:11px;color:#9f6334}
 .roles-checkboxes{max-height:190px;overflow:auto;border:1px solid #e4dfe6;border-radius:8px;padding:5px 9px;display:grid;gap:0}.role-check{display:flex;align-items:center;gap:10px;padding:5px 0;font-weight:400!important;margin:0!important}.role-check input{width:16px;height:16px;min-height:0;flex-shrink:0;accent-color:#60316d}.role-check small{color:#76697d}.role-check.assigned-role{opacity:.6;cursor:not-allowed}.role-check.assigned-role input{cursor:not-allowed}.role-check.assigned-role small{font-size:11px;line-height:1.25}
@@ -57,15 +56,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 .role-index a span{white-space:nowrap}.role-position{font-size:.65em;font-weight:400;color:#76697d;white-space:nowrap}
 
-/* Minimal extras: only admins see the filter and activity archive. */
 .overdue-filter{margin:-1px 0 7px;border:1px solid #e8dce1;background:transparent;border-radius:6px;color:#8d3945;font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}.overdue-filter.selected{background:#faf0f1;border-color:#d9a8b1;font-weight:600}.overdue-label{display:inline-block;margin-left:8px;color:#9d3741;background:#faf0f1;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600;vertical-align:middle}.activity-list{margin:0 0 14px}.activity-entry{padding:11px 0;border-bottom:1px solid #eeeaf0;font-size:12px;color:#59515e}.activity-entry strong{color:#32293a;font-weight:600}.activity-entry span{font-weight:600}.activity-entry p{margin:3px 0;color:#736a79;overflow-wrap:anywhere}.activity-entry time{display:block;margin-top:4px;font-size:11px;color:#867b8b}.activity-entry:last-child{border-bottom:0}
 
-/* Minimal task-owner controls, accessible lock icon and collapsed recycle bin. */
 .compact-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:-1px 0 7px}.compact-filters .overdue-filter{margin:0}.blocked-label{display:inline-block;font-size:10px;border-radius:4px;margin-left:8px;padding:1px 5px;font-weight:600;color:#7a4c25;background:#fbf1e8}.blocked-reason{font-size:12px;color:#756b60;margin:4px 0 0;overflow-wrap:anywhere}.archived .archive-meta{gap:8px;flex-wrap:wrap}.archive-actions{display:flex;gap:10px;align-items:center}.trash-entry{border-bottom:1px solid #eeeaf0;padding:12px 0;font-size:13px}.trash-entry strong{font-size:13px;font-weight:550}.trash-entry p{font-size:11px;color:#76697d;margin:4px 0 8px}.toast-undo{margin-left:10px;color:inherit;text-decoration:underline;border:0;background:none;font-weight:650;cursor:pointer}
-/* The private sheet editor opens only on request, keeping the task list simple. */
 .donation-modal{width:min(94vw,980px)}.donation-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.donation-toolbar select{max-width:200px}.donation-grid{overflow:auto;max-height:45vh;border:1px solid #e4dfe6}.donation-grid table{border-collapse:collapse;font-size:12px}.donation-grid th,.donation-grid td{border:1px solid #eeeaf0;padding:0;min-width:85px;max-width:220px}.donation-grid th{background:#f7f5f8;padding:6px;font-weight:500}.donation-grid th:first-child{min-width:40px}.sheet-cell{border:0;background:white;color:inherit;text-align:left;width:100%;min-height:34px;padding:7px;overflow-wrap:anywhere;font:inherit}.sheet-cell:hover,.sheet-cell:focus-visible{background:#f4eef7}.donation-modal .primary{align-self:flex-start}
 
-/* Compact account menu: keep infrequent actions out of the header. */
 .account-menu-area{position:relative;flex:none}
 .account-menu-button{display:flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:#5f3a69}
 .account-menu-button:hover,.account-menu-button[aria-expanded="true"]{background:#f2edf5;border-color:#e8ddea}
@@ -74,7 +69,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .account-menu-item:hover,.account-menu-item:focus-visible{background:#f5f0f7;text-decoration:none}
 .account-menu-lock{color:#6a4b6e}
 
-/* Admin-only area filter stays small alongside task controls. */
 .task-scope{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .task-scope .small-btn{min-height:40px}
 .task-scope .small-btn[aria-pressed="true"]{background:#f2e9f6;border-color:#a98bb5;color:#45284f}
@@ -83,13 +77,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .overview-error:not(.hidden)+.people-list{display:none}
 .area-filter{display:inline-flex;align-items:center;gap:7px;margin-left:auto;font-size:12px;color:#6b6072}.area-filter select{width:auto;min-height:29px;padding:4px 28px 4px 8px;border-radius:6px;border-color:#ded4e3;font-size:12px;color:#563164}
 
-/* Keep the user name first; controls remain aligned at narrow widths. */
 .header-actions{min-width:0}.signed-in{flex:0 1 auto;min-width:0}.account-menu{width:205px}
 
-/* Compact task responses and screen-reader labels. */
 .task-response select{width:auto;max-width:110px;min-height:30px;padding:4px 6px;font-size:11px;color:#65416f;border:1px solid #e1d8e7;border-radius:6px;background:#fff}.response-label{display:inline-block;margin-left:7px;color:#794775;font-size:11px;font-weight:650}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
-/* Small, on-demand Google Drive resource directory. */
 .resources-modal{width:min(94vw,590px)}
 .resources-help{font-size:13px;line-height:1.65;margin:0 0 14px}
 .resources-toolbar{display:flex;gap:8px;margin-bottom:12px}
@@ -108,7 +99,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resources-upload button{white-space:nowrap}
 @media(max-width:480px){.resource-row{align-items:flex-start;flex-direction:column;gap:6px}.resources-upload{align-items:stretch;flex-direction:column}}
 
-/* Dashboard and announcements share the portal's minimalist visual system. */
 .member-dashboard{margin:0 0 34px}
 .dashboard-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .dashboard-heading h2{font-size:15px;margin:0;color:#482a55;font-weight:650}
@@ -157,7 +147,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resources-history-item small{display:block;color:#7c6d81}
 @media(max-width:560px){.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.resources-toolbar input[type=search]{min-width:100%}.dashboard-metric{padding:13px 10px}.content-modal{padding:17px}}
 
-/* Mobile-first shortcuts keep the main workflow one tap away. */
 .portal-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:22px}
 .portal-shortcut{min-height:43px;border:1px solid #e3dbe7;border-radius:9px;background:#fff;color:#583264;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:10px 8px}
 .portal-shortcut:hover,.portal-shortcut:focus-visible{background:#f6f1f8;border-color:#bdaac5}
@@ -182,7 +171,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .task-actions button{min-height:38px}
 }
 
-/* Verified-email confirmation remains visible without blocking portal use. */
 .email-pending-notice{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px;padding:14px 16px;border:1px solid #e2d8e8;border-radius:10px;background:#faf7fc;color:#36253d}
 .email-pending-copy{min-width:0;overflow-wrap:anywhere}
 .email-pending-copy>strong{font-size:14px}
@@ -192,7 +180,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 @media(max-width:560px){.email-pending-notice{align-items:stretch;flex-direction:column}.email-pending-notice button{align-self:flex-start}}
 
 
-/* Personal settings — accessible, minimal account controls. */
 .settings-modal{width:min(92vw,460px)}
 .settings-modal .form-actions .primary{margin-left:0}
 .settings-modal #settingsMessage{margin:0}
@@ -244,7 +231,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] .form-fields .error{color:#ffa9b5}
 
 
-/* Resource gallery: real thumbnails when Drive provides them, file tiles otherwise. */
 .resources-modal{width:min(95vw,820px)}
 .resources-path{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:8px 0;font-size:12px}
 .resources-path .text-btn{font-size:12px;padding:3px 4px}
@@ -307,7 +293,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 }
 @media(max-width:350px){.resources-list{grid-template-columns:1fr}}
 
-/* A shared personal profile for Member and Volunteer accounts. */
 .personal-profile-mode .content{max-width:980px}
 .personal-profile-mode .portal-shortcuts,.personal-profile-mode .member-dashboard,
 .personal-profile-mode .task-scope,.personal-profile-mode .compact-filters,
@@ -553,7 +538,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .hub-digital-card {break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
 
-/* Responsive app shell. Feature styles remain shared with the modal tools. */
 #app{--portal-bg:#f5f5f9;--portal-surface:#fff;--portal-text:#282436;--portal-muted:#706a7b;--portal-line:#e5e2eb;--portal-accent:#67417c;--portal-soft:#f0e8f5;--sidebar-width:248px;background:var(--portal-bg);color:var(--portal-text);min-height:100dvh;padding-left:var(--sidebar-width)}
 :root[data-theme=dark] #app{--portal-bg:#17141e;--portal-surface:#24202d;--portal-text:#f0ecf5;--portal-muted:#b6aebe;--portal-line:#40364b;--portal-accent:#d8b4ef;--portal-soft:#392d45}
 #app [hidden]{display:none!important}
@@ -708,7 +692,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #portalNotificationsHost .notifications-footer{padding:16px 20px}
 #portalNotificationsHost .notifications-footer .small-btn{width:auto;align-self:flex-start}
 
-/* A consistent membership card preview and entry experience. */
 .portal-member-summary{max-width:660px;background:linear-gradient(135deg,#382044,#6a427b);color:white;border-radius:17px;padding:24px 26px;box-shadow:0 8px 22px #38204418}
 .portal-member-summary-brand{display:flex;align-items:center;gap:10px;margin-bottom:23px;font-size:12px;font-weight:700;letter-spacing:.045em;text-transform:uppercase}
 .portal-member-summary-brand img{background:transparent;object-fit:contain;flex:none}
@@ -732,13 +715,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  :is(#login,#identity,#activation) .login-card{padding:24px 19px}
 }
 
-/* Keep linked items and keyboard focus clear of persistent navigation. */
 #app :is(.announcement-row,.hub-entry,.resource-row,.task){scroll-margin-block:84px 90px}
 #app .portal-nav-item:focus-visible{outline-offset:-3px}
 .portal-sidebar .portal-nav-item:focus-visible{outline-color:#fff}
 @media(max-width:850px){#app .portal-panel .hub-digital-card{padding:20px 16px}#app .portal-panel .dialog-heading{flex-wrap:wrap}}
 
-/* Empty states are informational cards, not ordinary descriptive copy. */
 #app .portal-empty-state,.resource-preview-stage .portal-empty-state{
  display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;
  min-height:48px;margin:8px 0;padding:11px 14px;border:1px dashed var(--portal-line,var(--hub-border,#e5e2eb));
@@ -760,7 +741,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme=dark] .resource-preview-stage .portal-empty-state{background:#292331;border-color:#493d53;color:#b6aebe}
 @media(max-width:550px){#app .portal-empty-state{min-height:44px;padding:10px;font-size:12px}}
 
-/* Make card boundaries clearer in the mobile portal without changing desktop styles. */
 @media screen and (max-width:850px){
  #app :is(.hub-panel,.hub-utility,.hub-tool-card,.dashboard-metric,.hub-onboarding-tip,.people-list,.profile-hero,.profile-stat,.profile-panel,.profile-action,.resource-row,.donation-grid,.hub-details,.hub-calendar-day,.portal-empty-state,.task,.portal-shortcut),
  #app .portal-panel[open],
@@ -782,7 +762,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
 .hub-poll-add{justify-self:start;min-height:42px}
-/* Match links and expandable event actions without changing their behavior. */
 #app .hub-event-actions>:is(a,details),#app .hub-manage-action{box-sizing:border-box;min-height:42px;border:2px solid var(--hub-border);border-radius:8px;font-size:14px;font-weight:650;line-height:20px;color:inherit}
 #app .hub-event-actions>a{display:inline-flex;align-items:center;padding:9px 12px;text-decoration:none}
 #app .hub-event-actions>details,#app .hub-manage-action{min-width:0;padding:0}

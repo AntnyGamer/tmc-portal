@@ -15,7 +15,6 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      # Production-style install runs auth smoke tests and generates public assets.
       - run: npm ci --no-audit --no-fund
       - name: Set up FFmpeg for playback preparation tests
         run: |

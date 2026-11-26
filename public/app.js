@@ -24,8 +24,6 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-// Reuse existing feature components as non-modal pages. Small edits and
-// confirmations retain native modal behavior.
 const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 let portalNavigationRevision=0;
@@ -109,7 +107,6 @@ let signInPeople=null,renderedSignInMatches=null;
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
-// Reuse the formatters when a page contains dozens of task deadlines.
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
 const formatNumber=value=>numberFormatter.format(Number(value));
@@ -173,7 +170,6 @@ function clearResourcePreview(){
  $('resourcePreviewStage').replaceChildren();
  $('resourcePreviewStage').classList.remove('resource-alpha');
 }
-// Share overlapping reads of the shared root without keeping a cached listing.
 function getMemberResources(){
  if(memberResourcesRequest)return memberResourcesRequest;
  const pending=api('/api/resources?scope=member');
@@ -256,14 +252,12 @@ function applyDisplaySettings(next,rerender=true){
  if(updated.timeZone!==displaySettings.timeZone){
   try{configureDisplayZone(updated.timeZone);}catch{updated.timeZone='auto';configureDisplayZone('auto');}
  }
- // Theme-only changes are handled entirely by CSS, with no DOM rebuild.
  const changedFormats=updated.timeFormat!==displaySettings.timeFormat||
   updated.dateFormat!==displaySettings.dateFormat||updated.timeZone!==displaySettings.timeZone;
  displaySettings=updated;
  applyTheme();
  if(changedFormats&&rerender&&authenticated()){
   archive.rendered=null;
-  // Update the cached history markup before render preserves its open rows.
   for(const el of $('leaders').querySelectorAll('.cycle-record time[datetime]'))el.textContent=dateString(el.dateTime);
   render();
   if(trash.loaded)renderTrash();
@@ -445,7 +439,6 @@ function renderSignInNames(){
   if(range==='other')return !/^[a-z]$/.test(initial);
   return initial>=range[0]&&initial<=range[2];
  }):signInPeople;
- // Keep the options and selection intact when the filter returns the same people.
  if(renderedSignInMatches?.length===matches.length&&matches.every((person,i)=>person===renderedSignInMatches[i]))return;
  renderedSignInMatches=matches;
  const placeholder=matches.length?'Select your name':'No matching names';
@@ -524,7 +517,6 @@ async function loadOverview({background=false}={}){
  if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
   refreshDeadlines();return;
  }
- // Preserve open history when task ownership is unchanged; no ID sorting.
  let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
  if(!archiveChanged){
   const previousIds=new Set(state.tasks.map(task=>String(task.id)));
@@ -680,8 +672,6 @@ function render(){
  const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
- // Tasks are replaced on reload. Re-index only on data changes, not every filter click.
- // Length also detects locally appended task fixtures without a new array reference.
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
   tasksByPerson.clear();
   for(const task of state.tasks){
@@ -694,7 +684,6 @@ function render(){
   }
   indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
  }
- // Reuse upcoming matches when checking a person and rendering their tasks.
  upcomingRefreshAt=Infinity;
  const upcomingCache=state.upcomingOnly?new Map():null;
  const now=Date.now(),week=now+7*86400000;
@@ -1146,7 +1135,6 @@ function resourceCardMarkup(file){
  const id=encodeURIComponent(file.id),name=escapeHtml(file.name),visual=resourceVisual(file);
  const kind=file.mimeType==='application/pdf'?'pdf':visual.preview;
  const folder=kind==='folder',interaction=folder?'data-resource-open':'data-resource-preview';
- // Only construct an embedded PDF preview for files that actually need it.
  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
@@ -1187,7 +1175,6 @@ function renderResourceFiles(){
   $('resourcesList').append(emptyMessage);
   resources.emptyMessage=emptyMessage;
  }
- // Parse only new cards. Searching and pagination preserve existing media.
  if(resources.files.length>previousCount){
   const added=resources.files.slice(previousCount);
   const template=document.createElement('template');
@@ -1508,7 +1495,6 @@ async function loadMoreResources(){
   if(current()){
    resources.loadingMore=false;renderResourcePagination();
    if(loaded){
-    // Loading more cards does not change the authoritative recent-file total.
     renderResourceFiles();sortResourceCards();
    }
   }
@@ -2041,7 +2027,6 @@ $('pushDisable').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
-// Offer both notification channels at first activation or first personal sign-in.
 async function openNotificationSetup(){
  if(!authenticated()||$('notificationSetupDialog').open)return;
  emailPromptShownFor=state.personId;
@@ -2271,8 +2256,6 @@ async function loadActivity(){
   const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&
    activity.renderDateFormat===displaySettings.dateFormat&&activity.renderTimeFormat===displaySettings.timeFormat;
   if(append){
-   // Previously rendered entries keep their DOM nodes; only new entries need
-   // formatting and parsing. A display-format change still rebuilds all rows.
    if(added.length)$('activityEntries').insertAdjacentHTML('beforeend',added.map(itemMarkup).join(''));
   }else{
    $('activityEntries').innerHTML=activity.items.length?activity.items.map(itemMarkup).join(''):'<p class="archive-empty portal-empty-state">No activity yet.</p>';
@@ -2373,7 +2356,6 @@ async function checkVisibleSession(){
    await refreshSession();
    if(!authenticated())return;
    await reload({background:true});
-   // Poll only while another tab/device could complete pending verification.
    if(emailPendingState?.pending)await refreshEmailStatus();
   }catch(error){
    if(version!==sessionVersion||!authenticated())return;

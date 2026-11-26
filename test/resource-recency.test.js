@@ -29,7 +29,6 @@ test('first scan preserves legacy recent files without treating all old resource
  let rows=(await pg.query("SELECT file_id,first_available_at FROM portal_resource_seen ORDER BY file_id")).rows;
  assert.equal(rows.length,2);
  assert.ok(new Date(rows[0].first_available_at).getTime()<Date.now()-7*86400000);
- // Move and rename (same ID) do not create a new resource.
  setFiles([recent,old]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),1);
@@ -39,12 +38,10 @@ test('first scan preserves legacy recent files without treating all old resource
  assert.equal(await counter.recentCount('member'),2,'old external files newly shared with members count as new');
  const first=(await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1", [imported.id])).rows[0].first_available_at;
  assert.ok(Date.now()-new Date(first).getTime()<120000);
- // Moving inside the library keeps the same persistent identity and timestamp.
  setFiles([old,imported,recent]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),2);
  assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
- // Removal stops counting the file, while re-entry preserves its history.
  setFiles([old,recent]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),1);
@@ -53,7 +50,6 @@ test('first scan preserves legacy recent files without treating all old resource
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),2);
  assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
- // A much older resource removed and re-added must not be newly counted.
  setFiles([imported,recent]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),2);

@@ -95,7 +95,6 @@ function zonedInstant(value, zone, occurrence = 'earlier') {
   try {
    formatter = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
   } catch { throw problem('Enter a valid IANA time zone.'); }
-  // Bound memory even if an authenticated manager supplies many aliases.
   if (zonedFormatters.size >= 64) zonedFormatters.delete(zonedFormatters.keys().next().value);
   zonedFormatters.set(zone, formatter);
  }

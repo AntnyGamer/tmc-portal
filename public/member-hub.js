@@ -153,8 +153,6 @@
   const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
    : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
-  // Keep only the three earliest tasks. Equal ranks retain input order,
-  // just as in the previous stable full-array sort.
   const ranked=[];
   const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
   for (const task of assigned) {
@@ -313,7 +311,6 @@
 
  function activityEditor(item) {
   const event=view==='events', timeZone=item?.time_zone || displayZone();
-  // One formatter per editor, initialized only when an existing date needs it.
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
    .format(new Date(date)).replace(' ','T'):'';
@@ -800,7 +797,6 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
-  // Reuse the visible-page notification poll instead of adding another timer.
   if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;
@@ -829,7 +825,6 @@
  }
 
  function invalidateNoticeList() {
-  // Ignore list snapshots taken before a successful read mutation.
   noticeRequest=null;hubNeedsRefresh=true;
  }
 
@@ -1002,7 +997,6 @@
    status('');
    await request('profile','PATCH',{onboarding_dismissed:dismissed});
    if (!fresh(token,version)) return;
-   // Only the reminder changed; preserve the checklist and any unsaved fields.
    data.profile.onboarding_dismissed=dismissed;
    target.dataset.value=dismissed?'no':'yes';
    target.textContent=dismissed?'Show setup reminder':'Hide setup reminder';

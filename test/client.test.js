@@ -3013,7 +3013,6 @@ test('resource search preserves thumbnail elements and makes no new Drive reques
  assert.equal(cards[0].querySelector('img'),images[0],'thumbnail must not be recreated');
  assert.equal(cards[1].querySelector('img'),images[1],'thumbnail must not be recreated');
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count);
- // Reopening the folder triggers a fresh request and replaces the old cards.
  p.$('resourcesRefresh').click();await turn();await turn();
  assert.notEqual(p.$('resourcesList').querySelector('article'),cards[0]);
  assert.equal(p.requests.filter(x=>x.url==='/api/resources?scope=member').length,count+1);
@@ -3194,7 +3193,6 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  assert.equal(announcementReplies.length,1,'Opening the dialog during dashboard loading must share the announcement request');
  assert.equal(rulesReplies.length,1,'Opening the dialog must share the member-rules request');
 
- // A user-requested refresh should get fresh results even if older reads are pending.
  p.$('announcementsRefresh').click();
  assert.equal(announcementReplies.length,2);
  assert.equal(rulesReplies.length,2);
@@ -4279,13 +4277,11 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EDT)');
  assert.equal(label('America/Los_Angeles'),'Los Angeles (PDT)');
- // Editing an end on the other side of a DST transition cannot relabel the start.
  editor.elements.ends.value='2027-12-01T19:30';
  editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EDT)');
  assert.equal(picker.value,'America/New_York');
- // Manual typing and the native picker must retain the same wall-clock values.
  editor.elements.starts.value='2027-07-02T18:45';
  editor.elements.starts.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  editor.elements.starts.dispatchEvent(new p.w.Event('change',{bubbles:true}));
@@ -4366,7 +4362,6 @@ test('the later repeated DST time remains selectable only when the clock repeats
  editor.elements.occurrence.value='later';
  editor.elements.occurrence.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(label('America/New_York'),'New York (EST)');
- // Changing the end time must not reset a deliberately selected repeated start time.
  editor.elements.ends.value='2026-11-01T03:00';
  editor.elements.ends.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  editor.elements.ends.dispatchEvent(new p.w.Event('change',{bubbles:true}));

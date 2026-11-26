@@ -527,7 +527,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(reported.name,'Member A');
   assert.equal((await hub('suggestions/'+reported.id,'engagement','PATCH',{status:'planned'})).status,200);
   assert.equal((await hub('engagement','member')).body.suggestions[0].status,'planned');
-  // All feedback types share the same rolling limit; the limit is per member.
   for(const kind of ['suggestion','feedback'])assert.equal((await hub('suggestions','member','POST',{...suggestion,kind})).status,201);
   const blocked=await hub('suggestions','member','POST',suggestion);
   assert.equal(blocked.status,429);assert.match(blocked.body.error,/three messages every 24 hours/);

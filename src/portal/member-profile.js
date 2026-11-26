@@ -106,7 +106,6 @@ async function profileFor(db, id) {
  const existing = await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id]);
  if (existing.rowCount) return existing.rows[0];
  const {rows:[created]} = await db.query('INSERT INTO hub_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING *', [id]);
- // Another request may have created the profile after the initial lookup.
  return created ?? (await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id])).rows[0];
 }
 
@@ -186,7 +185,6 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   }
   if (!updates.length) throw problem('No profile changes were provided.');
   await transaction(pool,req.user,async (db,actor) => {
-   // Column names come exclusively from the validated allowlist above.
    const columns=updates.map(([name])=>name);
    const placeholders=columns.map((_,index)=>'$'+(index+2));
    const fields=columns.map(name=>name+'=EXCLUDED.'+name);

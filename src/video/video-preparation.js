@@ -91,7 +91,6 @@ function createVideoPreparationQueue(){
   if(limit.count>=6)return 'limited';
   limit.count++;limits.set(ownerKey,limit);
   active.set(key,ownerKey);
-  // All conversions share a single sequential worker; failures cannot stop later jobs.
   tail=tail.then(work).catch(error=>{
    if(failures.size>=32)failures.delete(failures.keys().next().value);
    failures.set(key,Date.now()+RETRY_DELAY);

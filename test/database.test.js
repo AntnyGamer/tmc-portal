@@ -64,7 +64,6 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(system.status,200);assert.equal(system.body.preferences.appearance,'system');
   const legacy=await request('/api/settings',{method:'PATCH',body:{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},cookie:owner.cookie});
   assert.deepEqual(legacy.body.preferences,chosen);
-  // Non-object stored preferences already read as defaults; saving must repair them.
   for(const malformed of ['null','[]','42','"legacy"']){
    await database.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1',[1,malformed]);
    assert.deepEqual((await request('/api/settings',{cookie:owner.cookie})).body.preferences,firstSettings.body.preferences);
@@ -85,7 +84,6 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(occupied.status,409);assert.match(occupied.body.error,/Secretary.*Pending Admin/);
   const occupiedEdit=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['President','Secretary'],is_admin:true},cookie:owner.cookie});
   assert.equal(occupiedEdit.status,409);
-  // Database enforces uniqueness even for direct writes that bypass HTTP validation.
   await assert.rejects(database.query("INSERT INTO people(name,rank,roles) VALUES('Direct Dup','President',ARRAY['President'])"),error=>error.code==='23505');
   const duplicate=await request('/api/people',{method:'POST',body:{name:'pending admin',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(duplicate.status,409);
   const blocked=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['President'],is_admin:false},cookie:owner.cookie});assert.equal(blocked.status,400);
@@ -98,7 +96,6 @@ test('database initialization, session rotation, admin transactions and archive 
   const second=await request('/api/archive?before='+first.body.nextCursor,{cookie:owner.cookie});assert.equal(second.status,200);assert.equal(second.body.tasks.length,4);assert.equal(second.body.nextCursor,null);
   assert.equal(new Set([...first.body.tasks,...second.body.tasks].map(t=>t.id)).size,54);
   const activated=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true,password:'INTEGRATION_OTHER'},cookie:owner.cookie});assert.equal(activated.status,200);
-  // An inactive administrator cannot stand in for the last usable admin.
   const paused=await request('/api/people/'+placeholder.body.id+'/active',{method:'PATCH',body:{active:false},cookie:owner.cookie});
   assert.equal(paused.status,200);
   const unsafeDemotion=await request('/api/people/1',{method:'PATCH',
@@ -119,7 +116,6 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(removed.status,200);
   const usableAdmins=await database.query('SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL');
   assert.equal(usableAdmins.rows[0].count,2,'Deleting another admin retains the owner and pending admin');
-  // A secondary active administrator may self-deactivate because the owner remains available.
   const selfRemoval=await request('/api/people',{method:'POST',body:{
    name:'Departing Admin',roles:[],is_admin:true,password:'DEPARTING_ADMIN_PASSWORD'
   },cookie:owner.cookie});
@@ -134,7 +130,6 @@ test('database initialization, session rotation, admin transactions and archive 
   },cookie:departingLogin.cookie});
   assert.equal(departed.status,200,'Admin may self-deactivate when an active replacement exists');
   assert.equal((await request('/api/overview',{cookie:departingLogin.cookie})).status,401);
-  // Roles can be transferred, but only after their previous owner releases them.
   const released=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:true},cookie:owner.cookie});
   assert.equal(released.status,200);
   const transferred=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:true},cookie:owner.cookie});

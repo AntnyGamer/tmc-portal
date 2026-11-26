@@ -213,7 +213,6 @@ test('queue leases prevent duplicates and stale publications after an event beco
  const first=syncPending(pool,calendar,request,()=>{});
  await accessStarted;
  await syncPending(pool,calendar,async()=>{throw Error('A leased row must not be requested twice.');},()=>{});
- // Change the event while the first worker is waiting on Google access.
  await db.exec("UPDATE hub_activities SET title='Private revision',published=FALSE,revision=2 WHERE id=1");
  releaseAccess();
  await first;
@@ -223,7 +222,6 @@ test('queue leases prevent duplicates and stale publications after an event beco
   GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
  assert.equal((await calendarSyncStatus(pool,credentials)).lastSuccessAt,null);
  await db.exec("UPDATE hub_activities SET title='Public again',published=TRUE,revision=3 WHERE id=1");
- // Reconciliation now sees the latest public revision, not the stale claimed one.
  await syncPending(pool,calendar,request,()=>{});
  assert.equal(calls.filter(method=>method==='POST').length,1);
  assert.equal(remote.size,1);
