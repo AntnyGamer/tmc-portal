@@ -1937,6 +1937,49 @@ test('Getting started saves checklist progress independently of participation pr
  assert.match(p.$('hubStatus').textContent,/Try again/);
 });
 
+test('setup reminder and participation preferences save in place without reopening the popup',async t=>{
+ const saved=[];
+ let dismissed=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],onboarding:!dismissed,onboardingCompleted:0});
+  if(url==='/api/hub/profile'&&options.method==='PATCH'){
+   const body=JSON.parse(options.body);saved.push(body);
+   if(Object.hasOwn(body,'onboarding_dismissed'))dismissed=body.onboarding_dismissed;
+   return json({ok:true});
+  }
+  if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:dismissed,participation:null,
+   interests:'',skills:'',recognition_enabled:false}});
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.$('hubGettingStarted').querySelector('button').click();await turn();await turn();
+ const reminder=p.w.document.querySelector('[data-hub="dismiss"]');
+ const form=p.w.document.querySelector('[data-hub-form="onboarding"]');
+ const details=form.closest('details');
+ details.open=true;
+ form.elements.namedItem('interests').value='Unsaved interests';
+ const checklist=p.$('hubSetupCount');
+ reminder.click();await turn();await turn();
+ assert.equal(reminder.textContent,'Show setup reminder');
+ assert.equal(p.w.document.querySelector('[data-hub="dismiss"]'),reminder);
+ assert.equal(p.$('hubSetupCount'),checklist);
+ assert.equal(details.open,true);
+ assert.equal(form.elements.namedItem('interests').value,'Unsaved interests');
+ assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),true);
+ reminder.click();await turn();await turn();
+ assert.equal(reminder.textContent,'Hide setup reminder');
+ assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
+ form.elements.namedItem('recognition_enabled').checked=true;
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(p.w.document.querySelector('[data-hub-form="onboarding"]'),form);
+ assert.equal(details.open,true);
+ assert.equal(form.elements.namedItem('recognition_enabled').checked,true);
+ assert.equal(p.$('hubStatus').textContent,'Preferences saved.');
+ assert.deepEqual(saved,[{onboarding_dismissed:true},{onboarding_dismissed:false},
+  {interests:'Unsaved interests',skills:'',participation:null,recognition_enabled:true}]);
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&r.options.method==='GET').length,1);
+});
+
 test('recruitment prominently displays the referral code',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});

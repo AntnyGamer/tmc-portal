@@ -770,8 +770,18 @@
    if (fresh(token,version)) await participants(activity);
    void refreshDashboard(true);
    return;
-  } else if (code==='dismiss') await request('profile','PATCH',{onboarding_dismissed:value==='yes'});
-  else if (code==='poll-close') await request('polls/'+id+'/close','POST');
+  } else if (code==='dismiss') {
+   const dismissed=value==='yes';
+   status('');
+   await request('profile','PATCH',{onboarding_dismissed:dismissed});
+   if (!fresh(token,version)) return;
+   // Only the reminder changed; preserve the checklist and any unsaved fields.
+   data.profile.onboarding_dismissed=dismissed;
+   target.dataset.value=dismissed?'no':'yes';
+   target.textContent=dismissed?'Show setup reminder':'Hide setup reminder';
+   void refreshDashboard(true);
+   return;
+  } else if (code==='poll-close') await request('polls/'+id+'/close','POST');
   else if (code==='referral-review') await request('recruitment/referrals/'+id,'PATCH',{status:value});
   else if (code==='reward-referral') await request('recruitment/referrals/'+id+'/reward','POST');
   else return;
@@ -838,9 +848,13 @@
     return;
    }
    if (mode==='onboarding') {
-    await request('profile','PATCH',{interests:body.interests,skills:body.skills,participation:body.participation||null,
-     recognition_enabled:checked('recognition_enabled')});
-    void refreshDashboard(true);
+    const preferences={interests:body.interests.trim(),skills:body.skills.trim(),participation:body.participation||null,
+     recognition_enabled:checked('recognition_enabled')};
+    await request('profile','PATCH',preferences);
+    if (!fresh(token,version)) return;
+    Object.assign(data.profile,preferences);
+    status('Preferences saved.');
+    return;
    } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
    else if (mode==='claim') await request('recruitment/claim', 'POST', body);
    else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:body.options.split(/\n/).map(s=>s.trim()).filter(Boolean)});
