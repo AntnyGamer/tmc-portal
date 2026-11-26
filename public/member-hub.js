@@ -28,7 +28,7 @@
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
  const input = (name,label,value='',attrs='') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
- const textarea = (name,label,value='',max=3000) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3">${esc(value)}</textarea></label>`;
+ const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
  const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  const status = text => { $('hubStatus').textContent = text; };
@@ -197,19 +197,17 @@
    input('starts','Starts',wallTime(item?.starts_at),'type="datetime-local" required')+
    input('ends','Ends',wallTime(item?.ends_at),'type="datetime-local" required') :
    input('deadline','Signup deadline',wallTime(item?.deadline),'type="datetime-local" required');
-  const occurrences = {earlier:'Earlier occurrence',later:'Later occurrence'};
   return form('activity',input('title','Title',item?.title,'maxlength="180" required') +
-   textarea('description','Description',item?.description) + '<div class="hub-fields">' +
+   textarea('description','Description',item?.description,3000,true) + '<div class="hub-fields">' +
    select('audience','Audience',audience,item?.audience) + select('mode','Participation',modes,item?.mode) +
    input('location','Location',item?.location,'maxlength="300"') + input('meeting_url','Meeting link',item?.meeting_url,'type="url" maxlength="2000"') +
    when + input('time_zone','Time zone',timeZone,'maxlength="80" required') + input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"') +
-   '</div>' + details('Daylight saving time options',
-    select('occurrence','Repeated local time',occurrences,clockChoice(item?.starts_at || item?.deadline,wallTime)) +
-    (event?select('end_occurrence','Repeated end time',occurrences,clockChoice(item?.ends_at,wallTime)):'')) +
-   (event && data.publicCalendar ? check('published','Publish the title and times to the public TMC calendar',item?.published) : '') +
+   '</div>' + hidden('occurrence',clockChoice(item?.starts_at || item?.deadline,wallTime)) +
+   (event?hidden('end_occurrence',clockChoice(item?.ends_at,wallTime)):'') +
+   (event&&data.publicCalendar?'<p class="muted">Everyone events appear on the public calendar. Restricted events stay in the portal.</p>':'') +
    (event?'':check('approval_required','Review signups before confirming',item?.approval_required) +
     check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)) +
-   (item?hidden('revision',item.revision):''),item?'Save changes':event?'Create event':'Post opportunity',item?.id);
+   (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
 
  function activities() {
@@ -549,6 +547,7 @@
  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
   content.innerHTML=renderers[view]();
+  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')) syncActivityRequirements(editor);
  }
 
  async function openResource(id,scope='member') {
@@ -833,6 +832,24 @@
   await open(section,code==='archive'?'':focus,true);
  }
 
+ function syncActivityRequirements(element) {
+  const fields=element.elements;
+  if(view!=='events') return;
+  fields.location.required=fields.mode.value!=='remote';
+  fields.meeting_url.required=fields.mode.value!=='in_person';
+ }
+
+ content.addEventListener('change',event=>{
+  const element=event.target.form;
+  if(element?.dataset.hubForm==='activity'&&event.target.name==='mode') syncActivityRequirements(element);
+ });
+ content.addEventListener('invalid',event=>{
+  const element=event.target.form;
+  if(element?.dataset.hubForm!=='activity'||element.querySelector(':invalid')!==event.target)return;
+  const label=event.target.closest('label')?.firstChild?.textContent?.trim();
+  element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
+ },true);
+
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub]');
   if (!target || target.disabled || !authenticated()) return;
@@ -857,17 +874,26 @@
   const fields=new FormData(element),body=Object.fromEntries(fields);
   const checked=name=>fields.has(name);
   const mode=element.dataset.hubForm;
+  const errorField=element.querySelector('.hub-form-error');
+  const originalLabel=target?.textContent;
+  if(errorField)errorField.textContent='';
   status('');
   try {
    if (mode==='activity') {
+    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
+    const unchanged=name=>{const field=element.elements.namedItem(name);return field&&field.value===field.defaultValue;};
+    if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence='earlier';
+    if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence='earlier';
     body.capacity=body.capacity?Number(body.capacity):null;
-    body.revision=Number(body.revision);
+    if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
-    if (element.elements.namedItem('published')) body.published=checked('published');
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;
     void refreshDashboard(true);
-    await open(section,id || result.item.id,true);
+    const nextId=id||result.item.id;
+    await open(section,nextId,true);
+    if(fresh(token+1,version)&&view===section&&focused===nextId&&!$('hubStatus').textContent)
+     status(id?'Changes saved.':section==='events'?'Event created.':'Opportunity posted.');
     return;
    }
    if (mode==='minutes') {
@@ -907,8 +933,12 @@
     await open(section,focus,true);
     if (sessionVersion===version && dialog.open && view===section && !$('hubStatus').textContent) status('Saved.');
    }
-  } catch(error) { if (fresh(token,version)) status(error.message); }
-  finally { if (target?.isConnected) target.disabled=false; }
+  } catch(error) {
+   if(fresh(token,version)){
+    if(errorField)errorField.textContent=error.message;else status(error.message);
+   }
+  }
+  finally { if (target?.isConnected) {target.disabled=false;if(mode==='activity')target.textContent=originalLabel;} }
  });
 
  $('notificationsButton').addEventListener('click',()=>{

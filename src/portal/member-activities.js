@@ -81,8 +81,9 @@ function activityInput(body, kind) {
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
  if (isEvent && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
- const published = isEvent && body.published === true;
- if (published && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
+ if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
+ // Everyone events are public by default; explicit opt-outs and restricted audiences stay private.
+ const published = isEvent && audience === 'all' && body.published !== false;
  return [title, description, audience, mode, location, meetingUrl, zone, starts, ends, deadline,
   capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published];
 }
@@ -199,7 +200,6 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item = await lockedActivity(db, actor, id, kind, true);
     if (item.archived_at) throw problem('This item is archived.', 409);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
-    if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
       AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside

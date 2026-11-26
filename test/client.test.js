@@ -3786,3 +3786,60 @@ test('opening a membership notification ignores an outdated unread snapshot',asy
  finishOld(json({items:[item],nextCursor:null}));await turn();await turn();
  assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="8"]').classList.contains('unread'),false);
 });
+
+test('event creation works through the real form button and shows errors next to it',async t=>{
+ let finish,attempts=0,posted;
+ const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'in_person',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
+  time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'&&options?.method==='POST'){
+   attempts++;posted=JSON.parse(options.body);
+   if(attempts===1)return new Promise(resolve=>{finish=resolve;});
+   return json({item:{id:'42'}},201);
+  }
+  if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/42')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ editor.closest('details').open=true;
+ const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
+ assert.doesNotMatch(editor.textContent,/Daylight saving time options/);
+ assert.equal(editor.elements.namedItem('published'),null);
+ assert.equal(editor.elements.occurrence.type,'hidden');
+ submit.click();
+ assert.equal(attempts,0);
+ assert.match(error.textContent,/Title:/);
+ Object.assign(editor.elements.title,{value:item.title});
+ editor.elements.description.value=item.description;
+ editor.elements.starts.value='2027-01-02T14:00';
+ editor.elements.ends.value='2027-01-02T15:00';
+ editor.elements.time_zone.value='UTC';
+ assert.equal(editor.elements.location.required,true);
+ editor.elements.mode.value='remote';
+ editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(editor.elements.location.required,false);
+ assert.equal(editor.elements.meeting_url.required,true);
+ editor.elements.mode.value='in_person';
+ editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ editor.elements.location.value=item.location;
+ assert.equal(editor.checkValidity(),true);
+ submit.click();await turn();
+ assert.equal(attempts,1);
+ assert.equal(submit.disabled,true);
+ assert.equal(submit.textContent,'Creating event...');
+ assert.equal(posted.title,item.title);
+ assert.equal(posted.occurrence,'earlier');
+ assert.equal(Object.hasOwn(posted,'published'),false);
+ finish(json({error:'The event must end after it starts.'},400));await turn();await turn();
+ assert.equal(submit.disabled,false);
+ assert.equal(submit.textContent,'Create event');
+ assert.equal(error.textContent,'The event must end after it starts.');
+ assert.equal(editor.elements.title.value,item.title);
+ submit.click();await turn();await turn();
+ assert.equal(attempts,2);
+ assert.match(p.$('hubDialogContent').textContent,/Synthetic event/);
+ assert.equal(p.$('hubStatus').textContent,'Event created.');
+});
