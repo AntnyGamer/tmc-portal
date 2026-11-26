@@ -36,7 +36,7 @@ pg.Pool.prototype.query = async function(sql,params=[]) {
 };
 pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword,initializeDatabase} = require('../server');
-const {zonedInstant} = require('../src/portal/member-hub-common');
+const {zonedInstant,webUrl} = require('../src/portal/member-hub-common');
 const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');
 const {cardToken,verifyCard} = require('../src/portal/member-profile');
 const shortCode = /^[2-9A-HJ-NP-Z]{8}$/;
@@ -64,6 +64,16 @@ test('membership cards are valid through the next calendar anniversary including
   assert.deepEqual(verifyCard(key,token,expiration-1),{id:profile.membership_id,version:1});
   assert.equal(verifyCard(key,token,expiration),null);
  }
+});
+
+test('meeting links accept a missing HTTPS scheme without weakening URL validation',()=>{
+ assert.equal(webUrl('meet.example/room','meeting link'),'https://meet.example/room');
+ assert.equal(webUrl('www.meet.example/room','meeting link'),'https://www.meet.example/room');
+ assert.equal(webUrl('https://meet.example/room','meeting link'),'https://meet.example/room');
+ assert.equal(webUrl('', 'meeting link'),'');
+ assert.throws(()=>webUrl('http://meet.example/room','meeting link'),/valid HTTPS/);
+ assert.throws(()=>webUrl('javascript:alert(1)','meeting link'),/valid HTTPS/);
+ assert.throws(()=>webUrl('https://user:pass@meet.example','meeting link'),/valid HTTPS/);
 });
 
 test('calendar handles DST gaps and folds, preserves wall-clock time across DST, date-only deadlines and UTF-8 safe iCalendar', () => {
