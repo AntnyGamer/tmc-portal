@@ -22,6 +22,10 @@
   }));
   return zoneFormatters.get(id);
  }
+ function zoneWallTime(formatter,instant){
+  const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
+  return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+ }
  function zoneLabel(id,date=new Date(),local=false,occurrence='earlier') {
   if(!id)return '';
   if(id==='UTC')return 'UTC (Coordinated Universal Time)';
@@ -36,8 +40,7 @@
     else {
      // A nonexistent wall time has no valid offset; keep the label approximate
      // while the server reports the actual scheduling validation error.
-     const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
-     const wall=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+'Z');
+     const wall=Date.parse(zoneWallTime(formatter,instant)+'Z');
      instant+=instant-wall;
     }
    }
@@ -274,10 +277,7 @@
   const reference=Date.parse(value+'Z');
   if(!Number.isFinite(reference))return [];
   const formatter=zoneFormatter(timeZone);
-  const wallTime=instant=>{
-   const parts=Object.fromEntries(formatter.formatToParts(instant).map(({type,value})=>[type,value]));
-   return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
-  };
+  const wallTime=instant=>zoneWallTime(formatter,instant);
   const offsets=new Set([-86400000,86400000].map(delta=>{
    const sample=reference+delta;
    return Date.parse(wallTime(sample)+'Z')-sample;
