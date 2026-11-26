@@ -14,15 +14,11 @@ const schema=`
   retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   claim_token UUID,
   lease_until TIMESTAMPTZ,
-  last_attempt_at TIMESTAMPTZ,
-  last_synced_at TIMESTAMPTZ,
   last_error VARCHAR(120),
   PRIMARY KEY(calendar_id,item_id,publication_revision)
  );
  ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS claim_token UUID;
  ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
- ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
- ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMPTZ;
  ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS last_error VARCHAR(120);
  CREATE UNIQUE INDEX IF NOT EXISTS hub_google_calendar_active
   ON hub_google_calendar_sync(calendar_id,item_id) WHERE active;
@@ -165,7 +161,7 @@ async function claimPending(pool,id){
     LIMIT 5 FOR UPDATE OF q SKIP LOCKED
    )
    UPDATE hub_google_calendar_sync q
-   SET claim_token=$2,lease_until=NOW()+INTERVAL '5 minutes',last_attempt_at=NOW()
+   SET claim_token=$2,lease_until=NOW()+INTERVAL '5 minutes'
    FROM candidates c JOIN hub_activities a ON a.id=c.item_id
    WHERE q.calendar_id=$1 AND q.item_id=c.item_id AND q.publication_revision=c.publication_revision
    RETURNING q.item_id::text,q.publication_revision,q.desired_revision,q.active,
@@ -228,7 +224,6 @@ async function syncPending(pool,id,request,log=console.error){
    await syncEvent(request,id,row);
    await pool.query(`UPDATE hub_google_calendar_sync SET
     synced_revision=CASE WHEN desired_revision=$5 AND active=$6 THEN $5 ELSE synced_revision END,
-    last_synced_at=CASE WHEN desired_revision=$5 AND active=$6 THEN NOW() ELSE last_synced_at END,
     last_error=NULL,claim_token=NULL,lease_until=NULL
     WHERE calendar_id=$1 AND item_id=$2 AND publication_revision=$3 AND claim_token=$4`,keys);
   }catch(error){
