@@ -109,6 +109,13 @@ test('member profile has a portal shortcut and shows participation only when ass
  assert.equal(portalLink.className,'small-btn','matches Account settings styling');
  assert.equal(portalLink.className,p.$('profileEditSettings').className.split(' ')[0]);
  assert.equal(p.$('profileType').textContent,'Member');
+ const nameRow=p.$('profileHeading').parentElement;
+ assert.equal(nameRow.className,'profile-name-row');
+ assert.equal(p.$('profileType').parentElement,nameRow);
+ assert.equal(p.$('profileParticipation').parentElement,nameRow);
+ assert.equal(p.$('profileHeading').textContent,'Test Person');
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ assert.match(css,/\.profile-name-row\{[^}]*display:flex;flex-wrap:wrap;align-items:center/);
  assert.equal(p.$('profileParticipation').textContent,'Remote');
  assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);
  p.client.state.people[0].participation_mode='in_person';p.client.render();
@@ -1483,6 +1490,7 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('accountMenu').firstElementChild,p.$('openSettings'),'Settings should be the first three-dot menu option');
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
+ assert.doesNotMatch(p.$('settingsForm').textContent,/Changes displayed times|Task deadline editing uses device time/);
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();

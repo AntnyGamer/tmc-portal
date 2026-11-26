@@ -10,7 +10,7 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.0c38256dd38b.css">
+ <link rel="stylesheet" href="/assets/style.78e2df147e8b.css">
  <script defer src="/assets/app.dd73572ca882.js"></script>
  <script defer src="/content-features.js?v=7d3664bf1af3"></script>
  <script defer src="/member-hub.js?v=3157a29e0acd"></script>
@@ -186,8 +186,10 @@
      <div id="profileAvatar" class="profile-avatar" aria-hidden="true"></div>
      <div class="profile-identity">
       <p class="profile-eyebrow">My TMC profile</p>
-      <h1 id="profileHeading"><span id="profileName"></span></h1>
-      <div class="profile-badges"><span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span></div>
+      <div class="profile-name-row">
+       <h1 id="profileHeading"><span id="profileName"></span></h1>
+       <span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span>
+      </div>
      </div>
      <div class="profile-hero-actions">
       <button id="profileEditSettings" type="button" class="small-btn profile-edit-button">Account settings</button>
@@ -280,7 +282,6 @@
    <h3>Date &amp; time</h3>
    <label for="settingsTimeZone">Time zone</label>
    <select id="settingsTimeZone"><option value="auto">Automatic (device time zone)</option><option value="UTC">UTC</option></select>
-   <p class="muted">Changes displayed times and the event calendar, not the original scheduled times. Task deadline editing uses device time.</p>
    <label for="settingsTimeFormat">Time display</label>
    <select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour / military time (13:30)</option></select>
    <label for="settingsDateFormat">Date display</label>
