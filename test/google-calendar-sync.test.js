@@ -72,7 +72,16 @@ test('unrelated entries are never overwritten or deleted and API errors are retr
 test('persistent calendar queue backfills, retries, withdraws and republishes without leaking restricted events',async t=>{
  const db=await PGlite.create();
  t.after(()=>db.close());
- const pool={connect:async()=>({query:db.query.bind(db),release(){}})};
+ let transactionOpen=false;
+ const pool={
+  query:(...args)=>db.query(...args),
+  connect:async()=>({query:async(sql,params)=>{
+   if(sql==='BEGIN')transactionOpen=true;
+   const result=await db.query(sql,params);
+   if(sql==='COMMIT'||sql==='ROLLBACK')transactionOpen=false;
+   return result;
+  },release(){}})
+ };
  await db.exec(`CREATE TABLE hub_activities (
   id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
   published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
@@ -86,12 +95,9 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  const remote=new Map(),calls=[];
  let fail=true,access='writer';
  const request=async(method,id,data)=>{
+  assert.equal(transactionOpen,false,'Google Calendar API requests must run outside database transactions');
   calls.push({method,id,data});
-  if(method==='GET'&&!id){
-   const {rows:[setting]}=await db.query("SELECT current_setting('idle_in_transaction_session_timeout') AS timeout");
-   assert.equal(setting.timeout,'90s','remote requests must not inherit the portal\'s 15-second idle transaction timeout');
-   return {accessRole:access};
-  }
+  if(method==='GET'&&!id)return {accessRole:access};
   if(method==='GET'){if(!remote.has(id))throw error(404);return remote.get(id);}
   if(method==='POST'){
    if(fail){fail=false;throw error(503);}
@@ -106,6 +112,11 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  assert.equal(remote.size,0);
  let {rows}=await db.query('SELECT * FROM hub_google_calendar_sync');
  assert.equal(rows.length,1);assert.equal(rows[0].synced_revision,0);
+ assert.equal(rows[0].claim_token,null);
+ assert.match(rows[0].last_error,/503/);
+ const credentials={GOOGLE_CALENDAR_ID:calendar,
+  GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
+ assert.equal((await calendarSyncStatus(pool,credentials)).failed,1);
  await db.exec('UPDATE hub_google_calendar_sync SET retry_at=NOW()');
  await tick();
  const oldId=[...remote.keys()][0];
@@ -131,9 +142,11 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await tick();
  assert.equal(remote.size,0);
  assert.doesNotMatch(JSON.stringify(calls),/New private title|Restricted title|Unpublished title|Opportunity/);
- ({rows}=await db.query('SELECT active,desired_revision,synced_revision FROM hub_google_calendar_sync ORDER BY publication_revision'));
+ ({rows}=await db.query('SELECT active,desired_revision,synced_revision,claim_token,lease_until,last_error FROM hub_google_calendar_sync ORDER BY publication_revision'));
  assert.equal(rows.length,2);
- assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision));
+ assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision&&row.claim_token===null&&row.lease_until===null&&!row.last_error));
+ const status=await calendarSyncStatus(pool,credentials);
+ assert.equal(status.pending,0);assert.equal(status.failed,0);assert.ok(status.lastSuccessAt);
 });
 
 test('unchanged public event data avoids a redundant calendar write',async()=>{
