@@ -4111,3 +4111,19 @@ test('event location editor suggests saved locations and supports keyboard selec
  assert.equal(location.value,'Meeting hall');
  assert.equal(location.getAttribute('aria-expanded'),'false');
 });
+
+test('volunteer opportunity location accepts typing without event autocomplete or errors',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/opportunities')return json({items:[],canManage:true});
+ },{withHub:true});
+ const errors=[];p.w.addEventListener('error',event=>errors.push(event.message));
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="opportunities"]').click();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ assert.ok(editor);
+ editor.elements.location.value='Community hall';
+ editor.elements.location.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.deepEqual(errors,[]);
+ assert.equal(editor.elements.location.value,'Community hall');
+ assert.equal(p.requests.some(r=>r.url.startsWith('/api/hub/events/locations')),false);
+});
