@@ -1,0 +1,320 @@
+'use strict';
+
+process.env.NODE_ENV = 'test';
+process.env.SESSION_KEY = 'synthetic-member-hub-testing-key';
+process.env.DATABASE_URL = 'postgres://unused:unused@localhost/mock';
+
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {PGlite} = require('@electric-sql/pglite');
+const pg = require('pg');
+const driveModule = require('../src/data/drive-resources');
+const files = new Map([
+ ['shared-file-123',{id:'shared-file-123',name:'Member guide.pdf',mimeType:'application/pdf'}],
+ ['secret-file-123',{id:'secret-file-123',name:'Private leadership file.pdf',mimeType:'application/pdf'}]
+]);
+const missing = () => Object.assign(Error('Resource not found.'),{status:404});
+driveModule.createResourceDrive = ({folderId}) => ({
+ enabled:()=>true,
+ async locate(id) {
+  const restricted = Boolean(folderId);
+  if (!files.has(id) || restricted !== id.startsWith('secret')) throw missing();
+  return {file:files.get(id),path:[{id:'portal-root',name:'Resources'},{id:'child-folder-123',name:'Guides'}]};
+ }
+});
+
+let database;
+pg.Pool.prototype.query = async function(sql,params=[]) {
+ if (sql.trim().startsWith('CREATE TABLE IF NOT EXISTS people')) {
+  await database.exec(sql);
+  return {rows:[],rowCount:0};
+ }
+ const result=await database.query(sql,params);
+ return {...result,rowCount:result.affectedRows || result.rows.length};
+};
+pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this),release(){}};};
+const {app,encodePassword,initializeDatabase} = require('../server');
+const {zonedInstant} = require('../src/portal/member-hub-common');
+const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');
+
+const tomorrow = new Date(Date.now()+36*3600000).toISOString().slice(0,16);
+const reminderTime = new Date(Date.now()+3*3600000).toISOString().slice(0,16);
+const tomorrowEnd = new Date(Date.parse(tomorrow+'Z')+3600000).toISOString().slice(0,16);
+const date = ts => new Date(ts).toISOString().slice(0,10);
+const event = {
+ title:'Public service day',description:'Please bring a packed lunch.',audience:'all',mode:'hybrid',
+ location:'Meeting hall',meeting_url:'https://meet.example/secret',time_zone:'UTC',
+ starts:tomorrow,ends:tomorrowEnd,capacity:1,published:false
+};
+const opportunity = {
+ title:'Help prepare materials',description:'Prepare reading materials.',audience:'other',mode:'remote',
+ time_zone:'UTC',deadline:tomorrow,capacity:1,approval_required:true,make_assignment:true
+};
+
+test('calendar handles DST gaps and folds, date-only deadlines and UTF-8 safe iCalendar', () => {
+ assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);
+ assert.equal(zonedInstant('2026-11-01T01:30','America/New_York').toISOString(),'2026-11-01T05:30:00.000Z');
+ assert.equal(zonedInstant('2026-11-01T01:30','America/New_York','later').toISOString(),'2026-11-01T06:30:00.000Z');
+ assert.equal(zonedInstant('2026-04-05T01:45','Australia/Lord_Howe','later')-
+  zonedInstant('2026-04-05T01:45','Australia/Lord_Howe','earlier'),1800000);
+ assert.throws(()=>zonedInstant('2026-02-31T02:30','UTC'),/valid date/);
+ assert.throws(()=>zonedInstant('2026-11-01T01:30','Bad/Zone'),/time zone/);
+ const entry=calendarEntry('task',{id:'4',title:'One, two; three\nATTENDEE:ignored '+ '😀'.repeat(100),due_date:'2026-11-26',
+  updated_at:'2026-11-25T23:00:00Z'},'https://portal.example');
+ const text=renderCalendar([entry]);
+ assert.match(text,/DTSTART;VALUE=DATE:20261126\r\nDTEND;VALUE=DATE:20261127/);
+ assert.match(text,/SUMMARY:One\\, two\\; three\\nATTENDEE:ignored/);
+ assert.doesNotMatch(text,/\r\nATTENDEE:/);
+ assert.ok(text.split('\r\n').every(line=>Buffer.byteLength(line)<=75));
+});
+
+test('member hub supports authenticated member and organizer workflows',async t => {
+ database=await PGlite.create();
+ t.after(()=>database.close());
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const credentials={};
+ const call=async (url,account,method='GET',body)=>{
+  const result=await fetch(origin+url,{method,redirect:'manual',headers:{'Content-Type':'application/json',
+   ...(credentials[account]?{Cookie:credentials[account]}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:result.status,body:result.headers.get('content-type')?.includes('application/json')?await result.json():await result.text(),
+   location:result.headers.get('location'),cookie:result.headers.get('set-cookie')?.split(';')[0]};
+ };
+ const hub=(url,...args)=>call('/api/hub/'+url,...args);
+ await initializeDatabase();
+ const password=await encodePassword('Synthetic hub password');
+ await database.query(`INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,member_since) VALUES
+  ('Administrator','President',ARRAY['President'],$1,true,'leadership',NULL,'2000-01-01'),
+  ('Events Organiser','Events Director',ARRAY['Events Director'],$1,false,'leadership',NULL,NULL),
+  ('Volunteer Organiser','Volunteer Coordinator',ARRAY['Volunteer Coordinator'],$1,false,'leadership',NULL,NULL),
+  ('Member A','Other','{}',$1,false,'other','member',CURRENT_DATE),
+  ('Member B','Other','{}',$1,false,'other','volunteer',CURRENT_DATE),
+  ('Membership Organiser','Membership Director',ARRAY['Membership Director'],$1,false,'leadership',NULL,NULL),
+  ('Communications Organiser','Communications Director',ARRAY['Communications Director'],$1,false,'leadership',NULL,NULL)`,[password]);
+ for (const [index,account] of ['admin','events','volunteer','member','peer','membership','engagement'].entries()) {
+  const loggedIn=await call('/api/member',null,'POST',{person_id:String(index+1),password:'Synthetic hub password',
+   entry_type:['member','peer'].includes(account)?'other':'leadership'});
+  assert.equal(loggedIn.status,200);
+  credentials[account]=loggedIn.cookie;
+ }
+
+ await t.test('existing users survive a repeatable additive initialization',async()=>{
+  await initializeDatabase();
+  assert.equal((await database.query('SELECT count(*)::int AS total FROM people')).rows[0].total,7);
+  assert.equal((await hub('dashboard')).status,401);
+  const result=await hub('dashboard','member');
+  assert.deepEqual(result.body.events,[]);
+  assert.equal(result.body.onboarding,true);
+ });
+
+ await t.test('events enforce scope, capacity, RSVP changes and attendance',async()=>{
+  assert.equal((await hub('events','member','POST',event)).status,403);
+  assert.equal((await hub('events','volunteer','POST',event)).status,403);
+  const made=await hub('events','events','POST',event);
+  assert.equal(made.status,201,JSON.stringify(made.body));
+  const id=made.body.item.id;
+  const rsvp=(account,response)=>hub('events/'+id+'/response',account,'POST',{response});
+  assert.equal((await rsvp('member','going')).status,200);
+  assert.equal((await rsvp('peer','going')).status,409);
+  assert.equal((await rsvp('peer','maybe')).status,200);
+  assert.equal((await rsvp('member','declined')).status,200);
+  assert.equal((await rsvp('peer','going')).status,200);
+  assert.equal((await hub('events/'+id+'/participants','member')).status,403);
+  assert.equal((await hub('events/'+id+'/participants/5','events','PATCH',{attended:true})).status,409);
+  const stale=await hub('events/'+id,'events','PATCH',{...event,revision:0});
+  assert.equal(stale.status,409);
+  const privateEvent=await hub('events','events','POST',{...event,audience:'leadership',title:'Private staff meeting'});
+  assert.equal(privateEvent.status,201);
+  const privateId=privateEvent.body.item.id;
+  assert.equal((await hub('events/'+privateId,'member')).status,404);
+  assert.equal((await hub('events/'+privateId+'/response','member','POST',{response:'going'})).status,404);
+  assert.equal((await hub('calendar/event/'+privateId,'member')).status,404);
+  await database.query("UPDATE hub_activities SET starts_at=NOW()-INTERVAL '1 hour' WHERE id=$1",[id]);
+  assert.equal((await hub('events/'+id+'/participants/5','events','PATCH',{attended:true})).status,200);
+  const history=(await hub('profile','peer')).body.history;
+  assert.ok(history.some(item=>item.kind==='event'&&item.title===event.title));
+  assert.equal((await hub('profile','member')).body.history.length,0);
+ });
+
+ await t.test('notifications open just one item, protect recipients and deduplicate event reminders',async()=>{
+  const made=await hub('events','events','POST',{...event,capacity:null,starts:reminderTime,ends:tomorrowEnd});
+  assert.equal(made.status,201);
+  const id=made.body.item.id;
+  assert.equal((await hub('events/'+id+'/response','member','POST',{response:'going'})).status,200);
+  const first=await call('/api/notifications','member');
+  assert.ok(first.body.hub_unread>=1);
+  await call('/api/notifications','member');
+  let reminders=(await hub('notices','member')).body.items.filter(row=>row.reason.startsWith('reminder'));
+  assert.equal(reminders.length,1);
+  const noticeId=reminders[0].id;
+  assert.equal((await hub('notices/'+noticeId+'/open','peer','POST')).status,404);
+  const opened=await hub('notices/'+noticeId+'/open','member','POST');
+  assert.deepEqual(opened.body,{kind:'event',id,reason:'reminder-1'});
+  assert.ok((await hub('notices','member')).body.items[0].read_at);
+  assert.equal((await hub('events/'+id,'events','PATCH',{...event,capacity:null,starts:reminderTime,ends:tomorrowEnd,
+   description:'Edited description',revision:1})).status,200);
+  assert.equal((await call('/api/notifications','member')).body.hub_unread,undefined);
+  const reschedule=new Date(Date.now()+4*3600000).toISOString().slice(0,16);
+  assert.equal((await hub('events/'+id,'events','PATCH',{...event,capacity:null,starts:reschedule,ends:tomorrowEnd,revision:2})).status,200);
+  await call('/api/notifications','member');
+  reminders=(await hub('notices','member')).body.items.filter(row=>row.reason.startsWith('reminder'));
+  assert.equal(reminders.length,2);
+  assert.equal((await hub('events/'+id,'events','DELETE')).status,200);
+  assert.ok((await hub('events/'+id,'member')).body.item.archived_at);
+  assert.equal((await hub('events/'+id,'peer')).status,404);
+  assert.equal((await call('/api/notifications/read','member','POST')).status,200);
+  assert.equal((await call('/api/notifications','member')).body.unread_count,0);
+ });
+
+ await t.test('public feeds publish only explicit public data and keep cancellation UID stable',async()=>{
+  assert.equal((await call('/tmc-events.ics')).status,404);
+  process.env.TMC_PUBLIC_CALENDAR='true';
+  t.after(()=>delete process.env.TMC_PUBLIC_CALENDAR);
+  const item=await hub('events','events','POST',{...event,published:true,title:'Public TMC workshop'});
+  assert.equal(item.status,201);
+  const id=item.body.item.id;
+  assert.equal((await hub('events','events','POST',{...event,audience:'leadership',published:true})).status,400);
+  const feed=await call('/tmc-events.ics');
+  assert.equal(feed.status,200);
+  assert.match(feed.body,/SUMMARY:Public TMC workshop/);
+  assert.doesNotMatch(feed.body,/Private staff meeting|meet\.example|packed lunch|Meeting hall/);
+  const uid=feed.body.match(/UID:([^\r]+)/)[1];
+  const google=await hub('calendar/event/'+id+'?format=google','member');
+  assert.equal(google.status,303);
+  const destination=new URL(google.location);
+  assert.equal(destination.origin,'https://calendar.google.com');
+  assert.equal(destination.searchParams.get('text'),'Public TMC workshop');
+  assert.doesNotMatch(google.location,/meet\.example|Meeting hall/);
+  await hub('events/'+id,'events','DELETE');
+  const cancelled=(await call('/tmc-events.ics')).body;
+  assert.ok(cancelled.includes('UID:'+uid));
+  assert.match(cancelled,/STATUS:CANCELLED/);
+ });
+
+ await t.test('volunteer approvals enforce capacity, generate one assignment and verify time',async()=>{
+  const made=await hub('opportunities','volunteer','POST',opportunity);
+  assert.equal(made.status,201);
+  const id=made.body.item.id,base='opportunities/'+id;
+  assert.equal((await hub(base,'events','PATCH',{...opportunity,revision:1})).status,403);
+  assert.equal((await hub(base+'/response','member','POST',{response:'join'})).body.response,'pending');
+  assert.equal((await hub(base+'/response','peer','POST',{response:'join'})).body.response,'pending');
+  assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{response:'approved'})).status,200);
+  assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{response:'approved'})).status,200);
+  assert.equal((await hub(base+'/participants/5','volunteer','PATCH',{response:'approved'})).status,409);
+  const personal=(await hub(base,'member')).body.item;
+  assert.equal(personal.response,'approved');
+  assert.ok(personal.task_id);
+  assert.equal((await call('/api/tasks/'+personal.task_id+'/detail','peer')).status,404);
+  assert.equal((await call('/api/tasks/'+personal.task_id+'/detail','member')).body.task.title,opportunity.title);
+  const count=(await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=4 AND title=$1',[opportunity.title])).rows[0].count;
+  assert.equal(count,1);
+  assert.equal((await hub(base+'/participants/4','member','PATCH',{minutes:90})).status,403);
+  assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{minutes:90})).status,200);
+  assert.ok((await hub('profile','member')).body.history.some(row=>row.minutes===90));
+ });
+
+ await t.test('task deep links and calendar URLs recheck ownership and current availability',async()=>{
+  const assigned=await call('/api/tasks','admin','POST',{person_id:'4',title:'My private task',status:'current',due_date:date(Date.now()+86400000)});
+  assert.equal(assigned.status,201);
+  const id=assigned.body.id;
+  const recipient=await call('/api/notifications','member');
+  const record=recipient.body.notifications.find(item=>item.task_id===id);
+  assert.ok(record);
+  assert.equal((await call('/api/notifications/'+record.id+'/open','peer','POST')).status,404);
+  assert.equal((await call('/api/notifications/'+record.id+'/open','member','POST')).body.id,id);
+  assert.equal((await call('/api/notifications','member')).body.notifications.find(item=>item.id===record.id).read_at!==null,true);
+  assert.equal((await hub('calendar/task/'+id,'peer')).status,404);
+  assert.match((await hub('calendar/task/'+id,'member')).body,/DTSTART;VALUE=DATE/);
+  assert.equal(new URL((await hub('calendar/task/'+id+'?format=google','member')).location).searchParams.get('text'),'TMC assignment deadline');
+  assert.equal((await call('/api/tasks/'+id,'admin','DELETE')).status,200);
+  assert.equal((await call('/api/tasks/'+id+'/detail','member')).status,404);
+ });
+
+ await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{
+  const code=(await hub('recruitment','member')).body.code;
+  assert.equal((await hub('recruitment/claim','member','POST',{code})).status,409);
+  const campaign={title:'Fall recruiting',reward:'Leadership verification after activation',
+   starts_on:date(Date.now()-86400000),ends_on:date(Date.now()+86400000)};
+  assert.equal((await hub('recruitment/campaigns','membership','POST',campaign)).status,201);
+  const item=(await hub('recruitment','peer')).body.campaigns[0];
+  assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,201);
+  assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,409);
+  assert.equal((await hub('recruitment/referrals/5','member','PATCH',{status:'approved'})).status,403);
+  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'qualifying'})).status,409);
+  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'approved'})).status,200);
+  assert.equal((await hub('recruitment/referrals/5','membership','PATCH',{status:'qualifying'})).status,200);
+  const result=(await hub('recruitment','member')).body;
+  assert.equal(result.referrals[0].status,'qualifying');
+  assert.deepEqual(Object.keys(result.referrals[0]).sort(),['campaign','created_at','status']);
+  assert.match(JSON.stringify(result),/"code":/);
+  assert.doesNotMatch(JSON.stringify(result),/Member B|email_address/);
+  assert.equal((await hub('recruitment/referrals/5/reward','member','POST')).status,403);
+  assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
+  const delivered=(await hub('recruitment','member')).body.referrals[0];
+  assert.ok(delivered.rewarded_at);
+  assert.equal((await hub('recruitment/referrals/5/reward','membership','POST')).status,200);
+  assert.equal((await hub('recruitment','member')).body.referrals[0].rewarded_at,delivered.rewarded_at);
+ });
+
+ await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{
+  const poll={question:'Which meeting day?',options:['Monday','Friday'],anonymous:true,audience:'all'};
+  assert.equal((await hub('polls','member','POST',poll)).status,403);
+  const made=await hub('polls','engagement','POST',poll);
+  assert.equal(made.status,201);
+  const id=made.body.item.id;
+  assert.equal((await hub('polls/'+id+'/vote','member','POST',{option:12})).status,400);
+  assert.equal((await hub('polls/'+id+'/vote','member','POST',{option:1})).status,200);
+  assert.equal((await hub('polls/'+id+'/vote','member','POST',{option:0})).status,409);
+  assert.deepEqual((await hub('polls/'+id+'/responses','engagement')).body.items,[]);
+  assert.equal((await hub('engagement','peer')).body.polls[0].option_index,null);
+  assert.equal((await hub('engagement','peer')).body.polls[0].results,null);
+  assert.equal((await hub('polls/'+id+'/close','engagement','POST')).status,200);
+  assert.equal((await hub('polls/'+id+'/vote','peer','POST',{option:0})).status,409);
+  assert.deepEqual((await hub('engagement','peer')).body.polls[0].results,{'1':1});
+  const suggestion={kind:'event',title:'Community service',body:'A private event proposal.'};
+  assert.equal((await hub('suggestions','member','POST',suggestion)).status,201);
+  assert.deepEqual((await hub('engagement','peer')).body.suggestions,[]);
+  const reported=(await hub('engagement','engagement')).body.suggestions[0];
+  assert.equal(reported.name,'Member A');
+  assert.equal((await hub('suggestions/'+reported.id,'engagement','PATCH',{status:'planned'})).status,200);
+  assert.equal((await hub('engagement','member')).body.suggestions[0].status,'planned');
+ });
+
+ await t.test('resource shortcuts are personal and recheck scope and Drive location',async()=>{
+  const file='shared-file-123';
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:true})).status,200);
+  const saved=await hub('resources','member');
+  assert.equal(saved.body.favorites[0].id,file);
+  assert.equal(saved.body.recent[0].id,file);
+  assert.deepEqual((await hub('resources','peer')).body,{favorites:[],recent:[]});
+  assert.equal((await hub('resources/secret-file-123/location?scope=admin','member')).status,403);
+  assert.equal((await hub('resources/secret-file-123/location','member')).status,404);
+  assert.equal((await hub('resources/'+file+'/location','member')).body.path[1].name,'Guides');
+  assert.equal((await hub('resources?offset=400','member')).status,400);
+  files.delete(file);
+  assert.deepEqual((await hub('resources','member')).body,{favorites:[],recent:[]});
+  assert.equal((await hub('resources/'+file,'member','PATCH',{favorite:false})).status,200);
+ });
+
+ await t.test('onboarding honors member preferences and cards revoke on deactivation',async()=>{
+  assert.equal((await hub('profile','member','PATCH',{interests:'Outreach',skills:'Writing',participation:'remote',
+   onboarding_steps:['resources','rules'],onboarding_dismissed:true,recognition_enabled:true})).status,200);
+  assert.equal((await hub('dashboard','member')).body.onboarding,false);
+  assert.equal((await hub('profile','peer')).body.profile.interests,'');
+  assert.equal((await hub('profile','member')).body.profile.interests,'Outreach');
+  assert.equal((await hub('members/4','member','PATCH',{member_since:'2023-10-02'})).status,403);
+  assert.equal((await hub('members/4','membership','PATCH',{member_since:'2023-10-02'})).status,200);
+  const {body:card}=await hub('card','member');
+  assert.equal(card.name,'Member A');
+  assert.equal(card.member_since,'2023-10-02');
+  assert.equal((await hub('card','member')).body.membership_id,card.membership_id);
+  assert.equal((await call(card.verification)).status,200);
+  assert.doesNotMatch((await call(card.verification)).body,/Member A|2023-10-02/);
+  assert.equal((await call(card.verification+'bad')).status,404);
+  assert.equal((await call('/api/people/4/active','admin','PATCH',{active:false})).status,200);
+  assert.equal((await call(card.verification)).status,404);
+  assert.equal((await hub('card','member')).status,401);
+ });
+});

@@ -1,0 +1,287 @@
+'use strict';
+const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate} = require('./member-hub-common');
+
+const schema = `
+ CREATE TABLE IF NOT EXISTS hub_activities (
+  id BIGSERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity')),
+  title VARCHAR(180) NOT NULL,
+  description VARCHAR(3000) NOT NULL,
+  audience TEXT NOT NULL CHECK(audience IN ('all','leadership','other')),
+  mode TEXT NOT NULL CHECK(mode IN ('in_person','remote','hybrid')),
+  location VARCHAR(300) NOT NULL DEFAULT '',
+  meeting_url VARCHAR(2000) NOT NULL DEFAULT '',
+  time_zone VARCHAR(80) NOT NULL,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  deadline TIMESTAMPTZ,
+  capacity INTEGER CHECK(capacity BETWEEN 1 AND 10000),
+  approval_required BOOLEAN NOT NULL DEFAULT FALSE,
+  make_assignment BOOLEAN NOT NULL DEFAULT FALSE,
+  published BOOLEAN NOT NULL DEFAULT FALSE,
+  archived_at TIMESTAMPTZ,
+  revision INTEGER NOT NULL DEFAULT 1,
+  schedule_revision INTEGER NOT NULL DEFAULT 1,
+  creator_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((kind='event' AND starts_at IS NOT NULL AND ends_at>starts_at)
+    OR (kind='opportunity' AND deadline IS NOT NULL)),
+  CHECK (NOT published OR (kind='event' AND audience='all'))
+ );
+ CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
+  WHERE archived_at IS NULL;
+ CREATE TABLE IF NOT EXISTS hub_participation (
+  item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
+  person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
+  response TEXT NOT NULL CHECK(response IN ('going','maybe','declined','pending','approved','withdrawn','denied')),
+  attended_at TIMESTAMPTZ,
+  verified_minutes INTEGER CHECK(verified_minutes BETWEEN 0 AND 60000),
+  verified_at TIMESTAMPTZ,
+  task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(item_id,person_id)
+ );
+ CREATE INDEX IF NOT EXISTS hub_participation_person ON hub_participation(person_id,item_id);
+ CREATE TABLE IF NOT EXISTS hub_notices (
+  id BIGSERIAL PRIMARY KEY,
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource')),
+  target_id VARCHAR(160) NOT NULL,
+  reason VARCHAR(80) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  read_at TIMESTAMPTZ,
+  UNIQUE(person_id,kind,target_id,reason)
+ );
+ CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
+ CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
+`;
+
+function activityInput(body, kind) {
+ const isEvent = kind === 'event';
+ const {time_zone: zone, occurrence} = body;
+ const title = field(body.title, 'a title', 180, true);
+ const description = field(body.description, 'a description', 3000, true);
+ const audience = choice(body.audience, ['all','leadership','other'], 'audience');
+ const mode = choice(body.mode, ['in_person','remote','hybrid'], 'participation type');
+ const location = field(body.location, 'a location', 300, isEvent && mode !== 'remote');
+ const meetingUrl = webUrl(body.meeting_url, 'meeting link');
+ if (isEvent && mode !== 'in_person' && !meetingUrl) throw problem('Enter an HTTPS meeting link.');
+ const starts = isEvent ? zonedInstant(body.starts, zone, occurrence) : null;
+ const ends = isEvent ? zonedInstant(body.ends, zone, body.end_occurrence ?? occurrence) : null;
+ const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
+ if (isEvent && ends <= starts) throw problem('The event must end after it starts.');
+ const capacity = amount(body.capacity, 10000, 'a capacity');
+ const published = isEvent && body.published === true;
+ if (published && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
+ return [title, description, audience, mode, location, meetingUrl, zone, starts, ends, deadline,
+  capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published];
+}
+
+const activeSlot = "response IN ('going','approved')";
+
+async function guardCapacity(db, item, personId) {
+ if (item.capacity === null) return;
+ const {rows:[row]} = await db.query(`SELECT COUNT(*)::int AS count FROM hub_participation
+  WHERE item_id=$1 AND person_id<>$2 AND ${activeSlot}`, [item.id, personId]);
+ if (row.count >= item.capacity) throw problem('All available places have been filled.', 409);
+}
+
+async function participationNotice(db, id, actor, response) {
+ await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
+  VALUES($1,'opportunity',$2,$3) ON CONFLICT DO NOTHING`, [actor, id, response]);
+}
+
+async function assignOpportunity(db, item, personId, existingId) {
+ if (existingId || !item.make_assignment) return existingId || null;
+ const {rows:[task]} = await db.query(`INSERT INTO tasks(person_id,title,notes,status)
+  VALUES ($1,$2,left($3,1200),'current') RETURNING id::text`, [personId, item.title, item.description]);
+ return task.id;
+}
+
+async function lockedActivity(db, actor, id, kind, manage) {
+ const {rows:[item]} = await db.query(`SELECT *, id::text AS id FROM hub_activities WHERE id=$1 AND kind=$2
+  AND ($3::boolean OR (archived_at IS NULL AND (audience='all' OR audience=$4))) FOR UPDATE`,
+ [id, kind, manage, actor.gateType]);
+ if (!item) throw problem('This item is unavailable.', 404);
+ return item;
+}
+
+async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100} = {}) {
+ const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
+ const {rows} = await db.query(`SELECT a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
+  a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
+  a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
+  a.make_assignment,a.published,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken
+  FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
+  WHERE a.kind=$2 AND ($3 OR a.audience='all' OR a.audience=$4)
+   AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND a.kind='event' AND p.response IN ('going','maybe')))
+   AND ($5::bigint IS NULL OR a.id=$5)
+   AND (($3 AND $8 AND a.archived_at IS NOT NULL) OR
+    (COALESCE(a.ends_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
+     COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
+  ORDER BY COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
+ [user.personId, kind, manages || user.level === 'admin', user.gateType, focus, start, end, archived, limit]);
+ return rows;
+}
+
+async function queueEventReminders(db, personId) {
+ await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
+  SELECT p.person_id,'event',a.id::text,'reminder-'||a.schedule_revision
+  FROM hub_activities a JOIN hub_participation p ON p.item_id=a.id
+  JOIN people member ON member.id=p.person_id
+  WHERE a.kind='event' AND a.archived_at IS NULL AND p.response='going' AND member.is_active
+    AND (a.audience='all' OR a.audience=member.portal_type OR member.is_admin)
+    AND a.starts_at BETWEEN NOW() AND NOW()+INTERVAL '24 hours'
+    AND NOT EXISTS (SELECT 1 FROM hub_notices n WHERE n.person_id=p.person_id AND n.kind='event'
+      AND n.target_id=a.id::text AND n.reason='reminder-'||a.schedule_revision)
+    AND (p.person_id=$1 OR ($1::bigint IS NULL AND EXISTS (
+     SELECT 1 FROM web_push_subscriptions device WHERE device.person_id=p.person_id AND device.hub_enabled)))
+  ORDER BY p.person_id,a.id
+  ON CONFLICT DO NOTHING`, [personId ?? null]);
+}
+
+function registerActivities(app, {pool, session, requireMember, safeId, recordActivity}) {
+ const member = [session, requireMember];
+ for (const [kind, area] of [['event','events'], ['opportunity','opportunities']]) {
+  const base = '/api/hub/' + area;
+  const manager = [...member, requireManager(area)];
+  app.get(base, ...member, async (req, res) => {
+   const {start, end, archived, past} = req.query;
+   const options = {
+    start: start === undefined ? (past === '1' ? new Date(Date.now()-366*86400000) : new Date()) : isoDate(start, 'start date'),
+    end: end === undefined ? (past === '1' ? new Date() : null) : isoDate(end, 'end date'),
+    archived: archived === '1'
+   };
+   if (start && end && start >= end) throw problem('The date range is invalid.');
+   res.json({items: await listActivities(pool, req.user, kind, options), canManage: canManage(req.user, area)});
+  });
+  app.get(base + '/:id', ...member, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManage(req.user, area)});
+   if (!item) throw problem('This item is unavailable.', 404);
+   res.json({item, canManage:canManage(req.user, area)});
+  });
+  app.post(base, ...manager, async (req, res) => {
+   const values = activityInput(req.body || {}, kind);
+   const item = await transaction(pool, req.user, async (db, actor) => {
+    const {rows:[created]} = await db.query(`INSERT INTO hub_activities
+     (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
+      deadline,capacity,approval_required,make_assignment,published)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id::text`,
+    [kind, actor.personId, ...values]);
+    await recordActivity(db, actor, kind + '_added', values[0]);
+    return created;
+   }, area);
+   res.status(201).json({item});
+  });
+  app.patch(base + '/:id', ...manager, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   const values = activityInput(req.body || {}, kind);
+   await transaction(pool, req.user, async (db, actor) => {
+    const item = await lockedActivity(db, actor, id, kind, true);
+    if (item.archived_at) throw problem('This item is archived.', 409);
+    if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
+    const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
+     COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
+      AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
+     FROM hub_participation p JOIN people member ON member.id=p.person_id
+     WHERE item_id=$1`, [id, values[2]]);
+    if (values[10] !== null && count.taken > values[10]) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
+    if (values[2] !== 'all' && count.outside) throw problem('The new audience excludes confirmed participants.', 409);
+    const moved = kind === 'event' && (+item.starts_at !== +values[7] || +item.ends_at !== +values[8]);
+    await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
+     meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
+     make_assignment=$14,published=$15,revision=revision+1,schedule_revision=schedule_revision+$16,updated_at=NOW()
+     WHERE id=$1`, [id, ...values, moved ? 1 : 0]);
+    if (moved) await notifyParticipants(db, id, kind, 'rescheduled-' + (item.schedule_revision + 1));
+    await recordActivity(db, actor, kind + '_updated', values[0]);
+   }, area);
+   res.json({ok:true});
+  });
+  app.delete(base + '/:id', ...manager, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   await transaction(pool, req.user, async (db, actor) => {
+    const item = await lockedActivity(db, actor, id, kind, true);
+    if (item.archived_at) return;
+    await db.query('UPDATE hub_activities SET archived_at=NOW(),updated_at=NOW(),revision=revision+1 WHERE id=$1', [id]);
+    await notifyParticipants(db, id, kind, kind === 'event' ? 'cancelled' : 'archived');
+    await recordActivity(db, actor, kind + '_archived', item.title);
+   }, area);
+   res.json({ok:true});
+  });
+  app.post(base + '/:id/response', ...member, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   const requested = choice(req.body?.response, kind === 'event' ? ['going','maybe','declined'] : ['join','withdrawn'], 'response');
+   const updated = await transaction(pool, req.user, async (db, actor) => {
+    const item = await lockedActivity(db, actor, id, kind, canManage(actor, area));
+    const {rows:[previous]} = await db.query('SELECT response,task_id::text FROM hub_participation WHERE item_id=$1 AND person_id=$2', [id, actor.personId]);
+    if (item.archived_at || new Date(item.starts_at || item.deadline) <= new Date()) throw problem('Responses are closed.', 409);
+    if (kind === 'opportunity' && requested === 'join' && ['approved','pending'].includes(previous?.response)) return previous;
+    if (previous?.response === 'denied' && kind === 'opportunity') throw problem('Contact the organizer about this signup.', 409);
+    if (requested === 'withdrawn' && previous?.task_id) throw problem('Contact the organizer to withdraw after an assignment has been created.', 409);
+    const response = requested === 'join' ? (item.approval_required ? 'pending' : 'approved') : requested;
+    if (['going','approved'].includes(response)) await guardCapacity(db, item, actor.personId);
+    const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id) : null;
+    await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
+     ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,task_id=EXCLUDED.task_id,updated_at=NOW()`,
+    [id, actor.personId, response, taskId]);
+    return {response, task_id:taskId};
+   });
+   res.json(updated);
+  });
+  app.get(base + '/:id/participants', ...manager, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   const {rows} = await pool.query(`SELECT p.person_id::text,member.name,p.response,p.attended_at,p.verified_minutes,p.task_id::text
+    FROM hub_activities a JOIN hub_participation p ON p.item_id=a.id JOIN people member ON member.id=p.person_id
+    WHERE a.id=$1 AND a.kind=$2 ORDER BY member.name,p.person_id`, [id, kind]);
+   res.json({items:rows});
+  });
+  app.patch(base + '/:id/participants/:person', ...manager, async (req, res) => {
+   const id = requiredId(req.params.id, safeId);
+   const person = requiredId(req.params.person, safeId);
+   await transaction(pool, req.user, async (db, actor) => {
+    const item = await lockedActivity(db, actor, id, kind, true);
+    if (item.archived_at) throw problem('This item is archived.', 409);
+    const {rows:[p]} = await db.query(`SELECT p.response,p.task_id::text,member.is_active,member.portal_type,member.is_admin
+     FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1 AND p.person_id=$2`, [id, person]);
+    if (!p) throw problem('Participant not found.', 404);
+    if (kind === 'event') {
+     if (item.starts_at > new Date()) throw problem('Attendance opens when the event starts.', 409);
+     if (typeof req.body?.attended !== 'boolean') throw problem('Select an attendance status.');
+     await db.query('UPDATE hub_participation SET attended_at=CASE WHEN $3 THEN COALESCE(attended_at,NOW()) ELSE NULL END WHERE item_id=$1 AND person_id=$2',
+     [id, person, req.body.attended]);
+    } else if (Object.hasOwn(req.body || {}, 'minutes')) {
+     const minutes = amount(req.body.minutes, 60000, 'verified minutes', 0);
+     if (p.response !== 'approved') throw problem('Verify time for approved volunteers only.', 409);
+     await db.query('UPDATE hub_participation SET verified_minutes=$3,verified_at=CASE WHEN $3::integer IS NULL THEN NULL ELSE NOW() END WHERE item_id=$1 AND person_id=$2', [id, person, minutes]);
+    } else {
+     const response = choice(req.body?.response, ['approved','denied','withdrawn'], 'decision');
+     if (p.response === response) return;
+     if (!(p.response === 'pending' && response !== 'withdrawn') && !(p.response === 'approved' && response === 'withdrawn'))
+      throw problem('This signup cannot move to that status.', 409);
+     let taskId = null;
+     if (response === 'approved') {
+      if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('The member is ineligible.', 409);
+      await guardCapacity(db, item, person);
+      taskId = await assignOpportunity(db, item, person, p.task_id);
+     }
+     if (response === 'withdrawn') taskId=p.task_id;
+     await db.query('UPDATE hub_participation SET response=$3,task_id=$4,updated_at=NOW() WHERE item_id=$1 AND person_id=$2', [id, person, response, taskId]);
+     await participationNotice(db, id, person, response);
+    }
+    await recordActivity(db, actor, kind + '_participation', item.title);
+   }, area);
+   res.json({ok:true});
+  });
+ }
+}
+
+async function notifyParticipants(db, id, kind, reason) {
+ await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
+  SELECT person_id,$2,$1::bigint::text,$3 FROM hub_participation
+  WHERE item_id=$1 AND response IN ('going','maybe','pending','approved') ON CONFLICT DO NOTHING`, [id,kind,reason]);
+}
+
+module.exports = {schema, registerActivities, listActivities, queueEventReminders};

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const path=require('node:path');
-const {generateKeys,vapidKey,available,validEndpoint,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
+const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
 // Restore both environment values, including unset keys, after each test.
@@ -157,4 +157,41 @@ test('push queue advances both event cursors only after accepted delivery',async
   global.fetch=oldFetch;
   restoreVapidKeys(previous);
  }
+});
+
+test('encrypted push delivers an opaque deep link using the registered browser keys',async t=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ const vapid=generateKeys();
+ process.env.VAPID_PUBLIC_KEY=vapid.publicKey;
+ process.env.VAPID_PRIVATE_KEY=vapid.privateKey;
+ const receiver=crypto.createECDH('prime256v1');
+ const publicKey=receiver.generateKeys();
+ const auth=crypto.randomBytes(16);
+ const keys={p256dh:publicKey.toString('base64url'),auth:auth.toString('base64url')};
+ assert.ok(validEncryptionKeys(keys));
+ assert.equal(validEncryptionKeys({...keys,p256dh:Buffer.alloc(65).toString('base64url')}),false);
+ assert.equal(validEncryptionKeys({...keys,auth:'invalid'}),false);
+ const destination='/#hub-notice-128';
+ const mock=t.mock.method(global,'fetch',async (url,options)=>{
+  assert.equal(url,ENDPOINT);
+  assert.equal(options.headers['Content-Encoding'],'aes128gcm');
+  const payload=options.body;
+  assert.equal(payload.includes(destination),false);
+  assert.equal(payload.readUInt32BE(16),4096);
+  const size=payload[20],sender=payload.subarray(21,21+size),salt=payload.subarray(0,16);
+  assert.equal(size,65);
+  const derive=(secret,key,info,size)=>crypto.hkdfSync('sha256',secret,key,info,size);
+  const shared=derive(receiver.computeSecret(sender),auth,Buffer.concat([Buffer.from('WebPush: info\0'),publicKey,sender]),32);
+  const key=derive(shared,salt,'Content-Encoding: aes128gcm\0',16);
+  const nonce=derive(shared,salt,'Content-Encoding: nonce\0',12);
+  const decipher=crypto.createDecipheriv('aes-128-gcm',key,nonce);
+  decipher.setAuthTag(payload.subarray(-16));
+  const plain=Buffer.concat([decipher.update(payload.subarray(21+size,-16)),decipher.final()]);
+  assert.equal(plain.at(-1),2);
+  assert.deepEqual(JSON.parse(plain.subarray(0,-1)),{url:destination});
+  return {ok:true,status:201};
+ });
+ await sendPush(ENDPOINT,destination,keys);
+ assert.equal(mock.mock.callCount(),1);
 });

@@ -7,18 +7,24 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
  <link rel="manifest" href="/manifest.webmanifest">
- <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to manage tasks, updates, and resources.">
+ <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.351fdab5e8b1.css">
- <script defer src="/assets/app.21d2703314db.js"></script>
- <script defer src="/content-features.js?v=efaad4f2dc97"></script>
+ <link rel="stylesheet" href="/assets/style.602c1693df2d.css">
+ <script defer src="/assets/app.7a7c575c0662.js"></script>
+ <script defer src="/content-features.js?v=38b03a2652b9"></script>
+ <script defer src="/member-hub.js?v=dd42979d127b"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
  <main id="login" class="center-screen hidden">
   <div class="login-card">
    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
+   <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
+    <p>You have a TMC referral. Save this code for after your portal account is activated.</p>
+    <output id="hubReferralCode" class="hub-code"></output>
+    <p><a href="https://www.themoralcoalition.org/?popup=ekd4k" rel="noreferrer">Apply for TMC membership</a></p>
+   </aside>
    <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
@@ -75,8 +81,8 @@
    <nav class="header-actions" aria-label="Account">
     <span id="signedInName" class="signed-in"></span>
     <div class="notifications-area">
-     <button id="notificationsButton" class="notification-button" type="button" aria-label="Task notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button>
-     <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Task notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications">×</button></div><div id="notificationsList" class="notifications-list"></div><div id="notificationsFooter" class="notifications-footer hidden"><p id="notificationsHistoryError" class="error hidden" role="status"></p><button id="loadNotificationsMore" type="button" class="small-btn hidden">Show older notifications</button></div></section>
+     <button id="notificationsButton" class="notification-button" type="button" aria-label="Notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button>
+     <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications">×</button></div><div id="notificationsList" class="notifications-list"></div><div id="notificationsFooter" class="notifications-footer hidden"><p id="notificationsHistoryError" class="error hidden" role="status"></p><button id="loadNotificationsMore" type="button" class="small-btn hidden">Show older notifications</button></div></section>
     </div>
     <div class="account-menu-area">
      <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></button>
@@ -91,6 +97,43 @@
    </nav>
   </header>
   <main class="content">
+   <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
+    <div class="hub-hero">
+     <h1 id="hubWelcome">My dashboard</h1>
+     <button type="button" class="small-btn" data-hub="card">Membership card</button>
+    </div>
+    <nav class="hub-nav" aria-label="Member hub">
+     <button type="button" data-hub="events">Events</button>
+     <button type="button" data-hub="opportunities">Volunteer</button>
+     <button type="button" data-hub="recruitment">Recruitment</button>
+     <button type="button" data-hub="engagement">Polls &amp; feedback</button>
+     <button type="button" data-hub="profile">Membership history</button>
+     <button type="button" data-hub="onboarding">Getting started</button>
+    </nav>
+    <div id="hubGettingStarted" class="hub-onboarding-tip hidden">
+     <button type="button" class="small-btn" data-hub="onboarding">Finish setting up your membership</button>
+    </div>
+    <div class="hub-home-grid">
+     <section class="hub-panel" aria-labelledby="hubAssignmentsHeading">
+      <header><h2 id="hubAssignmentsHeading">My assignments</h2><button type="button" class="text-btn" data-hub="tasks">View all</button></header>
+      <div id="hubAssignments"></div>
+     </section>
+     <section class="hub-panel" aria-labelledby="hubEventsHeading">
+      <header><h2 id="hubEventsHeading">Upcoming events</h2><button type="button" class="text-btn" data-hub="events">See events</button></header>
+      <div id="hubEvents"></div>
+     </section>
+     <section class="hub-panel" aria-labelledby="hubVolunteerHeading">
+      <header><h2 id="hubVolunteerHeading">Volunteer opportunities</h2><button type="button" class="text-btn" data-hub="opportunities">Browse</button></header>
+      <div id="hubVolunteer"></div>
+     </section>
+     <section class="hub-panel" aria-labelledby="hubUpdatesHeading">
+      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button type="button" class="text-btn" data-hub="announcements">See announcements</button></header>
+      <div id="hubUpdates"></div>
+     </section>
+    </div>
+    <div class="hub-resource-link"><button type="button" class="text-btn" data-hub="library">Resource library</button>
+     <button type="button" class="text-btn" data-hub="resources">Favorites &amp; recent files</button></div>
+   </section>
    
    <section id="personalProfile" class="personal-profile hidden" aria-labelledby="profileHeading">
     <div class="profile-hero">
@@ -218,6 +261,7 @@
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn">Refresh</button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
+  <button type="button" class="text-btn" data-hub="resources">Favorites &amp; recent files</button>
   <div id="resourcesUploadPanel" class="resources-admin hidden"><label id="resourcesUploadLabel" for="resourcesFile">Upload a file</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p id="resourcesUploadTypes" class="muted"></p>
@@ -228,6 +272,15 @@
   <div id="resourcesHistory" class="resources-history hidden">
    <details id="resourcesHistoryPanel"><summary>Resource activity history</summary><div id="resourcesHistoryList"></div><button id="resourcesHistoryMore" class="text-btn hidden" type="button">Show older activity</button></details>
   </div>
+ </dialog>
+ <dialog id="hubDialog" class="modal hub-dialog" aria-labelledby="hubDialogTitle">
+  <div class="dialog-heading"><h2 id="hubDialogTitle">Member hub</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
+  <p id="hubStatus" class="muted" role="status"></p>
+  <div id="hubDialogContent"></div>
+ </dialog>
+ <dialog id="hubAssignmentDialog" class="modal hub-dialog" aria-labelledby="hubAssignmentTitle">
+  <div class="dialog-heading"><h2 id="hubAssignmentTitle">Assignment</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
+  <div id="hubAssignmentContent"></div>
  </dialog>
  <dialog id="resourcePreviewDialog" class="modal resource-preview-dialog" aria-labelledby="resourcePreviewHeading">
   <div class="dialog-heading"><h2 id="resourcePreviewHeading">Resource preview</h2><button class="close" type="button" data-close aria-label="Close preview">×</button></div>
@@ -306,6 +359,7 @@
   <p class="muted">Receive free notifications on this device even when the portal is closed. On iPhone, add the portal to your Home Screen first.</p>
   <label class="admin-checkbox"><input id="pushTasks" type="checkbox" checked> Task assignments, updates and deadline reminders</label>
   <label class="admin-checkbox"><input id="pushAnnouncements" type="checkbox"> New announcements</label>
+  <label class="admin-checkbox"><input id="pushHub" type="checkbox"> Event reminders and membership updates</label>
   <p id="pushMessage" class="muted" role="status"></p>
   <div class="form-actions push-actions">
    <button id="pushDisable" type="button" class="small-btn hidden">Turn off on this device</button>

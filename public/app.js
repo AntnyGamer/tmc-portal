@@ -130,6 +130,7 @@ function applyDisplaySettings(next,rerender=true){
   render();
   notifications.rendered=null;renderNotifications();
   window.TMCContent?.onDisplaySettingsChange?.();
+  window.TMCHub?.onRender();
   for(const el of $('resourcesHistoryList').querySelectorAll('time[datetime]'))el.textContent=dateTimeString(el.dateTime);
   if(emailPendingState)showPendingEmail(emailPendingState);
  }
@@ -183,6 +184,7 @@ function clearPrivateData(){
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
  $('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
  window.TMCContent?.onLock();
+ window.TMCHub?.clear();
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
@@ -225,7 +227,7 @@ function screen(stage){
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;state.upcomingOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
  $(stage==='locked'?'login':stage==='identity'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
- if(authenticated()){render();window.TMCContent?.onRender();}
+ if(authenticated()){render();window.TMCContent?.onRender();window.TMCHub?.onRender();}
 }
 function lockStatus(message,retry=false){
  $('loginError').textContent=message;
@@ -377,7 +379,7 @@ async function reload({background=false}={}){
  if(archiveChanged)resetPagedCollection(archive,'tasks');
  if(archiveChanged)resetPagedCollection(trash);
  if(archiveChanged)resetPagedCollection(activity);
- render();window.TMCContent?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
+ render();window.TMCContent?.onRender();window.TMCHub?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -409,7 +411,7 @@ function renderNotifications(){
  $('notificationsHistoryError').classList.toggle('hidden',!errors);
  $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!errors);
  const content=JSON.stringify(notifications.items);
- if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><p>${escapeHtml(notificationMessage(item))}</p><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`).join(''):'<p class="notifications-empty">No notifications yet.</p>';notifications.rendered=content;}
+ if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><button type="button" class="hub-notice" data-hub="notice" data-item="${escapeHtml(item.id)}"><span>${escapeHtml(notificationMessage(item))}</span><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></button></article>`).join(''):'<p class="notifications-empty">No notifications for assignments.</p>';notifications.rendered=content;}
 }
 async function refreshNotifications({force=false}={}){
  if(!authenticated()||(notifications.loading&&!force)||document.visibilityState==='hidden')return;
@@ -443,6 +445,7 @@ async function refreshNotifications({force=false}={}){
    notifications.nextCursor=data.next_cursor||null;
   }
   notifications.unread=data.unread_count;notifications.latestId=newest?.id||notifications.latestId;notifications.initialized=true;notifications.refreshError='';renderNotifications();
+  window.TMCHub?.onNotificationCounts(data);
   if(hasNew)reload({background:true}).catch(()=>{});
  }catch{if(version===sessionVersion&&revision===notifications.revision&&!$('notificationsPanel').classList.contains('hidden')){
   if(notifications.items.length){notifications.refreshError='Couldn’t refresh notifications. Try again.';renderNotifications();}
@@ -503,7 +506,7 @@ function taskRow(t,p,isOverdue){
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- return `<li class="task"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
 function render(){
  if(!authenticated())return;
@@ -964,7 +967,8 @@ function resourceCardMarkup(file){
  const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
  largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
   `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
- return `<article class="resource-row">
+ const favorite=resources.favoriteIds?.has(file.id)||false;
+ return `<article class="resource-row" id="resource-${id}" tabindex="-1">
   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
    ${thumbnail}
@@ -976,6 +980,7 @@ function resourceCardMarkup(file){
   </div>
   <div class="resource-actions">
    ${openAction}
+   ${folder?'':`<button class="inline-button" type="button" data-hub="favorite" data-item="${id}" aria-pressed="${favorite}">${favorite?'Remove favorite':'Favorite'}</button>`}
    ${manage}
   </div>
  </article>`;
@@ -1040,6 +1045,7 @@ function sortResourceCards(){
 }
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
+ window.TMCHub?.viewedResource(file.id);
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
  const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
@@ -1236,7 +1242,7 @@ async function openResourcePreview(file){
 function resetResourceListing(){
  Object.assign(resources,{
   files:[],searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',
-  visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null
+  visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,favoriteIds:new Set()
  });
  resources.fileById.clear();
  renderResourcePagination();
@@ -1264,6 +1270,7 @@ async function loadResources(){
    $('resourcesUploadPanel').classList.remove('hidden');
   }
   resources.files=Array.isArray(result.files)?result.files:[];
+  resources.favoriteIds=new Set(result.favoriteIds||[]);
   for(const file of resources.files)if(!resources.fileById.has(file.id))resources.fileById.set(file.id,file);
   resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
@@ -1745,6 +1752,7 @@ async function loadPhoneNotifications(){
   if(version!==sessionVersion||!$('pushDialog').open)return;
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
+  $('pushHub').checked=status.hubEnabled??false;
   $('pushEnable').textContent=status.subscribed?'Save choices':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
@@ -1755,7 +1763,7 @@ $('pushSettingsButton').addEventListener('click',()=>{
  if(!authenticated())return;
  pushPublicKey=null;
  $('pushEnable').textContent='Enable notifications';
- $('pushTasks').checked=true;$('pushAnnouncements').checked=false;
+ $('pushTasks').checked=true;$('pushAnnouncements').checked=false;$('pushHub').checked=false;
  $('pushDialog').showModal();void loadPhoneNotifications();
 });
 $('pushEnable').addEventListener('click',async()=>{
@@ -1772,7 +1780,8 @@ $('pushEnable').addEventListener('click',async()=>{
   });
   await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
    endpoint:subscription.endpoint,tasksEnabled:$('pushTasks').checked,
-   announcementsEnabled:$('pushAnnouncements').checked
+   announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked,
+   keys:subscription.toJSON?.().keys
   })});
   if(version!==sessionVersion)return;
   $('pushEnable').textContent='Save choices';
@@ -1824,6 +1833,7 @@ async function openNotificationSetup(){
 }
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
+ if(window.TMCHub?.hasEntryLink())return;
  void openNotificationSetup();
 }
 $('notificationSetupSkip').addEventListener('click',async()=>{
@@ -1886,7 +1896,8 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
       userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(setupPushPublicKey)
      });
      await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
-      endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements
+      endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements,
+      keys:subscription.toJSON?.().keys
      })});
     }
    }catch(error){warnings.push('Push settings: '+error.message);}
@@ -2090,6 +2101,7 @@ $('markNotificationsRead').addEventListener('click',async()=>{
   const markedAt=new Date().toISOString();
   notifications.items=notifications.items.map(item=>({...item,read_at:item.read_at||markedAt}));
   notifications.unread=0;notifications.rendered=null;renderNotifications();
+  window.TMCHub?.allNoticesRead();
   await refreshNotifications({force:true});
  }catch(error){notice(error.message);}
  finally{if(authenticated())button.disabled=!notifications.unread;}

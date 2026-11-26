@@ -34,6 +34,7 @@
   if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
   setDashboardText('dashboardNotice',bits.join(' · ')||'Your assigned tasks and important updates at a glance.');
+  window.TMCHub?.announcements(f.items);
  }
  function recalc(){
   let unread=0,pending=f.rules&&!f.rules.acknowledged?1:0;
@@ -60,7 +61,20 @@
     if(f.targetAnnouncementId){
      const id=f.targetAnnouncementId;f.targetAnnouncementId=null;
      const row=document.getElementById('announcement-'+id);
-     if(row){row.focus();row.scrollIntoView?.({block:'center'});}
+     if(row){
+      row.classList.add('hub-highlight');row.focus();row.scrollIntoView?.({block:'center'});
+      const item=f.items.find(entry=>entry.id===id);
+      if(item&&!item.is_read){
+       try{
+        await api('/api/announcements/'+id+'/read',{method:'POST'});
+        if(version!==sessionVersion||serial!==f.serial)return;
+        item.is_read=true;
+        row.querySelector('[data-ann-action="read"]')?.remove();
+        row.querySelector('.announcement-pill.pending')?.remove();
+        recalc();window.TMCHub?.noticeRead();
+       }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
+      }
+     }
      else $('announcementsMessage').textContent='This announcement is not available to your account.';
     }
    }catch(error){
@@ -200,9 +214,12 @@
   if(!authenticated()||!state.personId)return;
   const match=/^#announcement-([1-9][0-9]{0,17})$/.exec(window.location.hash);
   if(!match){f.lastDeepLink=null;return;}
-  const key=String(state.personId)+':'+match[1];
-  if(f.lastDeepLink===key)return;
-  f.lastDeepLink=key;f.targetAnnouncementId=match[1];f.focusedAnnouncementId=match[1];
+  focusAnnouncement(match[1]);
+ }
+ function focusAnnouncement(id,again=false){
+  const key=String(state.personId)+':'+id;
+  if(!again&&f.lastDeepLink===key)return;
+  f.lastDeepLink=key;f.targetAnnouncementId=id;f.focusedAnnouncementId=id;
   openAnnouncements(true);
  }
  function onRender(){
@@ -243,7 +260,7 @@
    else if(action==='ack')await api('/api/announcements/'+id+'/acknowledge',{method:'POST'});
    else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
    else return;
-   if(version===sessionVersion)await refreshAnnouncementList(true);
+   if(version===sessionVersion){await refreshAnnouncementList(true);void refreshNotifications({force:true});}
   }catch(error){if(version===sessionVersion)$('announcementsMessage').textContent=error.message;}
   finally{button.disabled=false;}
  });
@@ -264,7 +281,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange};
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

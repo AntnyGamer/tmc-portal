@@ -8,9 +8,10 @@ const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
 const source=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
 const contentSource=fs.readFileSync(path.join(root,'public/content-features.js'),'utf8');
+const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false}={}){
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false}={}){
  const dom=new JSDOM(html,{url:'https://portal.example/',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -31,7 +32,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,isSignedInStage,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -1652,17 +1653,72 @@ test('older deep-linked announcement remains available after marking it read',as
  p.w.location.hash='#announcement-5';
  p.activate();await turn();await turn();
  assert.ok(p.$('announcement-5'));
- p.$('announcement-5').querySelector('button[data-ann-action="read"]').click();
- await turn();await turn();
  assert.equal(read,true);
+ assert.ok(p.$('announcement-5').classList.contains('hub-highlight'));
  assert.ok(p.$('announcement-5'),'a normal refresh must retain the linked older announcement');
  assert.equal(p.$('announcement-5').querySelector('button[data-ann-action="read"]'),null);
  assert.ok(p.$('announcement-5').querySelector('button[data-ann-action="ack"]'),'acknowledgment remains available');
- assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=5').length,2);
+ assert.equal(p.requests.filter(r=>r.url==='/api/announcements?focus=5').length,1);
  p.$('announcementsDialog').close();
  p.$('shortcutUpdates').click();await turn();await turn();
  assert.equal(p.$('announcement-5'),null,'ordinary browsing should restore the normal recent list');
  assert.ok(p.requests.some(r=>r.url==='/api/announcements'),'normal browsing should not keep the focus');
+});
+
+test('member hub initiates authenticated task navigation from one notification and keeps other notices unread',async t=>{
+ let opened=false;
+ const notices=[
+  {id:'8',task_id:'101',kind:'assigned',task_title:'Specific <assignment>',actor_name:'Another member',created_at:'2026-11-26T17:00:00Z'},
+  {id:'7',task_id:'102',kind:'assigned',task_title:'Other assignment',actor_name:'Another member',created_at:'2026-11-26T16:00:00Z'}
+ ];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],onboarding:true});
+  if(url==='/api/hub/notices')return json({items:[],nextCursor:null});
+  if(url==='/api/notifications')return json({notifications:notices.map(item=>({...item,read_at:opened&&item.id==='8'?'2026-11-26T18:00:00Z':null})),unread_count:opened?1:2});
+  if(url==='/api/notifications/8/open'&&options.method==='POST'){opened=true;return json({id:'101'});}
+  if(url==='/api/tasks/101/detail')return json({task:{id:'101',person_id:'1',owner:'Synthetic Admin',title:'Specific <assignment>',status:'current',due_date:'2026-11-28'}});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ assert.match(p.$('hubWelcome').textContent,/Welcome, Synthetic/);
+ assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
+ p.$('notificationsList').querySelector('button[data-item="8"]').click();
+ await turn();await turn();
+ assert.ok(opened);
+ assert.equal(p.$('hubAssignmentDialog').open,true);
+ assert.equal(p.$('hubAssignmentTitle').textContent,'Specific <assignment>');
+ assert.equal(p.$('hubAssignmentContent').querySelector('assignment'),null);
+ assert.equal(p.$('notificationBadge').textContent,'1');
+ assert.equal(p.$('notificationsList').querySelector('.unread button').dataset.item,'7');
+ p.$('hubAssignmentContent').querySelector('button[data-hub="task-workspace"]').click();await turn();
+ assert.ok(p.$('assignment-101').classList.contains('hub-highlight'));
+ assert.equal(p.w.document.activeElement,p.$('assignment-101'));
+});
+
+test('member hub resolves a retained event deep link after sign-in and changes an RSVP',async t=>{
+ let responded=false;
+ const item={id:'42',kind:'event',title:'Member orientation',description:'TMC welcomes you.',mode:'remote',
+  starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
+  location:'',meeting_url:'https://meet.example/synthetic',time_zone:'UTC',capacity:2,taken:0};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
+  if(url==='/api/hub/events/42')return json({item:{...item,response:responded?'going':null},canManage:false});
+  if(url==='/api/hub/events/42/response'&&options.method==='POST'){
+   assert.equal(JSON.parse(options.body).response,'going');responded=true;return json({response:'going'});
+  }
+ },{withHub:true});
+ p.w.location.hash='#event-42';
+ await turn();
+ assert.equal(p.$('hubDialog').open,false);
+ p.activate();await turn();await turn();
+ assert.equal(p.$('hubDialog').open,true);
+ assert.equal(p.w.document.activeElement,p.$('hub-item-42'));
+ assert.match(p.$('hubDialogContent').textContent,/Member orientation/);
+ p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="going"]').click();
+ await turn();await turn();
+ assert.match(p.$('hubDialogContent').textContent,/Your response · Going/);
+ await p.client.lockPortal();
+ assert.equal(p.$('hubDialogContent').textContent,'');
+ assert.equal(p.$('hubEvents').textContent,'');
 });
 
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
