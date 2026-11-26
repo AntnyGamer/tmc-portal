@@ -164,7 +164,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
   const base = '/api/hub/' + area;
   const manager = [...member, requireManager(area)];
   if (kind === 'event') app.get(base + '/locations', ...manager, async (req,res) => {
-   const query = field(req.query.q, 'location search', 100);
+   const query = field(req.query.q, 'location search', 300);
    if (query.length < 2) return res.json({items:[]});
    const {rows} = await pool.query(`SELECT location,MAX(updated_at) AS last_used FROM hub_activities
     WHERE kind='event' AND location<>'' AND POSITION(LOWER($1) IN LOWER(location))>0
@@ -210,6 +210,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item = await lockedActivity(db, actor, id, kind, true);
     if (item.archived_at) throw problem('This item is archived.', 409);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
+    // Creating an Everyone event defaults to public; editing must preserve a prior opt-out.
+    if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
       AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
