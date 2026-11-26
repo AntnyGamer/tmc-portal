@@ -3,7 +3,7 @@ const {schema:activitiesSchema, registerActivities, listActivities, queueEventRe
 const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('./member-profile');
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
-const {schema:googleCalendarSchema} = require('./google-calendar-sync');
+const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
 const {problem, requiredId, canManage, transaction} = require('./member-hub-common');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
@@ -22,6 +22,10 @@ const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagem
 function registerMemberHub(app, dependencies) {
  const {pool,session,requireMember,safeId,resourceContext} = dependencies;
  const member = [session,requireMember];
+ app.get('/api/hub/calendar-sync', ...member, async (req,res) => {
+  if(req.user.level!=='admin') throw problem('Administrator access required.',403);
+  res.json(await calendarSyncStatus(pool));
+ });
  registerActivities(app,dependencies);
  registerMemberProfile(app,dependencies);
  registerCalendar(app,dependencies);
