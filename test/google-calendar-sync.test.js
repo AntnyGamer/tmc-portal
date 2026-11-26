@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {schema,config,eventId,eventData,syncEvent,calendarSyncStatus,syncPending}=require('../src/portal/google-calendar-sync');
 const {PGlite}=require('@electric-sql/pglite');
 const calendar='example@group.calendar.google.com';
-const row={item_id:'42',publication_revision:1,desired_revision:1,active:true,title:'Trivia night',
+const row={item_id:'42',publication_revision:1,desired_revision:1,active:true,title:'Trivia night',location:'Meeting hall',
  starts_at:'2026-12-01T23:30:00Z',ends_at:'2026-12-02T01:00:00Z',description:'PRIVATE',meeting_url:'PRIVATE'};
 const error=status=>Object.assign(Error('synthetic API error'),{response:{status}});
 
@@ -24,6 +24,7 @@ test('deterministic Google IDs and public-only payload',()=>{
  const body=eventData(id,row);
  assert.deepEqual(body.start,{dateTime:'2026-12-01T23:30:00.000Z'});
  assert.equal(body.summary,'Trivia night');
+ assert.equal(body.location,'Meeting hall');
  assert.doesNotMatch(JSON.stringify(body),/PRIVATE/);
 });
 test('creates, updates and cancels only portal-owned Google events',async()=>{
@@ -85,9 +86,9 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await db.exec(`CREATE TABLE hub_activities (
   id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
   published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
-  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ);
+  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,location TEXT NOT NULL DEFAULT '');
  `+schema);
- await db.exec(`INSERT INTO hub_activities VALUES
+ await db.exec(`INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
   (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
@@ -121,13 +122,15 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await tick();
  const oldId=[...remote.keys()][0];
  assert.equal(remote.get(oldId).summary,'Public original');
+ assert.equal(remote.get(oldId).location,'');
  const writesBefore=calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length;
  await db.exec("UPDATE hub_activities SET revision=2 WHERE id=1");
  await tick();
  assert.equal(calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length,writesBefore);
- await db.exec("UPDATE hub_activities SET title='Public edit',revision=3 WHERE id=1");
+ await db.exec("UPDATE hub_activities SET title='Public edit',location='New hall',revision=3 WHERE id=1");
  await tick();
  assert.equal(remote.get(oldId).summary,'Public edit');
+ assert.equal(remote.get(oldId).location,'New hall');
  await db.exec("UPDATE hub_activities SET title='New private title',audience='leadership',published=FALSE,revision=4 WHERE id=1");
  access='reader';
  await assert.rejects(tick(),/not writable/);
