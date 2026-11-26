@@ -131,7 +131,7 @@
   content.replaceChildren();$('hubDialogTitle').textContent=titles[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
-  if (!dialog.open) dialog.showModal();
+  showPortalPage(dialog,section);
   try {
    const target = section==='onboarding' ? 'profile' : section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
@@ -316,6 +316,7 @@
    await overviewRequest.catch(()=>{});
    if (!current()) return;
   }
+  navigatePortal('tasks');
   if (highlightedTaskId) $('assignment-'+highlightedTaskId)?.classList.remove('hub-highlight');
   highlightedTaskId=task.status==='completed'?null:id;
   if (task.status==='completed') row=showArchivedAssignment(task);
@@ -525,7 +526,7 @@
   if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
   $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
-  if (!old.open) old.showModal();
+  showPortalPage(old,'library');
   resources.scope=scope;$('resourcesScope').value=scope;
   const folder=result.path.length>1?result.path.at(-1).id:null;
   const listing=openResourceFolder(folder), listingRevision=resources.revision;

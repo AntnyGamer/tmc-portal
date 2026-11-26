@@ -50,3 +50,5 @@ Email for existing task and announcement categories links directly to the releva
 The schema changes are additive and run in the existing database initializer. Take a standard database backup before rollout. Use a staging database to repeat initialization and validate with an administrator, an authorized organizer, and two ordinary members. Test existing Drive upload, download, preview, and video flows with the staging credentials. The portal’s existing administrator JSON export is intended for its original data sets. Use the database backup to cover the full hub schema.
 
 Run `npm ci` and `npm test` on the repository’s pinned Node version. Use `npm run build` to refresh asset fingerprints after making client changes.
+
+The responsive portal uses a persistent desktop sidebar and mobile bottom navigation. Major features open in the shared workspace rather than blocking the navigation with a modal; task editing, file previews and account confirmations remain dialogs. Mobile More includes every workspace, and role-restricted controls retain their existing access checks.

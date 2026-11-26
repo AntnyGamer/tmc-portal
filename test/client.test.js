@@ -3511,3 +3511,35 @@ test('transparent PNG and WebP keep alpha styling in tiles and full preview',asy
  assert.match(css,/\.resource-thumbnail-area\.resource-alpha \.resource-thumbnail\{background:transparent\}/);
  assert.match(css,/\.resource-preview-stage\.resource-alpha/);
 });
+
+test('responsive portal routes major workspaces without modal navigation and preserves the task workspace',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url.startsWith('/api/announcements'))return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,interests:'',skills:'',recognition_enabled:false},history:[],person:{name:'Synthetic Admin'},canManage:false});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withHub:true,withContent:true});
+ p.activate();await turn();
+ const sidebar=p.w.document.querySelector('.portal-sidebar');
+ const mobile=p.w.document.querySelector('.portal-mobile-nav');
+ assert.ok(sidebar);assert.equal(mobile.querySelectorAll('button').length,5);
+ const select=(root,key)=>root.querySelector('[data-page-link="'+key+'"]').click();
+ select(sidebar,'announcements');await turn();
+ assert.equal(p.$('app').dataset.page,'announcements');
+ assert.equal(p.$('announcementsDialog').open,true);
+ assert.equal(p.$('announcementsDialog').parentElement,p.$('portalPageHost'));
+ select(sidebar,'library');await turn();
+ assert.equal(p.$('app').dataset.page,'library');
+ assert.equal(p.$('announcementsDialog').open,false);
+ assert.equal(p.$('resourcesDialog').open,true);
+ select(sidebar,'tasks');await turn();
+ assert.equal(p.$('app').dataset.page,'tasks');
+ assert.equal(p.$('resourcesDialog').open,false);
+ assert.ok(p.$('assignmentsWorkspace').contains(p.$('leaders')));
+ select(mobile,'more');
+ assert.equal(p.$('app').dataset.page,'more');
+ select(mobile,'home');
+ assert.equal(p.$('app').dataset.page,'home');
+ assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
+});

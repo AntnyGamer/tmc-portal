@@ -209,14 +209,14 @@
  function openAnnouncements(force=false){
   if(!authenticated())return;
   toggleAccountMenu(false);
-  if(!alertDialog.open)alertDialog.showModal();
+  showPortalPage(alertDialog,'announcements');
   $('announcementsNew').classList.toggle('hidden',!state.admin);
   $('rulesReview').classList.toggle('hidden',!state.admin);
   refreshAnnouncementList(force);refreshRules();
  }
  async function openReport(kind,id){
   if(!authenticated()||!state.admin)return;
-  if(!alertDialog.open)alertDialog.showModal();
+  showPortalPage(alertDialog,'announcements');
   $('acknowledgmentsReport').classList.remove('hidden');
   $('acknowledgmentsReportContent').textContent='Loading responses…';
   $('acknowledgmentsReportHeading').textContent='Acknowledgments';
