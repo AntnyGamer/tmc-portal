@@ -48,6 +48,11 @@ test('large folders expose bounded pages without an item limit, including empty 
  assert.equal(calls.length,before,'malformed cursors fail before Drive access');
 });
 
+test('malformed resource listings still fail instead of appearing empty',async()=>{
+ const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data:{files:'malformed listing'}})});
+ await assert.rejects(drive.browse(),TypeError);
+});
+
 test('the reader lists direct files and folders, but never Drive shortcuts',async()=>{
  let sent;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{

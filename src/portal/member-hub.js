@@ -68,20 +68,18 @@ function registerMemberHub(app, dependencies) {
   const rows = [...favorites.slice(0,8),...storedRows.filter(row=>row.section==='recent')];
   const checked = new Map();
   const paths = new Map();
-  function locate(id) {
-   if (!checked.has(id)) checked.set(id,drive.locate(id,paths).catch(error => {
-    if (error.status === 404) return null;
-    throw error;
-   }));
-   return checked.get(id);
-  }
   const items = {favorites:[],recent:[],...(favorites.length>8?{nextOffset:offset+8}:{})};
-  // Bound simultaneous Google requests even when each section is full.
-  for (let index=0;index<rows.length;index+=4) {
-   await Promise.all(rows.slice(index,index+4).map(row => locate(row.file_id)));
+  // A favorite may also be recent. Schedule each file only once, with up to
+  // four concurrent Google lookups; preserve each section's original order.
+  const ids = [...new Set(rows.map(row=>row.file_id))];
+  for (let index=0;index<ids.length;index+=4) {
+   await Promise.all(ids.slice(index,index+4).map(async id=>{
+    try { checked.set(id,await drive.locate(id,paths)); }
+    catch(error) { if(error.status!==404)throw error; }
+   }));
   }
   for (const row of rows) {
-   const result = await checked.get(row.file_id);
+   const result = checked.get(row.file_id);
    if (result) items[row.section].push(result.file);
   }
   res.json(items);

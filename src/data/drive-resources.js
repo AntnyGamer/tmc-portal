@@ -145,7 +145,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
-  return {files:(data.files||[]).filter(file=>!reservedName(file?.name)).map(safeFile).filter(Boolean),path,nextPageToken:data.nextPageToken||null};
+  const files=[];
+  (data.files||[]).forEach(file=>{
+   if(reservedName(file?.name))return;
+   const safe=safeFile(file);
+   if(safe)files.push(safe);
+  });
+  return {files,path,nextPageToken:data.nextPageToken||null};
  }
  // Take a complete, validated snapshot of all file IDs below the resource
  // root. PostgreSQL tracks first availability, so moving existing files

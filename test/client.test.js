@@ -43,6 +43,20 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 }
 
 
+test('navigation uses accessible SVG arrows instead of text glyphs',()=>{
+ const document=new JSDOM(html).window.document;
+ const homes=document.querySelectorAll('[data-portal-panel] .close');
+ const homeButtons=[...homes].filter(button=>button.getAttribute('aria-label')==='Return to overview');
+ assert.equal(homeButtons.length,5);
+ for(const button of homeButtons){assert.equal(button.textContent.trim(),'Home');assert.ok(button.querySelector('svg.ui-arrow[aria-hidden="true"] path'));}
+ assert.equal(document.querySelectorAll('.archive-toggle summary svg.arrow[aria-hidden="true"]').length,3);
+ assert.equal(document.querySelectorAll('.public-roles-link svg.ui-arrow[aria-hidden="true"]').length,2);
+ assert.ok(document.querySelector('.rules-acknowledgment a svg.ui-arrow'));
+ const roles=new JSDOM(fs.readFileSync(path.join(root,'public/roles.html'),'utf8')).window.document;
+ assert.ok(roles.querySelector('.portal-link svg.ui-arrow[aria-hidden="true"] path'));
+ assert.ok(roles.querySelector('.public-footer a svg.ui-arrow[aria-hidden="true"] path'));
+});
+
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
   json({people:[{id:'2',name:'New Member',has_password:false},{id:'3',name:'Existing Member',has_password:true}]}):undefined);
@@ -1157,7 +1171,7 @@ test('older activity pages append without rebuilding displayed entries',async t=
 });
 
 test('activity history stays collapsed and administrator-only until opened',async t=>{
- const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member',created_at:'2026-11-14T21:00:00Z'}],nextCursor:null}):undefined);
+ const p=await portal(t,url=>url==='/api/activity'?json({items:[{id:'1',actor_name:'Test Admin',action:'task_reassigned',subject:'Prepare event',detail:'Reassigned to Member; Status: future → current; Renamed from <old → name>',created_at:'2026-11-14T21:00:00Z'},{id:'2',actor_name:'Test Admin',action:'person_edited',subject:'Member',detail:'Roles: Historical & <Special> Secretary → President',created_at:'2026-11-14T20:00:00Z'},{id:'3',actor_name:'Test Admin',action:'task_created',subject:'Other',detail:'Keep literal → in this text',created_at:'2026-11-14T19:00:00Z'}],nextCursor:null}):undefined);
  p.activate();
  assert.equal(p.$('activityToggle').open,false);
  assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,0);
@@ -1165,6 +1179,15 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  await turn();await turn();
  assert.equal(p.requests.filter(r=>r.url.startsWith('/api/activity')).length,1);
  assert.match(p.$('activityEntries').textContent,/Test Admin.*Prepare event/);
+ const entries=p.$('activityEntries').querySelectorAll('.activity-entry');
+ assert.equal(entries[0].querySelectorAll('svg[role="img"][aria-label="to"]').length,1);
+ assert.match(entries[0].textContent,/<old → name>/);
+ assert.equal(entries[0].querySelector('old'),null);
+ assert.ok(entries[1].querySelector('svg[aria-label="to"] path'));
+ assert.match(entries[1].textContent,/Historical & <Special> Secretary/);
+ assert.equal(entries[1].querySelector('special'),null);
+ assert.equal(entries[2].querySelector('svg'),null);
+ assert.match(entries[2].textContent,/Keep literal → in this text/);
  await p.client.lockPortal();
  assert.equal(p.$('activityEntries').textContent,'');
  assert.equal(p.$('activityToggle').open,false);
@@ -1838,6 +1861,23 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  await p.client.lockPortal();
  assert.equal(p.$('hubDialogContent').textContent,'');
  assert.equal(p.$('hubEvents').textContent,'');
+});
+
+test('event editor preserves both occurrences of a repeated local time',async t=>{
+ const item={id:'42',kind:'event',title:'Clock change',description:'Test DST',mode:'remote',
+  starts_at:'2026-11-01T05:30:00.000Z',ends_at:'2026-11-01T06:30:00.000Z',
+  location:'',meeting_url:'',time_zone:'America/New_York',capacity:null,taken:0};
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
+  if(url==='/api/hub/events/42')return json({item,canManage:true});
+ },{withHub:true});
+ p.w.location.hash='#event-42';p.activate();await turn();await turn();
+ const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ assert.ok(editor);
+ assert.equal(editor.elements.starts.value,'2026-11-01T01:30');
+ assert.equal(editor.elements.ends.value,'2026-11-01T01:30');
+ assert.equal(editor.elements.occurrence.value,'earlier');
+ assert.equal(editor.elements.end_occurrence.value,'later');
 });
 
 test('top member Resources opens the library and a later-page resource deep link focuses the right file',async t=>{
@@ -2594,6 +2634,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
+ assert.ok(p.$('resourcesPath').querySelector('.separator[aria-hidden="true"] svg.ui-arrow path'));
  const uploaded=p.$('resourcesList').querySelector('a[download]');
  assert.match(uploaded.href,/scope=member/);
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
@@ -3451,7 +3492,10 @@ test('members and volunteers share a private profile-only layout',async t=>{
    tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
           {id:'42',person_id:'22',title:'Private peer assignment',status:'current'},
           {id:'43',person_id:'21',title:'Upcoming assignment',status:'future'},
-          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'}]});
+          {id:'44',person_id:'21',title:'Overdue assignment',status:'current',due_date:'2020-01-01'},
+          {id:'45',person_id:'22',title:'Overdue peer assignment',status:'current',due_date:'2020-01-01'},
+          {id:'46',person_id:'21',title:'Completed assignment',status:'completed',due_date:'2020-01-01'},
+          {id:'47',person_id:'21',title:'Repeating assignment',status:'current',repeat_days:7,due_date:'2020-01-01'}]});
   p.client.screen('member');
   assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
   assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
@@ -3461,7 +3505,7 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
   assert.equal(p.$('profileParticipation').textContent,'Remote');
-  assert.equal(p.$('profileCurrent').textContent,'2');
+  assert.equal(p.$('profileCurrent').textContent,'3');
   assert.equal(p.$('profileFuture').textContent,'1');
   assert.equal(p.$('profileOverdue').textContent,'1');
   assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);

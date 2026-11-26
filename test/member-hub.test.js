@@ -14,9 +14,11 @@ const files = new Map([
  ['secret-file-123',{id:'secret-file-123',name:'Private leadership file.pdf',mimeType:'application/pdf'}]
 ]);
 const missing = () => Object.assign(Error('Resource not found.'),{status:404});
+const resourceLookups=[];
 driveModule.createResourceDrive = ({folderId}) => ({
  enabled:()=>true,
  async locate(id) {
+  resourceLookups.push(id);
   const restricted = Boolean(folderId);
   if (!files.has(id) || restricted !== id.startsWith('secret')) throw missing();
   return {file:files.get(id),path:[{id:'portal-root',name:'Resources'},{id:'child-folder-123',name:'Guides'}]};
@@ -351,7 +353,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes',viewed:true})).status,400);
   assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:'yes'})).status,400);
   assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:true})).status,200);
+  resourceLookups.length=0;
   const saved=await hub('resources','member');
+  assert.deepEqual(resourceLookups,[file],'a favorite that is also recent is checked once per request');
   assert.equal(saved.body.favorites[0].id,file);
   assert.equal(saved.body.recent[0].id,file);
   assert.deepEqual((await hub('resources','peer')).body,{favorites:[],recent:[]});
