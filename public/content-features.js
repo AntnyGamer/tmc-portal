@@ -58,7 +58,11 @@
    try{
     const result=await api('/api/announcements'+(focus?'?focus='+focus:''));
     if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
-    f.items=Array.isArray(result.items)?result.items:[];
+    // Reads are permanent for this account, even when an announcement is
+    // edited. An older GET may finish after a successful read POST.
+    const alreadyRead=new Set(f.items.filter(item=>item.is_read).map(item=>item.id));
+    f.items=Array.isArray(result.items)?result.items.map(item=>
+     !item.is_read&&alreadyRead.has(item.id)?{...item,is_read:true}:item):[];
     recalc();
     renderAnnouncements();
     $('announcementsList').hidden=false;
@@ -67,7 +71,10 @@
      const id=f.targetAnnouncementId;f.targetAnnouncementId=null;
      const row=document.getElementById('announcement-'+id);
      if(row){
-      row.classList.add('hub-highlight');row.focus({preventScroll:true});row.scrollIntoView?.({block:'center'});
+      row.classList.add('hub-highlight');row.focus({preventScroll:true});
+      // The focused endpoint returns this announcement first. Scroll only
+      // the inner list instead of moving the outer modal and page.
+      $('announcementsList').scrollTop=0;
       const item=f.items.find(entry=>entry.id===id);
       if(item&&!item.is_read){
        try{
