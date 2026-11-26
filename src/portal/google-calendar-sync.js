@@ -57,7 +57,7 @@ function calendarClient({id,credentials}){
  return async (method,eventId,data,etag)=>{
   const url=eventId?base+'/'+encodeURIComponent(eventId):base;
   const response=await client.request({url,method,data,timeout:10000,retry:false,
-   ...(method==='GET'?{}:{params:{sendUpdates:'none'}}),
+   ...(method==='GET'?(eventId?{}:{params:{fields:'accessRole',maxResults:1}}):{params:{sendUpdates:'none'}}),
    ...(etag?{headers:{'If-Match':etag}}:{})});
   return response.data;
  };
@@ -129,6 +129,12 @@ async function syncPending(pool,id,request,log=console.error){
      WHERE older.calendar_id=q.calendar_id AND older.item_id=q.item_id AND NOT older.active
       AND older.desired_revision<>older.synced_revision)))
    ORDER BY q.active,q.retry_at,q.item_id LIMIT 5`,[id]);
+  // A missing event can also mean the calendar is inaccessible. Verify
+  // writable access before treating a 404 as an acknowledged deletion.
+  if(rows.length){
+   const access=await request('GET',null);
+   if(!['writer','owner'].includes(access?.accessRole))throw Error('Google Calendar is not writable.');
+  }
   for(const row of rows){
    const keys=[id,row.item_id,row.publication_revision,row.desired_revision];
    try{
@@ -149,7 +155,8 @@ function startGoogleCalendarSync(pool){
  let settings;
  try{settings=config();}catch(error){console.error(error.message);return ()=>{};}
  if(!settings)return ()=>{};
- const request=calendarClient(settings);
+ let request;
+ try{request=calendarClient(settings);}catch{console.error('Google Calendar authentication could not initialize.');return ()=>{};}
  let running=false,stopped=false;
  const tick=async()=>{
   if(running||stopped)return;

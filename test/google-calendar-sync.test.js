@@ -1,7 +1,8 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {config,eventId,eventData,syncEvent}=require('../src/portal/google-calendar-sync');
+const {schema,config,eventId,eventData,syncEvent,syncPending}=require('../src/portal/google-calendar-sync');
+const {PGlite}=require('@electric-sql/pglite');
 const calendar='example@group.calendar.google.com';
 const row={item_id:'42',publication_revision:1,desired_revision:1,active:true,title:'Trivia night',
  starts_at:'2026-12-01T23:30:00Z',ends_at:'2026-12-02T01:00:00Z',description:'PRIVATE',meeting_url:'PRIVATE'};
@@ -66,4 +67,63 @@ test('unrelated entries are never overwritten or deleted and API errors are retr
   assert.deepEqual(calls,['GET']);
  }
  await assert.rejects(syncEvent(async()=>{throw error(403);},calendar,row),/synthetic API error/);
+});
+
+test('persistent calendar queue backfills, retries, withdraws and republishes without leaking restricted events',async t=>{
+ const db=await PGlite.create();
+ t.after(()=>db.close());
+ const pool={connect:async()=>({query:db.query.bind(db),release(){}})};
+ await db.exec(`CREATE TABLE hub_activities (
+  id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
+  published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
+  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ);
+ `+schema);
+ await db.exec(`INSERT INTO hub_activities VALUES
+  (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+  (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+  (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+  (4,'opportunity','Opportunity','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
+ const remote=new Map(),calls=[];
+ let fail=true,access='writer';
+ const request=async(method,id,data)=>{
+  calls.push({method,id,data});
+  if(method==='GET'&&!id)return {accessRole:access};
+  if(method==='GET'){if(!remote.has(id))throw error(404);return remote.get(id);}
+  if(method==='POST'){
+   if(fail){fail=false;throw error(503);}
+   assert.equal(remote.has(data.id),false);
+   remote.set(data.id,{...data,etag:'1'});return remote.get(data.id);
+  }
+  if(method==='PATCH'){remote.set(id,{...remote.get(id),...data});return remote.get(id);}
+  if(method==='DELETE'){remote.delete(id);return;}
+ };
+ const tick=()=>syncPending(pool,calendar,request,()=>{});
+ await tick();
+ assert.equal(remote.size,0);
+ let {rows}=await db.query('SELECT * FROM hub_google_calendar_sync');
+ assert.equal(rows.length,1);assert.equal(rows[0].synced_revision,0);
+ await db.exec('UPDATE hub_google_calendar_sync SET retry_at=NOW()');
+ await tick();
+ const oldId=[...remote.keys()][0];
+ assert.equal(remote.get(oldId).summary,'Public original');
+ await db.exec("UPDATE hub_activities SET title='Public edit',revision=2 WHERE id=1");
+ await tick();
+ assert.equal(remote.get(oldId).summary,'Public edit');
+ await db.exec("UPDATE hub_activities SET title='New private title',audience='leadership',published=FALSE,revision=3 WHERE id=1");
+ access='reader';
+ await assert.rejects(tick(),/not writable/);
+ assert.equal(remote.size,1);
+ access='writer';await tick();
+ assert.equal(remote.size,0);
+ await db.exec("UPDATE hub_activities SET title='Published again',audience='all',published=TRUE,revision=4 WHERE id=1");
+ await tick();
+ const newId=[...remote.keys()][0];
+ assert.notEqual(newId,oldId);assert.equal(remote.get(newId).summary,'Published again');
+ await db.exec("UPDATE hub_activities SET archived_at=NOW(),revision=5 WHERE id=1");
+ await tick();
+ assert.equal(remote.size,0);
+ assert.doesNotMatch(JSON.stringify(calls),/New private title|Restricted title|Unpublished title|Opportunity/);
+ ({rows}=await db.query('SELECT active,desired_revision,synced_revision FROM hub_google_calendar_sync ORDER BY publication_revision'));
+ assert.equal(rows.length,2);
+ assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision));
 });
