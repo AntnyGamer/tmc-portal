@@ -206,6 +206,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const changed=(await call('/tmc-events.ics')).body;
   assert.ok(changed.includes('UID:'+uid));
   assert.match(changed,/SUMMARY:Rescheduled public TMC workshop/);
+  const movedPrivate={...edit,title:'New private title',audience:'leadership',published:false,revision:2};
+  assert.equal((await hub('events/'+id,'events','PATCH',movedPrivate)).status,200);
+  const withdrawn=(await call('/tmc-events.ics')).body;
+  assert.ok(withdrawn.includes('UID:'+uid));
+  assert.match(withdrawn,/STATUS:CANCELLED/);
+  assert.doesNotMatch(withdrawn,/New private title/);
+  assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',published:true,revision:3})).status,200);
+  const republished=(await call('/tmc-events.ics')).body;
+  assert.match(republished,/SUMMARY:Public again/);
+  assert.doesNotMatch(republished,/STATUS:CANCELLED/);
   await hub('events/'+id,'events','DELETE');
   const cancelled=(await call('/tmc-events.ics')).body;
   assert.ok(cancelled.includes('UID:'+uid));
@@ -232,6 +242,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub(base+'/participants/4','member','PATCH',{minutes:90})).status,403);
   assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{minutes:90})).status,200);
   assert.ok((await hub('profile','member')).body.history.some(row=>row.minutes===90));
+  assert.ok((await call('/api/notifications','member')).body.notifications.some(row=>row.task_id===personal.task_id&&row.kind==='assigned'));
+  assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{response:'withdrawn'})).status,200);
+  assert.equal((await hub(base+'/response','member','POST',{response:'join'})).body.task_id,personal.task_id);
+  assert.equal((await hub(base+'/participants/4','volunteer','PATCH',{response:'approved'})).status,200);
+  assert.equal((await hub(base,'member')).body.item.task_id,personal.task_id);
+  const repeated=(await database.query("SELECT reason FROM hub_notices WHERE person_id=4 AND kind='opportunity' AND target_id=$1",[id])).rows;
+  assert.equal(repeated.filter(row=>row.reason.startsWith('approved-')).length,2);
+  assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=4 AND title=$1',[opportunity.title])).rows[0].count,1);
+  assert.equal((await hub(base,'volunteer','DELETE')).status,200);
+  assert.ok((await hub(base,'member')).body.item.archived_at);
  });
 
  await t.test('task deep links and calendar URLs recheck ownership and current availability',async()=>{
@@ -330,6 +350,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   files.delete(file);
   assert.deepEqual((await hub('resources','member')).body,{favorites:[],recent:[]});
   assert.equal((await hub('resources/'+file,'member','PATCH',{favorite:false})).status,200);
+  await database.query(`INSERT INTO hub_resource_shortcuts(person_id,scope,file_id,viewed_at,favorited_at)
+   SELECT 4,'member','test-resource-'||i,NOW()-i*INTERVAL '1 minute',CASE WHEN i=31 THEN NOW() END
+   FROM generate_series(1,31) i`);
+  assert.equal((await hub('resources/test-resource-31','member','PATCH',{favorite:false})).status,200);
+  const {rows:[recent]}=await database.query("SELECT count(*)::int AS count FROM hub_resource_shortcuts WHERE person_id=4 AND scope='member' AND favorited_at IS NULL");
+  assert.equal(recent.count,30);
  });
 
  await t.test('onboarding honors member preferences and cards revoke on deactivation',async()=>{

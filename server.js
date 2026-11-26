@@ -1400,7 +1400,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible?{personId:notice.person_id}:{}),
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
-registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,signingKey:SESSION_KEY});
+registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
 app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});

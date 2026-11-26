@@ -111,7 +111,7 @@ function registerMemberHub(app, dependencies) {
    [actor.personId,scope,id,body.viewed === true,body.favorite ?? null]);
    if (body.favorite === false && !body.viewed) await db.query(`DELETE FROM hub_resource_shortcuts
     WHERE person_id=$1 AND scope=$2 AND file_id=$3 AND viewed_at IS NULL`,[actor.personId,scope,id]);
-   if (body.viewed === true) await db.query(`DELETE FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2
+   if (body.viewed === true || body.favorite === false) await db.query(`DELETE FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2
     AND favorited_at IS NULL AND (viewed_at IS NULL OR file_id IN (
      SELECT file_id FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2 AND viewed_at IS NOT NULL
      AND favorited_at IS NULL ORDER BY viewed_at DESC,file_id OFFSET 30))`,[actor.personId,scope]);

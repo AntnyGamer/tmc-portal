@@ -30,6 +30,13 @@ const schema = `
     OR (kind='opportunity' AND deadline IS NOT NULL)),
   CHECK (NOT published OR (kind='event' AND audience='all'))
  );
+ CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
+  item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  withdrawn_at TIMESTAMPTZ NOT NULL,
+  revision INTEGER NOT NULL
+ );
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
  CREATE TABLE IF NOT EXISTS hub_participation (
@@ -43,6 +50,7 @@ const schema = `
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY(item_id,person_id)
  );
+ ALTER TABLE hub_participation ADD COLUMN IF NOT EXISTS decision_revision INTEGER NOT NULL DEFAULT 0;
  CREATE INDEX IF NOT EXISTS hub_participation_person ON hub_participation(person_id,item_id);
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
@@ -88,15 +96,18 @@ async function guardCapacity(db, item, personId) {
  if (row.count >= item.capacity) throw problem('All available places have been filled.', 409);
 }
 
-async function participationNotice(db, id, actor, response) {
+async function participationNotice(db, id, actor, response, revision) {
  await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
-  VALUES($1,'opportunity',$2,$3) ON CONFLICT DO NOTHING`, [actor, id, response]);
+  VALUES($1,'opportunity',$2,$3) ON CONFLICT DO NOTHING`, [actor, id, response + '-' + revision]);
 }
 
-async function assignOpportunity(db, item, personId, existingId) {
+async function assignOpportunity(db, item, personId, existingId, actor, {recordActivity,sendAssignmentNotice}) {
  if (existingId || !item.make_assignment) return existingId || null;
  const {rows:[task]} = await db.query(`INSERT INTO tasks(person_id,title,notes,status)
   VALUES ($1,$2,left($3,1200),'current') RETURNING id::text`, [personId, item.title, item.description]);
+ const {rows:[assignee]} = await db.query('SELECT name FROM people WHERE id=$1',[personId]);
+ await recordActivity(db,actor,'task_added',item.title,'Assigned to '+(assignee?.name||'member'));
+ await sendAssignmentNotice(db,actor,task.id,personId,item.title,'assigned');
  return task.id;
 }
 
@@ -119,7 +130,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
   WHERE a.kind=$2 AND ($3 OR a.audience='all' OR a.audience=$4)
-   AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND a.kind='event' AND p.response IN ('going','maybe')))
+   AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND ((a.kind='event' AND p.response IN ('going','maybe')) OR (a.kind='opportunity' AND p.response IN ('pending','approved')))))
    AND ($5::bigint IS NULL OR a.id=$5)
    AND (($3 AND $8 AND a.archived_at IS NOT NULL) OR
     (COALESCE(a.ends_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
@@ -145,7 +156,8 @@ async function queueEventReminders(db, personId) {
   ON CONFLICT DO NOTHING`, [personId ?? null]);
 }
 
-function registerActivities(app, {pool, session, requireMember, safeId, recordActivity}) {
+function registerActivities(app, {pool, session, requireMember, safeId, recordActivity, sendAssignmentNotice}) {
+ const assignmentHooks = {recordActivity,sendAssignmentNotice};
  const member = [session, requireMember];
  for (const [kind, area] of [['event','events'], ['opportunity','opportunities']]) {
   const base = '/api/hub/' + area;
@@ -200,6 +212,15 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
      make_assignment=$14,published=$15,revision=revision+1,schedule_revision=schedule_revision+$16,updated_at=NOW()
      WHERE id=$1`, [id, ...values, moved ? 1 : 0]);
+    if (item.published && !values[13]) {
+     // Cancel the formerly public UID without revealing any new private details.
+     await db.query(`INSERT INTO hub_calendar_withdrawals(item_id,starts_at,ends_at,withdrawn_at,revision)
+      VALUES($1,$2,$3,NOW(),$4) ON CONFLICT(item_id) DO UPDATE SET starts_at=EXCLUDED.starts_at,
+      ends_at=EXCLUDED.ends_at,withdrawn_at=EXCLUDED.withdrawn_at,revision=EXCLUDED.revision`,
+     [id,item.starts_at,item.ends_at,item.revision+1]);
+    } else if (values[13]) {
+     await db.query('DELETE FROM hub_calendar_withdrawals WHERE item_id=$1',[id]);
+    }
     if (moved) await notifyParticipants(db, id, kind, 'rescheduled-' + (item.schedule_revision + 1));
     await recordActivity(db, actor, kind + '_updated', values[0]);
    }, area);
@@ -228,7 +249,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (requested === 'withdrawn' && previous?.task_id) throw problem('Contact the organizer to withdraw after an assignment has been created.', 409);
     const response = requested === 'join' ? (item.approval_required ? 'pending' : 'approved') : requested;
     if (['going','approved'].includes(response)) await guardCapacity(db, item, actor.personId);
-    const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id) : null;
+    const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id, actor, assignmentHooks) : (previous?.task_id ?? null);
     await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
      ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,task_id=EXCLUDED.task_id,updated_at=NOW()`,
     [id, actor.personId, response, taskId]);
@@ -266,15 +287,15 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      if (p.response === response) return;
      if (!(p.response === 'pending' && response !== 'withdrawn') && !(p.response === 'approved' && response === 'withdrawn'))
       throw problem('This signup cannot move to that status.', 409);
-     let taskId = null;
+     let taskId = p.task_id;
      if (response === 'approved') {
       if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('The member is ineligible.', 409);
       await guardCapacity(db, item, person);
-      taskId = await assignOpportunity(db, item, person, p.task_id);
+      taskId = await assignOpportunity(db, item, person, p.task_id, actor, assignmentHooks);
      }
-     if (response === 'withdrawn') taskId=p.task_id;
-     await db.query('UPDATE hub_participation SET response=$3,task_id=$4,updated_at=NOW() WHERE item_id=$1 AND person_id=$2', [id, person, response, taskId]);
-     await participationNotice(db, id, person, response);
+     const {rows:[decision]} = await db.query(`UPDATE hub_participation SET response=$3,task_id=$4,updated_at=NOW(),
+      decision_revision=decision_revision+1 WHERE item_id=$1 AND person_id=$2 RETURNING decision_revision`, [id, person, response, taskId]);
+     await participationNotice(db, id, person, response, decision.decision_revision);
     }
     await recordActivity(db, actor, kind + '_participation', item.title);
    }, area);
