@@ -2205,7 +2205,11 @@ for(const [card,shortcut] of [
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{state.view=b.dataset.view;state.overdueOnly=false;state.upcomingOnly=false;render();}));
 $('overdueFilter').addEventListener('click',()=>{if(!state.admin)return;state.upcomingOnly=false;state.overdueOnly=!state.overdueOnly;if(state.overdueOnly)state.view='current';render();});
 $('areaFilter').addEventListener('change',()=>{if(!state.admin)return;const value=$('areaFilter').value;state.peopleFilter=['all','leadership','other'].includes(value)?value:'all';render();});
-$('notificationsButton').addEventListener('click',()=>{const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();});
+$('notificationsButton').addEventListener('click',()=>{
+ if(!authenticated())return;
+ if($('app').dataset.page==='notifications'){navigatePortal('home');return;}
+ const open=$('notificationsPanel').classList.contains('hidden');toggleAccountMenu(false);toggleNotifications(open);if(open)refreshNotifications();
+});
 $('closeNotifications').addEventListener('click',()=>{if($('app').dataset.page==='notifications')navigatePortal('home');else toggleNotifications(false);});
 $('loadNotificationsMore').addEventListener('click',loadOlderNotifications);
 $('markNotificationsRead').addEventListener('click',async()=>{

@@ -3540,6 +3540,10 @@ test('responsive portal routes major workspaces without modal navigation and pre
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const mobile=p.w.document.querySelector('.portal-mobile-nav');
  assert.ok(sidebar);assert.equal(mobile.querySelectorAll('button').length,5);
+ assert.equal(sidebar.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
+ assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
+ assert.equal(sidebar.querySelector('[data-page-link="account"]').hidden,true);
+ assert.equal(sidebar.querySelector('[data-page-link="donations"]').hidden,false);
  const select=(root,key)=>root.querySelector('[data-page-link="'+key+'"]').click();
  select(sidebar,'announcements');await turn();
  assert.equal(p.$('app').dataset.page,'announcements');
@@ -3557,6 +3561,10 @@ test('responsive portal routes major workspaces without modal navigation and pre
  assert.equal(p.$('app').dataset.page,'notifications');
  assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationsHost'));
  assert.equal(p.$('notificationsPanel').classList.contains('hidden'),false);
+ p.$('notificationsButton').click();
+ assert.equal(p.$('app').dataset.page,'home');
+ assert.equal(p.$('notificationsPanel').classList.contains('hidden'),true);
+ select(sidebar,'notifications');await turn();
  select(mobile,'more');
  assert.equal(p.$('app').dataset.page,'more');
  assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationAnchor'));
@@ -3564,4 +3572,26 @@ test('responsive portal routes major workspaces without modal navigation and pre
  select(mobile,'home');
  assert.equal(p.$('app').dataset.page,'home');
  assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
+});
+
+test('portal navigation exposes account overview but not donations to ordinary members',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+ },{withHub:true});
+ p.activate();
+ Object.assign(p.client.state,{admin:false,personId:'2',personName:'Synthetic Member',gateType:'other'});
+ p.client.screen('member');
+ const sidebar=p.w.document.querySelector('.portal-sidebar'),more=p.$('portalMore');
+ for(const nav of [sidebar,more]){
+  assert.equal(nav.querySelector('[data-page-link="account"]').hidden,false);
+  assert.equal(nav.querySelector('[data-page-link="donations"]').hidden,true);
+ }
+ sidebar.querySelector('[data-page-link="tasks"]').click();
+ assert.equal(p.$('app').dataset.page,'tasks');
+ assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('profileAssignments'));
+ sidebar.querySelector('[data-page-link="account"]').click();
+ assert.equal(p.$('app').dataset.page,'account');
+ assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
+ p.$('profilePortalLink').click();
+ assert.equal(p.$('app').dataset.page,'home');
 });
