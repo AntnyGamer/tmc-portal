@@ -44,10 +44,11 @@ function canAccessMembershipCard(){
  const person=state.people.find(p=>same(p.id,state.personId));
  return person?person.other_label!=='volunteer':state.gateType==='leadership';
 }
+const nameInitials=name=>name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
 function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
- $('portalAvatar').textContent=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+ $('portalAvatar').textContent=nameInitials(name);
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  const personal=state.gateType==='other'&&!state.admin;
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
@@ -707,7 +708,7 @@ function render(){
  if(profileOnly){
   const person=state.people.find(p=>same(p.id,state.personId));
   const name=state.personName||person?.name||'My profile';
-  const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+  const initials=nameInitials(name);
   const participation=person?.participation_mode;
   const ownCurrent=tasksFor({id:state.personId},'current');
   const currentCount=ownCurrent.length,futureCount=tasksFor({id:state.personId},'future').length;

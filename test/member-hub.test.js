@@ -142,6 +142,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const result=await hub('dashboard','member');
   assert.deepEqual(result.body.events,[]);
   assert.equal(result.body.onboarding,true);
+  assert.equal(Object.hasOwn(result.body,'canManageEvents'),false);
+  assert.equal(Object.hasOwn(result.body,'canManageOpportunities'),false);
  });
 
  await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{

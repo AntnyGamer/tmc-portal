@@ -4,7 +4,7 @@ const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('.
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
 const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
-const {problem, requiredId, canManage, transaction} = require('./member-hub-common');
+const {problem, requiredId, transaction} = require('./member-hub-common');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
  CREATE TABLE IF NOT EXISTS hub_resource_shortcuts (
@@ -41,8 +41,7 @@ function registerMemberHub(app, dependencies) {
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length])
   ]);
-  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
-   canManageEvents:canManage(user,'events'),canManageOpportunities:canManage(user,'opportunities')});
+  res.json({events,opportunities,onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
