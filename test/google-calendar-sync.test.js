@@ -73,11 +73,12 @@ test('unrelated entries are never overwritten or deleted and API errors are retr
 test('persistent calendar queue backfills, retries, withdraws and republishes without leaking restricted events',async t=>{
  const db=await PGlite.create();
  t.after(()=>db.close());
- let transactionOpen=false;
+ let transactionOpen=false,transactions=0,queries=[];
  const pool={
-  query:(...args)=>db.query(...args),
+  query:(sql,params)=>{queries.push(sql);return db.query(sql,params);},
   connect:async()=>({query:async(sql,params)=>{
-   if(sql==='BEGIN')transactionOpen=true;
+   queries.push(sql);
+   if(sql==='BEGIN'){transactionOpen=true;transactions++;}
    const result=await db.query(sql,params);
    if(sql==='COMMIT'||sql==='ROLLBACK')transactionOpen=false;
    return result;
@@ -112,6 +113,8 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  const tick=()=>syncPending(pool,calendar,request,()=>{});
  await tick();
  assert.equal(remote.size,0);
+ assert.equal(transactions,1,'reconciliation alone needs an explicit transaction');
+ assert.equal(queries.some(sql=>sql.includes('AS drained')),false,'a failed sync needs no queue emptiness check');
  let {rows}=await db.query('SELECT * FROM hub_google_calendar_sync');
  assert.equal(rows.length,1);assert.equal(rows[0].synced_revision,0);
  assert.equal(rows[0].claim_token,null);
@@ -164,8 +167,10 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision&&row.claim_token===null&&row.lease_until===null&&!row.last_error));
  const status=await calendarSyncStatus(pool,credentials);
  assert.equal(status.pending,0);assert.equal(status.failed,0);assert.ok(status.lastSuccessAt);
- const callCount=calls.length;
+ const callCount=calls.length,previousTransactions=transactions,previousQueries=queries.length;
  await tick();
+ assert.equal(transactions-previousTransactions,1);
+ assert.equal(queries.length-previousQueries,6,'idle reconciliation and atomic claim require only six database commands');
  assert.equal(calls.length,callCount,'an idle queue must not send unnecessary Google requests');
  assert.deepEqual(await calendarSyncStatus(pool,credentials),status,'an idle queue must not record a fictitious successful sync');
 });
