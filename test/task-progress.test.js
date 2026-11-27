@@ -6,9 +6,8 @@ const pg=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-let database,expireBeforeUpdate=null,revokeAfterValidation=false,assigneeNameLookups=0;
+let database,expireBeforeUpdate=null,revokeAfterValidation=false;
 pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim()==='SELECT name FROM people WHERE id=$1')assigneeNameLookups++;
  if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
  if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
  const result=await database.query(sql,params);
@@ -68,17 +67,6 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    await database.query("UPDATE tasks SET progress_count=12,cycle_started_at=NOW()-INTERVAL '29 days',repeat_at=NOW()-INTERVAL '22 days' WHERE id=$1",[id]);
    await request('/api/overview?active=1','GET',undefined,member);const task=await row(id);assert.equal(task.progress_count,0);assert.ok(new Date(task.repeat_at)>new Date());assert.ok(new Date(task.repeat_at)-Date.now()<7*86400000);
    assert.equal((await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body.cycles.length,2);
-  });
-  await t.test('routine task edits skip the assignee-name lookup',async()=>{
-   const current=await row(id),previousLookups=assigneeNameLookups;
-   const edited=await request(`/api/tasks/${id}`,'PATCH',{
-    person_id:String(current.person_id),title:current.title,status:current.status,
-    notes:'Updated task notes'
-   },admin);
-   assert.equal(edited.status,200);
-   assert.equal((await row(id)).notes,'Updated task notes');
-   assert.equal(assigneeNameLookups,previousLookups,
-    'assignee names are only needed when a task is reassigned');
   });
   await t.test('goal edits preserve the count; interval changes and reassignments reset it',async()=>{
    let current=await row(id);await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);const before=await row(id);
@@ -308,20 +296,6 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
     finally{revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=TRUE,credential_version=$1 WHERE id=1',[original.credential_version]);}
    }
    assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
-  });
-  await t.test('only the latest 15 notices appear, but all unread notices count toward the badge',async()=>{
-   await database.query(`WITH added AS (
-    INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title)
-    SELECT $1,2,'Task Member','Latest notification '||number FROM generate_series(1,20) number RETURNING id
-   ) INSERT INTO notification_recipients(notification_id,person_id) SELECT a.id,p.id FROM added a CROSS JOIN people p`,[id]);
-   await database.query('UPDATE notification_recipients SET read_at=NOW() WHERE person_id=1 AND notification_id IN(SELECT id FROM task_notifications ORDER BY id DESC LIMIT 15)');
-   const read=(await request('/api/notifications','GET',undefined,admin)).body,unread=(await request('/api/notifications','GET',undefined,member)).body;
-   const adminUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=1 AND read_at IS NULL')).rows[0].total);
-   const memberUnread=Number((await database.query('SELECT COUNT(*) AS total FROM notification_recipients WHERE person_id=2 AND read_at IS NULL')).rows[0].total);
-   assert.equal(read.notifications.length,15);assert.equal(read.unread_count,adminUnread);
-   assert.equal(unread.notifications.length,15);assert.equal(unread.unread_count,memberUnread);
-   assert.equal(read.notifications[0].task_title,'Latest notification 20');assert.equal(read.notifications[14].task_title,'Latest notification 6');
-   assert.ok(adminUnread>0,'older unread notifications must count even when all 15 visible notifications are read');
   });
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });

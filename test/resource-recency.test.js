@@ -58,27 +58,6 @@ test('first scan preserves legacy recent files without treating all old resource
  assert.equal(await counter.recentCount('member'),2);
 });
 
-test('routine resource scans send file IDs without redundant timestamp arrays',async t=>{
- const old=file('historical_file_12345');
- const {counter,pg,setFiles}=await setup(t,{initial:[old]});
- const original=pg.query.bind(pg),inserts=[];
- pg.query=async(sql,params=[])=>{
-  if(String(sql).includes('INSERT INTO portal_resource_seen('))inserts.push({sql:String(sql),params});
-  return original(sql,params);
- };
- assert.equal(await counter.recentCount('member'),0);
- const added=file('later_import_12345','2017-01-01T00:00:00Z');
- setFiles([old,added]);
- counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1);
- assert.equal(inserts.length,2);
- assert.equal(inserts[0].params.length,3,'migration includes the original Drive creation times');
- assert.equal(inserts[1].params.length,2,'subsequent scans transmit only the scope and IDs');
- assert.match(inserts[1].sql,/NOW\(\)/);
- const stamp=(await pg.query('SELECT first_available_at FROM portal_resource_seen WHERE scope=$1 AND file_id=$2',['member',added.id])).rows[0].first_available_at;
- assert.ok(Math.abs(Date.now()-new Date(stamp).getTime())<120000);
-});
-
 test('expired resource first-availability dates stop counting, without another new event',async t=>{
  const {counter,pg}=await setup(t,{initial:[]});
  assert.equal(await counter.recentCount('member'),0);

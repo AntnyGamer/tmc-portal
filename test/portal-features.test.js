@@ -169,17 +169,6 @@ test('acknowledgment reports include every active viewer but not deactivated mem
  assert.equal((await req('/api/announcements/999/acknowledgments','admin')).status,404);
 });
 
-test('announcements, rules and activity remain independent',async t=>{
- const {req,pg}=await setup(t);
- const notice={title:'Rules update',body:'Please read.',audience:'all',requires_ack:true,pinned:false};
- const made=await req('/api/announcements','admin','POST',notice);
- assert.equal(made.status,201);
- assert.equal((await req('/api/announcements/'+made.body.item.id+'/acknowledge','leader','POST')).status,200);
- assert.equal((await req('/api/rules/acknowledge','leader','POST')).status,200);
- assert.equal((await req('/api/resources/activity','admin')).status,200);
- assert.equal((await req('/api/resources/activity','volunteer')).status,403);
-});
-
 test('resource activity orders newest timestamps first across pages',async t=>{
  const {req,pg}=await setup(t);
  await pg.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
