@@ -187,11 +187,13 @@ test('notification setup saves email and device push choices after a user click'
  assert.equal(p.$('notificationSetupMessage').textContent,'','Do not display the extra default instructional message');
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
   assert.equal(p.$(id).checked,true);
+ assert.equal(p.$('setupInactivityEmail').checked,false,'inactivity reminders require a separate opt-in');
+ p.$('setupInactivityEmail').checked=true;
  p.$('setupEmailAddress').value='member@example.org';
  p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
  assert.equal(requestsForPermission,1,'permission must follow user submission');
- assert.deepEqual(postEmail,{email:'member@example.org',enabled:true,announcementsEnabled:true});
+ assert.deepEqual(postEmail,{email:'member@example.org',enabled:true,announcementsEnabled:true,inactivityEnabled:true});
  assert.deepEqual(postPush,{endpoint,tasksEnabled:true,announcementsEnabled:true});
  assert.equal(p.$('notificationSetupDialog').open,false);
  assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),false);
@@ -2163,7 +2165,7 @@ test('email preferences can enable announcement-only delivery and default it off
  p.$('emailAnnouncementsEnabled').checked=true;
  p.$('emailForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(saved,{email:'member@example.org',enabled:false,announcementsEnabled:true});
+ assert.deepEqual(saved,{email:'member@example.org',enabled:false,announcementsEnabled:true,inactivityEnabled:false});
  assert.equal(p.$('emailDialog').open,false);
 });
 

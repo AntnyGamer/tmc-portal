@@ -20,11 +20,11 @@ function publicPortalOrigin(){
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('PUBLIC_BASE_URL must be an HTTPS origin');
  return url.origin;
 }
-async function sendEmail({to,subject,text,idempotencyKey}){
+async function sendEmail({to,subject,text,html,idempotencyKey}){
  if(!emailAvailable())throw Error('Email delivery is not configured.');
  const response=await fetch('https://api.resend.com/emails',{
   method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
-  body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text}),signal:AbortSignal.timeout(10000)
+  body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text,...(html?{html}:{})}),signal:AbortSignal.timeout(10000)
  });
  // Delivery only uses the HTTP status. Release the unread response stream.
  if(response.body)void response.body.cancel().catch(()=>{});

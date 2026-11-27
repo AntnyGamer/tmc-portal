@@ -76,3 +76,7 @@ Members must sign in again on the new domain and re-enable push notifications or
 Use the pinned Node version. Run `npm ci`, `npm run build` and `npm test` before deployment. Database initialization is additive; back up the full database, not just the original administrator JSON export.
 
 Test administrator, organizer and ordinary member access in staging, including Drive uploads, downloads, previews, video, email and push delivery. Desktop sidebar and mobile bottom navigation share the workspace; restricted actions retain server-side access checks.
+
+### Optional inactivity reminders
+
+Members can opt in to a personalized email after seven days away from the portal in Settings > Email alerts or the first-time notification setup. The seven-day period starts when they enable reminders (after address verification if required); existing accounts are never opted in automatically. Only authenticated foreground visits and interactions count, not background notification polling. A reminder is sent once per absence, with bounded retries if email delivery fails. A new visit begins a new inactivity period. Deactivation and turning off reminders stop delivery. Free hosting sleep can delay scheduled delivery until the service wakes.
