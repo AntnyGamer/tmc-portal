@@ -1,6 +1,6 @@
 'use strict';
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
-const schema=String.raw`
+const schema=`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_last_visit_at TIMESTAMPTZ;
