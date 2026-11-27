@@ -140,3 +140,46 @@ test('resource count refresh reuses the checked-out client rather than waiting o
  assert.equal(await counter.recentCount('member'),1);
  assert.equal(poolReads,2);assert.equal(clientReads,2);assert.equal(checkedOut,false);
 });
+
+test('cache expires at the refresh boundary even when the database response is delayed',async t=>{
+ const base=Date.parse('2026-11-01T00:00:00Z');
+ let now=base,reads=0;
+ t.mock.method(Date,'now',()=>now);
+ const pool={async query(){
+  reads++;
+  const checked_at=new Date(now);
+  now+=500;
+  return {rows:[{checked_at,scanned_at:new Date(base-299000),count:1,oldest:new Date(base-1000)}]};
+ }};
+ const drive={enabled:()=>true,async scanResourceFiles(){throw Error('Refresh required');}};
+ const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ assert.equal(await counter.recentCount('member'),1);
+ now=base+999;
+ assert.equal(await counter.recentCount('member'),1);
+ assert.equal(reads,1);
+ now=base+1000;
+ await assert.rejects(counter.recentCount('member'),/Refresh required/);
+ assert.equal(reads,2);
+});
+
+test('cache expires when the oldest resource reaches seven days',async t=>{
+ const base=Date.parse('2026-11-01T00:00:00Z');
+ let now=base,reads=0;
+ t.mock.method(Date,'now',()=>now);
+ const oldest=base-7*86400000+1000;
+ const pool={async query(){
+  reads++;
+  const checked_at=new Date(now);
+  const count=now<oldest+7*86400000?1:0;
+  now+=500;
+  return {rows:[{checked_at,scanned_at:new Date(base),count,oldest:count?new Date(oldest):null}]};
+ }};
+ const drive={enabled:()=>true,async scanResourceFiles(){throw Error('Unexpected scan');}};
+ const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ assert.equal(await counter.recentCount('member'),1);
+ now=base+999;
+ assert.equal(await counter.recentCount('member'),1);
+ now=base+1000;
+ assert.equal(await counter.recentCount('member'),0);
+ assert.equal(reads,2);
+});

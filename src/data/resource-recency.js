@@ -30,13 +30,14 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   return state.get(scope);
  };
  async function readState(scope,database=pool){
+  const requestedAt=Date.now();
   const {rows:[row]}=await database.query(`SELECT
    NOW() AS checked_at,
    (SELECT scanned_at FROM portal_resource_scans WHERE scope=$1) AS scanned_at,
    COUNT(*)::integer AS count,MIN(first_available_at) AS oldest
    FROM portal_resource_seen
    WHERE scope=$1 AND present=TRUE AND first_available_at>NOW()-INTERVAL '7 days'`,[scope]);
-  return {checkedAt:new Date(row.checked_at).getTime(),
+  return {requestedAt,checkedAt:new Date(row.checked_at).getTime(),
    scannedAt:row.scanned_at?new Date(row.scanned_at).getTime():0,
    count:Number(row.count),expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
  }
@@ -98,7 +99,7 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
     if(invalidation!==entry.invalidation)continue;
     entry.invalidation=null;
     entry.value=result.count;
-    entry.until=Date.now()+Math.max(0,Math.min(CACHE_MS,result.expires-result.checkedAt,refreshMs+result.scannedAt-result.checkedAt));
+    entry.until=result.requestedAt+Math.min(CACHE_MS,result.expires-result.checkedAt,refreshMs+result.scannedAt-result.checkedAt);
     return result.count;
    }
   })();
