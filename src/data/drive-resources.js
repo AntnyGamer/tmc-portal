@@ -195,7 +195,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }
    }while(pageToken);
   }
-  while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
+  const active=new Map();
+  try{
+   while(queue.length||active.size){
+    while(queue.length&&active.size<4){
+     const folder=queue.shift();
+     active.set(folder,scanFolder(folder).then(()=>folder));
+    }
+    active.delete(await Promise.race(active.values()));
+   }
+  }finally{await Promise.allSettled(active.values());}
   return [...files.values()];
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){

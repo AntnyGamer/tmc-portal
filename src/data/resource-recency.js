@@ -26,7 +26,7 @@ const OLD_DATE='2000-01-01T00:00:00.000Z';
 function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS}){
  const state=new Map();
  const get=scope=>{
-  if(!state.has(scope))state.set(scope,{value:null,until:0,pending:null,generation:0,force:false});
+  if(!state.has(scope))state.set(scope,{value:null,until:0,pending:null,invalidation:null});
   return state.get(scope);
  };
  async function readState(scope,database=pool){
@@ -41,24 +41,22 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    count:Number(row.count),expires:row.oldest?new Date(row.oldest).getTime()+WEEK_MS:Infinity};
  }
  async function sync(scope,force){
-  const drive=drives[scope];
   const prior=await readState(scope);
   if(!force&&prior.scannedAt&&prior.checkedAt-prior.scannedAt<refreshMs)return prior;
-  const started=prior.checkedAt;
   // Fetch a complete snapshot *before* changing the database. Failed Drive
   // scans never partially mark resources as missing.
-  const files=await drive.scanResourceFiles({includeCreatedTime:!prior.scannedAt});
+  const files=await drives[scope].scanResourceFiles({includeCreatedTime:!prior.scannedAt});
   const ids=files.map(file=>file.id);
   const client=await pool.connect();
   let inTransaction=false;
   try{
    await client.query('BEGIN');inTransaction=true;
-   await client.query('INSERT INTO portal_resource_scans(scope) VALUES($1) ON CONFLICT(scope) DO NOTHING',[scope]);
+   if(!prior.scannedAt)await client.query('INSERT INTO portal_resource_scans(scope) VALUES($1) ON CONFLICT(scope) DO NOTHING',[scope]);
    const {rows:locked}=await client.query('SELECT scanned_at,NOW() AS checked_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
    const previous=locked[0]?.scanned_at?new Date(locked[0].scanned_at).getTime():0;
    const checkedAt=new Date(locked[0].checked_at).getTime(),cutoff=checkedAt-WEEK_MS;
    // A concurrent instance may have finished a fresher scan while we waited.
-   if(previous&&previous>=started){
+   if(previous&&previous>=prior.checkedAt){
     await client.query('COMMIT');inTransaction=false;
     return await readState(scope,client);
    }
@@ -68,14 +66,16 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
     return created>=cutoff&&created<=checkedAt?file.createdTime:OLD_DATE;
    }):null;
    // Send timestamps only for the migration snapshot. Later scans send IDs
-   // alone and let PostgreSQL timestamp new entries consistently.
-   if(ids.length)await client.query(`INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
+   // alone and let PostgreSQL timestamp new entries consistently. The two
+   // mutations touch disjoint file IDs, so they can share one SQL round trip.
+   await client.query(`WITH removed AS (
+    UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))
+   ), added AS (INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
     SELECT $1, entries.id, ${baseline?'entries.available':'NOW()'}, TRUE
     FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
     ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
-    WHERE portal_resource_seen.present=FALSE`,baseline?[scope,ids,dates]:[scope,ids]);
-   await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
-   await client.query('UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1',[scope]);
+    WHERE portal_resource_seen.present=FALSE
+   ) UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1`,baseline?[scope,ids,dates]:[scope,ids]);
    await client.query('COMMIT');inTransaction=false;
    return await readState(scope,client);
   }catch(error){
@@ -87,30 +87,29 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   if(!Object.hasOwn(drives,scope))throw Error('Invalid resource scope');
   if(!drives[scope].enabled())throw Error('Member resources are not connected yet.');
   const entry=get(scope);
-  const now=Date.now();
-  if(entry.value!==null&&now<entry.until)return entry.value;
+  if(entry.value!==null&&Date.now()<entry.until)return entry.value;
   if(entry.pending)return entry.pending;
   const pending=(async()=>{
    // Restart if a portal upload or deletion invalidates a scan in flight.
    // Two consecutive invalidations still lead to one final current count.
    for(;;){
-    const generation=entry.generation,force=entry.force;
-    const result=await sync(scope,force);
-    if(generation!==entry.generation)continue;
-    entry.force=false;
+    const invalidation=entry.invalidation;
+    const result=await sync(scope,Boolean(invalidation));
+    if(invalidation!==entry.invalidation)continue;
+    entry.invalidation=null;
     entry.value=result.count;
-    entry.until=Date.now()+Math.max(0,Math.min(CACHE_MS,result.expires-result.checkedAt));
+    entry.until=Date.now()+Math.max(0,Math.min(CACHE_MS,result.expires-result.checkedAt,refreshMs+result.scannedAt-result.checkedAt));
     return result.count;
    }
   })();
   entry.pending=pending;
   try{return await pending;}
-  finally{if(entry.pending===pending)entry.pending=null;}
+  finally{entry.pending=null;}
  }
  function invalidate(scope){
   if(!Object.hasOwn(drives,scope))return;
   const entry=get(scope);
-  entry.value=null;entry.until=0;entry.force=true;entry.generation++;
+  entry.value=null;entry.until=0;entry.invalidation={};
  }
  return {recentCount,invalidate};
 }

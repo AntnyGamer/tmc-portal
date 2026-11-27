@@ -648,3 +648,29 @@ test('malformed Drive listings never masquerade as empty resource folders',async
   await assert.rejects(drive.scanResourceFiles(),/incomplete resource listing/);
  }
 });
+
+test('snapshot fills a freed request slot without waiting for slower siblings',async()=>{
+ const folders=Array.from({length:5},(_,i)=>'resource_folder_'+i);
+ const started=[];
+ let releaseSlow,active=0,peak=0;
+ const slow=new Promise(resolve=>{releaseSlow=resolve;});
+ const drive=createResourceDrive({folderId:FOLDER,request:async({params})=>{
+  const parent=params.q.split("'")[1];
+  if(parent===FOLDER)return {data:{files:folders.map(id=>({id,name:id,mimeType:'application/vnd.google-apps.folder',parents:[FOLDER]}))}};
+  started.push(parent);
+  peak=Math.max(peak,++active);
+  try{
+   if(parent===folders[0])await slow;
+   else await new Promise(setImmediate);
+   return {data:{files:[{id:parent+'_file',name:'File',mimeType:'application/pdf',parents:[parent]}]}};
+  }finally{active--;}
+ }});
+ const pending=drive.scanResourceFiles();
+ try{
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.ok(started.includes(folders[4]),'the fifth folder starts while the first remains blocked');
+  assert.equal(peak,4,'never exceed four concurrent folder requests');
+ }finally{releaseSlow();}
+ assert.deepEqual((await pending).map(file=>file.id).sort(),folders.map(id=>id+'_file').sort());
+});

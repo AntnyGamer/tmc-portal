@@ -53,6 +53,13 @@ test('first scan preserves legacy recent files without treating all old resource
  await pg.query("UPDATE portal_resource_seen SET first_available_at=NOW()-INTERVAL '8 days' WHERE file_id=$1",[imported.id]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),1,'expired files stop counting while still available');
+ setFiles([]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),0,'an empty complete snapshot removes all present files');
+ assert.equal((await pg.query('SELECT COUNT(*)::integer AS n FROM portal_resource_seen WHERE present=TRUE')).rows[0].n,0);
+ setFiles([recent]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),1,'restoring a recent file retains its original availability');
 });
 
 test('failed Drive snapshots preserve last committed membership and allow retry',async t=>{
