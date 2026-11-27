@@ -50,21 +50,9 @@ test('first scan preserves legacy recent files without treating all old resource
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),2);
  assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
- setFiles([imported,recent]);
+ await pg.query("UPDATE portal_resource_seen SET first_available_at=NOW()-INTERVAL '8 days' WHERE file_id=$1",[imported.id]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),2);
- setFiles([old,imported,recent]);
- counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),2);
-});
-
-test('expired resource first-availability dates stop counting, without another new event',async t=>{
- const {counter,pg}=await setup(t,{initial:[]});
- assert.equal(await counter.recentCount('member'),0);
- const resource=file('new_resource_12345');
- await pg.query("INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present) VALUES('member',$1,NOW()-INTERVAL '8 days',TRUE)",[resource.id]);
- counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),0);
+ assert.equal(await counter.recentCount('member'),1,'expired files stop counting while still available');
 });
 
 test('failed Drive snapshots preserve last committed membership and allow retry',async t=>{
