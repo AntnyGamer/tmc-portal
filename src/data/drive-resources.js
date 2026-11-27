@@ -168,13 +168,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
     const {data}=await request({method:'GET',url:API,params:{
      q:`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,
-     fields:includeCreatedTime?'nextPageToken,files(id,name,mimeType,createdTime,parents)':
-      'nextPageToken,files(id,name,mimeType,parents)',
+     fields:includeCreatedTime?'nextPageToken,incompleteSearch,files(id,name,mimeType,createdTime,parents)':
+      'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)',
      pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
     }});
     // A malformed successful response is not an empty folder: applying an
     // incomplete snapshot could incorrectly remove every tracked resource.
-    if(!Array.isArray(data?.files)||
+    if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
      (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
      throw failure('Google Drive returned an incomplete resource listing.');
     for(const file of data.files){
@@ -195,7 +195,15 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }
    }while(pageToken);
   }
-  while(queue.length)await Promise.all(queue.splice(0,4).map(scanFolder));
+  const active=new Map();
+  while(queue.length||active.size){
+   while(queue.length&&active.size<4){
+    const folder=queue.shift();
+    active.set(folder,scanFolder(folder).then(()=>folder));
+   }
+   // Like the original batch traversal, fail immediately on a rejected request.
+   active.delete(await Promise.race(active.values()));
+  }
   return [...files.values()];
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){

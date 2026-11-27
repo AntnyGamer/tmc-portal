@@ -2,6 +2,12 @@
 (() => {
  const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
   announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesRequest:null};
+ function trackRequest(key,pending){
+  f[key]=pending;
+  const clear=()=>{if(f[key]===pending)f[key]=null;};
+  void pending.then(clear,clear);
+  return pending;
+ }
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
  function setDashboardText(id,text){
@@ -103,10 +109,7 @@
     }
    }
   })();
-  f.announcementRequest=pending;
-  const clear=()=>{if(f.announcementRequest===pending)f.announcementRequest=null;};
-  void pending.then(clear,clear);
-  return pending;
+  return trackRequest('announcementRequest',pending);
  }
  async function refreshRules(force=false){
   if(!authenticated())return;
@@ -126,10 +129,7 @@
      $('rulesStatus').textContent=error.message;
    }
   })();
-  f.rulesRequest=pending;
-  const clear=()=>{if(f.rulesRequest===pending)f.rulesRequest=null;};
-  void pending.then(clear,clear);
-  return pending;
+  return trackRequest('rulesRequest',pending);
  }
  async function updateNewResourceCount(){
   if(!authenticated()||(state.gateType==='other'&&!state.admin))return;
@@ -143,10 +143,7 @@
    }catch{if(version!==sessionVersion||serial!==f.serial)return;f.newFiles=null;}
    renderDashboard();
   })();
-  f.newFilesRequest=pending;
-  const clear=()=>{if(f.newFilesRequest===pending)f.newFilesRequest=null;};
-  void pending.then(clear,clear);
-  return pending;
+  return trackRequest('newFilesRequest',pending);
  }
  function onResources(){
   // Reload the cached tree total when members refresh the resource directory;

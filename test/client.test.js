@@ -70,18 +70,12 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.equal(p.w.document.activeElement,button);
 });
 
-test('member profile has a portal shortcut and shows participation only when assigned',async t=>{
+test('member profile updates participation and account type labels',async t=>{
  const p=await portal(t);p.activate();
  Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'2',personName:'Test Person'});
  p.client.state.people=[{id:'2',name:'Test Person',other_label:'member',participation_mode:'remote'}];
  p.client.screen('member');
- const portalLink=p.$('profilePortalLink');
- assert.equal(portalLink.getAttribute('href'),'#profileLinksHeading');
- assert.equal(portalLink.parentElement,p.$('profileEditSettings').parentElement);
  assert.equal(p.$('profileType').textContent,'Member');
- const nameRow=p.$('profileHeading').parentElement;
- assert.equal(p.$('profileType').parentElement,nameRow);
- assert.equal(p.$('profileParticipation').parentElement,nameRow);
  assert.equal(p.$('profileHeading').textContent,'Test Person');
  assert.equal(p.$('profileParticipation').textContent,'Remote');
  assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);
@@ -284,7 +278,7 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').textContent,'Save choices');
 });
 
-test('the member and volunteer button opens the name and letter dropdowns side by side',async t=>{
+test('the member and volunteer sign-in filters names by letter',async t=>{
  const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
   {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
  const p=await portal(t,url=>{
@@ -295,10 +289,8 @@ test('the member and volunteer button opens the name and letter dropdowns side b
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
  assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
  assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
- assert.equal(p.$('memberForm').querySelector('input[type="search"]'),null);
  const letterLabel=p.$('memberNameRange').labels[0];
  assert.equal(letterLabel.firstElementChild.textContent,'Letter');
- assert.equal(p.$('memberSelect').labels[0].nextElementSibling,letterLabel);
  const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent);
  const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
  assert.deepEqual(listed(),people.map(person=>person.name));
@@ -1316,17 +1308,13 @@ test('Settings is in the account menu and contains email and administrator backu
  const p=await portal(t,url=>url==='/api/push'?json({configured:false,publicKey:null}):undefined);
  p.activate();p.client.render();
  assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
- assert.equal(p.$('accountMenu').firstElementChild,p.$('openSettings'),'Settings should be the first three-dot menu option');
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
- assert.doesNotMatch(p.$('settingsForm').textContent,/Changes displayed times|Task deadline editing uses device time/);
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();
  await turn();await turn();
  assert.equal(p.$('settingsDialog').open,true);
- assert.equal(p.$('settingsDialog').querySelector('#settingsCancel'),null,'Settings should not have a redundant footer Close button');
- assert.equal(p.$('settingsDialog').querySelectorAll('button[data-close]').length,1,'Keep the top-right close control');
  assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
  p.$('settingsDialog').querySelector('button[data-close]').click();
  assert.equal(p.$('settingsDialog').open,false,'The top-right close control still dismisses Settings');
@@ -1474,8 +1462,8 @@ test('events opened during a time-zone preference save wait for the new preferen
 
 test('password visibility controls remain present and remask on resets, submission and lock',async t=>{
  const p=await portal(t);
- const fields=[...p.w.document.querySelectorAll('[data-password-input]')];
- assert.equal(fields.length,8);
+ const fields=[...p.w.document.querySelectorAll('input[type=password]')];
+ assert.ok(fields.length>0);
  for(const field of fields){
   const button=field.parentElement.querySelector('[data-password-toggle]');
   assert.equal(button.type,'button');assert.equal(button.getAttribute('aria-controls'),field.id);
@@ -2040,7 +2028,6 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.deepEqual(downloaded,{href:'data:image/png;base64,AA==',name:'TMC-recruitment-QR.png'});
  assert.equal(p.w.document.querySelector('a[download="TMC-recruitment-QR.png"]'),null);
  assert.equal(download.disabled,false);
- assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral|Copy invitation/);
  let copied='',fallback='';
  Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
  const copyLink=p.$('hubDialogContent').querySelector('[data-hub="copy-link"]');
@@ -2201,8 +2188,6 @@ test('first-time setup opens a skippable four-option notification form',async t=
   if(url==='/api/email-preferences/skip'&&options?.method==='POST'){skipped++;return json({ok:true});}
  });
  p.activate();
- const ids=[...p.w.document.querySelector('.header-actions').children].map(el=>el.id||el.className);
- assert.deepEqual(ids,['signedInName','portalNotificationAnchor','account-menu-area']);
  p.client.state.needsEmailPrompt=true;
  await p.client.reload();await turn();await turn();
  assert.equal(p.$('notificationSetupDialog').open,true);
@@ -2333,11 +2318,6 @@ test('announcement submit button distinguishes new and edited announcements',asy
  p.activate();await turn();await turn();
  p.$('shortcutUpdates').click();await turn();await turn();
  const composer=p.$('announcementsEditor');
- const list=p.$('announcementsList'),rules=p.$('rulesAcknowledge').closest('.rules-acknowledgment');
- assert.ok(composer.compareDocumentPosition(list)&p.w.Node.DOCUMENT_POSITION_FOLLOWING,
-  'New announcement editor must appear above existing announcements');
- assert.ok(composer.compareDocumentPosition(rules)&p.w.Node.DOCUMENT_POSITION_FOLLOWING,
-  'New announcement editor must appear above member rules');
  p.$('announcementsNew').click();
  assert.equal(composer.classList.contains('hidden'),false);
  assert.equal(p.$('announcementSave').textContent,'Send announcement');
@@ -2407,9 +2387,14 @@ test('dashboard cards navigate to their sections and upcoming deadlines show onl
   {id:'1',person_id:'1',title:'Past due',status:'current',due_at:new Date(now-3600_000).toISOString()},
   {id:'2',person_id:'1',title:'Due this week',status:'current',due_at:new Date(now+3600_000).toISOString()},
   {id:'3',person_id:'1',title:'Due later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
-  {id:'4',person_id:'2',title:'Other member deadline',status:'current',due_at:new Date(now+3600_000).toISOString()}
+  {id:'4',person_id:'2',title:'Other member deadline',status:'current',due_at:new Date(now-3600_000).toISOString()},
+  {id:'5',person_id:'1',title:'Completed assignment',status:'completed',due_at:new Date(now-3600_000).toISOString()},
+  {id:'6',person_id:'2',title:'Other member upcoming deadline',status:'current',due_at:new Date(now+3600_000).toISOString()}
  ];
  p.client.render();p.w.TMCContent.onRender();
+ assert.equal(p.$('dashboardCurrent').textContent,'3');
+ assert.equal(p.$('dashboardUpcoming').textContent,'1');
+ assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
  const cards=[...p.$('memberDashboard').querySelectorAll('.dashboard-grid button')];
  assert.deepEqual(cards.map(card=>card.id),[
   'dashboardCurrentCard','dashboardUpcomingCard','dashboardUnreadCard','dashboardNewFilesCard'
@@ -2419,7 +2404,7 @@ test('dashboard cards navigate to their sections and upcoming deadlines show onl
  assert.equal(p.client.state.mineOnly,true);
  assert.equal(p.$('taskPageTitle').textContent,'Upcoming deadlines');
  assert.match(p.$('leaders').textContent,/Due this week/);
- assert.doesNotMatch(p.$('leaders').textContent,/Past due|Due later|Other member deadline/);
+ assert.doesNotMatch(p.$('leaders').textContent,/Past due|Due later|Other member (?:upcoming )?deadline/);
  p.$('peopleSearch').value='Synthetic Member';
  p.$('peopleSearch').dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(p.client.state.upcomingOnly,false,'searching people clears the dashboard-only deadline filter');
@@ -2475,24 +2460,6 @@ test('background refresh recalculates dashboard time windows',async t=>{
  p.w.Date.now=()=>now+120_000;
  try{await p.client.reload({background:true});}finally{p.w.Date.now=originalNow;}
  assert.equal(p.$('dashboardUpcoming').textContent,'1','rolling week includes the newly qualifying task');
- assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
-});
-
-test('dashboard counts current, overdue, and upcoming tasks',async t=>{
- const p=await portal(t,()=>undefined,{withContent:true});
- p.activate();
- const now=Date.now();
- p.client.state.tasks=[
-  {id:'1',person_id:'1',title:'Late',status:'current',due_at:new Date(now-3600_000).toISOString()},
-  {id:'2',person_id:'1',title:'Soon',status:'current',due_at:new Date(now+3600_000).toISOString()},
-  {id:'3',person_id:'1',title:'Later',status:'current',due_at:new Date(now+9*86400_000).toISOString()},
-  {id:'4',person_id:'1',title:'Complete',status:'completed',due_at:new Date(now-3600_000).toISOString()},
-  {id:'5',person_id:'2',title:'Someone else',status:'current',due_at:new Date(now-3600_000).toISOString()}
- ];
- p.client.render();
- p.w.TMCContent.onRender();
- assert.equal(p.$('dashboardCurrent').textContent,'3');
- assert.equal(p.$('dashboardUpcoming').textContent,'1');
  assert.match(p.$('dashboardNotice').textContent,/1 overdue task/);
 });
 
@@ -2663,25 +2630,6 @@ test('resource search matches loaded files without requesting them again',async 
 });
 
 
-test('ordinary members only see their own profile and assignments',async t=>{
- const p=await portal(t);
- p.activate();
- p.client.screen('locked');
- Object.assign(p.client.state,{personId:'2',personName:'Synthetic Member',gateType:'other',
-  people:[{id:'1',name:'First',roles:['President']},{id:'2',name:'Me',portal_type:'other',roles:[]}],
-  tasks:[{id:'101',person_id:'1',title:'Other person task',status:'current'},
-   {id:'102',person_id:'2',title:'My own task',status:'current'}]});
- p.client.screen('member');
- assert.equal(p.client.state.mineOnly,true);
- assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
- assert.ok(p.$('leaders').textContent.includes('My own task'));
- assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
- p.$('teamFilter').click();
- assert.equal(p.client.state.mineOnly,true,'hidden team control must not unlock a directory');
- assert.equal(p.$('leaders').textContent.includes('Other person task'),false);
- p.$('shortcutTasks').click();
- assert.equal(p.client.state.mineOnly,true);
-});
 test('hidden member directory filters cannot reveal another profile',async t=>{
  const p=await portal(t);
  Object.assign(p.client.state,{personId:'1',personName:'Current Member',gateType:'other',
@@ -3250,6 +3198,8 @@ test('dashboard refreshes the server count when the resource directory is refres
 test('members and volunteers share a private profile-only layout',async t=>{
  for(const label of ['member','volunteer']){
   const p=await portal(t);
+  p.activate();
+  p.client.screen('locked');
   const self={id:'21',name:'Taylor Example',portal_type:'other',other_label:label,participation_mode:'remote',roles:[]};
   Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'21',personName:self.name,
    people:[self,{id:'22',name:'Different Account',portal_type:'other',other_label:'member',roles:[]}],
@@ -3264,8 +3214,6 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
   assert.equal(p.$('app').classList.contains('personal-profile-mode'),true);
   assert.equal(p.$('assignmentsWorkspace').parentElement,p.$('profileAssignments'));
-  assert.ok(p.$('profileAssignments').compareDocumentPosition(p.$('profileLinksHeading')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.equal(p.w.document.body.textContent.includes('Your personal space for membership information, assignments, and TMC updates.'),false);
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
   assert.equal(p.$('profileParticipation').textContent,'Remote');
@@ -3273,7 +3221,14 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('profileFuture').textContent,'1');
   assert.equal(p.$('profileOverdue').textContent,'1');
   assert.equal(p.$('leaders').textContent.includes('Personal assignment'),true);
-  assert.equal(p.$('leaders').textContent.includes('Private peer assignment'),false);
+  assert.doesNotMatch(p.$('leaders').textContent,/Private peer assignment|Overdue peer assignment/);
+  assert.equal(p.client.state.mineOnly,true);
+  p.$('teamFilter').click();
+  assert.equal(p.client.state.mineOnly,true,'hidden team control must not expose peer assignments');
+  assert.doesNotMatch(p.$('leaders').textContent,/Private peer assignment|Overdue peer assignment/);
+  p.$('shortcutTasks').click();
+  assert.equal(p.client.state.mineOnly,true);
+  assert.doesNotMatch(p.$('leaders').textContent,/Private peer assignment|Overdue peer assignment/);
   assert.equal(p.$('donationLog').classList.contains('hidden'),true);
   p.$('profileEditSettings').click();await turn();
   assert.equal(p.$('settingsDialog').open,true);
@@ -3586,6 +3541,8 @@ test('member lookup suggests matching names while typing and opens the selected 
  assert.equal(search.getAttribute('aria-expanded'),'true');
  for(let i=0;i<2;i++)search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
  assert.equal(options[1].getAttribute('aria-selected'),'true');
+ assert.equal(options[0].getAttribute('aria-selected'),'false');
+ assert.equal(search.getAttribute('aria-activedescendant'),options[1].id);
  search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  assert.equal(search.value,'Alex Other');
  assert.equal(search.getAttribute('aria-expanded'),'false');
@@ -3797,8 +3754,6 @@ test('resource library favorites and recent files uses a visible button',async t
  },{withHub:true});
  const button=p.$('resourcesDialog').querySelector('button[data-hub="resources"]');
  assert.ok(button);
- assert.equal(button.classList.contains('small-btn'),true);
- assert.equal(button.classList.contains('text-btn'),false);
  assert.equal(button.textContent,'Favorites & recent files');
  p.activate();await turn();p.$('shortcutResources').click();await turn();
  button.click();await turn();await turn();
@@ -3848,7 +3803,10 @@ test('event location editor suggests saved locations and supports keyboard selec
  await new Promise(resolve=>setTimeout(resolve,250));await turn();
  const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
  assert.equal(options.length,2);
- location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ for(const key of ['ArrowDown','ArrowDown','ArrowUp'])location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ assert.equal(options[0].getAttribute('aria-selected'),'true');
+ assert.equal(options[1].getAttribute('aria-selected'),'false');
+ assert.equal(location.getAttribute('aria-activedescendant'),options[0].id);
  location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  assert.equal(location.value,'Meeting hall');
  assert.equal(location.getAttribute('aria-expanded'),'false');

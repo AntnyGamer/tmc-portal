@@ -278,6 +278,10 @@ test('private thumbnail proxy validates parents, Google host and image responses
   return {data:Readable.from(['not an image']),headers:{'content-type':'text/html'}};
  }});
  await assert.rejects(()=>spoof.thumbnail(FILE),{status:404});
+ const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
+  data:{id:FILE,name:'Document.pdf',mimeType:'application/pdf',parents:[FOLDER]}
+ })});
+ await assert.rejects(()=>missing.thumbnail(FILE),{status:404});
 });
 
 test('a prepared poster is served through the private original URL when Drive has no thumbnail',async()=>{
@@ -337,29 +341,6 @@ test('raster images without Google thumbnails can be displayed through the priva
  const parts=[];for await(const part of preview.stream)parts.push(part);
  assert.deepEqual(Buffer.concat(parts.map(p=>Buffer.from(p))),validPng);
 });
-
-test('WebP thumbnails read original bytes without contacting Google-generated thumbnails',async()=>{
- const calls=[],validWebp=Buffer.from('524946460000000057454250','hex');
- const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
-  calls.push(opts);
-  if(opts.params?.alt==='media')return {data:Readable.from([validWebp]),headers:{'content-type':'image/webp'}};
-  if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.webp',mimeType:'image/webp',
-   size:'150000',parents:[FOLDER],thumbnailLink:'https://lh3.googleusercontent.com/expired'}};
-  if(opts.url==='https://lh3.googleusercontent.com/expired')throw Error('Expired Drive thumbnail');
-  throw Error('Unexpected request');
- }});
- const preview=await drive.thumbnail(FILE);
- assert.equal(preview.mimeType,'image/webp');
- assert.equal(calls.length,2);
- assert.equal(calls[1].params.alt,'media');
- const chunks=[];for await(const chunk of preview.stream)chunks.push(chunk);
- assert.deepEqual(Buffer.concat(chunks.map(c=>Buffer.from(c))),validWebp);
- const missing=createResourceDrive({folderId:FOLDER,request:async opts=>({
-  data:{id:FILE,name:'Document.pdf',mimeType:'application/pdf',parents:[FOLDER]}
- })});
- await assert.rejects(()=>missing.thumbnail(FILE),{status:404});
-});
-
 
 test('image magic reads across chunk boundaries without changing delivered bytes',async()=>{
  const validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
@@ -595,14 +576,14 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   assert.equal(opts.params.pageSize,1000);
-  assert.ok(['nextPageToken,files(id,name,mimeType,createdTime,parents)',
-   'nextPageToken,files(id,name,mimeType,parents)'].includes(opts.params.fields));
+  assert.ok(['nextPageToken,incompleteSearch,files(id,name,mimeType,createdTime,parents)',
+   'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)'].includes(opts.params.fields));
   assert.ok(!opts.params.q.includes('createdTime'),'old imported files must remain discoverable');
   if(opts.params.q.includes("'"+FOLDER+"' in parents")){
    if(!opts.params.pageToken)return {data:{files:[
     folder,file('root_oldfile_12345',FOLDER),file('root_newfile_12345',FOLDER,now)
    ],nextPageToken:'second'}};
-   return {data:{files:[file('root_second_12345',FOLDER,now)]}};
+   return {data:{files:[file('root_second_12345',FOLDER,now)],incompleteSearch:false}};
   }
   if(opts.params.q.includes("'"+OTHER+"' in parents"))return {data:{files:[
    nested,file('graphics_old_123456',OTHER),file('outside_folder_12345',FOLDER),
@@ -642,9 +623,36 @@ test('snapshot rejects a partial Drive traversal instead of reporting a false co
 
 test('malformed Drive listings never masquerade as empty resource folders',async()=>{
  for(const data of [{}, {files:null}, {files:[],nextPageToken:123},
+  {files:[],incompleteSearch:true}, {files:[],incompleteSearch:'false'},
   {files:[{id:FILE,name:'Incomplete',mimeType:'application/pdf'}]},
   {files:[{id:'not valid id',name:'Broken',mimeType:'application/pdf',parents:[FOLDER]}]}]){
   const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});
   await assert.rejects(drive.scanResourceFiles(),/incomplete resource listing/);
  }
+});
+
+test('snapshot fills a freed request slot without waiting for slower siblings',async()=>{
+ const folders=Array.from({length:5},(_,i)=>'resource_folder_'+i);
+ const started=[];
+ let releaseSlow,active=0,peak=0;
+ const slow=new Promise(resolve=>{releaseSlow=resolve;});
+ const drive=createResourceDrive({folderId:FOLDER,request:async({params})=>{
+  const parent=params.q.split("'")[1];
+  if(parent===FOLDER)return {data:{files:folders.map(id=>({id,name:id,mimeType:'application/vnd.google-apps.folder',parents:[FOLDER]}))}};
+  started.push(parent);
+  peak=Math.max(peak,++active);
+  try{
+   if(parent===folders[0])await slow;
+   else await new Promise(setImmediate);
+   return {data:{files:[{id:parent+'_file',name:'File',mimeType:'application/pdf',parents:[parent]}]}};
+  }finally{active--;}
+ }});
+ const pending=drive.scanResourceFiles();
+ try{
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.ok(started.includes(folders[4]),'the fifth folder starts while the first remains blocked');
+  assert.equal(peak,4,'never exceed four concurrent folder requests');
+ }finally{releaseSlow();}
+ assert.deepEqual((await pending).map(file=>file.id).sort(),folders.map(id=>id+'_file').sort());
 });

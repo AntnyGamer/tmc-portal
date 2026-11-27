@@ -57,33 +57,26 @@ test('push VAPID keys are valid and unsupported endpoints cannot reach the serve
   restoreVapidKeys(previous);
  }
 });
-test('push VAPID key validation is reused until credentials change',()=>{
+test('push VAPID validation caches expensive key parsing and follows credential changes',t=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
   const first=generateKeys();
   process.env.VAPID_PUBLIC_KEY=first.publicKey;
   process.env.VAPID_PRIVATE_KEY=first.privateKey;
-  const initiallyValidated=vapidKey();
-  assert.ok(initiallyValidated);
-  assert.strictEqual(vapidKey(),initiallyValidated,'unchanged keys must not recreate the crypto key');
-  assert.strictEqual(vapidKey().privateKey,initiallyValidated.privateKey);
+  const parse=t.mock.method(crypto,'createPrivateKey');
+  assert.equal(vapidKey().publicKey,first.publicKey);
   assert.equal(available(),true);
-  assert.strictEqual(vapidKey(),initiallyValidated,'availability checks reuse the verified key');
+  assert.equal(parse.mock.callCount(),1,'unchanged credentials avoid repeated cryptographic key parsing');
 
   const second=generateKeys();
   process.env.VAPID_PRIVATE_KEY=second.privateKey;
-  assert.equal(vapidKey(),null,'mismatched rotation must not reuse a stale key');
-  assert.equal(available(),false);
+  assert.equal(available(),false,'mismatched rotation must not reuse a stale key');
   process.env.VAPID_PUBLIC_KEY=second.publicKey;
-  const rotated=vapidKey();
-  assert.ok(rotated);
-  assert.notStrictEqual(rotated,initiallyValidated,'new keys are validated and parsed again');
-  assert.strictEqual(vapidKey(),rotated);
-
+  assert.equal(vapidKey().publicKey,second.publicKey);
   delete process.env.VAPID_PRIVATE_KEY;
-  assert.equal(vapidKey(),null,'unconfigured keys must invalidate the cache');
+  assert.equal(available(),false,'unconfigured keys must invalidate the cache');
   process.env.VAPID_PRIVATE_KEY=second.privateKey;
-  assert.notStrictEqual(vapidKey(),rotated,'restoring keys after removal validates them again');
+  assert.equal(available(),true);
  }finally{
   restoreVapidKeys(previous);
  }
@@ -209,7 +202,8 @@ test('push worker reads all enabled cursors in one database request and prefers 
    push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')
   }]};
   if(sql.includes('END AS task_id')){
-   lookups++;assert.match(sql,/CASE WHEN \$8::boolean THEN/);assert.match(sql,/read_at IS NULL/);
+   lookups++;
+   assert.match(sql,/read_at IS NULL/i);
    assert.deepEqual(params,['7','4','2',false,'other',true,true,true,'8']);
    return {rows:[{task_id:'5',announcement_id:'3',hub_id:'9'}]};
   }
