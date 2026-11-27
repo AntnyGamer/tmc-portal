@@ -70,9 +70,11 @@ test('invalid methods, paths and ranges never fetch private data',async t=>{
  const calls=stub(t,()=>assert.fail('Unexpected media request'),()=>assert.fail('Unexpected broker request'));
  for(const [request,status] of [
   [new Request(url,{method:'POST'}),405],
+  [new Request(url+'&foo=x'),400],
   [new Request(url.replace('/video/','/other/')),400],
   [new Request(url,{headers:{Range:'bytes=0-1,4-5'}}),416]
  ])assert.equal((await handle(request,env)).status,status);
+ assert.equal((await handle(new Request(url),{RENDER_ORIGIN:env.RENDER_ORIGIN})).status,503);
  assert.equal(calls.length,0);
 });
 
@@ -132,7 +134,7 @@ test('download headers encode filenames safely and strip all upstream secrets',a
   ()=>json({...grant,name:"Member's (video) \uD800\r\n.mp4"}));
  const response=await handle(new Request(url.replace('watch','download')),env);
  assert.equal(response.status,200);
- assert.match(response.headers.get('content-disposition'),/Member%27s%20%28video%29/);
+ assert.match(response.headers.get('content-disposition'),/^attachment;.*Member%27s%20%28video%29/);
  for(const header of ['Set-Cookie','Location','X-Google-Token','Authorization'])assert.equal(response.headers.get(header),null);
  await response.body.cancel();
 });
@@ -166,6 +168,7 @@ test('a generated 1 GiB download preserves every byte and checksum in a streamin
  }}),{headers:{'Content-Length':String(size)}}));
  const response=await handle(new Request(url.replace('watch','download')),env);
  assert.equal(response.status,200);
+ assert.equal(response.headers.get('content-length'),String(size));
  const received=createHash('sha256');let count=0;
  for await(const part of response.body){received.update(part);count+=part.length;}
  assert.equal(count,size);
@@ -192,6 +195,8 @@ test('Cloudflare fixed-length streaming path copies exact range bytes',async t=>
  }),()=>json({...grant,size:3}));
  const response=await handle(new Request(url,{headers:{Range:'bytes=0-2'}}),env);
  assert.equal(response.status,206);
+ assert.equal(response.headers.get('content-range'),'bytes 0-2/3');
+ assert.equal(response.headers.get('cache-control'),'private, no-store, max-age=0');
  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[1,2,3]);
  assert.deepEqual(observed,[3]);
 });
@@ -206,7 +211,7 @@ test('Googleusercontent redirects can stream but never receive the Google bearer
    status:206,headers:{'Content-Range':'bytes 0-2/3','Content-Length':'3'}
   });
  },()=>json({...grant,size:3}));
- const response=await handle(new Request(url,{headers:{Range:'bytes=0-2'}}),env);
+ const response=await handle(new Request(url,{headers:{Range:'bytes=0-'}}),env);
  assert.equal(response.status,206);
  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[4,5,6]);
  assert.equal(seen.length,2);
