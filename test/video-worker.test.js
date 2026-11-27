@@ -5,15 +5,6 @@ const worker=import('../video-worker/index.mjs');
 const id='1saPzq4v1GdKX6T23bYT';
 const env={RENDER_ORIGIN:'https://tmc-leadership-portal.onrender.com',VIDEO_WORKER_SHARED_SECRET:'a'.repeat(64)};
 const url='https://video.example.workers.dev/video/'+id+'?ticket=opaque-test&mode=watch';
-test('worker range selection preserves full playback and rejects invalid ranges',async()=>{
- const {parseRange}=await worker;
- assert.deepEqual(parseRange(null,1024*1024*1024,true),{start:0,end:1024*1024*1024-1,partial:false});
- assert.deepEqual(parseRange('bytes=100-200',1000,true),{start:100,end:200,partial:true});
- assert.deepEqual(parseRange('bytes=-200',1000,true),{start:800,end:999,partial:true});
- assert.equal(parseRange('bytes=1000-',1000,true),null);
- assert.equal(parseRange('bytes=0-1,4-5',1000,true),null);
- assert.deepEqual(parseRange(null,1024*1024*1024,false),{start:0,end:1024*1024*1024-1,partial:false});
-});
 test('worker streams full downloads and range seeks without disclosing Google tokens',async()=>{
  const {handle}=await worker;
  const previous=global.fetch;

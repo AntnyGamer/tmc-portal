@@ -57,10 +57,11 @@ async function recoverContactReferral(pool,applicant,apiKey,request){
  if(applicant.referral||!applicant.contactId)return applicant;
  // A contact-only field may not be included in the Members API response.
  // Existing accounts already have a stored snapshot; do not reread their contacts.
- const existing=await pool.query(`SELECT 1 FROM wix_member_provisioning WHERE wix_id=$1
-  UNION ALL SELECT 1 FROM people WHERE lower(name)=lower($2) OR lower(email_address)=lower($3) LIMIT 1`,
+ const existing=await pool.query(`SELECT w.sent_at IS NOT NULL AS sent FROM (VALUES ($1::uuid)) applicant(id)
+  LEFT JOIN wix_member_provisioning w ON w.wix_id=applicant.id
+  WHERE w.wix_id IS NOT NULL OR EXISTS (SELECT 1 FROM people WHERE lower(name)=lower($2) OR lower(email_address)=lower($3))`,
   [applicant.id,applicant.name,applicant.email]);
- if(existing.rowCount)return applicant;
+ if(existing.rowCount)return existing.rows[0].sent?null:applicant;
  const response=await request('https://www.wixapis.com/contacts/v4/contacts/'+applicant.contactId+'?fields=info.extendedFields',{
   headers:{Authorization:apiKey,'wix-site-id':SITE_ID},redirect:'error',signal:AbortSignal.timeout(15000)
  });
@@ -85,8 +86,8 @@ async function provision(pool,applicant,key,now=Date.now()){
   if(existing){
    // Do not revive a removed account, reset an administrator's code, or send
    // activation instructions to a changed email address.
-   const oldCode=activationCode(key,applicant.id,existing.expires_at);
-   if(!existing.sent_at&&existing.person_id&&existing.is_active&&!existing.password_hash&&
+   const oldCode=existing.sent_at?null:activationCode(key,applicant.id,existing.expires_at);
+   if(oldCode!==null&&existing.person_id&&existing.is_active&&!existing.password_hash&&
     existing.email===applicant.email&&existing.email_address===applicant.email&&existing.activation_hash===digest(key,oldCode)){
     let expires=new Date(existing.expires_at),code=oldCode;
     if(+expires<=now){
@@ -118,7 +119,9 @@ async function syncApproved(pool,{apiKey,from,key,request=fetch,deliver=sendEmai
  const applicants=await listApproved(apiKey,from,request);
  for(const applicant of applicants){
   try{
-   const pending=await provision(pool,await recoverContactReferral(pool,applicant,apiKey,request),key);
+   const recovered=await recoverContactReferral(pool,applicant,apiKey,request);
+   if(!recovered)continue;
+   const pending=await provision(pool,recovered,key);
    if(!pending)continue;
    const url=publicPortalOrigin();
    await deliver({to:applicant.email,subject:'Activate your TMC Portal account',
@@ -145,4 +148,4 @@ function startWixMembershipSync(pool,key){
  const initial=setTimeout(tick,5000);initial.unref();
  return ()=>{stopped=true;clearTimeout(initial);clearInterval(timer);};
 }
-module.exports={schema,approvedApplicant,listApproved,provision,syncApproved,startWixMembershipSync,activationCode};
+module.exports={schema,approvedApplicant,syncApproved,startWixMembershipSync};

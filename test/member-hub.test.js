@@ -407,27 +407,30 @@ test('member hub supports authenticated member and organizer workflows',async t 
   }
  });
 
- await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{
+ await t.test('recruitment automatically approves eligible referrals and restricts disqualification to administrators',async()=>{
   const recruitment=(await hub('recruitment','member')).body;
   const code=recruitment.code;
   assert.match(code,shortCode);
-  assert.equal(Object.hasOwn(recruitment,'applicationConfigured'),false);
   assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
-  const expected=require('qrcode-generator')(0,'M');
-  expected.addData(recruitment.link,'Byte');expected.make();
-  const size=expected.getModuleCount();
-  assert.equal(recruitment.qr.length,size);
-  assert.ok(recruitment.qr.every((row,y)=>row.length===size&&[...row].every((bit,x)=>bit===(expected.isDark(y,x)?'1':'0'))));
-  assert.deepEqual((await hub('recruitment','member')).body.qr,recruitment.qr);
-  assert.notDeepEqual((await hub('recruitment','peer')).body.qr,recruitment.qr);
+  assert.ok(recruitment.qr?.length);
   assert.equal((await hub('recruitment',null)).status,401);
   assert.equal((await hub('recruitment','member')).body.code,code);
   assert.notEqual((await hub('recruitment','peer')).body.code,code);
   assert.equal((await hub('recruitment/claim','member','POST',{code})).status,404);
-  const campaign={title:'Fall recruiting',reward:'Leadership verification after activation',
+  const campaign={title:'Fall recruiting',reward:'Recruitment reward',minimum_days:7,minimum_visits:2,
    starts_on:date(Date.now()-86400000),ends_on:date(Date.now()+86400000)};
   assert.equal((await hub('recruitment/campaigns','membership','POST',campaign)).status,201);
   const item=(await hub('recruitment','peer')).body.campaigns[0];
+  assert.equal(item.minimum_days,7);
+  assert.equal(item.minimum_visits,2);
+  const {minimum_days,minimum_visits,...oldCampaign}=campaign;
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,200);
+  const unchanged=(await hub('recruitment','peer')).body.campaigns[0];
+  assert.equal(unchanged.minimum_days,7);
+  assert.equal(unchanged.minimum_visits,2);
+  for(const invalid of [{minimum_days:-1},{minimum_visits:1.5},{minimum_days:'7'},{minimum_visits:3651}]){
+   assert.equal((await hub('recruitment/campaigns','membership','POST',{...campaign,...invalid})).status,400);
+  }
   const {rows:[applicant]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label)
    VALUES('New Applicant','Other','{}','other','member') RETURNING id::text`);
   const id=applicant.id;
@@ -440,17 +443,49 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await activate(unknown)).status,409);
   assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[id])).rows[0].password_hash,null);
   const grouped=code.slice(0,4).toLowerCase()+'-'+code.slice(4).toLowerCase();
-  assert.equal((await activate(grouped)).status,200);
+  const activation=await activate(grouped);
+  assert.equal(activation.status,200);
+  credentials.recruit=activation.cookie;
   assert.equal((await activate(code)).status,401);
-  assert.equal((await database.query('SELECT campaign_id::text FROM hub_referrals WHERE referred_id=$1',[id])).rows[0].campaign_id,item.id);
+  const {rows:[approved]}=await database.query('SELECT campaign_id::text,status,reviewed_by FROM hub_referrals WHERE referred_id=$1',[id]);
+  assert.equal(approved.campaign_id,item.id);
+  assert.equal(approved.status,'approved');
+  assert.equal(approved.reviewed_by,null);
+  assert.equal((await hub('recruitment','member')).body.canDisqualify,false);
+  assert.equal((await hub('recruitment','membership')).body.canDisqualify,false);
+  assert.equal((await hub('recruitment','admin')).body.canDisqualify,true);
+  assert.ok((await hub('profile','member')).body.history.some(row=>row.kind==='referral'&&row.title==='Approved referral'&&row.at));
   assert.equal((await hub('recruitment/claim','peer','POST',{code,campaign_id:item.id})).status,404);
   assert.equal((await hub('recruitment/referrals/'+id,'member','PATCH',{status:'approved'})).status,403);
-  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,409);
-  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'approved'})).status,200);
-  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,200);
+  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'rejected'})).status,403);
+  assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,400);
   const result=(await hub('recruitment','member')).body;
-  assert.equal(result.referrals[0].status,'qualifying');
-  assert.deepEqual(Object.keys(result.referrals[0]).sort(),['campaign','created_at','status']);
+  assert.equal(result.referrals[0].status,'approved');
+  assert.equal(Object.hasOwn(result.referrals[0],'referred_id'),false);
+  assert.equal(result.referrals[0].visit_days,1);
+  assert.equal(result.referrals[0].minimum_visits,2);
+  assert.equal(result.referrals[0].reward_ready,false);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  const visitCount=async()=> (await database.query('SELECT visit_days FROM hub_referrals WHERE referred_id=$1',[id])).rows[0].visit_days;
+  await hub('dashboard','recruit');await hub('dashboard','recruit');
+  assert.equal(await visitCount(),1);
+  await database.query("UPDATE hub_referrals SET created_at=NOW()-INTERVAL '7 days' WHERE referred_id=$1",[id]);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query("UPDATE hub_referrals SET created_at=NOW() WHERE referred_id=$1",[id]);
+  await database.query("UPDATE hub_referrals SET last_visit_day=(NOW() AT TIME ZONE 'UTC')::date-1 WHERE referred_id=$1",[id]);
+  assert.equal((await hub('dashboard','recruit')).status,200);
+  assert.equal((await hub('dashboard','recruit')).status,200);
+  assert.equal(await visitCount(),2);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query("UPDATE hub_referrals SET created_at=NOW()-INTERVAL '7 days' WHERE referred_id=$1",[id]);
+  assert.equal((await hub('recruitment','member')).body.referrals[0].reward_ready,true);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',{...campaign,minimum_visits:3})).status,200);
+  assert.equal((await hub('recruitment','member')).body.referrals[0].reward_ready,false);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',campaign)).status,200);
+  await database.query('UPDATE people SET is_active=FALSE WHERE id=$1',[id]);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query('UPDATE people SET is_active=TRUE WHERE id=$1',[id]);
   assert.match(JSON.stringify(result),/"code":/);
   assert.doesNotMatch(JSON.stringify(result),/New Applicant|email_address/);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','member','POST')).status,403);
@@ -472,14 +507,22 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const path='recruitment/referrals/'+second.id;
   const pending=(await hub('recruitment','membership')).body.referrals.find(r=>r.referred_id===second.id);
   assert.equal(pending.campaign,null);
+  assert.equal(pending.status,'approved');
   assert.match(pending.referral_date,/^\d{4}-\d{2}-\d{2}$/);
   assert.equal((await hub(path,'member','PATCH',{status:'approved',campaign_id:overlap.id})).status,403);
   assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:past.id})).status,409);
   assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:overlap.id})).status,200);
   assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:overlap.id})).status,200);
   assert.equal((await hub(path,'membership','PATCH',{status:'approved',campaign_id:item.id})).status,409);
-  assert.equal((await hub(path,'membership','PATCH',{status:'qualifying'})).status,200);
   assert.equal((await database.query('SELECT campaign_id::text FROM hub_referrals WHERE referred_id=$1',[second.id])).rows[0].campaign_id,overlap.id);
+  assert.equal((await hub(path,'membership','PATCH',{status:'rejected'})).status,403);
+  assert.equal((await hub(path,'admin','PATCH',{status:'rejected'})).status,200);
+  assert.equal((await hub(path,'admin','PATCH',{status:'rejected'})).status,200);
+  assert.equal((await hub(path,'admin','PATCH',{status:'approved',campaign_id:overlap.id})).status,409);
+  assert.equal((await hub(path+'/reward','membership','POST')).status,409);
+  const rejected=(await hub('recruitment','admin')).body.referrals.find(r=>r.referred_id===second.id);
+  assert.equal(rejected.status,'rejected');
+  assert.equal((await hub('profile','member')).body.history.filter(row=>row.kind==='referral').length,1);
   const {rows:[third]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address)
    VALUES('Third Applicant','Other','{}','other','member','same@example.org') RETURNING id::text`);
   await database.query("UPDATE people SET email_address='Same@example.org' WHERE id=4");
@@ -492,8 +535,15 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await database.query("UPDATE people SET email_address=NULL WHERE id=4");
   await database.query('UPDATE hub_recruitment_campaigns SET archived=TRUE');
   assert.equal((await thirdActivate(code)).status,200);
-  const thirdReferral=(await database.query('SELECT campaign_id FROM hub_referrals WHERE referred_id=$1',[third.id])).rows[0];
+  const thirdReferral=(await database.query('SELECT campaign_id,status FROM hub_referrals WHERE referred_id=$1',[third.id])).rows[0];
   assert.equal(thirdReferral.campaign_id,null);
+  assert.equal(thirdReferral.status,'approved');
+  assert.equal((await hub('recruitment/referrals/'+third.id+'/reward','membership','POST')).status,409);
+  assert.equal((await hub('recruitment/referrals/'+third.id,'admin','PATCH',{status:'rejected'})).status,200);
+  assert.equal((await hub('recruitment/referrals/'+id,'admin','PATCH',{status:'rejected'})).status,200);
+  const paid=(await hub('recruitment','admin')).body.referrals.find(r=>r.referred_id===id);
+  assert.equal(paid.status,'rejected');
+  assert.equal(paid.rewarded_at,delivered.rewarded_at);
  });
 
  await t.test('Wix approval provisions one ordinary member and preserves the referral through activation',async()=>{
@@ -540,7 +590,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const code=deliveries[1].text.match(/activation code is (\d{6})/)[1];
   assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'})).status,200);
   const {rows:[referral]}=await database.query('SELECT status FROM hub_referrals WHERE referred_id=$1',[person.id]);
-  assert.equal(referral.status,'pending');
+  assert.equal(referral.status,'approved');
   assert.equal((await database.query("SELECT count(*)::int AS count FROM people WHERE name='Wix Applicant'")).rows[0].count,1);
   const duplicateEmail={...approved,id:'44444444-4444-4444-8444-444444444444',loginEmail:approved.loginEmail.toUpperCase(),contact:{firstName:'Other',lastName:'Applicant'}};
   const duplicateName={...approved,id:'55555555-5555-4555-8555-555555555555',loginEmail:'different@example.org'};

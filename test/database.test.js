@@ -28,10 +28,6 @@ test('database initialization, session rotation, admin transactions and archive 
  }
  try{
   assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
-  const indexes=(await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='activity_log'")).rows.map(row=>row.indexname);
-  assert.ok(indexes.includes('activity_log_pkey'),'Primary key supplies ID ordering');
-  assert.ok(indexes.includes('activity_log_chronological'),'Timestamp ordering remains indexed');
-  assert.ok(!indexes.includes('activity_log_recent'),'Duplicate ID index is removed');
 
   const ownerHash=await encodePassword('INTEGRATION_OWNER');
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);

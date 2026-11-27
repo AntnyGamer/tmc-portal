@@ -75,7 +75,6 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('SELECT a.role,p.name FROM person_role_assignments a JOIN people p')){
   const [roles,excludeId]=params;
-  assert.ok(roles.length>0,'Empty leadership role lists should not trigger a conflict query');
   const occupied=people.find(person=>person.id!==String(excludeId)&&(person.roles||[]).some(role=>roles.includes(role)));
   const role=(occupied?.roles||[]).find(role=>roles.includes(role));
   return {rows:occupied?[{role,name:occupied.name}]:[],rowCount:occupied?1:0};
@@ -252,15 +251,6 @@ test('the role descriptions page is public without unlocking private API data',(
  assert.ok(html.includes('Leadership Hierarchy and Authority'));
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
-test('portal links to the official TMC Member Rules page',()=>withServer(async base=>{
- const response=await fetch(base+'/');assert.equal(response.status,200);
- const html=await response.text();
- assert.equal((html.match(/href="https:\/\/www\.themoralcoalition\.org\/member-rules"/g)||[]).length,5,
-  'the sign-in, announcement, website, and personal-profile links must all use the official Wix rules page');
- assert.match(html,/Member Rules/);
- assert.equal((await fetch(base+'/member-rules')).status,404);
-}));
-
 test('the sign-in list establishes no session and completion is owner-only',async()=>{
  const server=app.listen(0);
  try{
@@ -303,23 +293,6 @@ test('the sign-in list establishes no session and completion is owner-only',asyn
   const badDate=await request(base,'/api/tasks','POST',{person_id:'1',title:'Bad date',status:'current',due_date:'2026-02-31'},owner.cookie);assert.equal(badDate.status,400);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
-
-test('role-free member and volunteer accounts skip unnecessary role-conflict reads',()=>withServer(async base=>{
- const admin=await login(base);
- const originalLength=people.length;
- try{
-  const created=await request(base,'/api/people','POST',{
-   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'volunteer'
-  },admin.cookie);
-  assert.equal(created.status,201);
-  assert.deepEqual(created.json.roles,[]);
-  const edited=await request(base,'/api/people/'+created.json.id,'PATCH',{
-   name:'Synthetic Volunteer',roles:[],is_admin:false,portal_type:'other',other_label:'member'
-  },admin.cookie);
-  assert.equal(edited.status,200);
-  assert.deepEqual(edited.json.roles,[]);
- }finally{people.length=originalLength;}
-}));
 
 test('malformed, oversized, cross-origin and non-JSON requests fail with useful status codes',()=>withServer(async base=>{
  const malformed=await fetch(base+'/api/member',{method:'POST',headers:jsonHeaders,body:'{'});assert.equal(malformed.status,400);

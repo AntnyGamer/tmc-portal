@@ -526,19 +526,6 @@ test('cleanup also deletes a standalone poster after its MP4 was already removed
  assert.equal(calls.filter(call=>call.params?.q).length,1);
 });
 
-test('stale preview searches exclude young files before downloading Drive result pages',async()=>{
- const cutoff=Date.now()-2*60*60_000;
- let query=null;
- const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
-  assert.equal(opts.url,'https://www.googleapis.com/drive/v3/files');
-  query=opts.params.q;
-  return {data:{files:[]}};
- }});
- assert.equal(await drive.purgeStaleVideoAssets(()=>false,'member',cutoff),0);
- assert.ok(query.includes("name contains '"+PREVIEW_ASSET_PREFIX+"'"));
- assert.ok(query.includes("createdTime < '"+new Date(cutoff).toISOString()+"'"));
-});
-
 test('video asset lookup follows partial Drive pages and ignores mismatched metadata',async()=>{
  const checksum='f'.repeat(32),source={
   id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',

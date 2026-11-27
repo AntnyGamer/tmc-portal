@@ -876,7 +876,7 @@ async function loadTrash(){
  }catch(error){if(version===sessionVersion&&revision===trash.revision&&state.admin){if(!trash.loaded)$('trashEntries').textContent=error.message;else notice(error.message);$('loadTrashMore').textContent='Retry';$('loadTrashMore').classList.remove('hidden');}}
  finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
-function fillTaskPeople(){const s=$('taskPerson'),old=s.value;s.innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');if(old&&state.people.some(p=>same(p.id,old)))s.value=old;}
+function fillTaskPeople(){$('taskPerson').innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');}
 function openPerson(p=null){
  $('personForm').reset();
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
