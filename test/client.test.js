@@ -535,6 +535,13 @@ test('leadership sorting and role labels reuse ranked positions after rank list 
  assert.match(p.$('leaders').querySelector('.rank').textContent,/Secretary \(#1\)/);
  p.client.openTask();
  assert.deepEqual([...p.$('taskPerson').options].map(option=>option.textContent),['Beta','Alpha']);
+ assert.equal(p.$('taskPerson').value,'1');
+ p.$('taskDialog').close();
+ p.client.openTask(null,'2');
+ assert.equal(p.$('taskPerson').value,'2');
+ p.$('taskDialog').close();
+ p.client.openTask({id:'101',person_id:'1',title:'Assignment',status:'current'});
+ assert.equal(p.$('taskPerson').value,'1');
 });
 
 test('escaping special characters preserves exact text without creating HTML nodes',async t=>{

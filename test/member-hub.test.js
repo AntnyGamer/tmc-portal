@@ -574,10 +574,15 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const deliver=async message=>{deliveries.push(message);if(fail)throw Error('simulated delivery failure');};
   const opts={apiKey:'synthetic',from,key:process.env.SESSION_KEY,request,deliver};
   const syncPool=new pg.Pool();
+  let transactions=0;
+  const connect=syncPool.connect.bind(syncPool);
+  syncPool.connect=async()=>{transactions++;return connect();};
   await syncApproved(syncPool,opts);
   fail=false;
   await syncApproved(syncPool,opts);
+  assert.equal(transactions,2,'unsent applications must still be retried');
   await syncApproved(syncPool,opts);
+  assert.equal(transactions,2,'a delivered application needs no provisioning transaction');
   assert.equal(deliveries.length,2);
   assert.equal(deliveries[0].idempotencyKey,deliveries[1].idempotencyKey);
   assert.equal(deliveries[0].text,deliveries[1].text);
