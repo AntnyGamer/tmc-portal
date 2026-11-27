@@ -57,14 +57,16 @@ test('push VAPID keys are valid and unsupported endpoints cannot reach the serve
   restoreVapidKeys(previous);
  }
 });
-test('push VAPID validation follows credential rotation and removal',()=>{
+test('push VAPID validation caches expensive key parsing and follows credential changes',t=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
   const first=generateKeys();
   process.env.VAPID_PUBLIC_KEY=first.publicKey;
   process.env.VAPID_PRIVATE_KEY=first.privateKey;
+  const parse=t.mock.method(crypto,'createPrivateKey');
   assert.equal(vapidKey().publicKey,first.publicKey);
   assert.equal(available(),true);
+  assert.equal(parse.mock.callCount(),1,'unchanged credentials avoid repeated cryptographic key parsing');
 
   const second=generateKeys();
   process.env.VAPID_PRIVATE_KEY=second.privateKey;

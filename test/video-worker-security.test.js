@@ -162,13 +162,14 @@ test('a generated 1 GiB download preserves every byte and checksum in a streamin
  const expected=createHash('sha256');
  for(let i=0;i<1024;i++)expected.update(chunk);
  let produced=0;
- stub(t,()=>new Response(new ReadableStream({pull(controller){
+ const calls=stub(t,()=>new Response(new ReadableStream({pull(controller){
   if(produced===size){controller.close();return;}
   produced+=chunk.length;controller.enqueue(chunk);
  }}),{headers:{'Content-Length':String(size)}}));
  const response=await handle(new Request(url.replace('watch','download')),env);
  assert.equal(response.status,200);
  assert.equal(response.headers.get('content-length'),String(size));
+ assert.equal(calls[1].opts.headers.Authorization,'Bearer '+grant.accessToken);
  const received=createHash('sha256');let count=0;
  for await(const part of response.body){received.update(part);count+=part.length;}
  assert.equal(count,size);
@@ -208,15 +209,17 @@ test('Googleusercontent redirects can stream but never receive the Google bearer
   if(input.startsWith('https://www.googleapis.com/'))
    return new Response(null,{status:302,headers:{Location:'https://r3---sn.googleusercontent.com/private-media'}});
   return new Response(new Uint8Array([4,5,6]),{
-   status:206,headers:{'Content-Range':'bytes 0-2/3','Content-Length':'3'}
+   status:206,headers:{'Content-Range':'bytes 100-102/103','Content-Length':'3'}
   });
- },()=>json({...grant,size:3}));
- const response=await handle(new Request(url,{headers:{Range:'bytes=0-'}}),env);
+ },()=>json({...grant,size:103}));
+ const response=await handle(new Request(url,{headers:{Range:'bytes=100-'}}),env);
  assert.equal(response.status,206);
+ assert.equal(response.headers.get('content-range'),'bytes 100-102/103');
  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[4,5,6]);
  assert.equal(seen.length,2);
  assert.equal(seen[0].opts.headers.Authorization,'Bearer '+grant.accessToken);
  assert.equal(seen[1].opts.headers.Authorization,undefined);
- assert.equal(seen[1].opts.headers.Range,'bytes=0-2');
+ assert.equal(seen[0].opts.headers.Range,'bytes=100-102');
+ assert.equal(seen[1].opts.headers.Range,'bytes=100-102');
  assert.equal(response.headers.get('location'),null);
 });
