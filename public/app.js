@@ -305,6 +305,7 @@ function notice(msg,undoId=null){
 }
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
+ state.inactivityEnabled=false;
  videoPreviewRequest++;
  sessionVersion++;
  resources.revision++;
@@ -425,10 +426,23 @@ async function api(path,{timeoutMs=15000,...options}={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-let portalVisitRevision=1,reportedPortalVisitRevision=0;
-function markPortalVisit(event){if(event.isTrusted&&document.visibilityState!=='hidden')portalVisitRevision++;}
+let portalVisitRevision=1,reportedPortalVisitRevision=0,lastVisitReportAt=0;
+function reportPortalVisit(){
+ if(!authenticated()||lockPending||!state.inactivityEnabled||portalVisitRevision===reportedPortalVisitRevision||Date.now()-lastVisitReportAt<60000)return;
+ lastVisitReportAt=Date.now();
+ const version=sessionVersion,revision=portalVisitRevision;
+ // Keepalive requests are not aborted by the pagehide session cleanup.
+ void fetch('/api/session',{credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'X-TMC-Portal-Visit':'1'}})
+  .then(async response=>{if(response.ok&&(await response.json()).portalVisitRecorded===true&&version===sessionVersion)reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);})
+  .catch(()=>{if(version===sessionVersion)lastVisitReportAt=0;});
+}
+function markPortalVisit(event){
+ if(!event.isTrusted||document.visibilityState==='hidden')return;
+ portalVisitRevision++;
+ if(event.type!=='visibilitychange')reportPortalVisit();
+}
 for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.addEventListener(type,markPortalVisit,{passive:true});
-async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden';const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false)reportedPortalVisitRevision=revision;if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden';const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);state.inactivityEnabled=Boolean(r.inactivityEnabled);if(!unchanged)screen(r.stage);return r;}
 function updateActivationPrompt(){
  const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
  $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
@@ -2156,6 +2170,7 @@ $('emailForm').addEventListener('submit',async event=>{
   const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked,announcementsEnabled:$('emailAnnouncementsEnabled').checked,inactivityEnabled:$('emailInactivityEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
+  if(!result.pending)state.inactivityEnabled=Boolean(result.inactivityEnabled);
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
   $('emailDialog').close();
@@ -2370,7 +2385,7 @@ async function checkVisibleSession(){
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
-window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
+window.addEventListener('pagehide',()=>{reportPortalVisit();clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
 $('retryPortal').addEventListener('click',restorePortal);

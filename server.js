@@ -60,7 +60,7 @@ app.use((req,res,next)=>{
  if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
   !/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)?$/i.test(req.path))return next();
  const origin=publicPortalOrigin();
- if(origin!=='https://portal.themoralcoalition.org')return next();
+ if(!process.env.PUBLIC_BASE_URL||origin!=='https://portal.themoralcoalition.org')return next();
  res.setHeader('Cache-Control','no-store');
  res.redirect(302,origin+req.originalUrl);
 });
@@ -454,7 +454,7 @@ app.get('/api/session',session,async(req,res)=>{
   portalVisitRecorded=true;
   if(req.user.inactivityEnabled)try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
- res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt),portalVisitRecorded});
+ res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
 app.get('/api/people-options',ensureDatabase,async(req,res,next)=>{try{
  const area=req.query.entry_type;
@@ -1094,7 +1094,7 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res,nex
   const auth=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[req.user.personId]);
   if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version){await client.query('ROLLBACK');return res.status(403).json({error:'Administrator access required.'});}
   const sets={
-   people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled FROM people ORDER BY id',
+   people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled,email_announcements_enabled,email_inactivity_enabled FROM people ORDER BY id',
    role_assignments:'SELECT role,person_id::text FROM person_role_assignments ORDER BY role',
    tasks:'SELECT id::text,person_id::text,title,notes,status,due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,completed_at,created_at,updated_at,blocked_at,blocked_reason,deleted_at,deleted_by_id::text,completed_from,progress_before_completion,response_status,response_updated_at FROM tasks ORDER BY id',
    completion_history:'SELECT id::text,task_id::text,person_id::text,title,notes,goal_count,progress_count,cycle_started_at,ended_at FROM task_cycle_history ORDER BY id',
@@ -1125,23 +1125,35 @@ app.post('/api/email-preferences/skip',session,requireMember,async(req,res,next)
  res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
- const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled,inactivityEnabled=req.body?.inactivityEnabled??false;
- if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean'||typeof inactivityEnabled!=='boolean')
+ const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
+ let inactivityEnabled=req.body?.inactivityEnabled;
+ if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean'||(inactivityEnabled!==undefined&&typeof inactivityEnabled!=='boolean'))
   return res.status(400).json({error:'Choose which email alerts you want.'});
+ // Old cached clients do not know about inactivity reminders. Preserve the
+ // existing consent (including a pending opt-in) instead of silently clearing it.
+ const current=(await pool.query('SELECT email_address,email_pending,email_inactivity_enabled,email_pending_inactivity FROM people WHERE id=$1',[req.user.personId])).rows[0]||{};
+ const legacy=inactivityEnabled===undefined;
+ const address=emailAddress(req.body?.email);
+ if(legacy){
+  if(!enabled&&!announcementsEnabled&&(current.email_inactivity_enabled||(current.email_pending&&current.email_pending_inactivity))){
+   await pool.query(`UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,
+    email_pending_tasks=FALSE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1`,[req.user.personId]);
+   return res.json({ok:true,enabled:false,announcementsEnabled:false,inactivityEnabled:Boolean(current.email_inactivity_enabled)});
+  }
+  inactivityEnabled=Boolean(current.email_pending&&current.email_pending===address?current.email_pending_inactivity:current.email_inactivity_enabled);
+ }
  if(!enabled&&!announcementsEnabled&&!inactivityEnabled){
   await pool.query('UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
   return res.json({ok:true,enabled:false,announcementsEnabled:false,inactivityEnabled:false});
  }
  if(!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
- const address=emailAddress(req.body?.email);
  if(!address)return res.status(400).json({error:'Enter a valid email address.'});
- const current=await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId]);
- if(current.rows[0]?.email_address===address){
+ if(current.email_address===address){
   await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_inactivity_enabled=$4,email_pending_inactivity=FALSE,portal_last_visit_at=CASE WHEN $4 THEN COALESCE(portal_last_visit_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled,inactivityEnabled]);
   return res.json({ok:true,enabled,announcementsEnabled,inactivityEnabled,verified:true});
  }
  const token=crypto.randomBytes(32).toString('hex');
- const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5,email_pending_inactivity=$6 WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
+ const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5,email_pending_inactivity=$6,email_inactivity_enabled=CASE WHEN $6 THEN email_inactivity_enabled ELSE FALSE END,portal_last_visit_at=CASE WHEN $6 THEN portal_last_visit_at ELSE NULL END WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
   [req.user.personId,address,tokenHash(token),enabled,announcementsEnabled,inactivityEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
  try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',

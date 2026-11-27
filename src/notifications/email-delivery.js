@@ -16,7 +16,7 @@ const EMAIL_VERBS=Object.freeze({
  cant_do:'Member cannot complete task'
 });
 function publicPortalOrigin(){
- const url=new URL(process.env.PUBLIC_BASE_URL||'https://tmc-leadership-portal.onrender.com');
+ const url=new URL(process.env.PUBLIC_BASE_URL||'https://portal.themoralcoalition.org');
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('PUBLIC_BASE_URL must be an HTTPS origin');
  return url.origin;
 }

@@ -102,6 +102,9 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.ok((await database.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at>Date.now()-60000);
   assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false,inactivityEnabled:true,email:'person@example.org'},member)).body.inactivityEnabled,true);
   assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false},member)).status,200);
+  assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.inactivityEnabled,true,'legacy clients preserve an existing opt-in');
+  assert.equal((await request('/api/admin/export','GET',undefined,admin)).body.data.people.find(p=>p.id==='2').email_inactivity_enabled,true);
+  assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false,inactivityEnabled:false},member)).status,200);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,false);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.inactivityEnabled,false);
   assert.equal((await database.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at,null);

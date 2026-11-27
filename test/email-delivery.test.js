@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {sendPendingEmails,sendEmail}=require('../src/notifications/email-delivery');
+const {sendPendingEmails,sendEmail,publicPortalOrigin}=require('../src/notifications/email-delivery');
 
 test('email queue joins numeric IDs and delivers one notification',async t=>{
  const pg=await PGlite.create();
@@ -156,4 +156,13 @@ test('email delivery releases unused provider response bodies on success and rej
  await sendEmail(message);assert.equal(cancelled,1);
  accepted=false;
  await assert.rejects(sendEmail(message),{status:503});assert.equal(cancelled,2);
+});
+
+test('portal email links default to the custom domain and honor configured overrides',t=>{
+ const old=process.env.PUBLIC_BASE_URL;
+ t.after(()=>{if(old===undefined)delete process.env.PUBLIC_BASE_URL;else process.env.PUBLIC_BASE_URL=old;});
+ delete process.env.PUBLIC_BASE_URL;
+ assert.equal(publicPortalOrigin(),'https://portal.themoralcoalition.org');
+ process.env.PUBLIC_BASE_URL='https://portal.example.org';
+ assert.equal(publicPortalOrigin(),'https://portal.example.org');
 });

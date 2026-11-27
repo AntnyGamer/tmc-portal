@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
 const schema=String.raw`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE;
@@ -24,7 +24,7 @@ async function sendInactivityReminders(pool){
   for(let i=0;i<20;i++){
    const {rows:[item]}=await pool.query(`WITH next AS (
     SELECT id FROM people WHERE is_active AND password_hash IS NOT NULL
-     AND email_inactivity_enabled AND email_address IS NOT NULL AND email_pending IS NULL
+     AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW())
      AND portal_last_visit_at<=NOW()-INTERVAL '7 days'
      AND (inactivity_reminder_for IS DISTINCT FROM portal_last_visit_at OR
       (inactivity_sent_at IS NULL AND inactivity_attempts<3
@@ -40,16 +40,16 @@ async function sendInactivityReminders(pool){
    if(!item)break;
    // Recheck preferences, address and activity immediately before delivery.
    const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL
-    AND email_inactivity_enabled AND email_address=$2 AND email_pending IS NULL AND portal_last_visit_at=$3`,[item.id,item.email_address,item.visit]);
+    AND email_inactivity_enabled AND email_address=$2 AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at=$3`,[item.id,item.email_address,item.visit]);
    if(!current.rows.length)continue;
-   const portal=(process.env.PUBLIC_BASE_URL?publicPortalOrigin():'https://portal.themoralcoalition.org')+'/';
+   const portal=publicPortalOrigin()+'/';
    const greeting='Hi '+item.name+',';
    const message='It has been a week since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
    const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
    try{
     await sendEmail({to:item.email_address,subject:'A reminder from The Moral Coalition',
      text:[greeting,message,'Open the TMC Portal: '+portal,help,'-The Moral Coalition'].join('\n\n'),
-     html:'<div style="font:16px Arial,sans-serif;line-height:1.6;color:#25212b;max-width:600px;margin:auto"><img src="https://static.wixstatic.com/media/341bf8_a42d18f4fa3d4641bf0770768cadf21f~mv2.webp" width="100" alt="The Moral Coalition logo"><p>'+escapeHtml(greeting)+'</p><p>'+escapeHtml(message)+'</p><p><a href="'+escapeHtml(portal)+'" style="color:#633780;font-weight:bold">Open TMC Portal</a></p><p>'+escapeHtml(help)+'</p><p>-The Moral Coalition</p></div>',
+     html:'<div style="font:16px Arial,sans-serif;line-height:1.6;color:#25212b;max-width:600px;margin:auto"><img src="https://static.wixstatic.com/media/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2.png" width="100" alt="The Moral Coalition logo"><p>'+escapeHtml(greeting)+'</p><p>'+escapeHtml(message)+'</p><p><a href="'+escapeHtml(portal)+'" style="color:#633780;font-weight:bold">Open TMC Portal</a></p><p>'+escapeHtml(help)+'</p><p>-The Moral Coalition</p></div>',
      idempotencyKey:'tmc-inactivity-'+item.id+'-'+tokenHash(item.visit)});
     await pool.query('UPDATE people SET inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_reminder_for=$2',[item.id,item.visit]);
    }catch(error){console.error('Portal inactivity reminder failed:',error.code||error.name||'Error');}

@@ -18,7 +18,7 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
   return {ok:!fail};
  };
  t.after(async()=>{global.fetch=originalFetch;for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}await db.close();});
- await db.exec("CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT)");
+ await db.exec("CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ)");
  await db.exec(schema);
  await db.exec(`
   INSERT INTO people(id,name,email_address,email_inactivity_enabled,portal_last_visit_at) VALUES
@@ -31,7 +31,7 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
    (7,'Pending address','pending@example.org',TRUE,NOW()-INTERVAL '8 days');
   UPDATE people SET is_active=FALSE WHERE id=5;
   UPDATE people SET password_hash=NULL WHERE id=6;
-  UPDATE people SET email_pending='new@example.org' WHERE id=7;
+  UPDATE people SET email_pending='new@example.org',email_verify_expires=NOW()+INTERVAL '1 day' WHERE id=7;
  `);
  await recordPortalVisit(db,2);
  assert.ok((await db.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at<Date.now()-7*86400000);
@@ -41,6 +41,7 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.match(calls[0].body.text,/Hi Sam <Test>,/);
  assert.match(calls[0].body.html,/Sam &lt;Test&gt;/);
  assert.match(calls[0].body.html,/The Moral Coalition logo/);
+ assert.match(calls[0].body.html,/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2\.png/);
  assert.match(calls[0].body.text,/https:\/\/portal\.themoralcoalition\.org\//);
  assert.match(calls[0].body.text,/-The Moral Coalition$/);
  await sendInactivityReminders(db);
@@ -62,5 +63,11 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.equal(calls[1].key,calls[2].key,'a retry keeps the same provider idempotency key');
  await sendInactivityReminders(db);
  assert.equal(calls.length,3);
+ await db.query("UPDATE people SET email_verify_expires=NOW()-INTERVAL '1 second' WHERE id=7");
+ await sendInactivityReminders(db);
+ assert.equal(calls.length,4,'an expired address verification does not block the verified email');
+ assert.deepEqual(calls[3].body.to,['pending@example.org']);
+ await sendInactivityReminders(db);
+ assert.equal(calls.length,4);
 });
 

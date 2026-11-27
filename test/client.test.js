@@ -33,7 +33,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -3828,4 +3828,21 @@ test('volunteer opportunity location accepts typing without event autocomplete o
  assert.deepEqual(errors,[]);
  assert.equal(editor.elements.location.value,'Community hall');
  assert.equal(p.requests.some(r=>r.url.startsWith('/api/hub/events/locations')),false);
+});
+
+test('real activity can be reported immediately without waiting for the session timer',async t=>{
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/session'&&options?.keepalive)return json({stage:'admin',portalVisitRecorded:true});
+ });
+ p.activate();
+ p.client.state.inactivityEnabled=true;
+ const count=()=>p.requests.filter(r=>r.url==='/api/session'&&r.options?.keepalive).length;
+ p.client.markPortalVisit({isTrusted:false,type:'pointerdown'});
+ assert.equal(count(),0);
+ p.client.markPortalVisit({isTrusted:true,type:'pointerdown'});
+ assert.equal(count(),1);
+ assert.equal(p.requests.find(r=>r.options?.keepalive).options.headers['X-TMC-Portal-Visit'],'1');
+ p.client.markPortalVisit({isTrusted:true,type:'keydown'});
+ assert.equal(count(),1,'activity reports are throttled');
+ await turn();
 });
