@@ -179,6 +179,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   }
   if (!updates.length) throw problem('No profile changes were provided.');
   await transaction(pool,req.user,async (db,actor) => {
+   // SQL identifiers come only from the validated field allowlist.
    const columns=updates.map(([name])=>name);
    const placeholders=columns.map((_,index)=>'$'+(index+2));
    const fields=columns.map(name=>name+'=EXCLUDED.'+name);

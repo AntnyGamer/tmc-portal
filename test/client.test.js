@@ -1747,6 +1747,8 @@ test('poll creation starts with three fields and adds options up to the existing
  assert.match(content.textContent,/Ends /);assert.doesNotMatch(content.textContent,/Closes/);
  assert.ok(form.textContent.includes('Ends (optional)'));
  assert.ok(content.querySelector('[data-hub="poll-close"]').textContent==='End poll');
+ const voteOptions=content.querySelector('form[data-hub-form="vote"] select[name="option"]').options;
+ assert.deepEqual([...voteOptions].map(option=>[option.value,option.textContent]),[['0','Yes'],['1','No']]);
  const fields=()=>[...form.querySelectorAll('input[name="options"]')];
  assert.equal(fields().length,3);assert.ok(fields().every(field=>field.value===''&&field.maxLength===130));
  const add=form.querySelector('[data-poll-add]');assert.equal(add.type,'button');
