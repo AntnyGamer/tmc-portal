@@ -275,7 +275,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const link = share.href;
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
-  res.json({code:codes.referral_code,link,qr:referralQR(link),applicationConfigured:true,campaigns:campaigns.rows,referrals:rows,canManage:manages});
+  res.json({code:codes.referral_code,link,qr:referralQR(link),campaigns:campaigns.rows,referrals:rows,canManage:manages});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);

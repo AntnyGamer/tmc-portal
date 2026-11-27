@@ -345,8 +345,9 @@
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
  function activities() {
-  const event=view==='events', items=data.item?[data.item]:data.items;
+  const event=view==='events';
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
+  const items=data.items;
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to TMC events',`
@@ -682,10 +683,9 @@
  const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
-   const answers=Object.fromEntries(poll.options.map((answer,index)=>[index,answer]));
    const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)} · ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
    const controls=poll.closed?'':poll.option_index===null?
-    form('vote',select('option','Your choice',answers,''),'Vote',poll.id):
+    form('vote',select('option','Your choice',poll.options,''),'Vote',poll.id):
     `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>

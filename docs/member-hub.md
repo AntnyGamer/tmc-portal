@@ -49,7 +49,7 @@ Events store an absolute instant and organizer time zone. Local scheduling respe
 
 ### Public events
 
-New Everyone events publish by default unless the organizer opts out. Restricted events stay private; editing an unpublished event does not republish it automatically. Members can subscribe to the public calendar from Events. The feed keeps event IDs stable and provides cancellations during its retention window. Calendar clients determine refresh frequency.
+New Everyone events publish by default unless the organizer opts out. Restricted events stay private; editing an unpublished event does not republish it automatically. Members can subscribe to the public calendar from Events. The feed keeps event IDs stable, including across portal domain changes, and provides cancellations during its retention window. Calendar clients determine refresh frequency.
 
 Set `TMC_PUBLIC_CALENDAR=false` to disable the feed. [Google Calendar subscription instructions](https://support.google.com/calendar/answer/37100)
 

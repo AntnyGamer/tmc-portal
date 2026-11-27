@@ -31,7 +31,10 @@ function nextDay(date) {
  return new Date(Date.parse(date + 'T00:00Z') + 86400000).toISOString().slice(0,10);
 }
 
-function calendarEntry(kind, item, origin, hostname = new URL(origin).hostname) {
+// Keep existing calendar UIDs stable when the public portal hostname changes.
+const CALENDAR_UID_HOST = 'tmc-leadership-portal.onrender.com';
+
+function calendarEntry(kind, item, origin) {
  const isEvent = kind === 'event';
  const allDay = !isEvent && !item.due_at && Boolean(item.due_date);
  const start = isEvent ? item.starts_at : item.due_at || item.due_date;
@@ -39,7 +42,7 @@ function calendarEntry(kind, item, origin, hostname = new URL(origin).hostname) 
  const date = value => allDay ? value.replaceAll('-', '') : calendarTime(value);
  return {
   title: item.title, start:date(start), end:date(end), allDay, location:isEvent ? item.location || '' : '',
-  url: origin + '/#' + kind + '-' + item.id, uid: 'tmc-' + kind + '-' + item.id + '@' + hostname,
+  url: origin + '/#' + kind + '-' + item.id, uid: 'tmc-' + kind + '-' + item.id + '@' + CALENDAR_UID_HOST,
   updated:calendarTime(item.updated_at), revision:item.revision ?? 0,
   cancelled:Boolean(item.archived_at), reminder:isEvent && !item.archived_at
  };
@@ -101,9 +104,8 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
     FROM hub_calendar_withdrawals WHERE withdrawn_at>NOW()-INTERVAL '90 days'
    ORDER BY starts_at,id`);
   const origin=rows.length?publicPortalOrigin():null;
-  const hostname=origin?new URL(origin).hostname:null;
   res.set('Cache-Control','public, max-age=300').type('text/calendar; charset=utf-8')
-   .send(renderCalendar(rows.map(item => ({...calendarEntry('event', item, origin, hostname),reminder:false}))));
+   .send(renderCalendar(rows.map(item => ({...calendarEntry('event', item, origin),reminder:false}))));
  });
 }
 

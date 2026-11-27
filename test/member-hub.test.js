@@ -76,6 +76,19 @@ test('meeting links accept a missing HTTPS scheme without weakening URL validati
  assert.throws(()=>webUrl('https://user:pass@meet.example','meeting link'),/valid HTTPS/);
 });
 
+test('calendar UIDs survive the custom domain change while links use the new domain',()=>{
+ const legacy='https://tmc-leadership-portal.onrender.com',current='https://portal.themoralcoalition.org';
+ const event={id:'42',title:'Event',starts_at:'2026-12-01T18:00:00Z',ends_at:'2026-12-01T19:00:00Z',updated_at:'2026-11-26T12:00:00Z'};
+ const task={id:'42',title:'Task',due_date:'2026-12-01',updated_at:event.updated_at};
+ for(const [kind,item] of [['event',event],['task',task]]){
+  const oldEntry=calendarEntry(kind,item,legacy),newEntry=calendarEntry(kind,item,current);
+  assert.equal(oldEntry.uid,'tmc-'+kind+'-42@tmc-leadership-portal.onrender.com');
+  assert.equal(newEntry.uid,oldEntry.uid);
+  assert.equal(newEntry.url,current+'/#'+kind+'-42');
+  assert.deepEqual(newEntry,{...oldEntry,url:newEntry.url});
+ }
+});
+
 test('calendar handles DST gaps and folds, preserves wall-clock time across DST, date-only deadlines and UTF-8 safe iCalendar', () => {
  assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);
  const beforeDst=zonedInstant('2026-03-07T01:30','America/New_York');
@@ -385,6 +398,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const recruitment=(await hub('recruitment','member')).body;
   const code=recruitment.code;
   assert.match(code,shortCode);
+  assert.equal(Object.hasOwn(recruitment,'applicationConfigured'),false);
   assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
   const expected=require('qrcode-generator')(0,'M');
   expected.addData(recruitment.link,'Byte');expected.make();
