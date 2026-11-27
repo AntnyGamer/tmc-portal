@@ -25,13 +25,13 @@ Contribution history includes completed assignments and goals, attendance, verif
 
 Membership cards can be printed or saved as PDFs. IDs have eight characters. Verification links expire after one year (February 29 renews through February 28 in a non-leap year); previously issued links retain their original expiration. Deactivation, removal or a credential-version change invalidates verification immediately.
 
-Accounts can share a referral code, link or locally generated QR code. Referrals can be recorded only during first activation, one per account. Self-referrals, matching emails and applicants who joined more than 90 days ago are ineligible. Staff verify referrals and record rewards. A single active campaign is assigned automatically; otherwise staff can choose a campaign covering the referral date.
+Accounts can share a referral code, link or locally generated QR code. Referrals can be recorded only during first activation, one per account. Self-referrals, matching emails and applicants who joined more than 90 days ago are ineligible. Eligible referrals are approved automatically on activation. Administrators can disqualify referrals; staff check campaign reward criteria before recording delivery. Disqualification preserves any recorded delivery. A single active campaign is assigned automatically; otherwise staff can choose a campaign covering the referral date.
 
 ### Wix onboarding
 
 The [Wix application](https://www.themoralcoalition.org/apply-to-join) saves referral codes in a dedicated contact field. With automatic onboarding enabled, the portal checks approved Wix applicants every five minutes while awake. Only applications created on or after the cutoff qualify. Existing names and emails are skipped. New members receive a 24-hour portal activation code by email; Wix passwords are not transferred.
 
-Captured referrals apply only at successful activation. An invalid captured code does not block activation, and a manually entered code takes precedence. Staff verification is still required.
+Captured referrals apply only at successful activation. An invalid captured code does not block activation, and a manually entered code takes precedence. Eligible captured referrals are approved automatically.
 
 To enable onboarding:
 

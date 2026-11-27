@@ -2329,7 +2329,7 @@ test('recruitment hides the download button when the QR code is unavailable',asy
  assert.ok(content.querySelector('[data-hub="copy-link"]'));
 });
 
-test('membership staff can select an overlapping campaign when verifying a referral',async t=>{
+test('membership staff can assign an overlapping campaign to an approved referral',async t=>{
  const campaigns=[{id:'1',title:'First campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
   {id:'2',title:'Second campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
   {id:'3',title:'Past campaign',starts_on:'2026-10-01',ends_on:'2026-10-31'}];
@@ -2337,13 +2337,13 @@ test('membership staff can select an overlapping campaign when verifying a refer
  const p=await portal(t,(url,opts)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns,canManage:true,
-   referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:saved?'approved':'pending',
-    campaign:saved?'Second campaign':null,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
+   referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:'approved',
+    campaign:saved?'Second campaign':null,has_reward:!!saved,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
   if(url==='/api/hub/recruitment/referrals/12'){saved=JSON.parse(opts.body);return json({ok:true});}
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
- const editor=p.$('hubDialogContent').querySelector('[data-hub-form="referral-approve"]');
+ const editor=p.$('hubDialogContent').querySelector('[data-hub-form="referral-campaign"]');
  assert.ok(editor);
  const field=editor.elements.namedItem('campaign_id');
  assert.deepEqual([...field.options].map(o=>o.value).sort(),['','1','2']);
@@ -2351,7 +2351,29 @@ test('membership staff can select an overlapping campaign when verifying a refer
  field.value='2';
  editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.deepEqual(saved,{status:'approved',campaign_id:'2'});
- assert.ok(p.$('hubDialogContent').querySelector('[data-hub="referral-review"][data-value="qualifying"]'));
+ assert.ok(p.$('hubDialogContent').querySelector('[data-hub="reward-referral"]'));
+ assert.equal(p.$('hubDialogContent').querySelector('[data-hub="referral-review"]'),null);
+});
+
+test('administrators can disqualify an approved referral and the opportunities empty state uses the new wording',async t=>{
+ let outcome='approved',requests=0;
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],canManage:true,canDisqualify:true,
+   referrals:[{referred_id:'12',status:outcome,referred_name:'Applicant',referrer_name:'Recruiter',created_at:'2026-11-26T12:00:00Z'}]});
+  if(url==='/api/hub/recruitment/referrals/12'){requests++;outcome=JSON.parse(opts.body).status;return json({ok:true});}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ assert.match(p.$('hubVolunteer').textContent,/No opportunities are listed right now\./);
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ const control=p.$('hubDialogContent').querySelector('[data-value="rejected"]');
+ assert.equal(control.textContent,'Disqualify');
+ assert.equal(p.$('hubDialogContent').querySelector('[data-value="approved"]'),null);
+ p.w.confirm=()=>false;control.click();await turn();assert.equal(requests,0);
+ p.w.confirm=()=>true;control.click();await turn();await turn();
+ assert.equal(requests,1);assert.equal(outcome,'rejected');
+ assert.match(p.$('hubDialogContent').textContent,/Disqualified/);
+ assert.equal(p.$('hubDialogContent').querySelector('[data-value="rejected"]'),null);
 });
 
 test('membership card shows a recorded date when available and an eight-character ID',async t=>{
