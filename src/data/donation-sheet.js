@@ -73,7 +73,6 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const {meta,sheet}=await tab(sheetId);
   if(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount)throw failure('Invalid donation log page.',400);
   const end=Math.min(start+PAGE_SIZE-1,sheet.gridProperties.rowCount),columns=sheet.gridProperties.columnCount;
-  // Compute each spreadsheet column label once, then reuse it for all 25 rows.
   const headers=Array.from({length:columns},(_,i)=>columnName(i+1));
   const rows=await cells(sheet,`A${start}:${headers.at(-1)}${end}`);
   const pageRows=Array.from({length:end-start+1},(_,r)=>{

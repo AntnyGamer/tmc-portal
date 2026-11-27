@@ -1,4 +1,3 @@
-// Streams private Drive videos to authorized TMC Portal members without exposing Google tokens.
 const BASE_HEADERS={
  'Cache-Control':'private, no-store, max-age=0',
  'Referrer-Policy':'no-referrer',
@@ -83,7 +82,6 @@ async function handle(request,env){
  return serveVideo(request,match[1],mode,grant);
 }
 
-// Shared by the Worker and the portal's authenticated same-origin relay.
 async function serveVideo(request,id,mode,grant){
  const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
  if(rangeHeader&&rangeHeader.length>128)return response('Invalid byte range.',416);

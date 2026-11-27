@@ -153,8 +153,6 @@
   const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
    : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
-  // Keep only the three earliest tasks. Equal ranks retain input order,
-  // just as in the previous stable full-array sort.
   const ranked=[];
   const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
   for (const task of assigned) {
@@ -313,7 +311,6 @@
 
  function activityEditor(item) {
   const event=view==='events', timeZone=item?.time_zone || displayZone();
-  // One formatter per editor, initialized only when an existing date needs it.
   let formatter;
   const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
    .format(new Date(date)).replace(' ','T'):'';
@@ -348,8 +345,9 @@
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
  function activities() {
-  const event=view==='events', items=data.item?[data.item]:data.items;
+  const event=view==='events';
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
+  const items=data.items;
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to TMC events',`
@@ -642,7 +640,14 @@
   if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
   const size=rows.length+8,path=[];
   for(let y=0;y<rows.length;y++){
-   for(let x=0;x<rows.length;x++)if(rows[y][x]==='1')path.push(`M${x+4} ${y+4}h1v1h-1z`);
+   const row=rows[y];
+   for(let x=0;x<rows.length;){
+    if(row[x]!=='1'){x++;continue;}
+    const start=x;
+    do{x++;}while(x<rows.length&&row[x]==='1');
+    const width=x-start;
+    path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
+   }
   }
   return `<svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>`;
  }
@@ -667,7 +672,7 @@
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
-   <p class="muted">${data.applicationConfigured?'Share the application link or give the applicant your code to enter during activation.':'Give the applicant your code. They can enter it when activating their account.'}</p>
+   <p class="muted">Share the application link or give the applicant your code to enter during activation.</p>
    <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
@@ -678,10 +683,9 @@
  const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
-   const answers=Object.fromEntries(poll.options.map((answer,index)=>[index,answer]));
    const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)} · ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
    const controls=poll.closed?'':poll.option_index===null?
-    form('vote',select('option','Your choice',answers,''),'Vote',poll.id):
+    form('vote',select('option','Your choice',poll.options,''),'Vote',poll.id):
     `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
@@ -800,7 +804,6 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
-  // Reuse the visible-page notification poll instead of adding another timer.
   if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;
@@ -829,7 +832,6 @@
  }
 
  function invalidateNoticeList() {
-  // Ignore list snapshots taken before a successful read mutation.
   noticeRequest=null;hubNeedsRefresh=true;
  }
 
@@ -1002,7 +1004,6 @@
    status('');
    await request('profile','PATCH',{onboarding_dismissed:dismissed});
    if (!fresh(token,version)) return;
-   // Only the reminder changed; preserve the checklist and any unsaved fields.
    data.profile.onboarding_dismissed=dismissed;
    target.dataset.value=dismissed?'no':'yes';
    target.textContent=dismissed?'Show setup reminder':'Hide setup reminder';

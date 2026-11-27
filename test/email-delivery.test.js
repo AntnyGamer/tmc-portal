@@ -91,7 +91,6 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(checks.rows[0].email_attempts,1);
  assert.equal(checks.rows[1].email_sent_at,null);
  assert.equal(checks.rows[1].email_attempts,0);
- // Announcement alerts must honor a separate opt-in, audience and unsubscribe.
  await pg.exec(`
   UPDATE people SET email_announcements_enabled=TRUE,
    email_announcements_enabled_at=NOW()-INTERVAL '1 day' WHERE id=3;
@@ -133,7 +132,6 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  await sendPendingEmails(pg);
  assert.equal(calls.length,3,'inactive recipients never receive task emails');
  assert.equal((await pg.query('SELECT email_attempts FROM notification_recipients WHERE notification_id=4')).rows[0].email_attempts,0);
- // An active but not-yet-activated account is likewise ineligible.
  await pg.exec(`
   UPDATE people SET is_active=TRUE,password_hash=NULL WHERE id=3;
   INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)

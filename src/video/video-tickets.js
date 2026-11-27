@@ -3,7 +3,6 @@ const crypto=require('node:crypto');
 const VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
 const PREVIEW_ASSET_PREFIX='.tmc-preview-';
 const PREVIEW_ASSET=/^\.tmc-preview-([A-Za-z0-9_-]{10,120})-([a-f0-9]{32})\.(mp4|jpg)$/;
-// Keep reusable media links short-lived; the player renews them when needed.
 const TICKET_LIFETIME=10*60*1000;
 
 function isVideo(file){

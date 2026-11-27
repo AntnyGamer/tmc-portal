@@ -1,7 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
 
-// No secrets are bundled into client assets or logged.
 const emailAvailable=()=>Boolean(process.env.RESEND_API_KEY&&process.env.EMAIL_FROM);
 const emailAddress=value=>{
  if(typeof value!=='string')return null;
@@ -72,7 +71,6 @@ async function sendPendingEmails(pool){
       WHERE notification_id=$1 AND person_id=$2`,[item.notification_id,item.person_id]);
    }
   }
-  // Separate preferences and retry state keep announcement mail opt-in only.
   for(let i=0;i<20;i++){
    const claim=await pool.query(`WITH next AS (
     SELECT r.announcement_id,r.person_id,r.revision FROM portal_announcement_email_recipients r

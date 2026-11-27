@@ -7,7 +7,6 @@ const path=require('node:path');
 const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
-// Restore both environment values, including unset keys, after each test.
 function restoreVapidKeys(previous){
  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
  else process.env.VAPID_PUBLIC_KEY=previous[0];

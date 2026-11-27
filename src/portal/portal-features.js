@@ -158,8 +158,6 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const item=await findVisibleAnnouncement(req.user,id);
   if(!item.requires_ack)throw bad('This announcement does not require acknowledgment.');
-  // One database statement atomically acknowledges and marks the notice read.
-  // The client no longer needs a second HTTP request or repeated visibility check.
   await pool.query(`WITH acknowledgment AS (
    INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
    VALUES($1,'announcement',$2,$3::text)
@@ -184,7 +182,6 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
     AND k.item_id=a.id::text AND k.revision=a.revision::text
    WHERE a.id=$1 AND a.archived=FALSE ORDER BY p.name`,[id]);
   if(!rows.length)throw bad('Announcement not found.',404);
-  // A present announcement can have no eligible viewers.
   const {title,requires_ack:requiresAck,id:personId}=rows[0];
   const people=personId===null?[]:rows.map(({title,requires_ack,...person})=>person);
   res.json({title,people,requiresAck});

@@ -12,8 +12,6 @@
   if(!authenticated())return;
   const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
   let current=0,overdue=0,upcoming=0;
-  // Reuse the task index already built by the main renderer. Fall back to
-  // the source list if a dashboard refresh precedes a task render.
   const tasks=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length?
    tasksFor({id:personId},'current'):state.tasks;
   for(const task of tasks){
@@ -74,7 +72,6 @@
      const row=document.getElementById('announcement-'+id);
      if(row){
       row.classList.add('hub-highlight');row.focus({preventScroll:true});
-      // Keep the linked announcement visible below persistent navigation.
       $('announcementsList').scrollTop=0;
       row.scrollIntoView?.({block:'nearest'});
       const item=f.items.find(entry=>entry.id===id);
@@ -140,8 +137,6 @@
   const version=sessionVersion,serial=f.serial;
   const pending=(async()=>{
    try{
-    // The root directory contains categories, not the resources inside them.
-    // Get an authenticated total from the server's scoped folder traversal.
     const result=await api('/api/resources/recent-count?scope=member');
     if(version!==sessionVersion||serial!==f.serial)return;
     f.newFiles=result.configured&&Number.isSafeInteger(result.count)&&result.count>=0?result.count:null;
@@ -256,7 +251,6 @@
   const key=String(state.personId)+':'+id;
   if(!again&&f.lastDeepLink===key)return;
   f.lastDeepLink=key;f.targetAnnouncementId=id;f.focusedAnnouncementId=id;
-  // Do not flash an unrelated cached list before the focused response arrives.
   if(!alertDialog.open)$('announcementsList').hidden=true;
   $('announcementsList').querySelector('.hub-highlight')?.classList.remove('hub-highlight');
   openAnnouncements(true);

@@ -155,7 +155,6 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.deepEqual(second.body.items.slice(0,5).map(x=>x.id),expected.slice(30));
    assert.equal(new Set([...first.body.items,...second.body.items].map(x=>x.id)).size,first.body.items.length+second.body.items.length);
    assert.equal((await request('/api/activity?before=not-a-cursor','GET',undefined,admin)).status,400);
-   // Tied timestamps at the page boundary must fall back to descending IDs.
    await database.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
     SELECT 1,'Task Admin','task_edited','Tied activity '||i,'',
      TIMESTAMPTZ '2100-01-01T00:00:00Z' FROM generate_series(1,35) AS i`);

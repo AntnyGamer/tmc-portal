@@ -407,7 +407,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const marker=previewAssetSource(file.name);
    if(mode!=='watch'||marker?.extension!=='mp4'||file.mimeType!=='video/mp4')throw failure('Resource not found.',404);
    const source=await readMetadata(marker.id,',md5Checksum');
-   // Check the current revision and shared parent before verifying its ancestry.
    if(!isVideo(source)||source.md5Checksum!==marker.checksum||source.parents[0]!==file.parents[0])
     throw failure('Resource not found.',404);
   }
@@ -465,7 +464,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
       for(const bytes of head)yield bytes;
       while(true){const part=await iter.next();if(part.done)break;yield part.value;}
      }finally{
-      // Closing an active consumer also releases the upstream Drive response.
       await iter.return?.();
      }
     })());
@@ -534,7 +532,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    const path=await folderPath(folder);
    metadata.parents=[path.at(-1).id];
    let data;
-   // Keep the small-file path as one request and send larger files in bounded chunks.
    if(size>MULTIPART_BYTES)data=await uploadResumable(metadata,size,readChunk,signal);
    else{
     const body=Buffer.allocUnsafe(size);

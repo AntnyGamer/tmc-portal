@@ -9,7 +9,10 @@ services:
     buildCommand: npm ci --omit=dev --no-audit --no-fund
     startCommand: node server.js
     healthCheckPath: /health
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
+    buildFilter:
+      ignoredPaths:
+        - docs/**
     envVars:
       - key: TMC_PUBLIC_CALENDAR
         value: "true"

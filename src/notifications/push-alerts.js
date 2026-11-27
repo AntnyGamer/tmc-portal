@@ -25,7 +25,6 @@ function vapidKey(){
  if(!publicKey||!privateKey){cachedVapid=null;return null;}
  if(cachedVapid?.publicKey===publicKey&&cachedVapid.sourcePrivateKey===privateKey)
   return cachedVapid.key;
- // A configuration change must invalidate the previous key before validation.
  cachedVapid=null;
  try{
   const pub=Buffer.from(publicKey,'base64url'),priv=Buffer.from(privateKey,'base64url');
@@ -85,7 +84,6 @@ async function sendPush(endpoint,link,keys){
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
- // We only need the HTTP status; discard the unused response body.
  if(response.body)void response.body.cancel().catch(()=>{});
  if(!response.ok)throw Object.assign(Error('Push provider rejected the request.'),{status:response.status});
 }
@@ -120,7 +118,6 @@ async function sendPendingPushes(pool){
       JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
       WHERE r.person_id=$1 AND n.id>$2::bigint AND (owner.portal_type=$5::text OR n.kind='unassigned')
       ORDER BY n.id DESC LIMIT 1`;
-    // Read all three cursors in one round trip. Disabled categories skip their subqueries.
     const {rows:[{task_id:taskId,announcement_id:announcementId,hub_id:hubId}]}=await pool.query(`SELECT
      CASE WHEN $6::boolean THEN (${latestTask}) END AS task_id,
      CASE WHEN $7::boolean THEN (

@@ -324,7 +324,6 @@ test('raster images without Google thumbnails can be displayed through the priva
  const calls=[],validPng=Buffer.from('89504e470d0a1a0a00000000','hex');
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
-  // Google can send a generic content type for valid image media.
   if(opts.params?.alt==='media')return {data:Readable.from([validPng]),headers:{'content-type':'application/octet-stream'}};
   if(opts.url.endsWith('/'+FILE))return {data:{id:FILE,name:'Poster.png',mimeType:'image/png',
    size:'4194304',hasThumbnail:false,parents:[FOLDER]}};

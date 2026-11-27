@@ -52,6 +52,17 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
+// Redirect only browser-facing pages from the legacy host after the new origin
+// is configured. Old calendar subscriptions, worker requests, and API clients
+// continue to work on their original URLs.
+app.use((req,res,next)=>{
+ if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
+  !/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)?$/i.test(req.path))return next();
+ const origin=publicPortalOrigin();
+ if(origin!=='https://portal.themoralcoalition.org')return next();
+ res.setHeader('Cache-Control','no-store');
+ res.redirect(302,origin+req.originalUrl);
+});
 app.use('/api',restrictOrigin,(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
@@ -136,7 +147,6 @@ function throttle(scope){return(req,res,next)=>{
  const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
  const personId=scope==='password-change'?req.user?.personId:safeId(req.body?.person_id);
  if((scope==='member'||activation||scope==='password-change')&&personId)keys.push(`${scope}:person:${personId}`);
- // Expire requested counters immediately; sweep all periodically or at cap.
  let missing=0;
  for(const key of keys){if(attempts.get(key)?.until<=now)attempts.delete(key);if(!attempts.has(key))missing++;}
  if(now>=nextAttemptCleanup||attempts.size+missing>10000){
@@ -355,7 +365,6 @@ async function session(req,res,next){
  const u=currentUser(req);
  if(!u){req.user=null;return next();}
  try{
-  // Signed-in routes already initialize the database as part of session validation.
   await initDb();
   const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.is_active,p.other_label,p.roles
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
@@ -404,7 +413,6 @@ function makeTimestampCursor(last){
 
 
 async function findRoleConflict(client,roles,ignoreId=null){
- // Member and volunteer profiles have no leadership roles to reserve.
  if(!roles.length)return null;
  const {rows}=await client.query(`SELECT a.role,p.name FROM person_role_assignments a
   JOIN people p ON p.id=a.person_id
@@ -459,7 +467,6 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{t
  await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 }catch(err){next(err);}});
-// Display preferences belong to the individual account and are shared across devices.
 const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 const VALID_UI_PREFERENCES=Object.freeze({
  appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
@@ -649,7 +656,6 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
-// Administrator-managed inactivity: retain assignments/history but immediately revoke sessions.
 app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
@@ -807,7 +813,6 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
-// Every new task starts Accepted. Only the current assignee can change the response.
 app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
  if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
@@ -835,7 +840,6 @@ app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{t
  if(!rows.length)return res.status(409).json({error:'Task response is already set, or this task cannot be changed.'});
  res.json({ok:true,...rows[0]});
 }catch(error){next(error);}});
-// Assigned members may flag or resolve a blocked task, but cannot alter others' tasks.
 app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
  if(!id||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)return res.status(400).json({error:'Choose whether the task is blocked and add an optional note (500 characters maximum).'});
@@ -866,7 +870,6 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{tr
  res.json({ok:true,...rows[0]});
 }catch(error){next(error);}});
 
-// Undo only your own recent one-time completion. Goal progress stays below its target.
 app.post('/api/tasks/:id/undo',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const {rows}=await pool.query(`WITH undone AS (
@@ -924,7 +927,6 @@ app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,nex
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 }catch(err){next(err);}});
-// Deletions are recoverable by admins for 30 days; after that they are purged.
 app.get('/api/trash',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
@@ -967,7 +969,6 @@ app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
- // Only the newest-page poll needs to generate deadline reminders or count unread items.
  if(before===undefined)await Promise.all([queueDeadlineReminders(pool,req.user.personId),
   queueEventReminders(pool,req.user.personId)]);
  const group=visibleGroup(req.user);
@@ -981,7 +982,6 @@ app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
        AND (assignee.portal_type=$3 OR event.kind='unassigned')`
   : 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL';
  const fields='n.task_id::text,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
- // Administrators can select the page from the recipient index first. Members must filter by area first.
  const latest=scoped?`
    SELECT n.id::text,CASE WHEN actor.portal_type=$3 THEN n.actor_id::text ELSE NULL END AS actor_id,
     CASE WHEN actor.portal_type=$3 THEN n.actor_name ELSE 'Administrator' END AS actor_name,${fields}
@@ -1100,7 +1100,6 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res,nex
  }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}
  finally{client.release();}
 });
-// Members choose their own verified email address. Administrators cannot opt in other users.
 app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT email_address,email_enabled,email_announcements_enabled,email_pending_tasks,email_pending_announcements,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
  const preference=rows[0]||{};
@@ -1193,7 +1192,6 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
 registerPortalFeatures(app,{
  pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
 });
-// Private resource access is scoped to the signed-in account and requested folder.
 function resourceContext(req){
  const scope=scopeFrom(req);
  return {scope,drive:resourceDrives[scope]};
@@ -1257,7 +1255,6 @@ function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
  const download=signTicket({...options,file,mode:'download'});
  const workerPath=VIDEO_WORKER_ORIGIN+'/video/';
- // A prepared copy is smaller and can start without repeating a failed Worker request.
  const watch=compatibility.compatible?null:signTicket({...options,file:playback,mode:'watch'});
  res.json({
   watchUrl:watch?workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket):directWatchUrl,

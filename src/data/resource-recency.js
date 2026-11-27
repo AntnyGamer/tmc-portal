@@ -29,7 +29,6 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   if(!state.has(scope))state.set(scope,{value:null,until:0,pending:null,generation:0,force:false});
   return state.get(scope);
  };
- // One database read provides both the refresh age and the recent count.
  async function readState(scope,database=pool){
   const {rows:[row]}=await database.query(`SELECT
    NOW() AS checked_at,
@@ -75,8 +74,6 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
     FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
     ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
     WHERE portal_resource_seen.present=FALSE`,baseline?[scope,ids,dates]:[scope,ids]);
-   // When files leave shared resources they no longer contribute to the badge,
-   // but their permanent ID history survives re-entry and folder moves.
    await client.query('UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))',[scope,ids]);
    await client.query('UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1',[scope]);
    await client.query('COMMIT');inTransaction=false;

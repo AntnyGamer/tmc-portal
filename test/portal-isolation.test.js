@@ -87,7 +87,6 @@ test('Leadership and member sign-in, current schema and server isolation',async 
     assert.equal((await request(`/api/tasks/${hidden}/history`,'GET',undefined,cookie)).status,404);
    }
    assert.equal((await request(`/api/tasks/${ownTask}/history`,'GET',undefined,otherTwo)).status,404,'Volunteer cannot read another member’s task history');
-   // Other reads did not advance a Leadership cycle; a Leadership read did.
    const history=await request(`/api/tasks/${repeatTask}/history`,'GET',undefined,leader);assert.equal(history.body.cycles.length,1);assert.equal(history.body.cycles[0].progress_count,3);
   });
   await t.test('ordinary users cannot manage either group or change another assignee task',async()=>{

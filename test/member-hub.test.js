@@ -76,6 +76,19 @@ test('meeting links accept a missing HTTPS scheme without weakening URL validati
  assert.throws(()=>webUrl('https://user:pass@meet.example','meeting link'),/valid HTTPS/);
 });
 
+test('calendar UIDs survive the custom domain change while links use the new domain',()=>{
+ const legacy='https://tmc-leadership-portal.onrender.com',current='https://portal.themoralcoalition.org';
+ const event={id:'42',title:'Event',starts_at:'2026-12-01T18:00:00Z',ends_at:'2026-12-01T19:00:00Z',updated_at:'2026-11-26T12:00:00Z'};
+ const task={id:'42',title:'Task',due_date:'2026-12-01',updated_at:event.updated_at};
+ for(const [kind,item] of [['event',event],['task',task]]){
+  const oldEntry=calendarEntry(kind,item,legacy),newEntry=calendarEntry(kind,item,current);
+  assert.equal(oldEntry.uid,'tmc-'+kind+'-42@tmc-leadership-portal.onrender.com');
+  assert.equal(newEntry.uid,oldEntry.uid);
+  assert.equal(newEntry.url,current+'/#'+kind+'-42');
+  assert.deepEqual(newEntry,{...oldEntry,url:newEntry.url});
+ }
+});
+
 test('calendar handles DST gaps and folds, preserves wall-clock time across DST, date-only deadlines and UTF-8 safe iCalendar', () => {
  assert.throws(()=>zonedInstant('2026-03-08T02:30','America/New_York'),/does not exist/);
  const beforeDst=zonedInstant('2026-03-07T01:30','America/New_York');
@@ -271,6 +284,19 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.doesNotMatch(feed.body,/Private by choice|Private meeting address/);
   assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
+  const previousOrigin=process.env.PUBLIC_BASE_URL;
+  try {
+   for(const origin of ['https://tmc-leadership-portal.onrender.com','https://portal.themoralcoalition.org']){
+    process.env.PUBLIC_BASE_URL=origin;
+    const subscription=await call('/tmc-events.ics');
+    assert.equal(subscription.status,200);
+    assert.ok(subscription.body.includes('UID:'+uid));
+    assert.ok(subscription.body.includes('URL:'+origin+'/#event-'+id));
+   }
+  } finally {
+   if(previousOrigin===undefined)delete process.env.PUBLIC_BASE_URL;
+   else process.env.PUBLIC_BASE_URL=previousOrigin;
+  }
   const google=await hub('calendar/event/'+id+'?format=google','member');
   assert.equal(google.status,303);
   const destination=new URL(google.location);
@@ -358,10 +384,34 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.deepEqual((await call(openPath,'member','POST')).body,{id,status:null});
  });
 
+ await t.test('recruitment links preserve parameters and fall back safely when QR encoding is unavailable',async()=>{
+  const previous=process.env.TMC_MEMBERSHIP_APPLICATION_URL;
+  try {
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='http://invalid.example';
+   const fallback=(await hub('recruitment','member')).body;
+   assert.equal(new URL(fallback.link).origin,'https://www.themoralcoalition.org');
+   assert.equal(new URL(fallback.link).pathname,'/apply-to-join');
+   assert.equal(new URL(fallback.link).searchParams.get('ref'),fallback.code);
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/join?source=campaign&ref=old#form';
+   const custom=(await hub('recruitment','member')).body;
+   assert.equal(custom.link,'https://apply.example/join?source=campaign&ref='+custom.code+'#form');
+   assert.notDeepEqual(custom.qr,fallback.qr);
+   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/'+'\u00e9'.repeat(400);
+   const oversized=(await hub('recruitment','member')).body;
+   assert.ok(oversized.link.length>2331);
+   assert.equal(new URL(oversized.link).searchParams.get('ref'),oversized.code);
+   assert.equal(oversized.qr,null);
+  } finally {
+   if(previous===undefined)delete process.env.TMC_MEMBERSHIP_APPLICATION_URL;
+   else process.env.TMC_MEMBERSHIP_APPLICATION_URL=previous;
+  }
+ });
+
  await t.test('recruitment verifies referrals without exposing applicants to members',async()=>{
   const recruitment=(await hub('recruitment','member')).body;
   const code=recruitment.code;
   assert.match(code,shortCode);
+  assert.equal(Object.hasOwn(recruitment,'applicationConfigured'),false);
   assert.equal(new URL(recruitment.link).searchParams.get('ref'),code);
   const expected=require('qrcode-generator')(0,'M');
   expected.addData(recruitment.link,'Byte');expected.make();
@@ -527,7 +577,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(reported.name,'Member A');
   assert.equal((await hub('suggestions/'+reported.id,'engagement','PATCH',{status:'planned'})).status,200);
   assert.equal((await hub('engagement','member')).body.suggestions[0].status,'planned');
-  // All feedback types share the same rolling limit; the limit is per member.
   for(const kind of ['suggestion','feedback'])assert.equal((await hub('suggestions','member','POST',{...suggestion,kind})).status,201);
   const blocked=await hub('suggestions','member','POST',suggestion);
   assert.equal(blocked.status,429);assert.match(blocked.body.error,/three messages every 24 hours/);

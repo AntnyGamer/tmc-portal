@@ -154,10 +154,8 @@ async function reconcile(pool,id){
 
 async function claimPending(pool,id){
  const token=randomUUID();
- const db=await pool.connect();
- try{
-  await db.query('BEGIN');
-  const {rows}=await db.query(`WITH candidates AS (
+ // The single UPDATE statement atomically claims the locked rows.
+ const {rows}=await pool.query(`WITH candidates AS (
     SELECT q.item_id,q.publication_revision
     FROM hub_google_calendar_sync q JOIN hub_activities a ON a.id=q.item_id
     WHERE q.calendar_id=$1 AND q.desired_revision<>q.synced_revision AND q.retry_at<=NOW()
@@ -176,10 +174,7 @@ async function claimPending(pool,id){
    RETURNING q.item_id::text,q.publication_revision,q.desired_revision,q.active,
     CASE WHEN q.active THEN a.title END AS title,a.starts_at,a.ends_at,
      CASE WHEN q.active THEN a.location END AS location`,[id,token]);
-  await db.query('COMMIT');
-  return {token,rows};
- }catch(error){await db.query('ROLLBACK');throw error;}
- finally{db.release();}
+ return {token,rows};
 }
 
 async function updateSyncStatus(pool,id,{success=false,error=null}={}){
@@ -263,10 +258,14 @@ async function syncPending(pool,id,request,log=console.error,backoff={failures:0
    [...keys,label]);
   }
  }
- const {rows:[pending]}=await pool.query(`SELECT COUNT(*)::int AS count FROM hub_google_calendar_sync
-  WHERE calendar_id=$1 AND desired_revision<>synced_revision`,[id]);
- await updateSyncStatus(pool,id,{success:processed&&!failed&&pending.count===0,
-  error:firstError});
+ let success=false;
+ if(processed&&!failed){
+  const {rows:[{drained}]}=await pool.query(`SELECT NOT EXISTS(
+   SELECT 1 FROM hub_google_calendar_sync
+   WHERE calendar_id=$1 AND desired_revision<>synced_revision) AS drained`,[id]);
+  success=drained;
+ }
+ await updateSyncStatus(pool,id,{success,error:firstError});
  return true;
 }
 

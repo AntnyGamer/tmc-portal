@@ -152,7 +152,6 @@ async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
 test('email confirmation accepts valid tokens behind proxies without weakening API origin checks',()=>withServer(async base=>{
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');
- // Simulate Render forwarding a request with a public Host and a different Origin.
  const post=(origin,token)=>new Promise((resolve,reject)=>{
   const headers={Host:'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
   if(origin)headers.Origin=origin;
@@ -189,8 +188,6 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   assert.equal(malformed.status,400);
   assert.match(malformed.body,/Confirmation link unavailable/);
   assert.match(malformed.body,/verify-email[.]css/);
-  // Unlike this bearer-token-only form, session-backed API mutations still
-  // reject unrelated origins, even if the caller is already authenticated.
   const apiResponse=await request(base,'/api/lock','POST',null,'',{Origin:'https://another.example'});
   assert.equal(apiResponse.status,403);
   assert.equal(apiResponse.json.error,'Invalid request origin.');
@@ -198,6 +195,38 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   Object.assign(person,before);
   if(previousBase===undefined)delete process.env.PUBLIC_BASE_URL;
   else process.env.PUBLIC_BASE_URL=previousBase;
+ }
+}));
+
+test('legacy portal page links redirect only after the canonical custom origin is configured',()=>withServer(async base=>{
+ const previous=process.env.PUBLIC_BASE_URL,host='tmc-leadership-portal.onrender.com';
+ const get=(path,method='GET',override=host)=>new Promise((resolve,reject)=>{
+  const request=require('node:http').request(base+path,{method,headers:{Host:override}},response=>{
+   response.resume();response.on('end',()=>resolve({status:response.statusCode,headers:new Headers(response.headers)}));
+  });
+  request.on('error',reject);request.end();
+ });
+ try{
+  delete process.env.PUBLIC_BASE_URL;
+  assert.equal((await get('/?ref=ABCDEF23')).status,200);
+  process.env.PUBLIC_BASE_URL='https://portal.themoralcoalition.org';
+  for(const path of ['/?ref=ABCDEF23&x=1','/roles','/roles.html','/index.html','/email/verify?token=abc','/verify-membership?card=abc']){
+   const result=await get(path);
+   assert.equal(result.status,302);
+   assert.equal(result.headers.get('location'),process.env.PUBLIC_BASE_URL+path);
+   assert.equal(result.headers.get('cache-control'),'no-store');
+  }
+  assert.equal((await get('/','HEAD')).status,302);
+  assert.equal((await get('/health')).status,200);
+  assert.equal((await get('/sw.js')).status,200);
+  assert.notEqual((await get('/tmc-events.ics')).status,302);
+  assert.notEqual((await get('/api/session')).status,302);
+  assert.equal((await get('/','GET','portal.themoralcoalition.org')).status,200);
+  assert.equal((await get('/','GET','tmc-leadership-portal-pr-55.onrender.com')).status,200);
+  assert.notEqual((await get('/email/verify','POST')).status,302);
+ }finally{
+  if(previous===undefined)delete process.env.PUBLIC_BASE_URL;
+  else process.env.PUBLIC_BASE_URL=previous;
  }
 }));
 
@@ -254,13 +283,11 @@ test('the sign-in list establishes no session and completion is owner-only',asyn
   assert.equal(roleTaken.status,409);assert.match(roleTaken.json.error,/Treasurer.*Person One/);
   const created=await request(base,'/api/people','POST',{name:'Person Three',roles:['Chief Outreach Officer','Vice President'],password:'another-pass-123',is_admin:true},owner.cookie);
   assert.equal(created.status,201);assert.deepEqual(created.json.roles,['Vice President','Chief Outreach Officer']);assert.equal(created.json.is_admin,true);
-  // Creating a person must never require an immediate password.
   const pending=await request(base,'/api/people','POST',{name:'Person Four',roles:['Events Director'],is_admin:false},owner.cookie);
   assert.equal(pending.status,201);assert.equal(pending.json.has_password,false);
   assert.equal((await login(base,pending.json.id,'random guess')).status,401);
   const tooShort=await request(base,'/api/people','POST',{name:'Person Five',roles:['Secretary'],password:'short'},owner.cookie);
   assert.equal(tooShort.status,400);
-  // Password can be set later by editing the same profile.
   const editClash=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Secretary'],is_admin:false},owner.cookie);
   assert.equal(editClash.status,409);assert.match(editClash.json.error,/Secretary.*Person Two/);
   const activated=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Events Director'],password:'PERSON_FOUR_PASSWORD',is_admin:false},owner.cookie);

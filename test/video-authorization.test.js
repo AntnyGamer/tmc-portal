@@ -76,7 +76,6 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    ...(cookie?{Cookie:cookie}:{}),...(secret?{'X-TMC-Worker-Secret':secret}:{})},body:body===undefined?undefined:JSON.stringify(body)});
   return {status:response.status,body:await response.json(),headers:response.headers};
  }
- // Trigger normal application initialization before inserting fixtures.
  const fakeCookie='tmc_session='+sign({level:'member',sid:'f'.repeat(64),personId:'1',version:1,gateType:'leadership',exp:Date.now()+3600000});
  await request('/api/session',{cookie:fakeCookie});
  await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Video member','Secretary','{}','synthetic-hash',FALSE),('Video admin','President','{}','synthetic-hash',TRUE)");
