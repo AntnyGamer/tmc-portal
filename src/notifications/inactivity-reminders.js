@@ -58,4 +58,3 @@ async function sendInactivityReminders(pool){
  finally{processing=false;}
 }
 module.exports={schema,recordPortalVisit,sendInactivityReminders};
-

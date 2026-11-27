@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
@@ -70,4 +70,3 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  await sendInactivityReminders(db);
  assert.equal(calls.length,4);
 });
-
