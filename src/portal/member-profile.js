@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const qrcode = require('qrcode-generator');
-const {problem, requiredId, field, choice, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
+const {problem, requiredId, field, choice, amount, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
 
 const schema = `
  ALTER TABLE people ADD COLUMN IF NOT EXISTS member_since DATE;
@@ -40,6 +40,10 @@ const schema = `
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CHECK(referred_id<>referrer_id)
  );
+ ALTER TABLE hub_recruitment_campaigns ADD COLUMN IF NOT EXISTS minimum_days INTEGER NOT NULL DEFAULT 0 CHECK(minimum_days BETWEEN 0 AND 3650);
+ ALTER TABLE hub_recruitment_campaigns ADD COLUMN IF NOT EXISTS minimum_visits INTEGER NOT NULL DEFAULT 0 CHECK(minimum_visits BETWEEN 0 AND 3650);
+ ALTER TABLE hub_referrals ADD COLUMN IF NOT EXISTS visit_days INTEGER NOT NULL DEFAULT 0 CHECK(visit_days>=0);
+ ALTER TABLE hub_referrals ADD COLUMN IF NOT EXISTS last_visit_day DATE;
  CREATE INDEX IF NOT EXISTS hub_referrers ON hub_referrals(referrer_id,created_at DESC);
 `;
 
@@ -72,8 +76,8 @@ function referralCode(value) {
 async function recordActivationReferral(db,id,value,optional=false) {
  const code=referralCode(value);
  if(!code){if(optional)return;throw problem('Enter a valid referral code.');}
- const {rowCount}=await db.query(`INSERT INTO hub_referrals(referred_id,referrer_id,status,campaign_id)
-  SELECT applicant.id,sponsor.person_id,'approved',
+ const {rowCount}=await db.query(`INSERT INTO hub_referrals(referred_id,referrer_id,status,visit_days,last_visit_day,campaign_id)
+  SELECT applicant.id,sponsor.person_id,'approved',1,(NOW() AT TIME ZONE 'UTC')::date,
    (SELECT CASE WHEN COUNT(*)=1 THEN MIN(id) END FROM hub_recruitment_campaigns
     WHERE NOT archived AND CURRENT_DATE BETWEEN starts_on AND ends_on)
   FROM hub_member_codes sponsor JOIN people p ON p.id=sponsor.person_id
@@ -128,6 +132,12 @@ function verifyCard(key, token, now = Date.now()) {
  if (!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(signature))) return null;
  return {id, version:Number(version)};
 }
+
+const referralEligible = `p.is_active AND p.password_hash IS NOT NULL AND sponsor.is_active AND sponsor.password_hash IS NOT NULL
+ AND (p.email_address IS NULL OR sponsor.email_address IS NULL OR lower(p.email_address)<>lower(sponsor.email_address))`;
+const rewardDate = "r.created_at+c.minimum_days*INTERVAL '24 hours'";
+const rewardReady = `COALESCE(c.reward<>'' AND r.status<>'rejected' AND ${referralEligible}
+ AND ${rewardDate}<=NOW() AND r.visit_days>=c.minimum_visits,FALSE)`;
 
 function registerMemberProfile(app, {pool, session, requireMember, safeId, signingKey, recordActivity}) {
  const member = [session,requireMember];
@@ -256,16 +266,17 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const [codes, campaigns, referrals] = await Promise.all([
    codesFor(pool,id),
    pool.query(`SELECT id::text,title,reward,to_char(starts_on,'YYYY-MM-DD') AS starts_on,
-    to_char(ends_on,'YYYY-MM-DD') AS ends_on,archived FROM hub_recruitment_campaigns
+    to_char(ends_on,'YYYY-MM-DD') AS ends_on,archived,minimum_days,minimum_visits FROM hub_recruitment_campaigns
     WHERE $1 OR (NOT archived AND CURRENT_DATE BETWEEN starts_on AND ends_on) ORDER BY id DESC LIMIT 50`,[manages]),
-   pool.query(`SELECT r.created_at,CASE WHEN r.status='rejected' THEN 'rejected' ELSE 'approved' END AS status,r.rewarded_at,c.title AS campaign,COALESCE(c.reward<>'',FALSE) AS has_reward,
+   pool.query(`SELECT r.created_at,CASE WHEN r.status='rejected' THEN 'rejected' ELSE 'approved' END AS status,r.rewarded_at,c.title AS campaign,
+    ${rewardReady} AS reward_ready,CASE WHEN c.reward<>'' THEN ${rewardDate} END AS reward_eligible_at,
+    r.visit_days,c.minimum_visits,
     CASE WHEN $2 THEN r.referred_id::text END AS referred_id,
     CASE WHEN $2 THEN to_char(r.created_at::date,'YYYY-MM-DD') END AS referral_date,
-    CASE WHEN $2 THEN applicant.name END AS referred_name,
+    CASE WHEN $2 THEN p.name END AS referred_name,
     CASE WHEN $2 THEN sponsor.name END AS referrer_name
     FROM hub_referrals r LEFT JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id
-    LEFT JOIN people applicant ON $2 AND applicant.id=r.referred_id
-    LEFT JOIN people sponsor ON $2 AND sponsor.id=r.referrer_id
+    JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
   let application = 'https://www.themoralcoalition.org/apply-to-join';
@@ -273,8 +284,9 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const share = new URL(application);
   share.searchParams.set('ref',codes.referral_code);
   const link = share.href;
-  const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at}) =>
-   ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{})}));
+  const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at,reward_ready,reward_eligible_at,visit_days,minimum_visits}) =>
+   ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{}),
+    ...(reward_eligible_at?{reward_ready,reward_eligible_at,visit_days,minimum_visits}:{})}));
   res.json({code:codes.referral_code,link,qr:referralQR(link),campaigns:campaigns.rows,referrals:rows,canManage:manages,canDisqualify:req.user.level==='admin'});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
@@ -284,8 +296,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   if((status==='approved')!==Boolean(campaign)) throw problem('Select a campaign or disqualify the referral.');
   await transaction(pool,req.user,async (db,actor) => {
    const {rows:[record]} = await db.query(`SELECT r.status,r.referrer_id::text,r.referred_id::text,r.campaign_id::text,r.rewarded_at,
-    p.is_active AND p.password_hash IS NOT NULL AND sponsor.is_active AND sponsor.password_hash IS NOT NULL
-    AND (p.email_address IS NULL OR sponsor.email_address IS NULL OR lower(p.email_address)<>lower(sponsor.email_address)) AS eligible
+    ${referralEligible} AS eligible
     FROM hub_referrals r JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
     WHERE r.referred_id=$1 FOR UPDATE OF r`,[id]);
    if (!record) throw problem('Referral not found.',404);
@@ -309,16 +320,14 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.post('/api/hub/recruitment/referrals/:id/reward', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[referral]} = await db.query(`SELECT r.referrer_id::text,r.referred_id::text,r.status,r.rewarded_at,
-    COALESCE(c.reward<>'',FALSE) AND p.is_active AND p.password_hash IS NOT NULL
-     AND sponsor.is_active AND sponsor.password_hash IS NOT NULL
-     AND (p.email_address IS NULL OR sponsor.email_address IS NULL OR lower(p.email_address)<>lower(sponsor.email_address)) AS eligible
+   const {rows:[referral]} = await db.query(`SELECT r.referrer_id::text,r.referred_id::text,r.rewarded_at,
+    ${rewardReady} AS ready
     FROM hub_referrals r JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
     LEFT JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id WHERE r.referred_id=$1 FOR UPDATE OF r`,[id]);
    if (!referral) throw problem('Referral not found.',404);
    if ([referral.referrer_id,referral.referred_id].includes(actor.personId)) throw problem('Another reviewer must record your reward.',403);
    if (referral.rewarded_at) return;
-   if (referral.status==='rejected' || !referral.eligible) throw problem('This referral does not qualify for a campaign reward.',409);
+   if (!referral.ready) throw problem('This referral does not qualify for a campaign reward.',409);
    await db.query('UPDATE hub_referrals SET rewarded_at=NOW(),rewarded_by=$2 WHERE referred_id=$1',[id,actor.personId]);
    await recordActivity(db,actor,'referral_rewarded','Recruitment reward');
   },'membership');
@@ -331,12 +340,14 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
   const reward = field(body.reward,'reward criteria',500);
   const starts = isoDate(body.starts_on,'start date');
   const ends = isoDate(body.ends_on,'end date');
+  const days=amount(body.minimum_days,3650,'minimum membership days',0);
+  const visits=amount(body.minimum_visits,3650,'minimum visit days',0);
   if (ends < starts) throw problem('The campaign must end on or after its start date.');
   await transaction(pool,req.user,async (db,actor) => {
-   const values = [title,reward,starts,ends,body.archived === true];
+   const values = [title,reward,starts,ends,body.archived === true,days,visits];
    const result = id ? await db.query(`UPDATE hub_recruitment_campaigns SET title=$1,reward=$2,
-    starts_on=$3,ends_on=$4,archived=$5 WHERE id=$6`,[...values,id]) :
-    await db.query('INSERT INTO hub_recruitment_campaigns(title,reward,starts_on,ends_on,archived) VALUES($1,$2,$3,$4,$5)',values);
+    starts_on=$3,ends_on=$4,archived=$5,minimum_days=COALESCE($6,minimum_days),minimum_visits=COALESCE($7,minimum_visits) WHERE id=$8`,[...values,id]) :
+    await db.query('INSERT INTO hub_recruitment_campaigns(title,reward,starts_on,ends_on,archived,minimum_days,minimum_visits) VALUES($1,$2,$3,$4,$5,COALESCE($6,0),COALESCE($7,0))',values);
    if (!result.rowCount) throw problem('Campaign not found.',404);
    await recordActivity(db,actor,'campaign_saved',title);
   },'membership');

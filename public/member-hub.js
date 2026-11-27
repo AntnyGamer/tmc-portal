@@ -5,7 +5,7 @@
  const taskDialog = $('hubAssignmentDialog');
  const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
-  withdrawn:'Withdrawn',denied:'Not approved',qualifying:'Qualifying',rejected:'Rejected',
+  withdrawn:'Withdrawn',denied:'Not approved',
   submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'};
  const audience = {all:'Everyone',leadership:'Leadership',other:'Members & volunteers'};
  const idPattern = /^[1-9][0-9]{0,17}$/;
@@ -632,7 +632,10 @@
  function campaignForm(item) {
   return form('campaign',input('title','Campaign name',item?.title,'maxlength="160" required')+
    textarea('reward','Reward and qualifying criteria',item?.reward,500)+'<div class="hub-fields">'+
-   input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div>'+
+   input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div><div class="hub-fields">'+
+   input('minimum_days','Minimum days after activation',item?.minimum_days??0,'type="number" min="0" max="3650" step="1" required')+
+   input('minimum_visits','Minimum distinct visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
+   '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit; later visits count once per UTC day.</p>'+
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
 
@@ -677,16 +680,17 @@
  function recruitment() {
   const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
-   <p class="hub-copy">${esc(item.reward)}</p>${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
+   <p class="hub-copy">${esc(item.reward)}</p>${item.minimum_days||item.minimum_visits?`<p class="muted">Minimum: ${item.minimum_days||0} days after activation · ${item.minimum_visits||0} visit days</p>`:''}${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
   const referrals=data.referrals.map(item=>{
    const campaigns=!item.campaign&&item.referral_date?data.campaigns.filter(c=>c.starts_on<=item.referral_date&&c.ends_on>=item.referral_date):[];
    const actions=item.referred_id&&item.status!=='rejected'?
     (!item.rewarded_at&&campaigns.length?details('Assign campaign',form('referral-campaign',
      select('campaign_id','Campaign',{'':'Select campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Assign',item.referred_id)):'')+
-    (!item.rewarded_at&&item.has_reward?button('reward-referral','Mark reward delivered',item.referred_id):'')+
+    (!item.rewarded_at&&item.reward_ready?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     (data.canDisqualify?button('referral-review','Disqualify',item.referred_id,'rejected'):''):'';
    const label=item.referred_name?item.referred_name+' · Referred by '+item.referrer_name:item.campaign||'Membership referral';
    return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='rejected'?'Disqualified':'Approved')} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
+    ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
@@ -1325,7 +1329,7 @@
     Object.assign(data.profile,preferences);
     status('Preferences saved.');
     return;
-   } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,archived:checked('archived')});
+   } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,minimum_days:Number(body.minimum_days),minimum_visits:Number(body.minimum_visits),archived:checked('archived')});
    else if (mode==='referral-campaign') await request('recruitment/referrals/'+id,'PATCH',{status:'approved',campaign_id:body.campaign_id||null});
    else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
    else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});

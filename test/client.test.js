@@ -2338,7 +2338,7 @@ test('membership staff can assign an overlapping campaign to an approved referra
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns,canManage:true,
    referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:'approved',
-    campaign:saved?'Second campaign':null,has_reward:!!saved,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
+    campaign:saved?'Second campaign':null,reward_ready:!!saved,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
   if(url==='/api/hub/recruitment/referrals/12'){saved=JSON.parse(opts.body);return json({ok:true});}
  },{withHub:true});
  p.activate();await turn();
@@ -2353,6 +2353,29 @@ test('membership staff can assign an overlapping campaign to an approved referra
  assert.deepEqual(saved,{status:'approved',campaign_id:'2'});
  assert.ok(p.$('hubDialogContent').querySelector('[data-hub="reward-referral"]'));
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="referral-review"]'),null);
+});
+
+test('campaign retention settings are editable and rewards show waiting requirements',async t=>{
+ let saved;
+ const campaign={id:'1',title:'Recruitment',reward:'Gift',starts_on:'2026-11-01',ends_on:'2026-11-30',minimum_days:7,minimum_visits:3};
+ const p=await portal(t,(url,opts)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[campaign],canManage:true,
+   referrals:[{referred_id:'12',status:'approved',campaign:'Recruitment',created_at:'2026-11-26T12:00:00Z',
+    reward_eligible_at:'2026-12-03T12:00:00Z',minimum_visits:3,visit_days:1,reward_ready:false}]});
+  if(url==='/api/hub/recruitment/campaigns/1'){saved=JSON.parse(opts.body);return json({ok:true});}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),editor=content.querySelector('[data-hub-form="campaign"][data-item="1"]');
+ assert.equal(editor.elements.namedItem('minimum_days').value,'7');
+ assert.equal(editor.elements.namedItem('minimum_visits').value,'3');
+ assert.match(content.textContent,/1\/3 visit days/);
+ assert.equal(content.querySelector('[data-hub="reward-referral"]'),null);
+ editor.elements.namedItem('minimum_days').value='30';
+ editor.elements.namedItem('minimum_visits').value='5';
+ editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(saved.minimum_days,30);assert.equal(saved.minimum_visits,5);
 });
 
 test('administrators can disqualify an approved referral and the opportunities empty state uses the new wording',async t=>{

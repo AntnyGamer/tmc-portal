@@ -424,10 +424,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('recruitment','member')).body.code,code);
   assert.notEqual((await hub('recruitment','peer')).body.code,code);
   assert.equal((await hub('recruitment/claim','member','POST',{code})).status,404);
-  const campaign={title:'Fall recruiting',reward:'Leadership verification after activation',
+  const campaign={title:'Fall recruiting',reward:'Recruitment reward',minimum_days:7,minimum_visits:2,
    starts_on:date(Date.now()-86400000),ends_on:date(Date.now()+86400000)};
   assert.equal((await hub('recruitment/campaigns','membership','POST',campaign)).status,201);
   const item=(await hub('recruitment','peer')).body.campaigns[0];
+  assert.equal(item.minimum_days,7);
+  assert.equal(item.minimum_visits,2);
+  const {minimum_days,minimum_visits,...oldCampaign}=campaign;
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,200);
+  const unchanged=(await hub('recruitment','peer')).body.campaigns[0];
+  assert.equal(unchanged.minimum_days,7);
+  assert.equal(unchanged.minimum_visits,2);
+  for(const invalid of [{minimum_days:-1},{minimum_visits:1.5},{minimum_days:'7'},{minimum_visits:3651}]){
+   assert.equal((await hub('recruitment/campaigns','membership','POST',{...campaign,...invalid})).status,400);
+  }
   const {rows:[applicant]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label)
    VALUES('New Applicant','Other','{}','other','member') RETURNING id::text`);
   const id=applicant.id;
@@ -440,7 +450,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await activate(unknown)).status,409);
   assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[id])).rows[0].password_hash,null);
   const grouped=code.slice(0,4).toLowerCase()+'-'+code.slice(4).toLowerCase();
-  assert.equal((await activate(grouped)).status,200);
+  const activation=await activate(grouped);
+  assert.equal(activation.status,200);
+  credentials.recruit=activation.cookie;
   assert.equal((await activate(code)).status,401);
   const {rows:[approved]}=await database.query('SELECT campaign_id::text,status,reviewed_by FROM hub_referrals WHERE referred_id=$1',[id]);
   assert.equal(approved.campaign_id,item.id);
@@ -456,7 +468,27 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,400);
   const result=(await hub('recruitment','member')).body;
   assert.equal(result.referrals[0].status,'approved');
-  assert.deepEqual(Object.keys(result.referrals[0]).sort(),['campaign','created_at','status']);
+  assert.deepEqual(Object.keys(result.referrals[0]).sort(),['campaign','created_at','minimum_visits','reward_eligible_at','reward_ready','status','visit_days']);
+  assert.equal(result.referrals[0].visit_days,1);
+  assert.equal(result.referrals[0].minimum_visits,2);
+  assert.equal(result.referrals[0].reward_ready,false);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  const visitCount=async()=> (await database.query('SELECT visit_days FROM hub_referrals WHERE referred_id=$1',[id])).rows[0].visit_days;
+  await hub('dashboard','recruit');await hub('dashboard','recruit');
+  assert.equal(await visitCount(),1);
+  await database.query("UPDATE hub_referrals SET created_at=NOW()-INTERVAL '7 days' WHERE referred_id=$1",[id]);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query("UPDATE hub_referrals SET created_at=NOW() WHERE referred_id=$1",[id]);
+  await database.query("UPDATE hub_referrals SET last_visit_day=(NOW() AT TIME ZONE 'UTC')::date-1 WHERE referred_id=$1",[id]);
+  assert.equal((await hub('dashboard','recruit')).status,200);
+  assert.equal((await hub('dashboard','recruit')).status,200);
+  assert.equal(await visitCount(),2);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query("UPDATE hub_referrals SET created_at=NOW()-INTERVAL '7 days' WHERE referred_id=$1",[id]);
+  assert.equal((await hub('recruitment','member')).body.referrals[0].reward_ready,true);
+  await database.query('UPDATE people SET is_active=FALSE WHERE id=$1',[id]);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  await database.query('UPDATE people SET is_active=TRUE WHERE id=$1',[id]);
   assert.match(JSON.stringify(result),/"code":/);
   assert.doesNotMatch(JSON.stringify(result),/New Applicant|email_address/);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','member','POST')).status,403);

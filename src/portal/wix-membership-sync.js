@@ -145,4 +145,4 @@ function startWixMembershipSync(pool,key){
  const initial=setTimeout(tick,5000);initial.unref();
  return ()=>{stopped=true;clearTimeout(initial);clearInterval(timer);};
 }
-module.exports={schema,approvedApplicant,listApproved,provision,syncApproved,startWixMembershipSync,activationCode};
+module.exports={schema,approvedApplicant,syncApproved,startWixMembershipSync};

@@ -36,7 +36,10 @@ function registerMemberHub(app, dependencies) {
   const [events,opportunities,{rows:[onboarding]}] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
    listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
-   pool.query(`SELECT COALESCE(p.member_since>=CURRENT_DATE-30 AND NOT COALESCE(h.onboarding_dismissed,FALSE)
+   pool.query(`WITH visit AS (
+     UPDATE hub_referrals SET visit_days=visit_days+1,last_visit_day=(NOW() AT TIME ZONE 'UTC')::date
+     WHERE referred_id=$1 AND status<>'rejected' AND (last_visit_day IS NULL OR last_visit_day<(NOW() AT TIME ZONE 'UTC')::date)
+    ) SELECT COALESCE(p.member_since>=CURRENT_DATE-30 AND NOT COALESCE(h.onboarding_dismissed,FALSE)
     AND COALESCE(cardinality(h.onboarding_steps),0)<$2,FALSE) AS show,
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length])
