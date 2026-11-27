@@ -320,14 +320,16 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
  app.post('/api/hub/recruitment/referrals/:id/reward', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[referral]} = await db.query(`SELECT r.referrer_id::text,r.referred_id::text,r.rewarded_at,
-    ${rewardReady} AS ready
-    FROM hub_referrals r JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
-    LEFT JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id WHERE r.referred_id=$1 FOR UPDATE OF r`,[id]);
+   const {rows:[referral]} = await db.query(`SELECT referrer_id::text,referred_id::text,rewarded_at
+    FROM hub_referrals WHERE referred_id=$1 FOR UPDATE`,[id]);
    if (!referral) throw problem('Referral not found.',404);
    if ([referral.referrer_id,referral.referred_id].includes(actor.personId)) throw problem('Another reviewer must record your reward.',403);
    if (referral.rewarded_at) return;
-   if (!referral.ready) throw problem('This referral does not qualify for a campaign reward.',409);
+   const {rowCount}=await db.query(`SELECT 1 FROM hub_referrals r
+    JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
+    JOIN hub_recruitment_campaigns c ON c.id=r.campaign_id
+    WHERE r.referred_id=$1 AND ${rewardReady} FOR SHARE OF c,p,sponsor`,[id]);
+   if (!rowCount) throw problem('This referral does not qualify for a campaign reward.',409);
    await db.query('UPDATE hub_referrals SET rewarded_at=NOW(),rewarded_by=$2 WHERE referred_id=$1',[id,actor.personId]);
    await recordActivity(db,actor,'referral_rewarded','Recruitment reward');
   },'membership');

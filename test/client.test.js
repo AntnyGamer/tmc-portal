@@ -2148,6 +2148,14 @@ test('member hub refreshes its dashboard on the existing notification poll after
  clock+=31000;await p.client.refreshNotifications({force:true});await turn();
  assert.equal(calls,2);
  assert.match(p.$('hubEvents').textContent,/New event/);
+ let visibility='hidden';
+ Object.defineProperty(p.w.document,'visibilityState',{get:()=>visibility});
+ clock+=61000;
+ p.w.TMCHub.onNotificationCounts({});await turn();
+ assert.equal(calls,2,'hidden tabs must not initiate a dashboard request');
+ visibility='visible';
+ p.w.TMCHub.onNotificationCounts({});await turn();await turn();
+ assert.equal(calls,3);
 });
 
 test('members can access and copy the public calendar URL directly from Events',async t=>{

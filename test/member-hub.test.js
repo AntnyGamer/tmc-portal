@@ -486,6 +486,10 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
   await database.query("UPDATE hub_referrals SET created_at=NOW()-INTERVAL '7 days' WHERE referred_id=$1",[id]);
   assert.equal((await hub('recruitment','member')).body.referrals[0].reward_ready,true);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',{...campaign,minimum_visits:3})).status,200);
+  assert.equal((await hub('recruitment','member')).body.referrals[0].reward_ready,false);
+  assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',campaign)).status,200);
   await database.query('UPDATE people SET is_active=FALSE WHERE id=$1',[id]);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
   await database.query('UPDATE people SET is_active=TRUE WHERE id=$1',[id]);

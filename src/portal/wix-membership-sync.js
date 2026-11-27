@@ -57,8 +57,9 @@ async function recoverContactReferral(pool,applicant,apiKey,request){
  if(applicant.referral||!applicant.contactId)return applicant;
  // A contact-only field may not be included in the Members API response.
  // Existing accounts already have a stored snapshot; do not reread their contacts.
- const existing=await pool.query(`SELECT sent_at IS NOT NULL AS sent FROM wix_member_provisioning WHERE wix_id=$1
-  UNION ALL SELECT FALSE FROM people WHERE lower(name)=lower($2) OR lower(email_address)=lower($3) LIMIT 1`,
+ const existing=await pool.query(`SELECT w.sent_at IS NOT NULL AS sent FROM (VALUES ($1::uuid)) applicant(id)
+  LEFT JOIN wix_member_provisioning w ON w.wix_id=applicant.id
+  WHERE w.wix_id IS NOT NULL OR EXISTS (SELECT 1 FROM people WHERE lower(name)=lower($2) OR lower(email_address)=lower($3))`,
   [applicant.id,applicant.name,applicant.email]);
  if(existing.rowCount)return existing.rows[0].sent?null:applicant;
  const response=await request('https://www.wixapis.com/contacts/v4/contacts/'+applicant.contactId+'?fields=info.extendedFields',{

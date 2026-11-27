@@ -180,7 +180,7 @@
  }
 
  async function refreshDashboard(force=false) {
-  if (!authenticated() || (dashboardPending && !force)) return;
+  if (!authenticated() || document.visibilityState==='hidden' || (dashboardPending && !force)) return;
   const version = sessionVersion;
   dashboardCheckedAt=Date.now();
   const pending = request('dashboard');
