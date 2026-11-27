@@ -16,6 +16,8 @@ const schema=`
  );
 `;
 
+const referralCode=value=>typeof value==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(value)?value.toUpperCase():null;
+
 function approvedApplicant(member,from){
  if(member?.status!=='APPROVED'||!uuid.test(member.id||'')||!(Date.parse(member.createdDate)>=Date.parse(from)))return null;
  const email=emailAddress(member.loginEmail);
@@ -23,8 +25,7 @@ function approvedApplicant(member,from){
  const last=typeof member.contact?.lastName==='string'?member.contact.lastName.trim():'';
  const name=first+' '+last;
  if(!email||!first||!last||name.length>100||/[\x00-\x1f\x7f]/.test(name))return null;
- const code=member.contact?.customFields?.[REFERRAL_FIELD]?.value;
- const referral=typeof code==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(code)?code.toUpperCase():null;
+ const referral=referralCode(member.contact?.customFields?.[REFERRAL_FIELD]?.value);
  return {id:member.id,email,name,referral,contactId:uuid.test(member.contactId||'')?member.contactId:null};
 }
 function activationCode(key,id,expires){
@@ -68,8 +69,7 @@ async function recoverContactReferral(pool,applicant,apiKey,request){
  if(!response.ok)throw Error('Wix contact query failed.');
  const data=await response.json();
  if(!data.contact||data.contact.id!==applicant.contactId)throw Error('Unexpected Wix contact response.');
- const value=data.contact.info?.extendedFields?.items?.[REFERRAL_FIELD];
- return {...applicant,referral:typeof value==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(value)?value.toUpperCase():null};
+ return {...applicant,referral:referralCode(data.contact.info?.extendedFields?.items?.[REFERRAL_FIELD])};
 }
 
 async function provision(pool,applicant,key,now=Date.now()){

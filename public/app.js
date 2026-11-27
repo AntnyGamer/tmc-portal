@@ -305,6 +305,7 @@ function notice(msg,undoId=null){
 }
 function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
 function clearPrivateData(){
+ state.inactivityEnabled=false;
  videoPreviewRequest++;
  sessionVersion++;
  resources.revision++;
@@ -425,7 +426,23 @@ async function api(path,{timeoutMs=15000,...options}={}){
   throw error;
  }finally{clearTimeout(timeout);pendingRequests.delete(controller);}
 }
-async function refreshSession(){const r=await api('/api/session');if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+let portalVisitRevision=1,reportedPortalVisitRevision=0,lastVisitReportAt=0;
+function reportPortalVisit(){
+ if(!authenticated()||lockPending||!state.inactivityEnabled||portalVisitRevision===reportedPortalVisitRevision||Date.now()-lastVisitReportAt<60000)return;
+ lastVisitReportAt=Date.now();
+ const version=sessionVersion,revision=portalVisitRevision;
+ // Keepalive requests are not aborted by the pagehide session cleanup.
+ void fetch('/api/session',{credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'X-TMC-Portal-Visit':'1'}})
+  .then(async response=>{if(response.ok&&(await response.json()).portalVisitRecorded===true&&version===sessionVersion)reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);})
+  .catch(()=>{if(version===sessionVersion)lastVisitReportAt=0;});
+}
+function markPortalVisit(event){
+ if(!event.isTrusted||document.visibilityState==='hidden')return;
+ portalVisitRevision++;
+ if(event.type!=='visibilitychange')reportPortalVisit();
+}
+for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.addEventListener(type,markPortalVisit,{passive:true});
+async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden';const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);state.inactivityEnabled=Boolean(r.inactivityEnabled);if(!unchanged)screen(r.stage);return r;}
 function updateActivationPrompt(){
  const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
  $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
@@ -1868,7 +1885,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
  const version=sessionVersion,address=emailPendingState.pending,button=$('emailPendingResend');
  button.disabled=true;$('emailPendingMessage').textContent='Sending a new link…';
  try{
-  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:emailPendingState.pendingTasks??true,announcementsEnabled:emailPendingState.pendingAnnouncements??false})});
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:address,enabled:emailPendingState.pendingTasks??true,announcementsEnabled:emailPendingState.pendingAnnouncements??false,inactivityEnabled:emailPendingState.pendingInactivity??false})});
   if(version!==sessionVersion)return;
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
@@ -1885,7 +1902,7 @@ async function openEmailPreferences(setupPrompt=false){
  if(!authenticated())return;
  const version=sessionVersion;
  $('emailSkip').classList.toggle('hidden',!setupPrompt);
- $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
+ $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailInactivityEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
   if(version!==sessionVersion||!$('emailDialog').open)return;
@@ -1893,7 +1910,8 @@ async function openEmailPreferences(setupPrompt=false){
   $('emailAddress').value=prefs.pending||prefs.email||'';
   $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
   $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled?'Alerts are enabled for your email.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+  $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
@@ -2072,12 +2090,12 @@ $('notificationSetupSkip').addEventListener('click',async()=>{
 $('notificationSetupForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('notificationSetupSave').disabled)return;
- const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked;
+ const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked,emailInactivity=$('setupInactivityEmail').checked;
  const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
- const emailRequested=emailTasks||emailAnnouncements,pushRequested=pushTasks||pushAnnouncements;
+ const emailRequested=emailTasks||emailAnnouncements||emailInactivity,pushRequested=pushTasks||pushAnnouncements;
  const address=$('setupEmailAddress').value.trim();
  if(emailRequested&&setupEmailAvailable&&(!address||!$('setupEmailAddress').checkValidity())){
-  $('notificationSetupMessage').textContent='Enter a valid email address, or uncheck both Email options.';
+  $('notificationSetupMessage').textContent='Enter a valid email address, or uncheck the Email options.';
   return;
  }
  const version=sessionVersion,button=$('notificationSetupSave');
@@ -2095,7 +2113,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
  try{
   if(emailRequested&&setupEmailAvailable){
    emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
-    email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements
+    email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements,inactivityEnabled:emailInactivity
    })});
    emailStatusRevision++;emailStatusRequest=null;
    showPendingEmail(emailResult);
@@ -2149,13 +2167,14 @@ $('emailForm').addEventListener('submit',async event=>{
  const version=sessionVersion;
  $('emailSave').disabled=true;$('emailMessage').textContent='Saving…';
  try{
-  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked,announcementsEnabled:$('emailAnnouncementsEnabled').checked})});
+  const result=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({email:$('emailAddress').value,enabled:$('emailEnabled').checked,announcementsEnabled:$('emailAnnouncementsEnabled').checked,inactivityEnabled:$('emailInactivityEnabled').checked})});
   if(version!==sessionVersion)return;
   state.needsEmailPrompt=false;
+  if(!result.pending)state.inactivityEnabled=Boolean(result.inactivityEnabled);
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
   $('emailDialog').close();
-  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled||result.announcementsEnabled?'Email alerts enabled.':'Email alerts disabled.');
+  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled||result.announcementsEnabled||result.inactivityEnabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
@@ -2366,7 +2385,7 @@ async function checkVisibleSession(){
  return sessionCheck;
 }
 document.addEventListener('visibilitychange',checkVisibleSession);
-window.addEventListener('pagehide',()=>{clearPrivateData();state.stage='loading';screen('loading');});
+window.addEventListener('pagehide',()=>{reportPortalVisit();clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
 setInterval(checkVisibleSession,60000);
 $('retryPortal').addEventListener('click',restorePortal);

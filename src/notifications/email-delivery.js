@@ -16,15 +16,15 @@ const EMAIL_VERBS=Object.freeze({
  cant_do:'Member cannot complete task'
 });
 function publicPortalOrigin(){
- const url=new URL(process.env.PUBLIC_BASE_URL||'https://tmc-leadership-portal.onrender.com');
+ const url=new URL(process.env.PUBLIC_BASE_URL||'https://portal.themoralcoalition.org');
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('PUBLIC_BASE_URL must be an HTTPS origin');
  return url.origin;
 }
-async function sendEmail({to,subject,text,idempotencyKey}){
+async function sendEmail({to,subject,text,html,idempotencyKey}){
  if(!emailAvailable())throw Error('Email delivery is not configured.');
  const response=await fetch('https://api.resend.com/emails',{
   method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
-  body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text}),signal:AbortSignal.timeout(10000)
+  body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text,...(html?{html}:{})}),signal:AbortSignal.timeout(10000)
  });
  // Delivery only uses the HTTP status. Release the unread response stream.
  if(response.body)void response.body.cancel().catch(()=>{});
@@ -38,7 +38,7 @@ async function sendPendingEmails(pool){
  try{
   // Claim rows atomically. Multiple app instances cannot send the same job concurrently.
   for(let i=0;i<20;i++){
-   const claim=await pool.query(`WITH next AS (
+   const {rows:[item]}=await pool.query(`WITH next AS (
     SELECT r.notification_id,r.person_id FROM notification_recipients r
     JOIN task_notifications n ON n.id=r.notification_id
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
@@ -58,8 +58,7 @@ async function sendPendingEmails(pool){
       CASE WHEN actor.portal_type=p.portal_type OR p.is_admin THEN n.actor_name ELSE 'Administrator' END AS actor_name
    FROM claimed c JOIN people p ON p.id=c.person_id
     JOIN task_notifications n ON n.id=c.notification_id JOIN people actor ON actor.id=n.actor_id`);
-   if(!claim.rows.length)break;
-   const item=claim.rows[0];
+   if(!item)break;
    try{
     const verb=EMAIL_VERBS[item.kind]||'Task update';
     await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${publicPortalOrigin()}/#notice-${item.notification_id}\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
@@ -72,7 +71,7 @@ async function sendPendingEmails(pool){
    }
   }
   for(let i=0;i<20;i++){
-   const claim=await pool.query(`WITH next AS (
+   const {rows:[item]}=await pool.query(`WITH next AS (
     SELECT r.announcement_id,r.person_id,r.revision FROM portal_announcement_email_recipients r
     JOIN portal_announcements a ON a.id=r.announcement_id AND a.archived=FALSE
     JOIN people p ON p.id=r.person_id
@@ -93,8 +92,7 @@ async function sendPendingEmails(pool){
      p.email_address,a.title,a.body,a.creator_name
    FROM claimed c JOIN people p ON p.id=c.person_id
      JOIN portal_announcements a ON a.id=c.announcement_id`);
-   if(!claim.rows.length)break;
-   const item=claim.rows[0];
+   if(!item)break;
    try{
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
      text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/#announcement-'+item.announcement_id+'\n\nChange announcement emails in Settings > Email alerts.',
