@@ -1043,13 +1043,15 @@
   await open(section,code==='archive'?'':focus,true);
  }
 
- function closeMemberSearch() {
-  const search=memberSearch;
+ function closeSearch(search) {
   if(!search)return;
   clearTimeout(search.timer);
-  search.element.querySelector('.hub-member-suggestions').classList.add('hidden');
+  search.popup.classList.add('hidden');
   search.field.setAttribute('aria-expanded','false');
   search.field.removeAttribute('aria-activedescendant');
+ }
+ function closeMemberSearch() {
+  closeSearch(memberSearch);
   memberSearch=null;
  }
 
@@ -1064,13 +1066,15 @@
   $('hubMemberResults').querySelector('input').focus();
  }
 
- function highlightMember(search,index) {
+ function highlightSearch(search,index) {
+  search.list.children[search.active]?.setAttribute('aria-selected','false');
   search.active=index;
-  for(const [i,option] of [...search.list.children].entries())
-   option.setAttribute('aria-selected',String(i===index));
   const option=search.list.children[index];
-  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
-  else search.field.removeAttribute('aria-activedescendant');
+  if(option){
+   option.setAttribute('aria-selected','true');
+   search.field.setAttribute('aria-activedescendant',option.id);
+   option.scrollIntoView?.({block:'nearest'});
+  }else search.field.removeAttribute('aria-activedescendant');
  }
 
  function lookupMembers(element,immediate=false) {
@@ -1081,7 +1085,7 @@
   if(!query)return;
   const popup=element.querySelector('.hub-member-suggestions');
   const list=element.querySelector('#hubMemberSuggestions'),message=popup.querySelector('[role=status]');
-  const search={element,field,list,items:[],active:-1,timer:null};
+  const search={element,field,popup,list,items:[],active:-1,timer:null};
   memberSearch=search;
   list.replaceChildren();message.textContent='Searching...';
   popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
@@ -1115,29 +1119,22 @@
   if(locations&&locations.element.contains(event.target)&&event.relatedTarget&&!locations.element.contains(event.relatedTarget))closeLocationSearch();
  });
  content.addEventListener('keydown',event=>{
-  const search=memberSearch;
+  const isMember=event.target===memberSearch?.field;
+  const search=isMember?memberSearch:locationSearch;
   if(!search||event.target!==search.field)return;
-  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMemberSearch();return;}
-  if(!search.items.length)return;
-  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-   event.preventDefault();
-   const last=search.items.length-1;
-   highlightMember(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
-  }else if(event.key==='Enter'&&search.active>=0){
-   event.preventDefault();chooseMember(search,search.active);
+  if(event.key==='Escape'){
+   event.preventDefault();event.stopPropagation();
+   if(isMember)closeMemberSearch();else closeLocationSearch();
+   return;
   }
- });
- content.addEventListener('keydown',event=>{
-  const search=locationSearch;
-  if(!search||event.target!==search.field)return;
-  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeLocationSearch();return;}
   if(!search.items.length)return;
   if(event.key==='ArrowDown'||event.key==='ArrowUp'){
    event.preventDefault();
    const last=search.items.length-1;
-   highlightLocation(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
+   highlightSearch(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
   }else if(event.key==='Enter'&&search.active>=0){
-   event.preventDefault();chooseLocation(search,search.active);
+   event.preventDefault();
+   if(isMember)chooseMember(search,search.active);else chooseLocation(search,search.active);
   }
  });
  document.addEventListener('click',event=>{
@@ -1156,12 +1153,7 @@
  });
 
  function closeLocationSearch() {
-  const search=locationSearch;
-  if(!search)return;
-  clearTimeout(search.timer);
-  search.popup.classList.add('hidden');
-  search.field.setAttribute('aria-expanded','false');
-  search.field.removeAttribute('aria-activedescendant');
+  closeSearch(locationSearch);
   locationSearch=null;
  }
  function chooseLocation(search,index) {
@@ -1170,20 +1162,13 @@
   search.field.value=value;
   closeLocationSearch();
  }
- function highlightLocation(search,index) {
-  search.active=index;
-  for(const [i,option] of [...search.list.children].entries())option.setAttribute('aria-selected',String(i===index));
-  const option=search.list.children[index];
-  if(option){search.field.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
-  else search.field.removeAttribute('aria-activedescendant');
- }
  function lookupLocations(element) {
   closeLocationSearch();
   const field=element.elements.namedItem('location'),query=field.value.trim();
   if(query.length<2)return;
   const popup=element.querySelector('.hub-location-suggestions');
   const list=popup.querySelector('[role=listbox]'),message=popup.querySelector('[role=status]');
-  const search={element,field,popup,list,message,items:[],active:-1,timer:null};
+  const search={element,field,popup,list,items:[],active:-1,timer:null};
   locationSearch=search;list.replaceChildren();message.textContent='Searching saved TMC locations…';
   popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
   const token=revision,version=sessionVersion;

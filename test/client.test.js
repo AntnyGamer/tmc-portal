@@ -3586,6 +3586,8 @@ test('member lookup suggests matching names while typing and opens the selected 
  assert.equal(search.getAttribute('aria-expanded'),'true');
  for(let i=0;i<2;i++)search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
  assert.equal(options[1].getAttribute('aria-selected'),'true');
+ assert.equal(options[0].getAttribute('aria-selected'),'false');
+ assert.equal(search.getAttribute('aria-activedescendant'),options[1].id);
  search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  assert.equal(search.value,'Alex Other');
  assert.equal(search.getAttribute('aria-expanded'),'false');
@@ -3848,7 +3850,10 @@ test('event location editor suggests saved locations and supports keyboard selec
  await new Promise(resolve=>setTimeout(resolve,250));await turn();
  const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
  assert.equal(options.length,2);
- location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ for(const key of ['ArrowDown','ArrowDown','ArrowUp'])location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ assert.equal(options[0].getAttribute('aria-selected'),'true');
+ assert.equal(options[1].getAttribute('aria-selected'),'false');
+ assert.equal(location.getAttribute('aria-activedescendant'),options[0].id);
  location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  assert.equal(location.value,'Meeting hall');
  assert.equal(location.getAttribute('aria-expanded'),'false');

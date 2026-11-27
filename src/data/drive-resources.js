@@ -196,15 +196,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    }while(pageToken);
   }
   const active=new Map();
-  try{
-   while(queue.length||active.size){
-    while(queue.length&&active.size<4){
-     const folder=queue.shift();
-     active.set(folder,scanFolder(folder).then(()=>folder));
-    }
-    active.delete(await Promise.race(active.values()));
+  while(queue.length||active.size){
+   while(queue.length&&active.size<4){
+    const folder=queue.shift();
+    active.set(folder,scanFolder(folder).then(()=>folder));
    }
-  }finally{await Promise.allSettled(active.values());}
+   // Like the original batch traversal, fail immediately on a rejected request.
+   active.delete(await Promise.race(active.values()));
+  }
   return [...files.values()];
  }
  async function readMetadata(id,fields='',allowPreviewAsset=false){
