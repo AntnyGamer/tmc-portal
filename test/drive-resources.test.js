@@ -595,14 +595,14 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   assert.equal(opts.params.pageSize,1000);
-  assert.ok(['nextPageToken,files(id,name,mimeType,createdTime,parents)',
-   'nextPageToken,files(id,name,mimeType,parents)'].includes(opts.params.fields));
+  assert.ok(['nextPageToken,incompleteSearch,files(id,name,mimeType,createdTime,parents)',
+   'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)'].includes(opts.params.fields));
   assert.ok(!opts.params.q.includes('createdTime'),'old imported files must remain discoverable');
   if(opts.params.q.includes("'"+FOLDER+"' in parents")){
    if(!opts.params.pageToken)return {data:{files:[
     folder,file('root_oldfile_12345',FOLDER),file('root_newfile_12345',FOLDER,now)
    ],nextPageToken:'second'}};
-   return {data:{files:[file('root_second_12345',FOLDER,now)]}};
+   return {data:{files:[file('root_second_12345',FOLDER,now)],incompleteSearch:false}};
   }
   if(opts.params.q.includes("'"+OTHER+"' in parents"))return {data:{files:[
    nested,file('graphics_old_123456',OTHER),file('outside_folder_12345',FOLDER),
@@ -642,6 +642,7 @@ test('snapshot rejects a partial Drive traversal instead of reporting a false co
 
 test('malformed Drive listings never masquerade as empty resource folders',async()=>{
  for(const data of [{}, {files:null}, {files:[],nextPageToken:123},
+  {files:[],incompleteSearch:true}, {files:[],incompleteSearch:'false'},
   {files:[{id:FILE,name:'Incomplete',mimeType:'application/pdf'}]},
   {files:[{id:'not valid id',name:'Broken',mimeType:'application/pdf',parents:[FOLDER]}]}]){
   const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});

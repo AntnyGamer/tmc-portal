@@ -60,6 +60,11 @@ test('first scan preserves legacy recent files without treating all old resource
  setFiles([recent]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),1,'restoring a recent file retains its original availability');
+ const replacement=file('replacement_resource_12345');
+ setFiles([replacement]);
+ counter.invalidate('member');
+ assert.equal(await counter.recentCount('member'),1,'adding and removing different files in one snapshot preserves the count');
+ assert.deepEqual((await pg.query('SELECT file_id FROM portal_resource_seen WHERE present=TRUE')).rows,[{file_id:replacement.id}]);
 });
 
 test('failed Drive snapshots preserve last committed membership and allow retry',async t=>{
