@@ -649,7 +649,29 @@
     path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
    }
   }
-  return `<svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${button('download-qr','Download QR code')}</div>`;
+ }
+
+ function downloadReferralQR(rows) {
+  if(!Array.isArray(rows)||!rows.length)return;
+  const size=rows.length+8,scale=Math.ceil(1024/size);
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=size*scale;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)throw Error('QR code download unavailable.');
+  ctx.fillStyle='white';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='black';
+  for(let y=0;y<rows.length;y++){
+   for(let x=0;x<rows.length;x++){
+    if(rows[y][x]==='1')ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);
+   }
+  }
+  const link=document.createElement('a');
+  link.href=canvas.toDataURL('image/png');
+  link.download='TMC-recruitment-QR.png';
+  document.body.appendChild(link);
+  try { link.click(); } finally { link.remove(); }
  }
 
  function recruitment() {
@@ -968,6 +990,7 @@
    return;
   }
   if (code==='participants') return participants(id,target);
+  if (code==='download-qr') return downloadReferralQR(data.qr);
   if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
    const text=feed?feed.value:code==='copy-link'?data.link:data.code;

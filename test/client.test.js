@@ -2268,7 +2268,7 @@ test('setup reminder and participation preferences save in place without reopeni
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/profile'&&(!r.options.method||r.options.method==='GET')).length,1);
 });
 
-test('recruitment displays a personal QR code and supports copying the referral link',async t=>{
+test('recruitment displays and downloads a personal QR code and supports copying the referral link',async t=>{
  const link='https://portal.example/?ref=ABCDEF23';
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -2282,6 +2282,24 @@ test('recruitment displays a personal QR code and supports copying the referral 
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
  assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h2v1h-2zM5 5h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z');
+ const download=qr.nextElementSibling;
+ assert.equal(download.dataset.hub,'download-qr');
+ assert.equal(download.className,p.$('hubDialogContent').querySelector('[data-hub="copy-link"]').className);
+ assert.ok(qr.parentElement.classList.contains('hub-tools'));
+ const fills=[],context={fillStyle:'',fillRect(...args){fills.push([this.fillStyle,...args]);}};
+ let downloaded=null,canvasSize;
+ p.w.HTMLCanvasElement.prototype.getContext=function(type){assert.equal(type,'2d');return context;};
+ p.w.HTMLCanvasElement.prototype.toDataURL=function(type){
+  assert.equal(type,'image/png');canvasSize=[this.width,this.height];return 'data:image/png;base64,AA==';
+ };
+ p.w.HTMLAnchorElement.prototype.click=function(){downloaded={href:this.href,name:this.download};};
+ download.click();await turn();
+ assert.deepEqual(canvasSize,[1034,1034]);
+ assert.deepEqual(fills,[['white',0,0,1034,1034],['black',376,376,94,94],['black',470,376,94,94],
+  ['black',470,470,94,94],['black',564,470,94,94],['black',376,564,94,94],['black',564,564,94,94]]);
+ assert.deepEqual(downloaded,{href:'data:image/png;base64,AA==',name:'TMC-recruitment-QR.png'});
+ assert.equal(p.w.document.querySelector('a[download="TMC-recruitment-QR.png"]'),null);
+ assert.equal(download.disabled,false);
  assert.doesNotMatch(p.$('hubDialogContent').textContent,/I was referred|Submit referral|Copy invitation/);
  let copied='',fallback='';
  Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){copied=value;}}});
@@ -2296,6 +2314,19 @@ test('recruitment displays a personal QR code and supports copying the referral 
  const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
  assert.match(css,/\.hub-code\s*\{[^}]*font-size:clamp\(25px,5vw,32px\)/);
  assert.match(css,/\.hub-check input\[type=checkbox\]\s*\{[^}]*width:17px;height:17px;min-height:0/);
+});
+
+test('recruitment hides the download button when the QR code is unavailable',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link:'https://portal.example/?ref=ABCDEF23',qr:null,campaigns:[],referrals:[],canManage:false});
+ },{withHub:true});
+ p.activate();await turn();
+ p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/QR code unavailable/);
+ assert.equal(content.querySelector('[data-hub="download-qr"]'),null);
+ assert.ok(content.querySelector('[data-hub="copy-link"]'));
 });
 
 test('membership staff can select an overlapping campaign when verifying a referral',async t=>{
