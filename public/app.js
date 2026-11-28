@@ -307,6 +307,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
+ portalVisitRevision=1;reportedPortalVisitRevision=0;lastVisitReportAt=0;
  resources.revision++;
  resources.scope='member';resources.path=[];resources.folderId=null;
  resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
@@ -446,7 +447,7 @@ function markPortalVisit(event){
  if(event.type!=='visibilitychange')reportPortalVisit();
 }
 for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.addEventListener(type,markPortalVisit,{passive:true});
-async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden';const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
 function updateActivationPrompt(){
  const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
  $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
@@ -535,10 +536,9 @@ async function loadOverview({background=false}={}){
  }
  overviewLoaded=true;$('overviewError').classList.add('hidden');
  // Activity statistics do not affect assignments, archives or person labels.
- const profileSignature=people=>JSON.stringify(people,state.admin?(key,value)=>
-  key==='portal_visit_count'||key==='portal_activity_at'?undefined:value:undefined);
+ const profileSignature=people=>JSON.stringify(state.admin?people.map(({portal_visit_count,portal_activity_at,...profile})=>profile):people);
  const peopleChanged=background&&profileSignature(d.people)!==profileSignature(state.people);
- if(background&&state.admin&&$('personDialog').open)updatePersonVisitStats(d.people.find(p=>same(p.id,$('personId').value)));
+ if(state.admin&&$('personDialog').open)updatePersonVisitStats(d.people.find(p=>same(p.id,$('personId').value)));
  if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
   if(state.admin)for(let i=0;i<d.people.length;i++){
    const person=state.people[i];

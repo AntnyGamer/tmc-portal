@@ -3898,4 +3898,8 @@ test('real activity can be reported immediately without waiting for the session 
  p.client.markPortalVisit({isTrusted:true,type:'keydown'});
  assert.equal(count(),1,'activity reports are throttled');
  await turn();
+ p.client.screen('locked');p.activate();
+ p.client.markPortalVisit({isTrusted:true,type:'pointerdown'});
+ assert.equal(count(),2,'a new session is not throttled by the previous account');
+ await turn();
 });
