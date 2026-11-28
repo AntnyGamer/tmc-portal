@@ -40,6 +40,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   if(previousId)sessions.delete(previousId);
   sessions.set(id,{id,person_id,expires_at});return {rowCount:1,rows:[{id}]};
  }
+ if(q.startsWith('UPDATE people SET portal_activity_at=NOW(),'))return {rowCount:1,rows:[]};
  if(q.startsWith('SELECT s.id,p.id::text AS person_id')){
   const s=sessions.get(params[0]);if(!s||s.expires_at<=new Date())return {rowCount:0,rows:[]};
   const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin,portal_type:p?.portal_type}]};

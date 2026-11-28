@@ -1859,14 +1859,15 @@ test('top member Resources opens the library and a later-page resource deep link
 });
 
 test('member hub refreshes its dashboard on the existing notification poll after one minute',async t=>{
- let calls=0;
+ let calls=0,clock=Date.now();
+ const start=new Date(clock+30*60000).toISOString();
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard'){
    calls++;
-   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:'2026-12-01T19:00:00Z'}],opportunities:[]});
+   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:start}],opportunities:[]});
   }
  },{withHub:true});
- let clock=Date.now();p.w.Date.now=()=>clock;
+ p.w.Date.now=()=>clock;
  p.activate();await turn();await turn();
  assert.equal(calls,1);
  clock+=30000;await p.client.refreshNotifications({force:true});await turn();
@@ -1874,6 +1875,8 @@ test('member hub refreshes its dashboard on the existing notification poll after
  clock+=31000;await p.client.refreshNotifications({force:true});await turn();
  assert.equal(calls,2);
  assert.match(p.$('hubEvents').textContent,/New event/);
+ const row=p.$('hubEvents').querySelector('.hub-dashboard-row');
+ assert.match(row.querySelector('.hub-event-urgent').textContent,/Starts in 29m/);
  let visibility='hidden';
  Object.defineProperty(p.w.document,'visibilityState',{get:()=>visibility});
  clock+=61000;
@@ -1882,6 +1885,8 @@ test('member hub refreshes its dashboard on the existing notification poll after
  visibility='visible';
  p.w.TMCHub.onNotificationCounts({});await turn();await turn();
  assert.equal(calls,3);
+ assert.equal(p.$('hubEvents').querySelector('.hub-dashboard-row'),row,'updating the countdown must preserve the dashboard row');
+ assert.match(row.querySelector('.hub-event-urgent').textContent,/Starts in 28m/);
 });
 
 test('members can access and copy the public calendar URL directly from Events',async t=>{
@@ -3873,7 +3878,6 @@ test('real activity can be reported immediately without waiting for the session 
   if(url==='/api/session'&&options?.keepalive)return json({stage:'admin',portalVisitRecorded:true});
  });
  p.activate();
- p.client.state.inactivityEnabled=false;
  const count=()=>p.requests.filter(r=>r.url==='/api/session'&&r.options?.keepalive).length;
  p.client.markPortalVisit({isTrusted:false,type:'pointerdown'});
  assert.equal(count(),0);

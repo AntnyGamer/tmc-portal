@@ -17,7 +17,8 @@ async function recordPortalVisit(pool,personId){
   portal_visit_count=portal_visit_count+CASE WHEN portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '30 minutes' THEN 1 ELSE 0 END,
   portal_last_visit_at=CASE WHEN email_inactivity_enabled THEN NOW() ELSE portal_last_visit_at END
   WHERE id=$1 AND is_active
-  AND (portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '1 minute')`,[personId]);
+  AND (portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '1 minute'
+   OR (email_inactivity_enabled AND (portal_last_visit_at IS NULL OR portal_last_visit_at<=NOW()-INTERVAL '1 minute')))`,[personId]);
 }
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let processing=false;

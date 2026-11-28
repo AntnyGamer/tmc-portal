@@ -132,6 +132,7 @@ async function setSession(req,res,person){
  INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
  [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
  writeSessionCookie(res,payload);
+ await recordPortalVisit(pool,person.id).catch(error=>console.error('Portal activity update failed:',error.code||error.name));
 }
 function writeSessionCookie(res,payload){
  const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';

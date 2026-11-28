@@ -130,9 +130,16 @@
   return 'Starts in '+(minutes<60?minutes+'m':Math.floor(minutes/60)+'h'+(minutes%60?' '+minutes%60+'m':''));
  }
  function eventBadges(item) {
-  const start=+new Date(item.starts_at),urgent=eventUrgency(start);
+  const start=Date.parse(item.starts_at);
   return (item.event_tag&&eventTags[item.event_tag]?'<span class="hub-event-tag">'+esc(eventTags[item.event_tag])+'</span>':'')+
-   (!item.archived_at&&start>Date.now()?'<span class="hub-event-urgent'+(urgent?'':' hidden')+'" data-event-start="'+start+'">'+urgent+'</span>':'');
+   (!item.archived_at&&Number.isFinite(start)?'<span class="hub-event-urgent hidden" data-event-start="'+start+'"></span>':'');
+ }
+ function updateEventUrgency(container) {
+  for(const badge of container.querySelectorAll('[data-event-start]')){
+   const label=eventUrgency(Number(badge.dataset.eventStart));
+   if(badge.textContent!==label)badge.textContent=label;
+   badge.classList.toggle('hidden',!label);
+  }
  }
  function dashboardRow(action,title,id,caption,badges='') {
   return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
@@ -186,6 +193,7 @@
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
    dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
+  updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || 'Sign up by '+dateTimeString(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
  }
@@ -768,6 +776,7 @@
  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
   content.innerHTML=renderers[view]();
+  if(view==='events')updateEventUrgency(content);
   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
    syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
   }
@@ -852,10 +861,8 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
-  for(const badge of content.querySelectorAll('[data-event-start]')){
-   const label=eventUrgency(Number(badge.dataset.eventStart));
-   badge.textContent=label;badge.classList.toggle('hidden',!label);
-  }
+  updateEventUrgency($('hubEvents'));
+  if(view==='events')updateEventUrgency(content);
   if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;

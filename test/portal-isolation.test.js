@@ -56,6 +56,7 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    const all=await request('/api/overview','GET',undefined,admin);assert.equal(all.body.people.length,4);
    assert.ok(all.body.people.every(p=>Object.keys(p).sort().join(',')==='has_password,id,is_active,is_admin,name,other_label,participation_mode,portal_activity_at,portal_type,portal_visit_count,rank,roles'));
    assert.deepEqual(all.body.people.filter(p=>p.portal_type==='other').map(p=>p.other_label).sort(),['member','volunteer']);
+   assert.equal(all.body.people.find(p=>p.id===otherId).portal_visit_count,1,'successful sign-in records the visit without relying on browser follow-up');
    const report=()=>fetch(base+'/api/session',{headers:{Cookie:other,'X-TMC-Portal-Visit':'1'}}).then(r=>r.json());
    assert.equal((await report()).portalVisitRecorded,true);
    assert.equal((await report()).portalVisitRecorded,true);
