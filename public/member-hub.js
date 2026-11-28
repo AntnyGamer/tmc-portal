@@ -72,7 +72,7 @@
  }
  function refreshZoneLabels(element,field) {
   const select=element.elements.namedItem('time_zone');
-  const value=field.value;
+  const value=activityTime(element,field.name);
   const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
   const occurrence=element.elements.namedItem('occurrence')?.value||'earlier';
   const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
@@ -288,6 +288,19 @@
    '>Second occurrence</option></select></label>';
  }
 
+ function activityTime(element,name,property='value') {
+  const date=element.elements.namedItem(name)?.[property]||'';
+  const time=element.elements.namedItem(name+'_time');
+  return time?(date&&time[property]?date+'T'+time[property]:''):date;
+ }
+
+ function syncEndRequirements(element) {
+  const {ends,ends_time:time}=element.elements;
+  if(!time)return;
+  ends.required=Boolean(time.value||time.validity.badInput);
+  time.required=Boolean(ends.value||ends.validity.badInput);
+ }
+
  function syncOccurrenceControls(element) {
   const zoneField=element.elements.namedItem('time_zone');
   if(!zoneField)return;
@@ -299,7 +312,7 @@
    const field=element.elements.namedItem(fieldName),select=element.elements.namedItem(occurrenceName);
    const control=element.querySelector('[data-occurrence-for="'+occurrenceName+'"]');
    if(!field||!select||!control)continue;
-   const value=field.value;
+   const value=activityTime(element,fieldName);
    if(select.dataset.lastValue===value&&select.dataset.lastZone===timeZone)continue;
    const matches=localTimeCandidates(value,timeZone);
    const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
@@ -320,8 +333,10 @@
   const startOccurrence=clockChoice(item?.starts_at || item?.deadline,wallTime);
   const endOccurrence=clockChoice(item?.ends_at,wallTime);
   const when=event?
-   input('starts','Starts',startValue,'type="datetime-local" required')+
-   input('ends','Ends (optional)',endValue,'type="datetime-local"'):
+   input('starts','Start date',startValue.slice(0,10),'type="date" required')+
+   input('starts_time','Start time',startValue.slice(11),'type="time" required')+
+   input('ends','End date (optional)',endValue.slice(0,10),'type="date"')+
+   input('ends_time','End time (optional)',endValue.slice(11),'type="time"'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
   const options=event?
    zoneOptions(timeZone,item?.starts_at || item?.deadline)+
@@ -743,7 +758,7 @@
  function renderView() {
   content.innerHTML=renderers[view]();
   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
-   syncActivityRequirements(editor);syncOccurrenceControls(editor);
+   syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
   }
   for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
@@ -1206,18 +1221,20 @@
  });
 
  content.addEventListener('input',event=>{
-  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
+  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
    syncOccurrenceControls(element);
  });
  content.addEventListener('change',event=>{
   const element=event.target.form;
-  const mode=element?.dataset.hubForm,name=event.target.name;
+  const mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
   if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
    syncOccurrenceControls(element);
    // The shared time-zone label represents the start (or deadline), not the end.
-   if(name!=='ends')refreshZoneLabels(element,event.target);
+   if(name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
   }
   if((mode==='activity'||mode==='poll')&&name==='time_zone'){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
@@ -1273,7 +1290,7 @@
     if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);
-     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:field.value===field.defaultValue);
+     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:activityTime(element,name)===activityTime(element,name,'defaultValue'));
     };
     const selectedOccurrence=name=>{
      const control=element.querySelector('[data-occurrence-for="'+name+'"]');
@@ -1281,6 +1298,13 @@
     };
     if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
     if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
+    if(section==='events'){
+     if(Boolean(body.ends)!==Boolean(body.ends_time))throw Error('Enter both an end date and time, or leave both blank.');
+     for(const name of ['starts','ends']){
+      body[name]=activityTime(element,name);
+      delete body[name+'_time'];
+     }
+    }
     body.capacity=body.capacity?Number(body.capacity):null;
     if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
