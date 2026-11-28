@@ -427,6 +427,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-state {font-size:13px;font-weight:650;color:var(--hub-accent)}
 .hub-item-link {padding:0;background:none;border:0;color:var(--hub-accent);cursor:pointer;font:inherit;text-align:left}
 .hub-item-link:hover {text-decoration:underline}
+.hub-event-edit-button {display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;width:34px;height:34px;margin-inline-start:6px;padding:0;border:1px solid var(--hub-border);border-radius:8px;background:transparent;color:var(--hub-accent)}
+.hub-event-edit-button:hover {background:var(--hub-soft)}
 .hub-details {margin:10px 0;border:1px solid var(--hub-border);border-radius:8px;padding:10px}
 .hub-details summary {cursor:pointer;font-weight:650}
 .hub-feed-label {display:grid;gap:6px;margin-top:10px;font-size:13px}
@@ -454,6 +456,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
+.hub-form .hub-check:has(>input[name=published]) {margin-top:6px}
 .hub-setup {border:2px solid var(--hub-border);border-radius:12px;overflow:hidden}
 .hub-setup-progress {
  display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;

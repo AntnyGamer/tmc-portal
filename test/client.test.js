@@ -1547,13 +1547,23 @@ test('expanded hybrid events offer a join link and management controls',async t=
   if(url==='/api/hub/events/51')return json({item,canManage:true});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
- p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
+ const shortcut=p.$('hubDialogContent').querySelector('[data-hub="edit-event"]');
+ assert.ok(shortcut);
+ assert.equal(shortcut.getAttribute('aria-label'),'Edit event: Hybrid event');
+ shortcut.click();await turn();await turn();
  const card=p.$('hub-item-51'),actions=card.querySelector('.hub-event-actions');
  assert.equal(actions.querySelector(':scope > a').textContent,'Join online');
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
  assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ const edit=card.querySelector('.hub-edit-event');
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
+ assert.equal(edit.querySelector('form').elements.title.value,item.title);
+ assert.equal(manage.querySelector('form[data-hub-form="activity"]'),null);
+ p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
+ assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);
 });
 
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
@@ -3591,7 +3601,7 @@ test('event creation works through the real form button and shows errors next to
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  editor.closest('details').open=true;
  const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
- assert.doesNotMatch(editor.textContent,/Daylight saving time options/);
+ assert.doesNotMatch(editor.textContent,/Daylight saving time options|Everyone events publish by default/);
  assert.equal(editor.elements.namedItem('published').checked,true);
  assert.equal(editor.elements.occurrence.tagName,'SELECT');
  assert.equal(editor.querySelector('[data-occurrence-for="occurrence"]').classList.contains('hidden'),true);
@@ -3625,6 +3635,10 @@ test('event creation works through the real form button and shows errors next to
  editor.elements.mode.value='in_person';
  editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  editor.elements.location.value=item.location;
+ const capacity=editor.elements.capacity,more=capacity.closest('details');
+ more.open=false;capacity.value='0';submit.click();
+ assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Capacity/);
+ capacity.value='';more.open=false;
  assert.equal(editor.checkValidity(),true);
  submit.click();await turn();
  assert.equal(attempts,1);
@@ -3850,6 +3864,7 @@ test('event list cards group RSVP and calendar actions into collapsed controls',
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
+ assert.equal(card.querySelector('[data-hub="edit-event"]'),null);
  assert.equal(card.querySelector('.hub-event-tag').textContent,'TMC Hosted');
  const urgent=card.querySelector('.hub-event-urgent');
  assert.match(urgent.textContent,/^Starts in [0-9]+m$/);
@@ -3924,6 +3939,7 @@ test('event archive, calendar, and upcoming tabs remain mutually exclusive',asyn
   assert.equal(url.searchParams.has('past'),action==='event-archive');
   assert.equal(url.searchParams.has('archived'),action==='event-archive');
   assert.equal(url.searchParams.has('start'),action==='activity-calendar');
+  assert.match(p.$('hubDialogContent').textContent,action==='activity-calendar'?/No events this month\./:/There are no events in this view\./);
  };
  await select('event-archive');await select('activity-calendar');await select('event-archive');await select('activity-list');await select('activity-calendar');await select('activity-list');
 });
@@ -3941,7 +3957,7 @@ test('event location editor suggests saved locations and supports keyboard selec
  p.w.location.hash='#event-71';p.activate();await turn();await turn();
  const manage=[...p.$('hubDialogContent').querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Manage event');
  assert.ok(manage);manage.open=true;
- const edit=[...manage.querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Edit event details');
+ const edit=p.$('hubDialogContent').querySelector('.hub-edit-event');
  assert.ok(edit);edit.open=true;
  const form=edit.querySelector('form[data-hub-form="activity"]');
  const location=form.elements.location;

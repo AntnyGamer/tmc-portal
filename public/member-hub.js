@@ -234,7 +234,7 @@
   return token===revision && version===sessionVersion && dialog.open && authenticated();
  }
 
- async function open(section,id='',preserve=false,expandPreferences=false) {
+ async function open(section,id='',preserve=false,expandForm=false) {
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='card'&&!canAccessMembershipCard())return;
   closeMemberSearch();closeLocationSearch();
@@ -261,7 +261,7 @@
     return starts.year===month.getUTCFullYear() && starts.month===month.getUTCMonth()+1;
    })}:result;
    renderView();
-   if(section==='onboarding'&&expandPreferences){
+   if(section==='onboarding'&&expandForm){
     const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
     if(preferences){
      preferences.open=true;
@@ -272,7 +272,10 @@
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
-    row?.focus();row?.scrollIntoView?.({block:'nearest'});
+    const editor=section==='events'&&expandForm?row?.querySelector('.hub-edit-event'):null;
+    if(editor)editor.open=true;
+    const focusTarget=editor?.querySelector('summary')||row;
+    focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
   } catch (error) { if (fresh(token,version)) status(error.message); }
  }
@@ -366,8 +369,7 @@
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
    occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
-   check('published','Publish on the public TMC calendar',item?.published??true)+
-   '<p class="muted">Everyone events publish by default. Uncheck to keep this event private.</p>':
+   check('published','Publish on the public TMC calendar',item?.published??true):
    zoneOptions(timeZone,item?.deadline)+
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
@@ -455,16 +457,19 @@
     '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
-    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
+    (archived||event?'':details('Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
+  const canEditEvent=event&&data.canManage&&!archived;
+  const edit=canEditEvent?(expanded?details('Edit event details',activityEditor(item),false,'hub-edit-event'):
+   `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+(event?eventBadges(item):'')+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3>'+heading+(event?eventBadges(item):'')+(expanded?'':edit)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
    (expanded?'<div class="hub-event-actions">'+(item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
     (item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':(tools?'<div class="hub-event-actions">'+tools+'</div>':''))+
-   manage+'</article>';
+   (expanded?edit:'')+manage+'</article>';
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
@@ -960,6 +965,7 @@
 
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
+  if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();
@@ -1237,39 +1243,30 @@
   fields.lastElementChild.querySelector('input').focus();
  });
 
- content.addEventListener('input',event=>{
+ function updateSchedulingFields(event){
   const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  const committed=event.type==='change';
   if(mode==='activity'&&name==='ends')syncEndRequirements(element);
-  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
-   syncOccurrenceControls(element);
- });
- content.addEventListener('change',event=>{
-  const element=event.target.form;
-  const mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
-  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
-  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
    syncOccurrenceControls(element);
    // The shared time-zone label represents the start (or deadline), not the end.
-   if(name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
+   if(committed&&name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
   }
-  if((mode==='activity'||mode==='poll')&&name==='time_zone'){
+  if(!committed)return;
+  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
+  if((mode==='activity'||mode==='poll')&&['time_zone','occurrence'].includes(name)){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
-   syncOccurrenceControls(element);
+   if(name==='time_zone')syncOccurrenceControls(element);
    if(field)refreshZoneLabels(element,field);
   }
-  if(mode==='activity'&&name==='occurrence'){
-   const field=element.elements.namedItem(view==='events'?'starts':'deadline');
-   if(field)refreshZoneLabels(element,field);
-  }
-  if(mode==='poll'&&name==='occurrence'){
-   const field=element.elements.namedItem('closes');
-   if(field)refreshZoneLabels(element,field);
-  }
- });
+ }
+ content.addEventListener('input',updateSchedulingFields);
+ content.addEventListener('change',updateSchedulingFields);
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
-  if(element?.dataset.hubForm!=='activity'||element.querySelector(':invalid')!==event.target)return;
+  if(element?.dataset.hubForm!=='activity')return;
+  for(let panel=event.target.closest('details');panel;panel=panel.parentElement.closest('details'))panel.open=true;
+  if(element.querySelector(':invalid')!==event.target)return;
   const label=event.target.closest('label')?.firstChild?.textContent?.trim();
   element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
  },true);
