@@ -1561,21 +1561,9 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
  assert.equal(manage.querySelector('form[data-hub-form="activity"]'),null);
- const expandedShortcut=card.querySelector('[data-hub="edit-event"]');
- assert.ok(expandedShortcut);
- const title=edit.querySelector('form').elements.title;
- title.value='Unsaved title';
- edit.open=false;
- expandedShortcut.click();await turn();
- assert.equal(p.$('hub-item-51'),card);
- assert.equal(edit.open,true);
- assert.equal(title.value,'Unsaved title');
- assert.equal(p.w.document.activeElement,edit.querySelector('summary'));
  p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
- const reopenedCard=p.$('hub-item-51');
- assert.equal(reopenedCard.querySelector('.hub-edit-event').open,false);
- assert.ok(reopenedCard.querySelector('[data-hub="edit-event"]'));
+ assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);
 });
 
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{

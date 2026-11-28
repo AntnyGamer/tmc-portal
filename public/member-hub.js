@@ -234,12 +234,6 @@
   return token===revision && version===sessionVersion && dialog.open && authenticated();
  }
 
- function revealEventEditor(row) {
-  const editor=row?.querySelector('.hub-edit-event');
-  if(editor)editor.open=true;
-  return editor?.querySelector('summary');
- }
-
  async function open(section,id='',preserve=false,expandForm=false) {
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='card'&&!canAccessMembershipCard())return;
@@ -278,7 +272,9 @@
    status('');
    if (focused) {
     const row=$('hub-item-'+focused);
-    const focusTarget=(section==='events'&&expandForm?revealEventEditor(row):null)||row;
+    const editor=section==='events'&&expandForm?row?.querySelector('.hub-edit-event'):null;
+    if(editor)editor.open=true;
+    const focusTarget=editor?.querySelector('summary')||row;
     focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
   } catch (error) { if (fresh(token,version)) status(error.message); }
@@ -463,17 +459,17 @@
     '<div id="hubParticipants"></div>'+
     (archived||event?'':details('Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
   const canEditEvent=event&&data.canManage&&!archived;
-  const edit=canEditEvent?
-   `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`:'';
+  const edit=canEditEvent?(expanded?details('Edit event details',activityEditor(item),false,'hub-edit-event'):
+   `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+(event?eventBadges(item):'')+edit+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3>'+heading+(event?eventBadges(item):'')+(expanded?'':edit)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
-   (expanded&&canEditEvent?details('Edit event details',activityEditor(item),false,'hub-edit-event'):'')+manage+'</article>';
+   (expanded?edit:'')+manage+'</article>';
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
@@ -969,12 +965,7 @@
 
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
-  if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) {
-   const summary=revealEventEditor(target.closest('.hub-entry'));
-   if(!summary)return open('events',id,false,true);
-   summary.focus();summary.scrollIntoView?.({block:'nearest'});
-   return;
-  }
+  if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();
