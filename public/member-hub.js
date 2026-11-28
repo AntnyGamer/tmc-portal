@@ -412,8 +412,8 @@
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
-   empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
+   subscription+editor+(month?calendarView(items):(items.map(item=>activityCard(item,false)).join('') ||
+   empty(event?'There are no events in this view.':'There are no opportunities in this view.')));
  }
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
@@ -458,9 +458,9 @@
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
     (archived||event?'':details('Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
-   const canEditEvent=event&&data.canManage&&!archived;
-   const edit=canEditEvent?(expanded?details('Edit event details',activityEditor(item),false,'hub-edit-event'):
-    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
+  const canEditEvent=event&&data.canManage&&!archived;
+  const edit=canEditEvent?(expanded?details('Edit event details',activityEditor(item),false,'hub-edit-event'):
+   `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3>'+heading+(event?eventBadges(item):'')+(expanded?'':edit)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
@@ -1275,7 +1275,9 @@
  });
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
-  if(element?.dataset.hubForm!=='activity'||element.querySelector(':invalid')!==event.target)return;
+  if(element?.dataset.hubForm!=='activity')return;
+  for(let panel=event.target.closest('details');panel;panel=panel.parentElement.closest('details'))panel.open=true;
+  if(element.querySelector(':invalid')!==event.target)return;
   const label=event.target.closest('label')?.firstChild?.textContent?.trim();
   element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
  },true);
