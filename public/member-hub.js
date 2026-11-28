@@ -162,7 +162,7 @@
 
  function announcements(items) {
   if (!authenticated()) return;
-  const html = firstUnread(items,3).map(item=>
+  const html = items.slice(0,3).map(item=>
    dashboardRow('announcement',item.title,item.id,item.requires_ack&&!item.is_acknowledged?'Acknowledgment requested':dateString(item.created_at))).join('');
   cardList($('hubUpdates'),html,'You’re caught up.');
  }
@@ -837,7 +837,7 @@
   if (!authenticated()) return;
   const items=[
    ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
-   ...firstUnread(announcementNotices,8).map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
+   ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
   ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
@@ -880,8 +880,8 @@
  }
 
  function updateAnnouncements(items) {
-  announcements(items);
-  announcementNotices=items;
+  announcementNotices=firstUnread(items,8);
+  announcements(announcementNotices);
   renderNotices();
  }
 
