@@ -26,17 +26,18 @@ const schema = `
   creator_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CHECK ((kind='event' AND starts_at IS NOT NULL AND ends_at>starts_at)
+  CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
     OR (kind='opportunity' AND deadline IS NOT NULL)),
   CHECK (NOT published OR (kind='event' AND audience='all'))
  );
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
-  ends_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ,
   withdrawn_at TIMESTAMPTZ NOT NULL,
   revision INTEGER NOT NULL
  );
+ ALTER TABLE hub_calendar_withdrawals ALTER COLUMN ends_at DROP NOT NULL;
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
  CREATE TABLE IF NOT EXISTS hub_participation (
@@ -77,9 +78,9 @@ function activityInput(body, kind) {
  const meetingUrl = webUrl(body.meeting_url, 'meeting link');
  if (isEvent && mode !== 'in_person' && !meetingUrl) throw problem('Enter an HTTPS meeting link.');
  const starts = isEvent ? zonedInstant(body.starts, zone, occurrence) : null;
- const ends = isEvent ? zonedInstant(body.ends, zone, body.end_occurrence ?? occurrence) : null;
+ const ends = isEvent && body.ends != null && body.ends !== '' ? zonedInstant(body.ends, zone, body.end_occurrence ?? occurrence) : null;
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
- if (isEvent && ends <= starts) throw problem('The event must end after it starts.');
+ if (ends && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
  if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
  const published = isEvent && audience === 'all' && body.published !== false;
@@ -133,7 +134,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
    AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND ((a.kind='event' AND p.response IN ('going','maybe')) OR (a.kind='opportunity' AND p.response IN ('pending','approved')))))
    AND ($5::bigint IS NULL OR a.id=$5)
    AND (($3 AND $8 AND a.archived_at IS NOT NULL) OR
-    (COALESCE(a.ends_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
+    (COALESCE(a.ends_at,a.starts_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
   ORDER BY COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
  [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit]);
@@ -218,7 +219,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      WHERE item_id=$1`, [id, values[2]]);
     if (values[10] !== null && count.taken > values[10]) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
     if (values[2] !== 'all' && count.outside) throw problem('The new audience excludes confirmed participants.', 409);
-    const moved = kind === 'event' && (+item.starts_at !== +values[7] || +item.ends_at !== +values[8]);
+    const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
      make_assignment=$14,published=$15,revision=revision+1,schedule_revision=schedule_revision+$16,updated_at=NOW()

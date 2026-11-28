@@ -3465,7 +3465,7 @@ test('opening a membership notification ignores an outdated unread snapshot',asy
 test('event creation works through the real form button and shows errors next to it',async t=>{
  let finish,attempts=0,posted;
  const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'in_person',
-  starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'Meeting hall',meeting_url:'',
   time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -3491,7 +3491,8 @@ test('event creation works through the real form button and shows errors next to
  Object.assign(editor.elements.title,{value:item.title});
  editor.elements.description.value=item.description;
  editor.elements.starts.value='2027-01-02T14:00';
- editor.elements.ends.value='2027-01-02T15:00';
+ assert.equal(editor.elements.ends.required,false);
+ assert.equal(editor.elements.ends.value,'');
  editor.elements.time_zone.value='UTC';
  assert.equal(editor.elements.location.required,true);
  editor.elements.mode.value='remote';
@@ -3507,6 +3508,7 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(submit.disabled,true);
  assert.equal(submit.textContent,'Creating event...');
  assert.equal(posted.title,item.title);
+ assert.equal(posted.ends,'');
  assert.equal(posted.occurrence,'earlier');
  assert.equal(posted.published,true);
  finish(json({error:'The event must end after it starts.'},400));await turn();await turn();
@@ -3518,6 +3520,8 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(attempts,2);
  assert.match(p.$('hubDialogContent').textContent,/Synthetic event/);
  assert.equal(p.$('hubStatus').textContent,'Event created.');
+ assert.doesNotMatch(p.$('hubDialogContent').querySelector('article > p.muted').textContent,/ to |1970/);
+ assert.equal(p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]').elements.ends.value,'');
 });
 
 test('member lookup suggests matching names while typing and opens the selected member editor',async t=>{

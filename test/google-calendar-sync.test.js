@@ -43,6 +43,14 @@ test('creates, updates and cancels only portal-owned Google events',async()=>{
  await syncEvent(request,calendar,{...row,title:'Updated event',desired_revision:2});
  assert.equal(stored.summary,'Updated event');
  assert.deepEqual(calls.slice(-2),['GET','PATCH']);
+ await syncEvent(request,calendar,{...row,ends_at:null});
+ assert.equal(stored.endTimeUnspecified,true);
+ assert.equal(stored.end.dateTime,'2026-12-02T00:30:00.000Z');
+ await syncEvent(request,calendar,{...row,ends_at:null});
+ assert.equal(calls.at(-1),'GET');
+ await syncEvent(request,calendar,row);
+ assert.equal(stored.endTimeUnspecified,false);
+ assert.equal(stored.end.dateTime,'2026-12-02T01:00:00.000Z');
  await syncEvent(request,calendar,{...row,active:false,desired_revision:3,title:'Private'});
  assert.equal(stored,null);
  assert.deepEqual(calls.slice(-2),['GET','DELETE']);
@@ -89,7 +97,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
   starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,location TEXT NOT NULL DEFAULT '');
  `+schema);
  await db.exec(`INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
-  (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+  (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NULL),
   (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
   (4,'opportunity','Opportunity','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
@@ -123,6 +131,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await tick();
  const oldId=[...remote.keys()][0];
  assert.equal(remote.get(oldId).summary,'Public original');
+ assert.equal(remote.get(oldId).endTimeUnspecified,true);
  assert.equal(remote.get(oldId).location,'');
  const writesBefore=calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length;
  await db.exec("UPDATE hub_activities SET revision=2 WHERE id=1");

@@ -328,6 +328,40 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.match(cancelled,/STATUS:CANCELLED/);
  });
 
+ await t.test('events can omit, add and clear an end time, including calendar publication',async()=>{
+  const {ends,published,...base}=event;
+  const title='Event without an end';
+  const body={...base,title,capacity:null};
+  const made=await hub('events','events','POST',body);
+  assert.equal(made.status,201,JSON.stringify(made.body));
+  const id=made.body.item.id,path='events/'+id,cal='calendar/event/'+id;
+  assert.equal((await hub(path,'member')).body.item.ends_at,null);
+  assert.ok((await hub('events','member')).body.items.some(item=>item.id===id));
+  assert.ok((await hub('dashboard','member')).body.events.some(item=>item.id===id));
+  const ics=(await hub(cal,'member')).body;
+  assert.match(ics,/DTSTART:/);
+  assert.doesNotMatch(ics,/DTEND:|19700101/);
+  const google=await hub(cal+'?format=google','member');
+  assert.equal(google.status,303);
+  const dates=new URL(google.location).searchParams.get('dates').split('/');
+  assert.equal(dates[0],dates[1]);
+  const feed=(await call('/tmc-events.ics')).body;
+  const entry=feed.split('BEGIN:VEVENT').find(value=>value.includes('SUMMARY:'+title));
+  assert.ok(entry);
+  assert.doesNotMatch(entry,/DTEND:/);
+  assert.equal((await hub(path,'events','PATCH',{...body,ends:body.starts,revision:1})).status,400);
+  assert.equal((await hub(path,'events','PATCH',{...body,ends:tomorrowEnd,revision:1})).status,200);
+  assert.match((await hub(cal,'member')).body,/DTEND:/);
+  assert.equal((await hub(path,'events','PATCH',{...body,ends:'',revision:2})).status,200);
+  assert.equal((await hub(path,'member')).body.item.ends_at,null);
+  assert.equal((await hub(path,'events','PATCH',{...body,ends:null,published:false,revision:3})).status,200);
+  const withdrawal=(await call('/tmc-events.ics')).body.split('BEGIN:VEVENT').find(value=>value.includes('UID:tmc-event-'+id+'@'));
+  assert.ok(withdrawal);
+  assert.match(withdrawal,/STATUS:CANCELLED/);
+  assert.doesNotMatch(withdrawal,/DTEND:/);
+  await hub(path,'events','DELETE');
+ });
+
  await t.test('volunteer approvals enforce capacity, generate one assignment and verify time',async()=>{
   const made=await hub('opportunities','volunteer','POST',opportunity);
   assert.equal(made.status,201);

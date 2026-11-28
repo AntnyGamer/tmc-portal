@@ -52,8 +52,10 @@ function eventId(calendarId,row){
 }
 
 function eventData(id,row){
+ // Google requires an end timestamp even when the end time is unspecified.
  return {id,summary:row.title,location:row.location||'',start:{dateTime:new Date(row.starts_at).toISOString()},
-  end:{dateTime:new Date(row.ends_at).toISOString()},
+  end:{dateTime:new Date(row.ends_at ?? (+new Date(row.starts_at)+3600000)).toISOString()},
+  endTimeUnspecified:row.ends_at == null,
   extendedProperties:{private:{tmcPortalPublication:id}}};
 }
 
@@ -115,7 +117,8 @@ async function syncEvent(request,calendarId,row){
  // A successful insert followed by a lost response also needs no second write.
  if(existing.summary===data.summary&&(existing.location||'')===data.location&&
   Date.parse(existing.start?.dateTime)===Date.parse(data.start.dateTime)&&
-  Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime))return;
+  Boolean(existing.endTimeUnspecified)===data.endTimeUnspecified&&
+  (data.endTimeUnspecified||Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime)))return;
  const {id:unused,...patch}=data;
  await request('PATCH',id,patch,existing.etag);
 }
@@ -144,7 +147,7 @@ async function reconcile(pool,id){
   await db.query(`INSERT INTO hub_google_calendar_sync(calendar_id,item_id,publication_revision,desired_revision,active)
    SELECT $1,a.id,a.revision,a.revision,TRUE FROM hub_activities a
    WHERE a.kind='event' AND a.published AND a.audience='all' AND a.archived_at IS NULL
-   AND (a.ends_at>=NOW() OR EXISTS(SELECT 1 FROM hub_google_calendar_sync q
+   AND (COALESCE(a.ends_at,a.starts_at)>=NOW() OR EXISTS(SELECT 1 FROM hub_google_calendar_sync q
     WHERE q.calendar_id=$1 AND q.item_id=a.id AND q.active))
    ON CONFLICT(calendar_id,item_id) WHERE active DO UPDATE SET
     desired_revision=EXCLUDED.desired_revision,retry_at=NOW()

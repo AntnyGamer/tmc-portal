@@ -321,7 +321,7 @@
   const endOccurrence=clockChoice(item?.ends_at,wallTime);
   const when=event?
    input('starts','Starts',startValue,'type="datetime-local" required')+
-   input('ends','Ends',endValue,'type="datetime-local" required'):
+   input('ends','Ends (optional)',endValue,'type="datetime-local"'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
   const options=event?
    zoneOptions(timeZone,item?.starts_at || item?.deadline)+
@@ -401,7 +401,7 @@
   const event=item.kind==='event', time=item.starts_at||item.deadline;
   const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
-  const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
+  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responses=closed?'':event?
    details(item.response?'Change response':'Respond to event',
