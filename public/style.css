@@ -456,7 +456,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
-.hub-form .hub-check:has(>input[name=published]) {gap:12px;margin-top:6px}
+.hub-form .hub-check:has(>input[name=published]) {margin-top:6px}
 .hub-setup {border:2px solid var(--hub-border);border-radius:12px;overflow:hidden}
 .hub-setup-progress {
  display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;
