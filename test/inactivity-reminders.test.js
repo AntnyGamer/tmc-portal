@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {schema,recordPortalVisit,sendInactivityReminders}=require('../src/notifications/inactivity-reminders');
+const {peopleColumns,recordPortalVisit,sendInactivityReminders}=require('../src/notifications/inactivity-reminders');
 
 test('inactivity reminder respects opt-in and real visits, sends once per period, and retries safely',async t=>{
  const db=await PGlite.create();
@@ -18,8 +18,7 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
   return {ok:!fail};
  };
  t.after(async()=>{global.fetch=originalFetch;for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}await db.close();});
- await db.exec("CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ)");
- await db.exec(schema);
+ await db.exec(`CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ,${peopleColumns})`);
  await db.exec(`
   INSERT INTO people(id,name,email_address,email_inactivity_enabled,portal_last_visit_at) VALUES
    (1,'Sam <Test>','eligible@example.org',TRUE,NOW()-INTERVAL '8 days'),

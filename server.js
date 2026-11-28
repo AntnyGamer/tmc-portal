@@ -20,7 +20,7 @@ const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
-const {schema:INACTIVITY_SCHEMA,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
+const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
@@ -200,6 +200,9 @@ async function initializeDatabase(){await pool.query(`
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership' CHECK(portal_type IN ('leadership','other')),
   other_label VARCHAR(9),
+  participation_mode VARCHAR(9) CHECK(participation_mode IN ('in_person','remote')),
+  member_since DATE,
+  ${INACTIVITY_COLUMNS},
   email_address VARCHAR(254),
   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   email_enabled_at TIMESTAMPTZ,
@@ -223,13 +226,6 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- -- Add the optional participation label to existing accounts without changing data.
- ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
-  CHECK(participation_mode IN ('in_person','remote'));
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -338,6 +334,10 @@ async function initializeDatabase(){await pool.query(`
   announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   task_cursor BIGINT NOT NULL DEFAULT 0,
   announcement_cursor BIGINT NOT NULL DEFAULT 0,
+  hub_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  hub_cursor BIGINT NOT NULL DEFAULT 0,
+  push_p256dh VARCHAR(87),
+  push_auth VARCHAR(22),
   claimed_at TIMESTAMPTZ,
   retry_after TIMESTAMPTZ,
   failure_count INTEGER NOT NULL DEFAULT 0,
@@ -345,16 +345,13 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_cursor BIGINT NOT NULL DEFAULT 0;
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_p256dh VARCHAR(87);
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_auth VARCHAR(22);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
  ${WIX_MEMBERSHIP_SCHEMA}
- ${INACTIVITY_SCHEMA}
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,

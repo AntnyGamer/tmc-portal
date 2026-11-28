@@ -534,8 +534,17 @@ async function loadOverview({background=false}={}){
   throw error;
  }
  overviewLoaded=true;$('overviewError').classList.add('hidden');
- const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
+ // Activity statistics do not affect assignments, archives or person labels.
+ const profileSignature=people=>JSON.stringify(people,state.admin?(key,value)=>
+  key==='portal_visit_count'||key==='portal_activity_at'?undefined:value:undefined);
+ const peopleChanged=background&&profileSignature(d.people)!==profileSignature(state.people);
+ if(background&&state.admin&&$('personDialog').open)updatePersonVisitStats(d.people.find(p=>same(p.id,$('personId').value)));
  if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
+  if(state.admin)for(let i=0;i<d.people.length;i++){
+   const person=state.people[i];
+   person.portal_visit_count=d.people[i].portal_visit_count;
+   person.portal_activity_at=d.people[i].portal_activity_at;
+  }
   refreshDeadlines();return;
  }
  let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
@@ -898,6 +907,13 @@ async function loadTrash(){
  finally{if(version===sessionVersion&&revision===trash.revision){trash.loading=false;$('loadTrashMore').disabled=false;}}
 }
 function fillTaskPeople(){$('taskPerson').innerHTML=state.people.slice().sort(byRank).map(p=>`<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');}
+function updatePersonVisitStats(p){
+ const stats=$('personVisitStats');
+ const visible=Boolean(p&&state.admin);
+ stats.classList.toggle('hidden',!visible);
+ const text=visible?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
+ if(stats.textContent!==text)stats.textContent=text;
+}
 function openPerson(p=null){
  $('personForm').reset();
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
@@ -905,8 +921,7 @@ function openPerson(p=null){
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
  $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
- $('personVisitStats').classList.toggle('hidden',!p||!state.admin);
- $('personVisitStats').textContent=p&&state.admin?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
+ updatePersonVisitStats(p);
  $('personStatus').textContent=p?.is_active!==false&&p?.has_password===false?'Not activated — issue a one-time code after saving.':'';
 const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' ');
  $('personId').value=p?.id||'';

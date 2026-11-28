@@ -241,16 +241,11 @@ test('queue leases prevent duplicates and stale publications after an event beco
  assert.equal(row.lease_until,null);
 });
 
-test('calendar queue schema upgrades existing rows without losing publication state',async t=>{
+test('repeated calendar queue initialization preserves publication state',async t=>{
  const db=await PGlite.create();
  t.after(()=>db.close());
- await db.exec(`CREATE TABLE hub_activities(id BIGINT PRIMARY KEY);
-  CREATE TABLE hub_google_calendar_sync(
-   calendar_id TEXT NOT NULL,item_id BIGINT NOT NULL REFERENCES hub_activities(id) ON DELETE CASCADE,
-   publication_revision INTEGER NOT NULL,desired_revision INTEGER NOT NULL,synced_revision INTEGER NOT NULL DEFAULT 0,
-   active BOOLEAN NOT NULL,retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-   PRIMARY KEY(calendar_id,item_id,publication_revision));
-  INSERT INTO hub_activities VALUES(7);
+ await db.exec('CREATE TABLE hub_activities(id BIGINT PRIMARY KEY);'+schema);
+ await db.exec(`INSERT INTO hub_activities VALUES(7);
   INSERT INTO hub_google_calendar_sync(calendar_id,item_id,publication_revision,desired_revision,synced_revision,active)
    VALUES('legacy@group.calendar.google.com',7,1,2,1,TRUE);`);
  await db.exec(schema);

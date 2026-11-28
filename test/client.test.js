@@ -888,6 +888,17 @@ test('returning to an open portal refreshes assignments while unchanged reads pr
  let data;const p=await portal(t,url=>url==='/api/session'&&data?json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'}):url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);
  p.activate();p.client.state.tasks[0].has_history=true;p.client.render();data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
  const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.open=true;await p.client.checkVisibleSession();assert.equal(p.$('leaders').querySelector('.cycle-history'),details);assert.equal(details.open,true);
+ const revision=p.client.archive.revision;
+ p.client.openPerson(p.client.state.people[0]);
+ p.$('personFirstName').value='Unsaved edit';
+ Object.assign(data.people[0],{portal_visit_count:3,portal_activity_at:'2026-11-27T16:00:00Z'});
+ await p.client.checkVisibleSession();
+ assert.equal(p.$('leaders').querySelector('.cycle-history'),details);
+ assert.equal(p.client.archive.revision,revision);
+ assert.equal(p.client.state.people[0].portal_visit_count,3);
+ assert.match(p.$('personVisitStats').textContent,/Portal visits: 3/);
+ assert.equal(p.$('personFirstName').value,'Unsaved edit');
+ p.$('personDialog').close();
  data.tasks=[{id:'103',person_id:'1',title:'Newly assigned task',status:'current'}];await p.client.checkVisibleSession();assert.match(p.$('leaders').textContent,/Newly assigned task/);assert.doesNotMatch(p.$('leaders').textContent,/Private task/);
 });
 

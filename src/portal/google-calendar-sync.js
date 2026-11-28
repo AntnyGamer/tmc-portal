@@ -17,9 +17,6 @@ const schema=`
   last_error VARCHAR(120),
   PRIMARY KEY(calendar_id,item_id,publication_revision)
  );
- ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS claim_token UUID;
- ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
- ALTER TABLE hub_google_calendar_sync ADD COLUMN IF NOT EXISTS last_error VARCHAR(120);
  CREATE UNIQUE INDEX IF NOT EXISTS hub_google_calendar_active
   ON hub_google_calendar_sync(calendar_id,item_id) WHERE active;
  CREATE INDEX IF NOT EXISTS hub_google_calendar_pending_lease

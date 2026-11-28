@@ -1,16 +1,16 @@
 'use strict';
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
-const schema=`
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_last_visit_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_reminder_for TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_first_attempt_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_attempted_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_attempts INTEGER NOT NULL DEFAULT 0;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_sent_at TIMESTAMPTZ;
+const peopleColumns=`
+ email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+ email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE,
+ portal_last_visit_at TIMESTAMPTZ,
+ portal_activity_at TIMESTAMPTZ,
+ portal_visit_count INTEGER NOT NULL DEFAULT 0,
+ inactivity_reminder_for TIMESTAMPTZ,
+ inactivity_first_attempt_at TIMESTAMPTZ,
+ inactivity_attempted_at TIMESTAMPTZ,
+ inactivity_attempts INTEGER NOT NULL DEFAULT 0,
+ inactivity_sent_at TIMESTAMPTZ
 `;
 async function recordPortalVisit(pool,personId){
  await pool.query(`UPDATE people SET portal_activity_at=NOW(),
@@ -62,4 +62,4 @@ async function sendInactivityReminders(pool){
  }catch(error){console.error('Portal inactivity reminder check failed:',error.code||error.name||'Error');}
  finally{processing=false;}
 }
-module.exports={schema,recordPortalVisit,sendInactivityReminders};
+module.exports={peopleColumns,recordPortalVisit,sendInactivityReminders};
