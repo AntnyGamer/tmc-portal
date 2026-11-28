@@ -6,15 +6,15 @@ It uses per-file tickets and checks the portal session on every new stream/range
 
 ## Deployment
 
-1. From `video-worker`, run `npx --yes wrangler@4.164.0 whoami` to verify the
+1. From `video-worker`, run `npx --yes wrangler@4.169.0 whoami` to verify the
    target Cloudflare account. Use the Workers Free plan. For staging, use a
    distinct Worker name and set `RENDER_ORIGIN` to the staging portal's HTTPS
    origin. `wrangler.toml` targets the production Render service.
-2. Run `npx --yes wrangler@4.164.0 deploy --dry-run` to validate the bundle and
+2. Run `npx --yes wrangler@4.169.0 deploy --dry-run` to validate the bundle and
    bindings. When ready to deploy to the chosen environment, run
-   `npx --yes wrangler@4.164.0 deploy` and record the `workers.dev` URL.
+   `npx --yes wrangler@4.169.0 deploy` and record the `workers.dev` URL.
 3. Generate a random 32-byte secret. Set it with
-   `npx --yes wrangler@4.164.0 secret put VIDEO_WORKER_SHARED_SECRET`. Use a
+   `npx --yes wrangler@4.169.0 secret put VIDEO_WORKER_SHARED_SECRET`. Use a
    distinct secret for each environment.
 4. Set `VIDEO_WORKER_ORIGIN` on the matching Render service to the Worker's
    HTTPS origin, such as `https://tmc-private-video.<your-subdomain>.workers.dev`.

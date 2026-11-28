@@ -12,7 +12,7 @@ async function advanceTaskCycles(database,taskId=null,portalType=null){
  ), saved AS (
   INSERT INTO task_cycle_history(task_id,person_id,title,notes,goal_count,progress_count,cycle_started_at,ended_at)
   SELECT id,person_id,title,notes,goal_count,progress_count,cycle_started_at,repeat_at FROM due
-  ON CONFLICT(task_id,cycle_started_at) DO NOTHING RETURNING id
+  ON CONFLICT(task_id,cycle_started_at) DO NOTHING
  )
  UPDATE tasks t SET progress_count=0,progress_version=t.progress_version+1,completion_notified=FALSE,completed_at=NULL,updated_at=NOW(),
   cycle_started_at=d.repeat_at+d.cycles_elapsed*d.repeat_days*INTERVAL '1 day',

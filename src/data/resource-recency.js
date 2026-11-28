@@ -57,26 +57,24 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
    const previous=locked[0]?.scanned_at?new Date(locked[0].scanned_at).getTime():0;
    const checkedAt=new Date(locked[0].checked_at).getTime(),cutoff=checkedAt-WEEK_MS;
    // A concurrent instance may have finished a fresher scan while we waited.
-   if(previous&&previous>=prior.checkedAt){
-    await client.query('COMMIT');inTransaction=false;
-    return await readState(scope,client);
+   if(!previous||previous<prior.checkedAt){
+    const baseline=!previous;
+    const dates=baseline?files.map(file=>{
+     const created=Date.parse(file.createdTime||'');
+     return created>=cutoff&&created<=checkedAt?file.createdTime:OLD_DATE;
+    }):null;
+    // Send timestamps only for the initial snapshot. Later scans send IDs
+    // alone and let PostgreSQL timestamp new entries consistently. The two
+    // mutations touch disjoint file IDs, so they can share one SQL round trip.
+    await client.query(`WITH removed AS (
+     UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))
+    ), added AS (INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
+     SELECT $1, entries.id, ${baseline?'entries.available':'NOW()'}, TRUE
+     FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
+     ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
+     WHERE portal_resource_seen.present=FALSE
+    ) UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1`,baseline?[scope,ids,dates]:[scope,ids]);
    }
-   const baseline=!previous;
-   const dates=baseline?files.map(file=>{
-    const created=Date.parse(file.createdTime||'');
-    return created>=cutoff&&created<=checkedAt?file.createdTime:OLD_DATE;
-   }):null;
-   // Send timestamps only for the migration snapshot. Later scans send IDs
-   // alone and let PostgreSQL timestamp new entries consistently. The two
-   // mutations touch disjoint file IDs, so they can share one SQL round trip.
-   await client.query(`WITH removed AS (
-    UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))
-   ), added AS (INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
-    SELECT $1, entries.id, ${baseline?'entries.available':'NOW()'}, TRUE
-    FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
-    ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
-    WHERE portal_resource_seen.present=FALSE
-   ) UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1`,baseline?[scope,ids,dates]:[scope,ids]);
    await client.query('COMMIT');inTransaction=false;
    return await readState(scope,client);
   }catch(error){

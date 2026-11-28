@@ -4,7 +4,6 @@ const qrcode = require('qrcode-generator');
 const {problem, requiredId, field, choice, amount, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
 
 const schema = `
- ALTER TABLE people ADD COLUMN IF NOT EXISTS member_since DATE;
  CREATE TABLE IF NOT EXISTS hub_profiles (
   person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
   interests VARCHAR(400) NOT NULL DEFAULT '',
@@ -26,7 +25,9 @@ const schema = `
   reward VARCHAR(500) NOT NULL DEFAULT '',
   starts_on DATE NOT NULL,
   ends_on DATE NOT NULL CHECK(ends_on>=starts_on),
-  archived BOOLEAN NOT NULL DEFAULT FALSE
+  archived BOOLEAN NOT NULL DEFAULT FALSE,
+  minimum_days INTEGER NOT NULL DEFAULT 0 CHECK(minimum_days BETWEEN 0 AND 3650),
+  minimum_visits INTEGER NOT NULL DEFAULT 0 CHECK(minimum_visits BETWEEN 0 AND 3650)
  );
  CREATE TABLE IF NOT EXISTS hub_referrals (
   referred_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
@@ -38,12 +39,10 @@ const schema = `
   rewarded_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
   rewarded_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  visit_days INTEGER NOT NULL DEFAULT 0 CHECK(visit_days>=0),
+  last_visit_day DATE,
   CHECK(referred_id<>referrer_id)
  );
- ALTER TABLE hub_recruitment_campaigns ADD COLUMN IF NOT EXISTS minimum_days INTEGER NOT NULL DEFAULT 0 CHECK(minimum_days BETWEEN 0 AND 3650);
- ALTER TABLE hub_recruitment_campaigns ADD COLUMN IF NOT EXISTS minimum_visits INTEGER NOT NULL DEFAULT 0 CHECK(minimum_visits BETWEEN 0 AND 3650);
- ALTER TABLE hub_referrals ADD COLUMN IF NOT EXISTS visit_days INTEGER NOT NULL DEFAULT 0 CHECK(visit_days>=0);
- ALTER TABLE hub_referrals ADD COLUMN IF NOT EXISTS last_visit_day DATE;
  CREATE INDEX IF NOT EXISTS hub_referrers ON hub_referrals(referrer_id,created_at DESC);
 `;
 

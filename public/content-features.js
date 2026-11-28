@@ -1,6 +1,6 @@
 'use strict';
 (() => {
- const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,serial:0,
+ const f={personId:null,items:[],rules:null,unread:null,newFiles:null,pending:0,
   announcementRequest:null,rulesRequest:null,announcementRevision:0,rulesRevision:0,renderedAnnouncements:null,reportRevision:0,lastDeepLink:null,targetAnnouncementId:null,focusedAnnouncementId:null,newFilesRequest:null};
  function trackRequest(key,pending){
   f[key]=pending;
@@ -52,7 +52,7 @@
  async function refreshAnnouncementList(force=false){
   if(!authenticated())return;
   if(f.announcementRequest&&!force)return f.announcementRequest;
-  const version=sessionVersion,serial=f.serial,revision=++f.announcementRevision;
+  const version=sessionVersion,revision=++f.announcementRevision;
   const focus=f.focusedAnnouncementId;
   // Background refreshes must not introduce a transient loading banner or
   // shift the visible list. An initial focused load has its own loading state.
@@ -61,7 +61,7 @@
   const pending=(async()=>{
    try{
     const result=await api('/api/announcements'+(focus?'?focus='+focus:''));
-    if(version!==sessionVersion||serial!==f.serial||revision!==f.announcementRevision)return;
+    if(version!==sessionVersion||revision!==f.announcementRevision)return;
     // Reads are permanent for this account, even when an announcement is
     // edited. An older GET may finish after a successful read POST.
     const alreadyRead=new Set();
@@ -84,7 +84,7 @@
       if(item&&!item.is_read){
        try{
         await api('/api/announcements/'+id+'/read',{method:'POST'});
-        if(version!==sessionVersion||serial!==f.serial)return;
+        if(version!==sessionVersion)return;
         // A refresh or another notification may have replaced the list while
         // the read request was pending. Update the current row, not a stale one.
         const current=f.items.find(entry=>entry.id===id);
@@ -97,13 +97,13 @@
          if(f.renderedAnnouncements===signature)f.renderedAnnouncements=announcementSignature();
          recalc();window.TMCHub?.noticeRead();
         }
-       }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.announcementRevision&&alertDialog.open)$('announcementsMessage').textContent=error.message;}
+       }catch(error){if(version===sessionVersion&&revision===f.announcementRevision&&alertDialog.open)$('announcementsMessage').textContent=error.message;}
       }
      }
      else $('announcementsMessage').textContent='This announcement is not available to your account.';
     }
    }catch(error){
-    if(version===sessionVersion&&serial===f.serial&&revision===f.announcementRevision){
+    if(version===sessionVersion&&revision===f.announcementRevision){
      $('announcementsList').hidden=false;
      $('announcementsMessage').textContent=error.message;
     }
@@ -114,18 +114,18 @@
  async function refreshRules(force=false){
   if(!authenticated())return;
   if(f.rulesRequest&&!force)return f.rulesRequest;
-  const version=sessionVersion,serial=f.serial,revision=++f.rulesRevision;
+  const version=sessionVersion,revision=++f.rulesRevision;
   const pending=(async()=>{
    try{
     const r=await api('/api/rules');
-    if(version!==sessionVersion||serial!==f.serial||revision!==f.rulesRevision)return;
+    if(version!==sessionVersion||revision!==f.rulesRevision)return;
     f.rules=r;
     $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
     $('rulesAcknowledge').disabled=!!r.acknowledged;
     $('rulesReview').classList.toggle('hidden',!state.admin);
     recalc();
    }catch(error){
-    if(version===sessionVersion&&serial===f.serial&&revision===f.rulesRevision)
+    if(version===sessionVersion&&revision===f.rulesRevision)
      $('rulesStatus').textContent=error.message;
    }
   })();
@@ -134,13 +134,13 @@
  async function updateNewResourceCount(){
   if(!authenticated()||(state.gateType==='other'&&!state.admin))return;
   if(f.newFilesRequest)return f.newFilesRequest;
-  const version=sessionVersion,serial=f.serial;
+  const version=sessionVersion;
   const pending=(async()=>{
    try{
     const result=await api('/api/resources/recent-count?scope=member');
-    if(version!==sessionVersion||serial!==f.serial)return;
+    if(version!==sessionVersion)return;
     f.newFiles=result.configured&&Number.isSafeInteger(result.count)&&result.count>=0?result.count:null;
-   }catch{if(version!==sessionVersion||serial!==f.serial)return;f.newFiles=null;}
+   }catch{if(version!==sessionVersion)return;f.newFiles=null;}
    renderDashboard();
   })();
   return trackRequest('newFilesRequest',pending);
@@ -200,10 +200,11 @@
   $('announcementRequiresAck').checked=!!a?.requires_ack;
   $('announcementTitle').focus();
  }
- function openAnnouncements(force=false){
+ function openAnnouncements(force=false,hash=''){
   if(!authenticated())return;
+  if(!hash&&f.focusedAnnouncementId){clearAnnouncementFocus();force=true;}
   toggleAccountMenu(false);
-  showPortalPage(alertDialog,'announcements');
+  showPortalPage(alertDialog,'announcements',hash);
   $('announcementsNew').classList.toggle('hidden',!state.admin);
   $('rulesReview').classList.toggle('hidden',!state.admin);
   refreshAnnouncementList(force);refreshRules();
@@ -216,10 +217,10 @@
   $('acknowledgmentsReportHeading').textContent='Acknowledgments';
   const url=kind==='rules'?'/api/rules/acknowledgments':
    '/api/announcements/'+encodeURIComponent(id)+'/acknowledgments';
-  const version=sessionVersion,serial=f.serial,revision=++f.reportRevision;
+  const version=sessionVersion,revision=++f.reportRevision;
   try{
    const data=await api(url);
-   if(version!==sessionVersion||serial!==f.serial||revision!==f.reportRevision||!alertDialog.open||$('acknowledgmentsReport').classList.contains('hidden'))return;
+   if(version!==sessionVersion||revision!==f.reportRevision||!alertDialog.open||$('acknowledgmentsReport').classList.contains('hidden'))return;
    $('acknowledgmentsReportHeading').textContent=data.title||'Acknowledgments';
    const persons=Array.isArray(data.people)?data.people:[];
    let done=0;
@@ -227,10 +228,10 @@
    $('acknowledgmentsReportContent').innerHTML=`<p class="muted">${done} of ${persons.length} acknowledged</p>`+
     persons.map(p=>`<div class="acknowledgment-row"><span>${escapeHtml(p.name)} <small>${escapeHtml(p.portal_type)}</small></span>
      <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(dateTimeString(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
-  }catch(error){if(version===sessionVersion&&serial===f.serial&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
+  }catch(error){if(version===sessionVersion&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
  function onLock(){
-  f.serial++;f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesRequest=null;f.pending=0;
+  f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesRequest=null;f.pending=0;
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsList').hidden=false;$('announcementsMessage').textContent='';
@@ -250,7 +251,7 @@
   f.lastDeepLink=key;f.targetAnnouncementId=id;f.focusedAnnouncementId=id;
   if(!alertDialog.open)$('announcementsList').hidden=true;
   $('announcementsList').querySelector('.hub-highlight')?.classList.remove('hub-highlight');
-  openAnnouncements(true);
+  openAnnouncements(true,'#announcement-'+id);
  }
  function onRender(){
   if(!authenticated()||!state.personId)return;
@@ -269,14 +270,17 @@
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
  $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
- alertDialog.addEventListener('close',()=>{
-  if(alertDialog.open)return;
+ function clearAnnouncementFocus(){
   if(f.focusedAnnouncementId){
    f.announcementRevision++;f.announcementRequest=null;
   }
   f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').hidden=false;
   $('announcementsList').querySelector('.hub-highlight')?.classList.remove('hub-highlight');
+ }
+ alertDialog.addEventListener('close',()=>{
+  if(alertDialog.open)return;
+  clearAnnouncementFocus();
   f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
@@ -321,7 +325,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList};
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

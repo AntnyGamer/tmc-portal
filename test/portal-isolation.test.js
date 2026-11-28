@@ -54,8 +54,18 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    }
    other=await login('other',otherId,'OTHER_PERSONAL');otherTwo=await login('other',otherTwoId,'OTHER_PERSONAL');
    const all=await request('/api/overview','GET',undefined,admin);assert.equal(all.body.people.length,4);
-   assert.ok(all.body.people.every(p=>Object.keys(p).sort().join(',')==='has_password,id,is_active,is_admin,name,other_label,participation_mode,portal_type,rank,roles'));
+   assert.ok(all.body.people.every(p=>Object.keys(p).sort().join(',')==='has_password,id,is_active,is_admin,name,other_label,participation_mode,portal_activity_at,portal_type,portal_visit_count,rank,roles'));
    assert.deepEqual(all.body.people.filter(p=>p.portal_type==='other').map(p=>p.other_label).sort(),['member','volunteer']);
+   assert.equal(all.body.people.find(p=>p.id===otherId).portal_visit_count,1,'successful sign-in records the visit without relying on browser follow-up');
+   const report=()=>fetch(base+'/api/session',{headers:{Cookie:other,'X-TMC-Portal-Visit':'1'}}).then(r=>r.json());
+   assert.equal((await report()).portalVisitRecorded,true);
+   assert.equal((await report()).portalVisitRecorded,true);
+   const stats=(await request('/api/overview','GET',undefined,admin)).body.people.find(p=>p.id===otherId);
+   assert.equal(stats.portal_visit_count,1);
+   assert.ok(Date.parse(stats.portal_activity_at)>Date.now()-60000);
+   const privateStats=(await request('/api/overview','GET',undefined,other)).body.people[0];
+   assert.equal(Object.hasOwn(privateStats,'portal_visit_count'),false);
+   assert.equal(Object.hasOwn(privateStats,'portal_activity_at'),false);
    assert.equal((await request('/api/donation-log','GET',undefined,admin)).status,200);
    for(const [person,title] of [[otherId,'Other private'],['2','Leadership private']]){
     const r=await request('/api/tasks','POST',taskBody(person,title),admin);assert.equal(r.status,201);

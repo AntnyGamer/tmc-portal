@@ -212,7 +212,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
    supportsAllDrives:true
   }});
-  if(data?.id!==id||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!safeFile(data)||
+  if(data?.id!==id||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!supportedResourceType(data.mimeType)||
    (!allowPreviewAsset&&reservedName(data.name)))
    throw failure('Resource not found.',404);
   return data;

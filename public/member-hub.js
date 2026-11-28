@@ -3,6 +3,7 @@
  const dialog = $('hubDialog');
  const content = $('hubDialogContent');
  const taskDialog = $('hubAssignmentDialog');
+ const eventTags = {'':'No tag',tmc_hosted:'TMC Hosted',outside_event:'Outside Event',member_hosted:'Member Hosted'};
  const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',
@@ -72,7 +73,7 @@
  }
  function refreshZoneLabels(element,field) {
   const select=element.elements.namedItem('time_zone');
-  const value=field.value;
+  const value=activityTime(element,field.name);
   const instant=value?Date.parse(value+'Z'):Math.floor(Date.now()/60000)*60000;
   const occurrence=element.elements.namedItem('occurrence')?.value||'earlier';
   const local=Boolean(value),key=zoneLabelCacheKey(instant,local,occurrence);
@@ -103,6 +104,10 @@
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  const status = text => { $('hubStatus').textContent = text; };
  const validId = id => idPattern.test(id || '');
+ function entryLink(){
+  const match=entryHash.exec(location.hash);
+  return match&&(match[1]==='resource'?resourcePattern.test(match[2]):validId(match[2]))?match:null;
+ }
  const refCode = new URLSearchParams(location.search).get('ref') || '';
  const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
@@ -117,15 +122,32 @@
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
-  const next=html || empty(label);
+  const next=html || (label?empty(label):'');
   if (renderedLists.get(target)===next) return;
   target.innerHTML=next;
   renderedLists.set(target,next);
  }
 
- function dashboardRow(action,title,id,caption) {
+ function eventUrgency(start) {
+  const minutes=Math.ceil((start-Date.now())/60000);
+  if(minutes<=0||minutes>1440||!Number.isFinite(minutes))return '';
+  return 'Starts in '+(minutes<60?minutes+'m':Math.floor(minutes/60)+'h'+(minutes%60?' '+minutes%60+'m':''));
+ }
+ function eventBadges(item) {
+  const start=Date.parse(item.starts_at);
+  return (item.event_tag&&eventTags[item.event_tag]?'<span class="hub-event-tag">'+esc(eventTags[item.event_tag])+'</span>':'')+
+   (!item.archived_at&&Number.isFinite(start)?'<span class="hub-event-urgent hidden" data-event-start="'+start+'"></span>':'');
+ }
+ function updateEventUrgency(container) {
+  for(const badge of container.querySelectorAll('[data-event-start]')){
+   const label=eventUrgency(Number(badge.dataset.eventStart));
+   if(badge.textContent!==label)badge.textContent=label;
+   badge.classList.toggle('hidden',!label);
+  }
+ }
+ function dashboardRow(action,title,id,caption,badges='') {
   return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
-   <strong>${esc(title)}</strong><span>${esc(caption)}</span></button>`;
+   <strong>${esc(title)}${badges}</strong><span>${esc(caption)}</span></button>`;
  }
 
  function firstUnread(items,limit) {
@@ -140,7 +162,7 @@
 
  function announcements(items) {
   if (!authenticated()) return;
-  const html = firstUnread(items,3).map(item=>
+  const html = items.slice(0,3).map(item=>
    dashboardRow('announcement',item.title,item.id,item.requires_ack&&!item.is_acknowledged?'Acknowledgment requested':dateString(item.created_at))).join('');
   cardList($('hubUpdates'),html,'You’re caught up.');
  }
@@ -174,7 +196,8 @@
   const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
-   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''))).join(''),'No upcoming events are scheduled.');
+   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
+  updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || 'Sign up by '+dateTimeString(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
  }
@@ -222,7 +245,7 @@
   content.replaceChildren();$('hubDialogTitle').textContent=section==='resources'?'Favorites & recent files':portalPages[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
-  showPortalPage(dialog,section);
+  showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
    const target = section==='onboarding' ? 'profile' : section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
@@ -288,6 +311,19 @@
    '>Second occurrence</option></select></label>';
  }
 
+ function activityTime(element,name,property='value') {
+  const date=element.elements.namedItem(name)?.[property]||'';
+  const time=element.elements.namedItem(name+'_time');
+  return time?(date&&time[property]?date+'T'+time[property]:''):date;
+ }
+
+ function syncEndRequirements(element) {
+  const {ends,ends_time:time}=element.elements;
+  if(!time)return;
+  ends.required=Boolean(time.value||time.validity.badInput);
+  time.required=Boolean(ends.value||ends.validity.badInput);
+ }
+
  function syncOccurrenceControls(element) {
   const zoneField=element.elements.namedItem('time_zone');
   if(!zoneField)return;
@@ -299,7 +335,7 @@
    const field=element.elements.namedItem(fieldName),select=element.elements.namedItem(occurrenceName);
    const control=element.querySelector('[data-occurrence-for="'+occurrenceName+'"]');
    if(!field||!select||!control)continue;
-   const value=field.value;
+   const value=activityTime(element,fieldName);
    if(select.dataset.lastValue===value&&select.dataset.lastZone===timeZone)continue;
    const matches=localTimeCandidates(value,timeZone);
    const unchanged=value===select.dataset.initialValue&&timeZone===select.dataset.initialZone;
@@ -320,8 +356,10 @@
   const startOccurrence=clockChoice(item?.starts_at || item?.deadline,wallTime);
   const endOccurrence=clockChoice(item?.ends_at,wallTime);
   const when=event?
-   input('starts','Starts',startValue,'type="datetime-local" required')+
-   input('ends','Ends',endValue,'type="datetime-local" required'):
+   input('starts','Start date',startValue.slice(0,10),'type="date" required')+
+   input('starts_time','Start time',startValue.slice(11),'type="time" required')+
+   input('ends','End date (optional)',endValue.slice(0,10),'type="date"')+
+   input('ends_time','End time (optional)',endValue.slice(11),'type="time"'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
   const options=event?
    zoneOptions(timeZone,item?.starts_at || item?.deadline)+
@@ -340,7 +378,7 @@
    select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
-   when+'</div>'+details('More options',options)+
+   when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||''):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
@@ -401,7 +439,7 @@
   const event=item.kind==='event', time=item.starts_at||item.deadline;
   const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
-  const timeText=event?dateTimeString(time)+' to '+dateTimeString(item.ends_at):'Sign up by '+dateTimeString(time);
+  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responses=closed?'':event?
    details(item.response?'Change response':'Respond to event',
@@ -419,7 +457,7 @@
     '<div id="hubParticipants"></div>'+
     (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3>'+heading+(event?eventBadges(item):'')+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
@@ -457,7 +495,7 @@
   if (!validId(id)) return;
   if (target.status===null) throw Error('This assignment is unavailable.');
   const version=sessionVersion;
-  navigatePortal('tasks');
+  navigatePortal('tasks',null,'#task-'+id);
   const navigation=portalNavigationRevision;
   const current=()=>version===sessionVersion&&token===taskJumpRevision&&navigation===portalNavigationRevision&&authenticated();
   const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
@@ -634,7 +672,7 @@
    textarea('reward','Reward and qualifying criteria',item?.reward,500)+'<div class="hub-fields">'+
    input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div><div class="hub-fields">'+
    input('minimum_days','Minimum days after activation',item?.minimum_days??0,'type="number" min="0" max="3650" step="1" required')+
-   input('minimum_visits','Minimum distinct visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
+   input('minimum_visits','Minimum separate visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
    '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit; later visits count once per UTC day.</p>'+
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
@@ -742,8 +780,9 @@
  const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function renderView() {
   content.innerHTML=renderers[view]();
+  if(view==='events')updateEventUrgency(content);
   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
-   syncActivityRequirements(editor);syncOccurrenceControls(editor);
+   syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
   }
   for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
@@ -751,13 +790,13 @@
  async function openResource(id,scope='member') {
   if (!resourcePattern.test(id)) return;
   const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
-  let navigation=portalNavigationRevision;
+  let navigation=++portalNavigationRevision;
   const current=()=>version===sessionVersion && jump===resourceJumpRevision && navigation===portalNavigationRevision && authenticated();
   const result=await request('resources/'+id+'/location?scope='+scope);
   if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
   $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
-  showPortalPage(old,'library');
+  showPortalPage(old,'library',scope==='member'?'#resource-'+id:'');
   navigation=portalNavigationRevision;
   resources.scope=scope;$('resourcesScope').value=scope;
   const folder=result.path.length>1?result.path.at(-1).id:null;
@@ -798,15 +837,12 @@
   if (!authenticated()) return;
   const items=[
    ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
-   ...firstUnread(announcementNotices,8).map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
+   ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
   ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
-  if(renderedLists.get(extraNotices)!==html){
-   extraNotices.innerHTML=html;
-   renderedLists.set(extraNotices,html);
-  }
+  cardList(extraNotices,html);
  }
 
  async function loadNotices(older=false) {
@@ -826,6 +862,8 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
+  updateEventUrgency($('hubEvents'));
+  if(view==='events')updateEventUrgency(content);
   if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;
@@ -842,8 +880,8 @@
  }
 
  function updateAnnouncements(items) {
-  announcements(items);
-  announcementNotices=items;
+  announcementNotices=firstUnread(items,8);
+  announcements(announcementNotices);
   renderNotices();
  }
 
@@ -868,7 +906,7 @@
 
  async function openNotice(action,id) {
   if (!validId(id)) return;
-  const version=sessionVersion,navigation=portalNavigationRevision;
+  const version=sessionVersion,navigation=++portalNavigationRevision;
   const own=action==='notice';
   const jump=++taskJumpRevision;
   const cache=own?notifications.items:hubNotices;
@@ -894,13 +932,12 @@
   const hash=location.hash;
   if (lastHash===hash) return;
   lastHash=hash;
-  const match=entryHash.exec(hash);
+  const match=entryLink();
   if (!match) return;
   const [,kind,id]=match;
   if (kind==='announcement') return;
   try {
    if (kind==='resource') await openResource(id);
-   else if (!validId(id)) return;
    else if (kind==='task') await goToAssignment(id);
    else if (kind==='notice'||kind==='hub-notice') await openNotice(kind,id);
    else await open(kind==='event'?'events':'opportunities',id);
@@ -921,11 +958,6 @@
   $('hubDashboardSetupCount').textContent='';
  }
 
- function openExternalControl(id) {
-  if (id==='shortcutResources' && $('resourcesDialog').open) return;
-  $(id).click();
- }
-
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
@@ -935,9 +967,9 @@
    toggleNotifications(false);
    return window.TMCContent?.focusAnnouncement(id,true);
   }
-  if (code==='announcements') return openExternalControl('shortcutUpdates');
-  if (code==='library') return openExternalControl('shortcutResources');
-  if (code==='preferences') return openExternalControl('openSettings');
+  if (code==='announcements') return $('shortcutUpdates').click();
+  if (code==='library') return $('shortcutResources').click();
+  if (code==='preferences') return $('openSettings').click();
   if (code==='task') return openTask(id);
   if (code==='task-workspace') return goToAssignment(id,{status:value});
   if (code==='resource') return openResource(id,resources.scope);
@@ -1206,18 +1238,20 @@
  });
 
  content.addEventListener('input',event=>{
-  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name;
+  const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
    syncOccurrenceControls(element);
  });
  content.addEventListener('change',event=>{
   const element=event.target.form;
-  const mode=element?.dataset.hubForm,name=event.target.name;
+  const mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
   if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
    syncOccurrenceControls(element);
    // The shared time-zone label represents the start (or deadline), not the end.
-   if(name!=='ends')refreshZoneLabels(element,event.target);
+   if(name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
   }
   if((mode==='activity'||mode==='poll')&&name==='time_zone'){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
@@ -1241,15 +1275,15 @@
  },true);
 
  document.addEventListener('click',async event=>{
-  const target=event.target.closest('button[data-hub]');
+  const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   const version=sessionVersion;
-  target.disabled=true;
+  if(target.tagName==='BUTTON')target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
    if (version!==sessionVersion) return;
    if (dialog.open) status(error.message);else notice(error.message);
-  } finally { if (target.isConnected) target.disabled=false; }
+  } finally { if (target.isConnected&&target.tagName==='BUTTON') target.disabled=false; }
  });
 
  content.addEventListener('submit',async event=>{
@@ -1273,7 +1307,7 @@
     if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);
-     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:field.value===field.defaultValue);
+     return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:activityTime(element,name)===activityTime(element,name,'defaultValue'));
     };
     const selectedOccurrence=name=>{
      const control=element.querySelector('[data-occurrence-for="'+name+'"]');
@@ -1281,6 +1315,13 @@
     };
     if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
     if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
+    if(section==='events'){
+     if(Boolean(body.ends)!==Boolean(body.ends_time))throw Error('Enter both an end date and time, or leave both blank.');
+     for(const name of ['starts','ends']){
+      body[name]=activityTime(element,name);
+      delete body[name+'_time'];
+     }
+    }
     body.capacity=body.capacity?Number(body.capacity):null;
     if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
@@ -1345,6 +1386,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  hasEntryLink:()=>entryHash.test(location.hash)};
+  openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

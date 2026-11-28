@@ -20,7 +20,7 @@ const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
-const {schema:INACTIVITY_SCHEMA,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
+const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
@@ -53,12 +53,13 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|more)\/?)?$/;
 // Redirect only browser-facing pages from the legacy host after the new origin
 // is configured. Old calendar subscriptions, worker requests, and API clients
 // continue to work on their original URLs.
 app.use((req,res,next)=>{
  if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
-  !/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)?$/i.test(req.path))return next();
+  !(portalPagePath.test(req.path)||/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)$/i.test(req.path)))return next();
  const origin=publicPortalOrigin();
  if(!process.env.PUBLIC_BASE_URL||origin!=='https://portal.themoralcoalition.org')return next();
  res.setHeader('Cache-Control','no-store');
@@ -132,6 +133,7 @@ async function setSession(req,res,person){
  INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
  [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
  writeSessionCookie(res,payload);
+ await recordPortalVisit(pool,person.id).catch(error=>console.error('Portal activity update failed:',error.code||error.name));
 }
 function writeSessionCookie(res,payload){
  const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';
@@ -199,6 +201,9 @@ async function initializeDatabase(){await pool.query(`
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership' CHECK(portal_type IN ('leadership','other')),
   other_label VARCHAR(9),
+  participation_mode VARCHAR(9) CHECK(participation_mode IN ('in_person','remote')),
+  member_since DATE,
+  ${INACTIVITY_COLUMNS},
   email_address VARCHAR(254),
   email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   email_enabled_at TIMESTAMPTZ,
@@ -222,13 +227,6 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- -- Add the optional participation label to existing accounts without changing data.
- ALTER TABLE people ADD COLUMN IF NOT EXISTS participation_mode VARCHAR(9)
-  CHECK(participation_mode IN ('in_person','remote'));
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_announcements_enabled_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -337,6 +335,10 @@ async function initializeDatabase(){await pool.query(`
   announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   task_cursor BIGINT NOT NULL DEFAULT 0,
   announcement_cursor BIGINT NOT NULL DEFAULT 0,
+  hub_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  hub_cursor BIGINT NOT NULL DEFAULT 0,
+  push_p256dh VARCHAR(87),
+  push_auth VARCHAR(22),
   claimed_at TIMESTAMPTZ,
   retry_after TIMESTAMPTZ,
   failure_count INTEGER NOT NULL DEFAULT 0,
@@ -344,16 +346,13 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS hub_cursor BIGINT NOT NULL DEFAULT 0;
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_p256dh VARCHAR(87);
- ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS push_auth VARCHAR(22);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
  ${WIX_MEMBERSHIP_SCHEMA}
- ${INACTIVITY_SCHEMA}
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -452,7 +451,7 @@ app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){
   portalVisitRecorded=true;
-  if(req.user.inactivityEnabled)try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
+  try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
  res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
@@ -581,7 +580,7 @@ app.post('/api/lock',async(req,res,next)=>{try{
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
-  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password'
+  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password'
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([
@@ -1480,7 +1479,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
-app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
+app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
 app.use((req,res)=>res.status(404).type('text').send('Not found.'));
 app.use((err,req,res,next)=>{
  if(res.headersSent)return next(err);

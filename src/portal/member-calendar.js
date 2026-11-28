@@ -41,7 +41,7 @@ function calendarEntry(kind, item, origin) {
  const end = isEvent ? item.ends_at : allDay ? nextDay(start) : new Date(+new Date(start) + 30 * 60000);
  const date = value => allDay ? value.replaceAll('-', '') : calendarTime(value);
  return {
-  title: item.title, start:date(start), end:date(end), allDay, location:isEvent ? item.location || '' : '',
+  title: item.title, start:date(start), end:end == null ? null : date(end), allDay, location:isEvent ? item.location || '' : '',
   url: origin + '/#' + kind + '-' + item.id, uid: 'tmc-' + kind + '-' + item.id + '@' + CALENDAR_UID_HOST,
   updated:calendarTime(item.updated_at), revision:item.revision ?? 0,
   cancelled:Boolean(item.archived_at), reminder:isEvent && !item.archived_at
@@ -55,7 +55,7 @@ function renderCalendar(entries) {
   const {allDay, start, end, revision, uid, title, updated, url, cancelled, reminder, location} = entry;
   const type = allDay ? ';VALUE=DATE' : '';
   lines.push('BEGIN:VEVENT','UID:' + uid,'DTSTAMP:' + updated,'LAST-MODIFIED:' + updated,
-   'SEQUENCE:' + revision,'DTSTART' + type + ':' + start,'DTEND' + type + ':' + end,
+   'SEQUENCE:' + revision,'DTSTART' + type + ':' + start,...(end ? ['DTEND' + type + ':' + end] : []),
    'SUMMARY:' + calendarText(title),...(location ? ['LOCATION:' + calendarText(location)] : []),
    'URL:' + url,'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'));
   if (reminder) lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-P1D','DESCRIPTION:TMC event tomorrow','END:VALARM');
@@ -67,7 +67,7 @@ function renderCalendar(entries) {
 
 function googleUrl(entry, title) {
  const url = new URL('https://calendar.google.com/calendar/render');
- url.search = new URLSearchParams({action:'TEMPLATE',text:title,dates:entry.start + '/' + entry.end,
+ url.search = new URLSearchParams({action:'TEMPLATE',text:title,dates:entry.start + '/' + (entry.end || entry.start),
   details:entry.url,...(entry.location?{location:entry.location}:{})});
  return url.href;
 }
@@ -98,7 +98,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const {rows} = await pool.query(`SELECT id::text,title,starts_at,ends_at,updated_at,archived_at,revision,location
    FROM hub_activities WHERE kind='event' AND published AND audience='all'
-    AND COALESCE(archived_at,ends_at)>NOW()-INTERVAL '90 days'
+    AND COALESCE(archived_at,ends_at,starts_at)>NOW()-INTERVAL '90 days'
    UNION ALL
    SELECT item_id::text,'TMC event removed from public calendar',starts_at,ends_at,withdrawn_at,withdrawn_at,revision,''::text AS location
     FROM hub_calendar_withdrawals WHERE withdrawn_at>NOW()-INTERVAL '90 days'

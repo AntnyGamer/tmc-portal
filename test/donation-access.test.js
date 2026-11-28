@@ -30,16 +30,18 @@ test('the sheet relay requires a personal portal session for every read and edit
   assert.equal(providerCalls.length,0);
   await database.query("INSERT INTO people(name,rank,roles,password_hash,portal_type,is_admin) VALUES('Leader','President',ARRAY['President'],$1,'leadership',FALSE),('Other','Other','{}',$1,'other',FALSE),('Admin','Secretary',ARRAY['Secretary'],$1,'leadership',TRUE)",[hash]);
   const edit={sheetId:0,address:'B2',value:'Synthetic edit',revision:'a'.repeat(64)};
-  const peopleBefore=(await database.query('SELECT * FROM people ORDER BY id')).rows;
   let otherCookie,leaderCookie,adminCookie;
   for(const [id,area] of [['1','leadership'],['2','other'],['3','leadership']]){
    const signed=await request('/api/member','POST',{entry_type:area,person_id:id,password});assert.equal(signed.status,200);
    if(id==='2')otherCookie=signed.cookie;
    if(id==='1')leaderCookie=signed.cookie;
    if(id==='3')adminCookie=signed.cookie;
-   const read=await request('/api/donation-sheet?start=1&sheetId=0','GET',undefined,signed.cookie);assert.equal(read.status,200);
-   assert.equal((await request('/api/donation-sheet','PATCH',edit,signed.cookie)).status,200);
-   assert.equal((await request('/api/donation-sheet','PATCH',edit,signed.cookie,{Origin:'https://attacker.example'})).status,403);
+  }
+  const peopleBefore=(await database.query('SELECT * FROM people ORDER BY id')).rows;
+  for(const cookie of [leaderCookie,otherCookie,adminCookie]){
+   const read=await request('/api/donation-sheet?start=1&sheetId=0','GET',undefined,cookie);assert.equal(read.status,200);
+   assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie)).status,200);
+   assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie,{Origin:'https://attacker.example'})).status,403);
   }
   assert.equal(providerCalls.filter(c=>c.method==='read').length,3);assert.equal(providerCalls.filter(c=>c.method==='update').length,3);
   assert.deepEqual((await database.query('SELECT * FROM people ORDER BY id')).rows,peopleBefore);
