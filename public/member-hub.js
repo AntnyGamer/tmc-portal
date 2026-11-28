@@ -1243,36 +1243,25 @@
   fields.lastElementChild.querySelector('input').focus();
  });
 
- content.addEventListener('input',event=>{
+ function updateSchedulingFields(event){
   const element=event.target.form,mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
+  const committed=event.type==='change';
   if(mode==='activity'&&name==='ends')syncEndRequirements(element);
-  if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes'))
-   syncOccurrenceControls(element);
- });
- content.addEventListener('change',event=>{
-  const element=event.target.form;
-  const mode=element?.dataset.hubForm,name=event.target.name?.replace(/_time$/,'');
-  if(mode==='activity'&&name==='ends')syncEndRequirements(element);
-  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'&&['starts','ends','deadline'].includes(name))||(mode==='poll'&&name==='closes')){
    syncOccurrenceControls(element);
    // The shared time-zone label represents the start (or deadline), not the end.
-   if(name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
+   if(committed&&name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
   }
-  if((mode==='activity'||mode==='poll')&&name==='time_zone'){
+  if(!committed)return;
+  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
+  if((mode==='activity'||mode==='poll')&&['time_zone','occurrence'].includes(name)){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
-   syncOccurrenceControls(element);
+   if(name==='time_zone')syncOccurrenceControls(element);
    if(field)refreshZoneLabels(element,field);
   }
-  if(mode==='activity'&&name==='occurrence'){
-   const field=element.elements.namedItem(view==='events'?'starts':'deadline');
-   if(field)refreshZoneLabels(element,field);
-  }
-  if(mode==='poll'&&name==='occurrence'){
-   const field=element.elements.namedItem('closes');
-   if(field)refreshZoneLabels(element,field);
-  }
- });
+ }
+ content.addEventListener('input',updateSchedulingFields);
+ content.addEventListener('change',updateSchedulingFields);
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
   if(element?.dataset.hubForm!=='activity')return;
