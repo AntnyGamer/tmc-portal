@@ -1547,13 +1547,19 @@ test('expanded hybrid events offer a join link and management controls',async t=
   if(url==='/api/hub/events/51')return json({item,canManage:true});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
- p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
+ const shortcut=p.$('hubDialogContent').querySelector('[data-hub="edit-event"]');
+ assert.equal(shortcut.getAttribute('aria-label'),'Edit event: Hybrid event');
+ shortcut.click();await turn();await turn();
  const card=p.$('hub-item-51'),actions=card.querySelector('.hub-event-actions');
  assert.equal(actions.querySelector(':scope > a').textContent,'Join online');
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
  assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ const edit=card.querySelector('.hub-edit-event');
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
+ assert.equal(edit.querySelector('form').elements.title.value,item.title);
+ assert.equal(manage.querySelector('form[data-hub-form="activity"]'),null);
 });
 
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
@@ -3591,7 +3597,7 @@ test('event creation works through the real form button and shows errors next to
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  editor.closest('details').open=true;
  const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
- assert.doesNotMatch(editor.textContent,/Daylight saving time options/);
+ assert.doesNotMatch(editor.textContent,/Daylight saving time options|Everyone events publish by default/);
  assert.equal(editor.elements.namedItem('published').checked,true);
  assert.equal(editor.elements.occurrence.tagName,'SELECT');
  assert.equal(editor.querySelector('[data-occurrence-for="occurrence"]').classList.contains('hidden'),true);
@@ -3941,7 +3947,7 @@ test('event location editor suggests saved locations and supports keyboard selec
  p.w.location.hash='#event-71';p.activate();await turn();await turn();
  const manage=[...p.$('hubDialogContent').querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Manage event');
  assert.ok(manage);manage.open=true;
- const edit=[...manage.querySelectorAll('details')].find(el=>el.querySelector('summary')?.textContent==='Edit event details');
+ const edit=p.$('hubDialogContent').querySelector('.hub-edit-event');
  assert.ok(edit);edit.open=true;
  const form=edit.querySelector('form[data-hub-form="activity"]');
  const location=form.elements.location;
