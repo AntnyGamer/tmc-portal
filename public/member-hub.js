@@ -241,7 +241,7 @@
   content.replaceChildren();$('hubDialogTitle').textContent=section==='resources'?'Favorites & recent files':portalPages[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
-  showPortalPage(dialog,section);
+  showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
    const target = section==='onboarding' ? 'profile' : section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
@@ -491,7 +491,7 @@
   if (!validId(id)) return;
   if (target.status===null) throw Error('This assignment is unavailable.');
   const version=sessionVersion;
-  navigatePortal('tasks');
+  navigatePortal('tasks',null,'#task-'+id);
   const navigation=portalNavigationRevision;
   const current=()=>version===sessionVersion&&token===taskJumpRevision&&navigation===portalNavigationRevision&&authenticated();
   const activeTask=()=>state.tasks.find(task=>same(task.id,id)&&(task.status==='current'||task.status==='future'));
@@ -792,7 +792,7 @@
   if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
   $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
-  showPortalPage(old,'library');
+  showPortalPage(old,'library',scope==='member'?'#resource-'+id:'');
   navigation=portalNavigationRevision;
   resources.scope=scope;$('resourcesScope').value=scope;
   const folder=result.path.length>1?result.path.at(-1).id:null;
@@ -959,7 +959,6 @@
  }
 
  function openExternalControl(id) {
-  if (id==='shortcutResources' && $('resourcesDialog').open) return;
   $(id).click();
  }
 
@@ -1280,15 +1279,15 @@
  },true);
 
  document.addEventListener('click',async event=>{
-  const target=event.target.closest('button[data-hub]');
+  const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   const version=sessionVersion;
-  target.disabled=true;
+  if(target.tagName==='BUTTON')target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
    if (version!==sessionVersion) return;
    if (dialog.open) status(error.message);else notice(error.message);
-  } finally { if (target.isConnected) target.disabled=false; }
+  } finally { if (target.isConnected&&target.tagName==='BUTTON') target.disabled=false; }
  });
 
  content.addEventListener('submit',async event=>{
@@ -1391,6 +1390,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  hasEntryLink:()=>entryHash.test(location.hash)};
+  openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>entryHash.test(location.hash)};
  onRender();
 })();

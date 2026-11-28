@@ -210,7 +210,7 @@ test('legacy portal page links redirect only after the canonical custom origin i
   delete process.env.PUBLIC_BASE_URL;
   assert.equal((await get('/?ref=ABCDEF23')).status,200);
   process.env.PUBLIC_BASE_URL='https://portal.themoralcoalition.org';
-  for(const path of ['/?ref=ABCDEF23&x=1','/roles','/roles.html','/index.html','/email/verify?token=abc','/verify-membership?card=abc']){
+  for(const path of ['/?ref=ABCDEF23&x=1','/events?ref=ABCDEF23','/assignments','/resources','/roles','/roles.html','/index.html','/email/verify?token=abc','/verify-membership?card=abc']){
    const result=await get(path);
    assert.equal(result.status,302);
    assert.equal(result.headers.get('location'),process.env.PUBLIC_BASE_URL+path);
@@ -221,7 +221,12 @@ test('legacy portal page links redirect only after the canonical custom origin i
   assert.equal((await get('/sw.js')).status,200);
   assert.notEqual((await get('/tmc-events.ics')).status,302);
   assert.notEqual((await get('/api/session')).status,302);
-  assert.equal((await get('/','GET','portal.themoralcoalition.org')).status,200);
+  for(const path of ['/','/assignments','/announcements','/events','/opportunities','/resources','/saved-files','/recruitment','/polls-feedback','/membership','/membership-card','/getting-started','/account','/settings','/donations','/notifications','/more','/events/']){
+   const result=await get(path,'GET','portal.themoralcoalition.org');
+   assert.equal(result.status,200,path);
+   assert.equal(result.headers.get('cache-control'),'no-cache');
+  }
+  assert.equal((await get('/not-a-workspace','GET','portal.themoralcoalition.org')).status,404);
   assert.equal((await get('/','GET','tmc-leadership-portal-pr-55.onrender.com')).status,200);
   assert.notEqual((await get('/email/verify','POST')).status,302);
  }finally{

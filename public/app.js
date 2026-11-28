@@ -26,12 +26,23 @@ const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
+const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
 let portalNavigationRevision=0;
-function navigatePortal(page,panel=null){
+function navigatePortal(page,panel=null,hash='',replace=false){
  if(!Object.hasOwn(portalPages,page))return;
  const app=$('app'),changed=app.dataset.page!==page;
  portalNavigationRevision++;
  app.dataset.page=page;
+ if(authenticated()&&state.personId!==null){
+  const url=new URL(location.href);
+  url.pathname=portalLinks.get(page).pathname;url.hash=hash;
+  if(url.href!==location.href){
+   const canonicalizing=hash&&hash===location.hash||hash&&/^#(?:notice|hub-notice)-[1-9][0-9]{0,17}$/.test(location.hash)||url.pathname+'/'===location.pathname&&hash===location.hash;
+   history[replace||canonicalizing?'replaceState':'pushState'](null,'',url);
+  }
+  window.TMCHub?.rememberHash();window.TMCContent?.rememberHash();
+ }
  const noticePanel=$('notificationsPanel'),fullNotifications=page==='notifications';
  const notificationParent=$(fullNotifications?'portalNotificationsHost':'portalNotificationAnchor');
  if(noticePanel.parentElement!==notificationParent)notificationParent.append(noticePanel);
@@ -51,9 +62,9 @@ function navigatePortal(page,panel=null){
   $('portalWorkspace').scrollIntoView?.({block:'start'});
  }
 }
-function showPortalPage(panel,page){
+function showPortalPage(panel,page,hash=''){
  if(!authenticated())return;
- navigatePortal(page,panel);
+ navigatePortal(page,panel,hash);
  panel.dataset.activePage=page;
  if(!panel.open){
   if(typeof panel.show==='function')panel.show();else panel.open=true;
@@ -74,8 +85,8 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
  const cardAllowed=canAccessMembershipCard();
  for(const item of $('app').querySelectorAll('[data-hub="card"]'))item.hidden=!cardAllowed;
- if(!cardAllowed&&$('app').dataset.page==='card')navigatePortal('home');
- if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home');
+ if(!cardAllowed&&$('app').dataset.page==='card')navigatePortal('home',null,'',true);
+ if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home',null,'',true);
 }
 for(const id of portalPanelIds){
  const panel=$(id);
@@ -84,6 +95,23 @@ for(const id of portalPanelIds){
   if(panel.dataset.activePage===$('app').dataset.page){delete panel.dataset.activePage;navigatePortal('home');}
  });
 }
+function restorePortalRoute(){
+ if(!authenticated()||!overviewLoaded)return;
+ if(window.TMCHub?.hasEntryLink()){
+  window.TMCHub.openHash();window.TMCContent?.openLinkedAnnouncement();return;
+ }
+ const path=location.pathname.replace(/\/$/,'')||'/';
+ const link=[...portalLinks.values()].find(item=>item.pathname===path);
+ if(!link||link.hidden){navigatePortal('home',null,'',true);return;}
+ link.click();
+}
+window.addEventListener('popstate',restorePortalRoute);
+document.addEventListener('click',event=>{
+ const link=event.target.closest('a[data-page-link]');
+ if(!link)return;
+ if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey){event.stopImmediatePropagation();return;}
+ if(authenticated())event.preventDefault();
+},true);
 document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-portal-action]');
  if(trigger&&authenticated()){
@@ -307,6 +335,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
+ for(const id of portalPanelIds)delete $(id).dataset.activePage;
  portalVisitRevision=1;reportedPortalVisitRevision=0;lastVisitReportAt=0;
  resources.revision++;
  resources.scope='member';resources.path=[];resources.folderId=null;
@@ -534,6 +563,7 @@ async function loadOverview({background=false}={}){
    $('overviewError').classList.remove('hidden');
   throw error;
  }
+ const firstOverview=!overviewLoaded;
  overviewLoaded=true;$('overviewError').classList.add('hidden');
  // Activity statistics do not affect assignments, archives or person labels.
  const profileSignature=people=>JSON.stringify(state.admin?people.map(({portal_visit_count,portal_activity_at,...profile})=>profile):people);
@@ -558,7 +588,9 @@ async function loadOverview({background=false}={}){
   resetPagedCollection(trash);
   resetPagedCollection(activity);
  }
- render();window.TMCContent?.onRender();window.TMCHub?.onRender();if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
+ render();window.TMCContent?.onRender();window.TMCHub?.onRender();
+ if(firstOverview&&location.pathname!=='/'&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home')restorePortalRoute();
+ if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){

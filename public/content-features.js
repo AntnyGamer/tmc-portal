@@ -200,10 +200,11 @@
   $('announcementRequiresAck').checked=!!a?.requires_ack;
   $('announcementTitle').focus();
  }
- function openAnnouncements(force=false){
+ function openAnnouncements(force=false,hash=''){
   if(!authenticated())return;
+  if(!hash&&f.focusedAnnouncementId){clearAnnouncementFocus();force=true;}
   toggleAccountMenu(false);
-  showPortalPage(alertDialog,'announcements');
+  showPortalPage(alertDialog,'announcements',hash);
   $('announcementsNew').classList.toggle('hidden',!state.admin);
   $('rulesReview').classList.toggle('hidden',!state.admin);
   refreshAnnouncementList(force);refreshRules();
@@ -250,7 +251,7 @@
   f.lastDeepLink=key;f.targetAnnouncementId=id;f.focusedAnnouncementId=id;
   if(!alertDialog.open)$('announcementsList').hidden=true;
   $('announcementsList').querySelector('.hub-highlight')?.classList.remove('hub-highlight');
-  openAnnouncements(true);
+  openAnnouncements(true,'#announcement-'+id);
  }
  function onRender(){
   if(!authenticated()||!state.personId)return;
@@ -269,14 +270,17 @@
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
  $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
- alertDialog.addEventListener('close',()=>{
-  if(alertDialog.open)return;
+ function clearAnnouncementFocus(){
   if(f.focusedAnnouncementId){
    f.announcementRevision++;f.announcementRequest=null;
   }
   f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').hidden=false;
   $('announcementsList').querySelector('.hub-highlight')?.classList.remove('hub-highlight');
+ }
+ alertDialog.addEventListener('close',()=>{
+  if(alertDialog.open)return;
+  clearAnnouncementFocus();
   f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
@@ -321,7 +325,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList};
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

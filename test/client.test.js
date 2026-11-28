@@ -3314,7 +3314,7 @@ test('responsive portal routes major workspaces without modal navigation and pre
  p.activate();await turn();
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const mobile=p.w.document.querySelector('.portal-mobile-nav');
- assert.ok(sidebar);assert.equal(mobile.querySelectorAll('button').length,5);
+ assert.ok(sidebar);assert.equal(mobile.querySelectorAll('a[data-page-link]').length,5);
  assert.equal(mobile.querySelector('[data-page-link="announcements"]').textContent,'Announcements');
  for(const root of [sidebar,p.$('portalMore'),p.w.document.querySelector('.hub-nav')])assert.equal(root.querySelector('[data-hub="opportunities"]').textContent,'Get Involved');
  assert.equal(p.$('hubVolunteerHeading').textContent,'Get Involved');
@@ -3355,6 +3355,70 @@ test('responsive portal routes major workspaces without modal navigation and pre
  select(mobile,'home');
  assert.equal(p.$('app').dataset.page,'home');
  assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
+});
+
+test('direct workspace URLs, refresh and browser history preserve navigation after authentication',async t=>{
+ const item={id:'42',kind:'event',title:'Linked event',description:'Details',audience:'all',mode:'in_person',starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'Hall',time_zone:'UTC',capacity:null,taken:0,revision:1};
+ let signedIn=false;
+ const people=[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/session'&&signedIn)return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({people,tasks:[],ranks:['President']});
+  if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
+  if(url==='/api/hub/events')return json({items:[item],canManage:false});
+  if(url==='/api/hub/events/42')return json({item,canManage:false});
+  if(url.startsWith('/api/announcements'))return json({items:[]});
+  if(url==='/api/rules')return json({acknowledged:true});
+ },{withHub:true,withContent:true,initialUrl:'https://portal.example/events'});
+ assert.equal(p.w.location.pathname,'/events');
+ assert.equal(p.client.state.stage,'locked');
+ signedIn=true;await p.client.refreshSession();await p.client.reload();await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'events');
+ assert.equal(p.$('hubDialog').open,true);
+ assert.match(p.$('hubDialogContent').textContent,/Linked event/);
+ const historyLength=p.w.history.length;
+ const sidebar=p.w.document.querySelector('.portal-sidebar');
+ const events=sidebar.querySelector('[data-page-link=events]');
+ assert.equal(events.tagName,'A');assert.equal(events.getAttribute('href'),'/events');
+ const entry=p.$('hubDialogContent').querySelector('[data-hub=events][data-item="42"]');
+ entry.click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/events');assert.equal(p.w.location.hash,'#event-42');
+ assert.equal(p.w.history.length,historyLength+1);
+ sidebar.querySelector('[data-page-link=announcements]').click();await turn();
+ assert.equal(p.w.location.pathname,'/announcements');assert.equal(p.w.location.hash,'');
+ const travel=async direction=>{
+  await new Promise(resolve=>{p.w.addEventListener('popstate',resolve,{once:true});p.w.history[direction]();});
+  await turn();await turn();
+ };
+ await travel('back');
+ assert.equal(p.w.location.hash,'#event-42');assert.equal(p.$('app').dataset.page,'events');
+ assert.match(p.$('hubDialogContent').textContent,/Details/);
+ await travel('back');
+ assert.equal(p.w.location.hash,'');assert.equal(p.$('app').dataset.page,'events');
+ assert.ok(p.$('hubDialogContent').querySelector('[data-item="42"]'));
+ await travel('forward');
+ assert.equal(p.w.location.hash,'#event-42');
+ assert.match(p.$('hubDialogContent').textContent,/Details/);
+ await travel('forward');
+ assert.equal(p.$('app').dataset.page,'announcements');
+ assert.equal(p.w.history.length,historyLength+2);
+ p.client.screen('locked');assert.equal(p.w.location.pathname,'/announcements');
+});
+
+test('direct workspace links respect account permissions before requesting restricted data',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/session')return json({stage:'member',admin:false,personId:'2',personName:'Synthetic Volunteer',gateType:'other'});
+  if(url==='/api/overview?active=1')return json({people:[{id:'2',name:'Synthetic Volunteer',other_label:'volunteer',portal_type:'other'}],tasks:[],ranks:[]});
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+ },{withHub:true,initialUrl:'https://portal.example/membership-card'});
+ await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.pathname,'/');
+ assert.equal(p.requests.some(r=>r.url==='/api/hub/card'),false);
+ p.w.history.pushState(null,'','/donations');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
+ assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.pathname,'/');
+ assert.equal(p.requests.some(r=>r.url.startsWith('/api/donation-sheet')),false);
+ p.w.history.pushState(null,'','/account');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
+ assert.equal(p.$('app').dataset.page,'account');
 });
 
 test('portal navigation exposes account overview but not donations to ordinary members',async t=>{

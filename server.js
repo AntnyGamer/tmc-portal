@@ -53,12 +53,13 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
+const portalPagePath=/^\/(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|more)?\/?$/;
 // Redirect only browser-facing pages from the legacy host after the new origin
 // is configured. Old calendar subscriptions, worker requests, and API clients
 // continue to work on their original URLs.
 app.use((req,res,next)=>{
  if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
-  !/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)?$/i.test(req.path))return next();
+  !(portalPagePath.test(req.path)||/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)$/i.test(req.path)))return next();
  const origin=publicPortalOrigin();
  if(!process.env.PUBLIC_BASE_URL||origin!=='https://portal.themoralcoalition.org')return next();
  res.setHeader('Cache-Control','no-store');
@@ -1478,7 +1479,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
-app.get('/',(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
+app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
 app.use((req,res)=>res.status(404).type('text').send('Not found.'));
 app.use((err,req,res,next)=>{
  if(res.headersSent)return next(err);

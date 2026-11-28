@@ -75,7 +75,7 @@ Members must sign in again on the new domain and re-enable push notifications or
 
 Use the pinned Node version. Run `npm ci`, `npm run build` and `npm test` before deployment. Database initialization is additive; back up the full database, not just the original administrator JSON export.
 
-Test administrator, organizer and ordinary member access in staging, including Drive uploads, downloads, previews, video, email and push delivery. Desktop sidebar and mobile bottom navigation share the workspace; restricted actions retain server-side access checks.
+Test administrator, organizer and ordinary member access in staging, including Drive uploads, downloads, previews, video, email and push delivery. Desktop sidebar and mobile bottom navigation share the workspace; restricted actions retain server-side access checks. Each workspace has its own bookmarkable URL. Navigation uses browser history without reloading the portal; direct links are restored after authentication and existing item-specific notification and calendar links continue to work.
 
 ### Optional inactivity reminders
 
