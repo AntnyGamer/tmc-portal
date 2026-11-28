@@ -412,8 +412,8 @@
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+(month?calendarView(items):(items.map(item=>activityCard(item,false)).join('') ||
-   empty(event?'There are no events in this view.':'There are no opportunities in this view.')));
+   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
