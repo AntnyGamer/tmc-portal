@@ -3302,6 +3302,32 @@ test('delayed notification opening cannot override newer portal navigation',asyn
  assert.equal(p.$('app').dataset.page,'more');
 });
 
+test('new deep links invalidate delayed notification navigation before resources finish loading',async t=>{
+ let finishNotice,finishResource;
+ const resourceId='resource-file-12345';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications/8/open')return new Promise(resolve=>{finishNotice=resolve;});
+  if(url==='/api/hub/resources/'+resourceId+'/location?scope=member')return new Promise(resolve=>{finishResource=resolve;});
+ },{withHub:true});
+ await turn();await turn();
+ const jump=hash=>{p.w.history.pushState(null,'','/'+hash);p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));};
+ jump('#notice-8');await turn();
+ assert.equal(typeof finishNotice,'function');
+ jump('#resource-'+resourceId);await turn();
+ assert.equal(typeof finishResource,'function');
+ finishNotice(json({id:'101',status:'current',personId:'1'}));await turn();await turn();
+ assert.equal(p.w.location.hash,'#resource-'+resourceId);
+ assert.notEqual(p.$('app').dataset.page,'tasks');
+ p.w.document.querySelector('.portal-sidebar [data-page-link=home]').click();
+ finishResource(json({path:[],file:{id:resourceId,name:'Delayed file'}}));await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.hash,'');
+ p.w.history.pushState(null,'','/more#event-not-a-number');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
+ assert.equal(p.$('app').dataset.page,'more');
+});
+
 test('responsive portal routes major workspaces without modal navigation and preserves the task workspace',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});

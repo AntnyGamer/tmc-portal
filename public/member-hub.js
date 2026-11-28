@@ -104,6 +104,10 @@
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  const status = text => { $('hubStatus').textContent = text; };
  const validId = id => idPattern.test(id || '');
+ function entryLink(){
+  const match=entryHash.exec(location.hash);
+  return match&&(match[1]==='resource'?resourcePattern.test(match[2]):validId(match[2]))?match:null;
+ }
  const refCode = new URLSearchParams(location.search).get('ref') || '';
  const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
@@ -118,7 +122,7 @@
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
-  const next=html || empty(label);
+  const next=html || (label?empty(label):'');
   if (renderedLists.get(target)===next) return;
   target.innerHTML=next;
   renderedLists.set(target,next);
@@ -786,7 +790,7 @@
  async function openResource(id,scope='member') {
   if (!resourcePattern.test(id)) return;
   const version=sessionVersion, jump=++resourceJumpRevision, initialListing=resources.revision;
-  let navigation=portalNavigationRevision;
+  let navigation=++portalNavigationRevision;
   const current=()=>version===sessionVersion && jump===resourceJumpRevision && navigation===portalNavigationRevision && authenticated();
   const result=await request('resources/'+id+'/location?scope='+scope);
   if (!current() || initialListing!==resources.revision) return;
@@ -838,10 +842,7 @@
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
-  if(renderedLists.get(extraNotices)!==html){
-   extraNotices.innerHTML=html;
-   renderedLists.set(extraNotices,html);
-  }
+  cardList(extraNotices,html);
  }
 
  async function loadNotices(older=false) {
@@ -905,7 +906,7 @@
 
  async function openNotice(action,id) {
   if (!validId(id)) return;
-  const version=sessionVersion,navigation=portalNavigationRevision;
+  const version=sessionVersion,navigation=++portalNavigationRevision;
   const own=action==='notice';
   const jump=++taskJumpRevision;
   const cache=own?notifications.items:hubNotices;
@@ -931,13 +932,12 @@
   const hash=location.hash;
   if (lastHash===hash) return;
   lastHash=hash;
-  const match=entryHash.exec(hash);
+  const match=entryLink();
   if (!match) return;
   const [,kind,id]=match;
   if (kind==='announcement') return;
   try {
    if (kind==='resource') await openResource(id);
-   else if (!validId(id)) return;
    else if (kind==='task') await goToAssignment(id);
    else if (kind==='notice'||kind==='hub-notice') await openNotice(kind,id);
    else await open(kind==='event'?'events':'opportunities',id);
@@ -958,10 +958,6 @@
   $('hubDashboardSetupCount').textContent='';
  }
 
- function openExternalControl(id) {
-  $(id).click();
- }
-
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
@@ -971,9 +967,9 @@
    toggleNotifications(false);
    return window.TMCContent?.focusAnnouncement(id,true);
   }
-  if (code==='announcements') return openExternalControl('shortcutUpdates');
-  if (code==='library') return openExternalControl('shortcutResources');
-  if (code==='preferences') return openExternalControl('openSettings');
+  if (code==='announcements') return $('shortcutUpdates').click();
+  if (code==='library') return $('shortcutResources').click();
+  if (code==='preferences') return $('openSettings').click();
   if (code==='task') return openTask(id);
   if (code==='task-workspace') return goToAssignment(id,{status:value});
   if (code==='resource') return openResource(id,resources.scope);
@@ -1390,6 +1386,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>entryHash.test(location.hash)};
+  openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

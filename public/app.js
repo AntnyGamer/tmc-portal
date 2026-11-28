@@ -30,15 +30,17 @@ const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-
 portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null,hash='',replace=false){
- if(!Object.hasOwn(portalPages,page))return;
+ const link=portalLinks.get(page);
+ if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
  portalNavigationRevision++;
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
-  url.pathname=portalLinks.get(page).pathname;url.hash=hash;
+  url.pathname=link.pathname;url.hash=hash;
   if(url.href!==location.href){
-   const canonicalizing=hash&&hash===location.hash||hash&&/^#(?:notice|hub-notice)-[1-9][0-9]{0,17}$/.test(location.hash)||url.pathname+'/'===location.pathname&&hash===location.hash;
+   const sameEntry=hash===location.hash;
+   const canonicalizing=sameEntry&&(hash||url.pathname+'/'===location.pathname)||hash&&/^#(?:notice|hub-notice)-[1-9][0-9]{0,17}$/.test(location.hash);
    history[replace||canonicalizing?'replaceState':'pushState'](null,'',url);
   }
   window.TMCHub?.rememberHash();window.TMCContent?.rememberHash();
@@ -47,10 +49,12 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const notificationParent=$(fullNotifications?'portalNotificationsHost':'portalNotificationAnchor');
  if(noticePanel.parentElement!==notificationParent)notificationParent.append(noticePanel);
  if(fullNotifications)toggleNotifications(true);
- $('portalPageTitle').textContent=portalPages[page];
- for(const item of app.querySelectorAll('[data-page-link]')){
-  const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
-  if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
+ if(changed){
+  $('portalPageTitle').textContent=portalPages[page];
+  for(const item of app.querySelectorAll('[data-page-link]')){
+   const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
+   if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
+  }
  }
  for(const id of portalPanelIds){
   const other=$(id);
