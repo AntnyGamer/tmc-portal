@@ -452,7 +452,7 @@ app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){
   portalVisitRecorded=true;
-  if(req.user.inactivityEnabled)try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
+  try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
  res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
@@ -581,7 +581,7 @@ app.post('/api/lock',async(req,res,next)=>{try{
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
-  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password'
+  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password'
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
  await advanceTaskCycles(pool,null,group);
  const [p,t]=await Promise.all([

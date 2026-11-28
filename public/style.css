@@ -414,6 +414,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #hubStatus:empty {display:none}
 .hub-entry {border:2px solid var(--hub-border,#d7c7df);border-radius:10px;padding:12px 14px;margin:10px 0;overflow-wrap:anywhere}
 .hub-entry h3 {margin:0 0 5px;font-size:16px}
+.hub-entry .hub-event-tag,.hub-dashboard-row .hub-event-tag,.hub-entry .hub-event-urgent,.hub-dashboard-row .hub-event-urgent {display:inline-block;vertical-align:middle;margin-inline-start:6px;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.4;color:var(--hub-accent);background:var(--hub-soft)}
+.hub-entry .hub-event-urgent,.hub-dashboard-row .hub-event-urgent {color:#8a4100;background:#fff0cc}
+:root[data-theme="dark"] :is(.hub-entry,.hub-dashboard-row) .hub-event-urgent {color:#ffe0a2;background:#59401b}
 .hub-entry .muted {margin:4px 0}
 .hub-copy {white-space:pre-wrap}
 .hub-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}

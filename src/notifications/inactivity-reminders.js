@@ -4,6 +4,8 @@ const schema=`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_last_visit_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_reminder_for TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_first_attempt_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_attempted_at TIMESTAMPTZ;
@@ -11,9 +13,11 @@ const schema=`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_sent_at TIMESTAMPTZ;
 `;
 async function recordPortalVisit(pool,personId){
- await pool.query(`UPDATE people SET portal_last_visit_at=NOW()
-  WHERE id=$1 AND email_inactivity_enabled AND is_active
-  AND (portal_last_visit_at IS NULL OR portal_last_visit_at<NOW()-INTERVAL '1 minute')`,[personId]);
+ await pool.query(`UPDATE people SET portal_activity_at=NOW(),
+  portal_visit_count=portal_visit_count+CASE WHEN portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '30 minutes' THEN 1 ELSE 0 END,
+  portal_last_visit_at=CASE WHEN email_inactivity_enabled THEN NOW() ELSE portal_last_visit_at END
+  WHERE id=$1 AND is_active
+  AND (portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '1 minute')`,[personId]);
 }
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let processing=false;

@@ -343,7 +343,7 @@ function clearPrivateData(){
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
- for(const id of ['signedInName','loginError','memberError','personError','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
+ for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
@@ -428,7 +428,7 @@ async function api(path,{timeoutMs=15000,...options}={}){
 }
 let portalVisitRevision=1,reportedPortalVisitRevision=0,lastVisitReportAt=0;
 function reportPortalVisit(){
- if(!authenticated()||lockPending||!state.inactivityEnabled||portalVisitRevision===reportedPortalVisitRevision||Date.now()-lastVisitReportAt<60000)return;
+ if(!authenticated()||lockPending||portalVisitRevision===reportedPortalVisitRevision||Date.now()-lastVisitReportAt<60000)return;
  lastVisitReportAt=Date.now();
  const version=sessionVersion,revision=portalVisitRevision;
  // Keepalive requests are not aborted by the pagehide session cleanup.
@@ -901,6 +901,8 @@ function openPerson(p=null){
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
  $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
+ $('personVisitStats').classList.toggle('hidden',!p||!state.admin);
+ $('personVisitStats').textContent=p&&state.admin?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
  $('personStatus').textContent=p?.is_active!==false&&p?.has_password===false?'Not activated — issue a one-time code after saving.':'';
 const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' ');
  $('personId').value=p?.id||'';
@@ -1027,7 +1029,7 @@ $('activationForm').addEventListener('submit',async event=>{
    $('hubReferralEntry').classList.add('hidden');$('hubReferralCode').textContent='';
   }
   state.gateType=user.gateType||state.gateType;
-  screen(user.admin?'admin':'member');await reload();
+  screen(user.admin?'admin':'member');portalVisitRevision++;lastVisitReportAt=0;reportPortalVisit();await reload();
   notice('Account activated. Your personal password is now set.');
   openNotificationSetup();
  }catch(error){showError('activationError',error);}
@@ -1042,7 +1044,7 @@ $('memberForm').addEventListener('submit',async event=>{
  $('memberError').textContent='';
  try{
   await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
-  $('memberPassword').value='';await refreshSession();
+  $('memberPassword').value='';portalVisitRevision++;await refreshSession();
   if(!authenticated())throw Error('Personal sign-in did not establish a session.');
   await reload();
  }catch(error){showError('memberError',error);}

@@ -34,6 +34,13 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
   UPDATE people SET email_pending='new@example.org',email_verify_expires=NOW()+INTERVAL '1 day' WHERE id=7;
  `);
  await recordPortalVisit(db,2);
+ await recordPortalVisit(db,2);
+ let stats=(await db.query('SELECT portal_visit_count,portal_activity_at FROM people WHERE id=2')).rows[0];
+ assert.equal(stats.portal_visit_count,1);
+ assert.ok(stats.portal_activity_at>Date.now()-60000);
+ await db.query("UPDATE people SET portal_activity_at=NOW()-INTERVAL '31 minutes' WHERE id=2");
+ await recordPortalVisit(db,2);
+ assert.equal((await db.query('SELECT portal_visit_count FROM people WHERE id=2')).rows[0].portal_visit_count,2);
  assert.ok((await db.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at<Date.now()-7*86400000);
  await sendInactivityReminders(db);
  assert.equal(calls.length,1);

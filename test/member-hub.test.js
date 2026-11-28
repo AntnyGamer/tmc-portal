@@ -188,7 +188,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(locations.body.items.includes('Meeting hall'));
   assert.equal((await hub('events/locations?q=Meet','member')).status,403);
   const summary=(await hub('dashboard','member')).body.events.find(item=>item.id===id);
-  assert.deepEqual(Object.keys(summary).sort(),['deadline','id','mode','response','starts_at','title']);
+  assert.deepEqual(Object.keys(summary).sort(),['deadline','event_tag','id','mode','response','starts_at','title']);
   const rsvp=(account,response)=>hub('events/'+id+'/response',account,'POST',{response});
   assert.equal((await rsvp('member','going')).status,200);
   assert.equal((await rsvp('peer','going')).status,409);
@@ -326,6 +326,21 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const cancelled=(await call('/tmc-events.ics')).body;
   assert.ok(cancelled.includes('UID:'+uid));
   assert.match(cancelled,/STATUS:CANCELLED/);
+ });
+
+ await t.test('event tags are validated, visible and editable',async()=>{
+  for(const tag of ['tmc_hosted','outside_event','member_hosted']){
+   const made=await hub('events','events','POST',{...event,event_tag:tag});
+   assert.equal(made.status,201);
+   const path='events/'+made.body.item.id;
+   assert.equal((await hub(path,'member')).body.item.event_tag,tag);
+   assert.equal((await hub(path,'events','PATCH',{...event,revision:1})).status,200);
+   assert.equal((await hub(path,'member')).body.item.event_tag,tag);
+   assert.equal((await hub(path,'events','PATCH',{...event,event_tag:'invalid',revision:2})).status,400);
+   assert.equal((await hub(path,'events','PATCH',{...event,event_tag:'',revision:2})).status,200);
+   assert.equal((await hub(path,'member')).body.item.event_tag,null);
+   await hub(path,'events','DELETE');
+  }
  });
 
  await t.test('events can omit, add and clear an end time, including calendar publication',async()=>{

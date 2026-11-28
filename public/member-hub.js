@@ -3,6 +3,7 @@
  const dialog = $('hubDialog');
  const content = $('hubDialogContent');
  const taskDialog = $('hubAssignmentDialog');
+ const eventTags = {'':'No tag',tmc_hosted:'TMC Hosted',outside_event:'Outside Event',member_hosted:'Member Hosted'};
  const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',
@@ -123,9 +124,19 @@
   renderedLists.set(target,next);
  }
 
- function dashboardRow(action,title,id,caption) {
+ function eventUrgency(start) {
+  const minutes=Math.ceil((start-Date.now())/60000);
+  if(minutes<=0||minutes>1440||!Number.isFinite(minutes))return '';
+  return 'Starts in '+(minutes<60?minutes+'m':Math.floor(minutes/60)+'h'+(minutes%60?' '+minutes%60+'m':''));
+ }
+ function eventBadges(item) {
+  const start=+new Date(item.starts_at),urgent=eventUrgency(start);
+  return (item.event_tag&&eventTags[item.event_tag]?'<span class="hub-event-tag">'+esc(eventTags[item.event_tag])+'</span>':'')+
+   (!item.archived_at&&start>Date.now()?'<span class="hub-event-urgent'+(urgent?'':' hidden')+'" data-event-start="'+start+'">'+urgent+'</span>':'');
+ }
+ function dashboardRow(action,title,id,caption,badges='') {
   return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
-   <strong>${esc(title)}</strong><span>${esc(caption)}</span></button>`;
+   <strong>${esc(title)}${badges}</strong><span>${esc(caption)}</span></button>`;
  }
 
  function firstUnread(items,limit) {
@@ -174,7 +185,7 @@
   const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
-   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''))).join(''),'No upcoming events are scheduled.');
+   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || 'Sign up by '+dateTimeString(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
  }
@@ -355,7 +366,7 @@
    select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
-   when+'</div>'+details('More options',options)+
+   when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||''):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
@@ -434,7 +445,7 @@
     '<div id="hubParticipants"></div>'+
     (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3>'+heading+(event?eventBadges(item):'')+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
@@ -649,7 +660,7 @@
    textarea('reward','Reward and qualifying criteria',item?.reward,500)+'<div class="hub-fields">'+
    input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div><div class="hub-fields">'+
    input('minimum_days','Minimum days after activation',item?.minimum_days??0,'type="number" min="0" max="3650" step="1" required')+
-   input('minimum_visits','Minimum distinct visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
+   input('minimum_visits','Minimum separate visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
    '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit; later visits count once per UTC day.</p>'+
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
@@ -841,6 +852,10 @@
 
  let unreadAnnouncements=null;
  function onNotificationCounts(counts) {
+  for(const badge of content.querySelectorAll('[data-event-start]')){
+   const label=eventUrgency(Number(badge.dataset.eventStart));
+   badge.textContent=label;badge.classList.toggle('hidden',!label);
+  }
   if (!dashboardPending && Date.now()-dashboardCheckedAt>=60000) void refreshDashboard();
   const hubCount=counts.hub_unread ?? 0;
   const announcementCount=counts.announcement_unread ?? 0;

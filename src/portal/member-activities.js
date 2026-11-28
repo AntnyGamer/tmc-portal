@@ -30,6 +30,7 @@ const schema = `
     OR (kind='opportunity' AND deadline IS NOT NULL)),
   CHECK (NOT published OR (kind='event' AND audience='all'))
  );
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS event_tag TEXT CHECK(event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'));
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
@@ -84,8 +85,9 @@ function activityInput(body, kind) {
  const capacity = amount(body.capacity, 10000, 'a capacity');
  if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
  const published = isEvent && audience === 'all' && body.published !== false;
+ const tag = isEvent && body.event_tag != null && body.event_tag !== '' ? choice(body.event_tag,['tmc_hosted','outside_event','member_hosted'],'event type') : null;
  return [title, description, audience, mode, location, meetingUrl, zone, starts, ends, deadline,
-  capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published];
+  capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published, tag];
 }
 
 const activeSlot = "response IN ('going','approved')";
@@ -122,11 +124,11 @@ async function lockedActivity(db, actor, id, kind, manage) {
 
 async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
- const fields = summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,p.response' :
+ const fields = summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response' :
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
-  a.make_assignment,a.published,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  a.make_assignment,a.published,a.event_tag,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
@@ -196,8 +198,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const item = await transaction(pool, req.user, async (db, actor) => {
     const {rows:[created]} = await db.query(`INSERT INTO hub_activities
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
-      deadline,capacity,approval_required,make_assignment,published)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id::text`,
+      deadline,capacity,approval_required,make_assignment,published,event_tag)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id::text`,
     [kind, actor.personId, ...values]);
     await recordActivity(db, actor, kind + '_added', values[0]);
     return created;
@@ -212,6 +214,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (item.archived_at) throw problem('This item is archived.', 409);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
+    if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
       AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
@@ -222,7 +225,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
-     make_assignment=$14,published=$15,revision=revision+1,schedule_revision=schedule_revision+$16,updated_at=NOW()
+     make_assignment=$14,published=$15,event_tag=$16,revision=revision+1,schedule_revision=schedule_revision+$17,updated_at=NOW()
      WHERE id=$1`, [id, ...values, moved ? 1 : 0]);
     if (item.published && !values[13]) {
      // Cancel the formerly public UID without revealing any new private details.

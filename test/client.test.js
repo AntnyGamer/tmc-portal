@@ -230,7 +230,9 @@ test('person editor uses adjacent first and last name fields and recombines the 
   }
  });
  p.activate();
- p.client.openPerson({...p.client.state.people[0],name:'Mary Jane Watson'});
+ p.client.openPerson({...p.client.state.people[0],name:'Mary Jane Watson',portal_visit_count:4,portal_activity_at:'2026-11-26T14:00:00Z'});
+ assert.match(p.$('personVisitStats').textContent,/Portal visits: 4/);
+ assert.doesNotMatch(p.$('personVisitStats').textContent,/Not recorded/);
  assert.equal(p.$('personFirstName').value,'Mary Jane');
  assert.equal(p.$('personLastName').value,'Watson');
  assert.ok(p.$('personFirstName').closest('.person-name-fields'));
@@ -3726,13 +3728,15 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
  editor.elements.title.value=item.title;editor.elements.description.value=item.description;
  editor.elements.starts.value='2027-01-02';editor.elements.starts_time.value='14:00';editor.elements.ends.value='2027-01-02';editor.elements.ends_time.value='15:00';
  editor.elements.location.value=item.location;editor.elements.published.checked=false;
+ editor.elements.event_tag.value='outside_event';
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(posted.published,false);
+ assert.equal(posted.event_tag,'outside_event');
 });
 
 test('event list cards group RSVP and calendar actions into collapsed controls',async t=>{
- const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',
-  location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+86400000).toISOString(),
+ const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',event_tag:'tmc_hosted',
+  location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+30*60000).toISOString(),
   ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -3740,6 +3744,12 @@ test('event list cards group RSVP and calendar actions into collapsed controls',
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
+ assert.equal(card.querySelector('.hub-event-tag').textContent,'TMC Hosted');
+ const urgent=card.querySelector('.hub-event-urgent');
+ assert.match(urgent.textContent,/^Starts in [0-9]+m$/);
+ urgent.dataset.eventStart=String(Date.now()-60000);
+ p.w.TMCHub.onNotificationCounts({});
+ assert.equal(urgent.classList.contains('hidden'),true);
  const rsvp=card.querySelector('[data-hub="rsvp"][data-value="going"]');
  assert.ok(rsvp);assert.equal(rsvp.closest('details').open,false);
  const calendar=[...card.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
@@ -3863,7 +3873,7 @@ test('real activity can be reported immediately without waiting for the session 
   if(url==='/api/session'&&options?.keepalive)return json({stage:'admin',portalVisitRecorded:true});
  });
  p.activate();
- p.client.state.inactivityEnabled=true;
+ p.client.state.inactivityEnabled=false;
  const count=()=>p.requests.filter(r=>r.url==='/api/session'&&r.options?.keepalive).length;
  p.client.markPortalVisit({isTrusted:false,type:'pointerdown'});
  assert.equal(count(),0);
