@@ -738,7 +738,7 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res,ne
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await adminWrite(req.user,async client=>{
-  const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING id,name,roles',[id]);
+  const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
  });
@@ -837,13 +837,13 @@ app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{t
  ), delivered AS (
   INSERT INTO notification_recipients(notification_id,person_id)
   SELECT e.id,p.id FROM event e CROSS JOIN people p
-  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint RETURNING notification_id
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
  ), logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,'task_response',c.title,
     LEFT((CASE c.response_status WHEN 'need_help' THEN 'Need Help' WHEN 'cant_do' THEN 'Can’t Do' ELSE 'Accepted' END)
      ||CASE WHEN c.response_note IS NOT NULL THEN ': '||c.response_note ELSE '' END,450)
-  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+  FROM changed c JOIN people p ON p.id=$2::bigint
  ) SELECT id::text,response_status,response_note FROM changed`,[id,req.user.personId,status,note]);
  if(!rows.length)return res.status(409).json({error:'Task response is already set, or this task cannot be changed.'});
  res.json({ok:true,...rows[0]});
@@ -867,12 +867,11 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{tr
   INSERT INTO notification_recipients(notification_id,person_id)
   SELECT e.id,p.id FROM event e CROSS JOIN people p
   WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
-  RETURNING notification_id
  ), logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,CASE WHEN $3::boolean THEN 'task_blocked' ELSE 'task_unblocked' END,
     c.title,CASE WHEN $3::boolean THEN COALESCE(c.blocked_reason,'No reason provided') ELSE 'Block resolved' END
-  FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
+  FROM changed c JOIN people p ON p.id=$2::bigint
  ) SELECT id::text,title,blocked_at,blocked_reason FROM changed`,[id,req.user.personId,blocked,note]);
  if(!rows.length)return res.status(409).json({error:'This task cannot be changed. Refresh and check its current status.'});
  res.json({ok:true,...rows[0]});
@@ -892,7 +891,7 @@ app.post('/api/tasks/:id/undo',session,requireMember,async(req,res,next)=>{try{
  ), logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,'task_undone',u.title,'Undid recent completion'
-  FROM undone u JOIN people p ON p.id=$2::bigint RETURNING id
+  FROM undone u JOIN people p ON p.id=$2::bigint
  ) SELECT id::text,title,status FROM undone`,[id,req.user.personId]);
  if(!rows.length)return res.status(409).json({error:'Only the assignee can undo a completion, within five minutes.'});
  res.json({ok:true,...rows[0]});
@@ -930,7 +929,7 @@ app.post('/api/tasks/:id/complete',session,requireMember,async(req,res,next)=>{t
 app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
-  const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING id,title',[id,req.user.personId]);
+  const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING title',[id,req.user.personId]);
   if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
@@ -1206,7 +1205,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
   email_announcements_enabled_at=CASE WHEN email_pending_announcements THEN NOW() ELSE NULL END,
   email_inactivity_enabled=email_pending_inactivity,portal_last_visit_at=CASE WHEN email_pending_inactivity THEN NOW() ELSE NULL END,email_pending_inactivity=FALSE,
   email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
-  WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL RETURNING id`,[tokenHash(token)]);
+  WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 }catch(error){next(error);}});
 registerPortalFeatures(app,{
