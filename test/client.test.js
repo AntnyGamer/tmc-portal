@@ -3919,11 +3919,15 @@ test('recap photo removal uses an X and saves an empty photo',async t=>{
 
 test('attendance and RSVPs can be opened, closed and reopened',async t=>{
  const item={id:'84',kind:'event',title:'Event',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
- let reads=0;
- const p=await portal(t,url=>{
+ let reads=0,finishOld;
+ const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events/84')return json({item,canManage:true});
-  if(url==='/api/hub/events/84/participants'){reads++;return json({items:[{person_id:'1',name:'Test member',response:'going'}]});}
+  if(url==='/api/hub/events/84/participants/1'&&options?.method==='PATCH')return json({ok:true});
+  if(url==='/api/hub/events/84/participants'){
+   if(++reads===3)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{person_id:'1',name:'Test member',response:'going',...(reads===4?{attended_at:'2027-01-02T14:30:00Z'}:{})}]});
+  }
  },{withHub:true});
  p.w.location.hash='#event-84';p.activate();await turn();await turn();
  const control=p.$('hubDialogContent').querySelector('[data-hub="participants"]'),panel=p.$('hubParticipants');
@@ -3933,6 +3937,14 @@ test('attendance and RSVPs can be opened, closed and reopened',async t=>{
  assert.equal(control.getAttribute('aria-expanded'),'false');assert.ok(panel.classList.contains('hidden'));assert.equal(reads,1);
  control.click();await turn();await turn();
  assert.equal(control.getAttribute('aria-expanded'),'true');assert.equal(reads,2);
+ panel.querySelector('[data-hub="attendance"]').click();await turn();await turn();
+ assert.equal(reads,3);
+ control.click();await turn();
+ control.click();await turn();await turn();
+ assert.equal(reads,4);assert.match(panel.textContent,/Remove attendance/);
+ finishOld(json({items:[{person_id:'1',name:'Stale member',response:'going'}]}));
+ await turn();await turn();
+ assert.match(panel.textContent,/Remove attendance/);assert.doesNotMatch(panel.textContent,/Stale member/);
 });
 
 test('event recap prompt closes when the manager snoozes it',async t=>{

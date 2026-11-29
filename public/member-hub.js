@@ -457,11 +457,14 @@
    throw Error('Photo could not be reduced to the upload limit.');
   }finally{image.close();}
  }
- async function chooseEventPhoto(form,blob,label) {
-  const message=form.querySelector('[data-photo-status]');
+ function beginPhotoSelection(form,text){
   const selection={pending:true};photoSelections.set(form,selection);
   form.querySelector('[data-photo-remove]').hidden=false;
-  message.textContent='Preparing photo...';
+  form.querySelector('[data-photo-status]').textContent=text;
+  return selection;
+ }
+ async function chooseEventPhoto(form,blob,label,selection=beginPhotoSelection(form,'Preparing photo...')) {
+  const message=form.querySelector('[data-photo-status]');
   try{
    const data=await encodeEventPhoto(blob);
    if(photoSelections.get(form)!==selection||!form.isConnected)return;
@@ -522,9 +525,7 @@
   if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
-  const pending={pending:true};photoSelections.set(form,pending);
-  form.querySelector('[data-photo-remove]').hidden=false;
-  form.querySelector('[data-photo-status]').textContent='Loading shared photo...';
+  const pending=beginPhotoSelection(form,'Loading shared photo...');
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
@@ -546,7 +547,10 @@
     }
    }finally{reader.releaseLock();}
    const blob=new Blob(chunks,{type:mime});
-   if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending)await chooseEventPhoto(form,blob,target.textContent);
+   if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending){
+    form.querySelector('[data-photo-status]').textContent='Preparing photo...';
+    await chooseEventPhoto(form,blob,target.textContent,pending);
+   }
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});form.querySelector('[data-photo-status]').textContent=error.message;}}
   finally{target.disabled=false;}
  });
@@ -726,16 +730,22 @@
   row.scrollIntoView?.({block:'center'});
  }
 
+ let participantLoad=0;
  async function participants(id,initialButton) {
   const token=revision,version=sessionVersion,activeView=view;
   const panel=$('hubParticipants'),control=initialButton||content.querySelector('[data-hub="participants"]');
   if(!panel||!control)return;
   if(initialButton&&control.getAttribute('aria-expanded')==='true'){
+   participantLoad++;
    control.setAttribute('aria-expanded','false');panel.classList.add('hidden');panel.replaceChildren();return;
   }
   if(!initialButton&&control.getAttribute('aria-expanded')!=='true')return;
-  const {items}=await request(activeView+'/'+id+'/participants');
-  if (!fresh(token,version)||!panel.isConnected||(!initialButton&&control.getAttribute('aria-expanded')!=='true')) return;
+  const load=++participantLoad;
+  const current=()=>load===participantLoad&&fresh(token,version)&&panel.isConnected;
+  let items;
+  try{({items}=await request(activeView+'/'+id+'/participants'));}
+  catch(error){if(current())throw error;return;}
+  if(!current())return;
   control.setAttribute('aria-expanded','true');panel.classList.remove('hidden');
   const event=activeView==='events';
   const archived=Boolean(data?.item?.archived_at);

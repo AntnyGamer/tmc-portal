@@ -450,8 +450,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-event-actions>.hub-details {margin:0}
 .hub-event-photo-editor [data-photo-list]{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .hub-photo-status-row{display:flex;align-items:center;gap:8px}
-.hub-event-photo-editor [data-photo-status]{overflow-wrap:anywhere}
-.hub-photo-status-row [data-photo-status]{flex:1;margin:0}
+.hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
 .hub-photo-remove{font-size:24px;line-height:1;min-width:32px;min-height:32px;padding:4px}
 .hub-event-photo-editor input[type=file]{max-width:100%}
 .hub-form [hidden]{display:none!important}
