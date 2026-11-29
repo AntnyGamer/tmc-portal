@@ -117,7 +117,6 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
     p.is_active=TRUE AND p.password_hash IS NOT NULL AND p.email_announcements_enabled=TRUE
     AND p.email_address IS NOT NULL
     AND (p.is_admin=TRUE OR item.audience='all' OR p.portal_type=item.audience)
-   RETURNING announcement_id
   )
   SELECT id::text,title,body,audience,requires_ack,pinned,revision,created_at FROM item`,
    [req.user.personId,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.version]);

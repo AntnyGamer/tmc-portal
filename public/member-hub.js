@@ -467,8 +467,8 @@
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
-   (expanded?'<div class="hub-event-actions">'+(item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
-    (item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':(tools?'<div class="hub-event-actions">'+tools+'</div>':''))+
+   (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
+    (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
    (expanded?edit:'')+manage+'</article>';
  }
  function calendarLinks(kind,id) {
