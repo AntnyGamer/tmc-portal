@@ -361,6 +361,43 @@ test('member hub supports authenticated member and organizer workflows',async t 
    assert.equal((await call('/tmc-event-photo/'+id)).status,404);
  });
 
+ await t.test('completed events use separate recaps, with manager-only reminders and photos',async()=>{
+  const photoData='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALMAD//Z';
+  const made=await hub('events','events','POST',{...event,title:'Recap test',audience:'all',published:true,photo_data:photoData});
+  assert.equal(made.status,201);
+  const id=made.body.item.id;
+  const path='events/'+id+'/recap';
+  assert.equal((await hub(path,'events','PATCH',{description:'Too early',revision:1})).status,409);
+  await database.query(`UPDATE hub_activities SET starts_at=NOW()-INTERVAL '2 hours',ends_at=NOW()-INTERVAL '1 minute' WHERE id=$1`,[id]);
+  assert.equal((await hub(path,'member','PATCH',{description:'Unauthorized',revision:1})).status,403);
+  assert.equal((await hub('dashboard','events')).body.recap.id,id);
+  assert.equal((await hub('dashboard','member')).body.recap,undefined);
+  assert.equal((await hub(path,'events','PATCH',{snooze:true})).status,200);
+  assert.notEqual((await hub('dashboard','events')).body.recap?.id,id);
+  assert.equal((await hub('dashboard','admin')).body.recap.id,id);
+  await database.query(`UPDATE hub_event_recap_snoozes SET remind_at=NOW()-INTERVAL '1 second' WHERE item_id=$1`,[id]);
+  assert.equal((await hub('dashboard','events')).body.recap.id,id);
+  assert.equal((await hub(path,'events','PATCH',{description:'x'.repeat(121),revision:1})).status,400);
+  assert.equal((await hub(path,'events','PATCH',{description:'Recap',revision:0})).status,409);
+  assert.equal((await hub(path,'events','PATCH',{description:'A successful gathering.',revision:1,photo_data:photoData})).status,200);
+  const detail=(await hub('events/'+id,'events')).body.item;
+  assert.equal(detail.description,event.description);
+  assert.equal(detail.recap_description,'A successful gathering.');
+  assert.equal(detail.has_photo,true);
+  assert.equal(detail.has_recap_photo,true);
+  assert.notEqual((await hub('dashboard','events')).body.recap?.id,id);
+  const publicItem=(await call('/tmc-events.json')).body.items.find(x=>x.id===id);
+  assert.equal(publicItem.recap_description,detail.recap_description);
+  assert.equal(publicItem.recap_photo_url,'/tmc-event-recap-photo/'+id+'?v=2');
+  assert.equal((await fetch(origin+publicItem.recap_photo_url)).status,200);
+  assert.equal((await hub(path,'events','PATCH',{description:'Updated recap',revision:2,photo_data:''})).status,200);
+  assert.equal((await fetch(origin+publicItem.recap_photo_url)).status,404);
+  assert.equal((await fetch(origin+publicItem.photo_url)).status,200);
+  await hub('events/'+id,'events','DELETE');
+  assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
+  assert.equal((await hub(path,'events','PATCH',{description:'Cancelled',revision:4})).status,409);
+ });
+
  await t.test('event tags are validated, visible and editable',async()=>{
   for(const tag of ['tmc_hosted','outside_event','member_hosted']){
    const made=await hub('events','events','POST',{...event,event_tag:tag});

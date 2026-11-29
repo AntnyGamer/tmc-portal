@@ -3895,6 +3895,24 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(saved.photo_data,'abc=');
 });
 
+test('event recap prompt closes when the manager snoozes it',async t=>{
+ let snoozed=false;
+ const item={id:'81',title:'Completed event',revision:1,recap_description:'',has_recap_photo:false,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(snoozed?{}:{recap:item})});
+  if(url==='/api/hub/events/81/recap'&&options?.method==='PATCH'){
+   assert.deepEqual(JSON.parse(options.body),{snooze:true});snoozed=true;return json({ok:true});
+  }
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
+ assert.equal(popup.open,true);
+ assert.equal(popup.querySelector('textarea').maxLength,120);
+ assert.ok(popup.querySelector('[data-photo-upload]'));
+ popup.querySelector('[data-recap-snooze]').click();await turn();await turn();
+ assert.equal(snoozed,true);assert.equal(popup.open,false);
+});
+
 test('event list cards keep actions in event details',async t=>{
  const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',event_tag:'tmc_hosted',
   location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+30*60000).toISOString(),

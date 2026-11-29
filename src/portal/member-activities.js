@@ -31,6 +31,14 @@ const schema = `
   CHECK (NOT published OR (kind='event' AND audience='all'))
  );
  ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS photo_data TEXT NOT NULL DEFAULT '';
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_description VARCHAR(120) NOT NULL DEFAULT '';
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_photo_data TEXT NOT NULL DEFAULT '';
+ CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
+  item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
+  person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
+  remind_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY(item_id,person_id)
+ );
  ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS event_tag TEXT CHECK(event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'));
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
@@ -161,7 +169,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
-  a.make_assignment,a.published,a.event_tag,(octet_length(a.photo_data)>0) AS has_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  a.make_assignment,a.published,a.event_tag,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
@@ -218,6 +226,26 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
     ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
+  });
+  if (kind==='event') app.patch(base+'/:id/recap', ...manager, async (req,res)=>{
+   const id=requiredId(req.params.id,safeId),body=req.body||{};
+   await transaction(pool,req.user,async(db,actor)=>{
+    const item=await lockedActivity(db,actor,id,kind,true);
+    if(item.archived_at||new Date(item.ends_at||item.starts_at)>new Date())throw problem('Recaps are available after the event ends.',409);
+    if(body.snooze===true){
+     await db.query(`INSERT INTO hub_event_recap_snoozes(item_id,person_id,remind_at) VALUES($1,$2,NOW()+INTERVAL '1 hour')
+      ON CONFLICT(item_id,person_id) DO UPDATE SET remind_at=EXCLUDED.remind_at`,[id,actor.personId]);
+     return;
+    }
+    if(item.revision!==body.revision)throw problem('This event changed. Reopen it before editing.',409);
+    const description=field(body.description,'an event recap',120,true);
+    const photo=body.photo_data===undefined?null:eventPhoto(body.photo_data);
+    await db.query(`UPDATE hub_activities SET recap_description=$2,recap_photo_data=COALESCE($3,recap_photo_data),
+     revision=revision+1,updated_at=NOW() WHERE id=$1`,[id,description,photo]);
+    await db.query('DELETE FROM hub_event_recap_snoozes WHERE item_id=$1',[id]);
+    await recordActivity(db,actor,'event_updated',item.title,'Event recap saved');
+   },area);
+   res.json({ok:true});
   });
   app.get(base + '/:id', ...member, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
@@ -359,4 +387,15 @@ async function notifyParticipants(db, id, kind, reason) {
   WHERE item_id=$1 AND response IN ('going','maybe','pending','approved') ON CONFLICT DO NOTHING`, [id,kind,reason]);
 }
 
-module.exports = {schema, registerActivities, listActivities, queueEventReminders};
+async function pendingEventRecap(db,user) {
+ if(!canManage(user,'events'))return null;
+ const {rows:[item]}=await db.query(`SELECT a.id::text,a.title,a.revision,a.recap_description,
+  (octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.published
+  FROM hub_activities a LEFT JOIN hub_event_recap_snoozes s ON s.item_id=a.id AND s.person_id=$1
+  WHERE a.kind='event' AND a.archived_at IS NULL AND a.recap_description=''
+   AND COALESCE(a.ends_at,a.starts_at)<=NOW() AND (s.remind_at IS NULL OR s.remind_at<=NOW())
+  ORDER BY COALESCE(a.ends_at,a.starts_at) DESC,a.id DESC LIMIT 1`,[user.personId]);
+ return item??null;
+}
+
+module.exports = {schema, registerActivities, listActivities, queueEventReminders,pendingEventRecap};

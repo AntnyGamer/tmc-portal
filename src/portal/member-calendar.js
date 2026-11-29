@@ -98,7 +98,9 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  app.get('/tmc-events.json', async (req,res) => {
   res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
-  const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url
+  const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url,
+   CASE WHEN COALESCE(ends_at,starts_at)<=NOW() THEN recap_description ELSE '' END AS recap_description,
+   CASE WHEN COALESCE(ends_at,starts_at)<=NOW() AND octet_length(recap_photo_data)>0 THEN '/tmc-event-recap-photo/'||id||'?v='||revision END AS recap_photo_url
    FROM hub_activities WHERE kind='event' AND published AND audience='all' AND archived_at IS NULL
    ORDER BY starts_at,id`);
   res.set('Access-Control-Allow-Origin','*').json({items:rows});
@@ -106,12 +108,15 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  app.get('/tmc-event-placeholder.svg', (req,res) => {
   res.set('Cache-Control','public, max-age=86400').type('svg').send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000"><rect width="1000" height="1000" fill="#f2eff6"/><g fill="none" stroke="#756984" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="300" y="340" width="400" height="320" rx="30"/><path d="M300 425h400M395 305v70M605 305v70"/><path d="M390 500h40m50 0h40m50 0h40M390 570h40m50 0h40m50 0h40"/></g></svg>');
  });
- app.get('/tmc-event-photo/:id', async (req,res) => {
+ app.get(['/tmc-event-photo/:id','/tmc-event-recap-photo/:id'], async (req,res) => {
   res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const id=requiredId(req.params.id,safeId);
-  const {rows:[item]}=await pool.query(`SELECT photo_data FROM hub_activities WHERE id=$1 AND kind='event'
-   AND published AND audience='all' AND archived_at IS NULL AND octet_length(photo_data)>0`,[id]);
+  const recap=req.path.startsWith('/tmc-event-recap-photo/');
+  const {rows:[item]}=await pool.query(`SELECT CASE WHEN $2 THEN recap_photo_data ELSE photo_data END AS photo_data
+   FROM hub_activities WHERE id=$1 AND kind='event' AND published AND audience='all' AND archived_at IS NULL
+   AND (NOT $2 OR (COALESCE(ends_at,starts_at)<=NOW() AND recap_description<>''))
+   AND octet_length(CASE WHEN $2 THEN recap_photo_data ELSE photo_data END)>0`,[id,recap]);
   if (!item) return res.sendStatus(404);
   res.type('jpeg').send(Buffer.from(item.photo_data,'base64'));
  });
