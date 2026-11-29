@@ -3,7 +3,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.join(__dirname,'..');
 const data=JSON.parse(fs.readFileSync(path.join(root,'content/roles.json'),'utf8'));
-const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
+const escape=value=>String(value).replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const logo='/assets/tmc-logo-74.3e213b97ea2f.webp';
 const navigation=data.roles.map((role,i)=>`<li><a href="#${escape(role.slug)}">${escape(role.name)} <span>(#${i+1})</span></a></li>`).join('\n');
 const profiles=data.roles.map((role,i)=>`<article class="role-profile" id="${escape(role.slug)}" aria-labelledby="${escape(role.slug)}-title">

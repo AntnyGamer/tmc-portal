@@ -1274,8 +1274,7 @@ function renderResourceFiles(){
 function sortResourceCards(){
  const order=$('resourcesSort').value;
  if(resources.nextPageToken||resources.renderedOrder===order||!resources.emptyMessage)return;
- const indexes=resources.files.map((file,i)=>i);
- if(order!=='name-asc')indexes.sort((i,j)=>{
+ const indexes=order==='name-asc'?null:resources.files.map((_,i)=>i).sort((i,j)=>{
   const a=resources.files[i],b=resources.files[j];
   if(order==='name-desc')return resourceNameOrder.compare(b.name,a.name);
   const aSized=Number.isFinite(a.size),bSized=Number.isFinite(b.size);
@@ -1285,8 +1284,8 @@ function sortResourceCards(){
  });
  const list=$('resourcesList');
  let next=resources.emptyMessage;
- for(let i=indexes.length-1;i>=0;i--){
-  const card=resources.cards[indexes[i]];
+ for(let i=resources.cards.length-1;i>=0;i--){
+  const card=resources.cards[indexes?indexes[i]:i];
   if(card.nextElementSibling!==next){
    if(typeof list.moveBefore==='function')list.moveBefore(card,next);
    else list.insertBefore(card,next);

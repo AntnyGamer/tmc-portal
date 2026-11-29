@@ -482,7 +482,7 @@
   try{
    const query=new URLSearchParams({scope:'member'});
    if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
-   const result=await api('/api/resources?'+query);
+   const result=await (!folder&&!page?getMemberResources():api('/api/resources?'+query));
    if(!list.isConnected||list.dataset.load!==token)return;
    if(!result.configured){list.textContent='Shared Resources are unavailable.';list.dataset.retry='true';return;}
    const folders=[],photos=[];
