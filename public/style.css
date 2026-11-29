@@ -451,6 +451,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-event-photo-editor [data-photo-list]{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .hub-event-photo-editor [data-photo-status]{overflow-wrap:anywhere}
 .hub-event-photo-editor input[type=file]{max-width:100%}
+.hub-form [hidden]{display:none!important}
 .hub-entry>.hub-details {margin:8px 0}
 .hub-entry .hub-details>.hub-tools {margin-bottom:0}
 .hub-response-tools {margin:8px 0 0}

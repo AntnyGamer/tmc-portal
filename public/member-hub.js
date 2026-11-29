@@ -368,9 +368,7 @@
    zoneOptions(timeZone,item?.starts_at || item?.deadline)+
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
-   occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
-   check('published','Publish on the public TMC website and calendar',item?.published??true)+
-   '<p class="muted hub-tools-description">Public events display their title, description, location, date and photo. Meeting links remain in the portal.</p>':
+   occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
    zoneOptions(timeZone,item?.deadline)+
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
@@ -382,6 +380,8 @@
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
+    check('published','Publish on the public TMC website and calendar',item?.published??true)+
+    '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are not included in the public feed.</p>'+
     details('Event photo (optional)',photoEditor(item)):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
@@ -431,8 +431,12 @@
    if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
    const result=await api('/api/resources?'+query);
    if(!list.isConnected||list.dataset.load!==token)return;
-   const folders=result.files.filter(file=>file.mimeType==='application/vnd.google-apps.folder');
-   const photos=result.files.filter(file=>/^image\/(jpeg|png|webp|gif)$/.test(file.mimeType));
+   if(!result.configured){list.textContent='Shared Resources are unavailable.';return;}
+   const folders=[],photos=[];
+   for(const file of result.files){
+    if(file.mimeType==='application/vnd.google-apps.folder')folders.push(file);
+    else if(/^image\/(jpeg|png|webp|gif)$/.test(file.mimeType))photos.push(file);
+   }
    const back=(folder?'<button type="button" class="text-btn" data-photo-folder="">Shared Resources root</button>':'')+
     (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'');
    list.innerHTML=back+folders.map(file=>'<button type="button" class="text-btn" data-photo-folder="'+esc(file.id)+'">'+esc(file.name)+' (folder)</button>').join('')+
@@ -468,7 +472,20 @@
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Could not read this shared photo.');
-   const blob=await response.blob();
+   const maxBytes=40*1024*1024;
+   if(Number(response.headers.get('content-length'))>maxBytes){await response.body?.cancel();throw Error('Choose an image up to 40 MB.');}
+   const reader=response.body.getReader(),chunks=[];
+   let bytes=0;
+   try{
+    while(true){
+     const {done,value}=await reader.read();
+     if(done)break;
+     bytes+=value.byteLength;
+     if(bytes>maxBytes){await reader.cancel();throw Error('Choose an image up to 40 MB.');}
+     chunks.push(value);
+    }
+   }finally{reader.releaseLock();}
+   const blob=new Blob(chunks,{type:response.headers.get('content-type')?.split(';')[0]||''});
    if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending)await chooseEventPhoto(form,blob,target.textContent);
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});form.querySelector('[data-photo-status]').textContent=error.message;}}
   finally{target.disabled=false;}
@@ -538,7 +555,7 @@
      button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join('')+'</div>'):
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
-  const calendar=event&&!archived?
+  const calendar=event&&expanded&&!archived?
    details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
   const tools=event&&!expanded?'':responses+calendar;
   const manage=expanded&&data.canManage?
@@ -547,11 +564,10 @@
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
     (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item),false,event?'hub-edit-event':'')),false,event?'hub-manage-action':''):'';
-  const canEditEvent=event&&data.canManage&&!archived;
-  const edit=canEditEvent&&!expanded?(
+  const edit=event&&data.canManage&&!archived&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+(event?eventBadges(item):'')+(expanded?'':edit)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3>'+heading+(event?eventBadges(item):'')+edit+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
@@ -1318,10 +1334,12 @@
   if(view!=='events') return;
   fields.location.required=fields.mode.value!=='remote';
   fields.meeting_url.required=fields.mode.value!=='in_person';
-  fields.location.closest('.hub-location-field').hidden=fields.mode.value==='remote'&&!fields.location.value;
-  fields.meeting_url.closest('label').hidden=fields.mode.value==='in_person'&&!fields.meeting_url.value;
   const published=fields.namedItem('published');
-  if(published)published.closest('label').hidden=fields.audience.value!=='all';
+  if(published){
+   const publicAudience=fields.audience.value==='all';
+   published.closest('label').hidden=!publicAudience;
+   element.querySelector('[data-public-event-warning]').hidden=!publicAudience||!published.checked;
+  }
  }
 
  content.addEventListener('click',event=>{
@@ -1345,7 +1363,7 @@
    if(committed&&name!=='ends')refreshZoneLabels(element,element.elements.namedItem(name));
   }
   if(!committed)return;
-  if(mode==='activity'&&['mode','audience'].includes(name))syncActivityRequirements(element);
+  if(mode==='activity'&&['mode','audience','published'].includes(name))syncActivityRequirements(element);
   if((mode==='activity'||mode==='poll')&&['time_zone','occurrence'].includes(name)){
    const field=element.elements.namedItem(mode==='poll'?'closes':view==='events'?'starts':'deadline');
    if(name==='time_zone')syncOccurrenceControls(element);

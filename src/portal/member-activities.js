@@ -73,9 +73,31 @@ function eventPhoto(value) {
  if (value == null || value === '') return '';
  if (typeof value !== 'string' || value.length > 400000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw problem('Invalid event photo. Choose a smaller image.');
  const photo=Buffer.from(value,'base64');
- if (photo.length<5 || photo[0]!==255 || photo[1]!==216 || photo[2]!==255 || photo.at(-2)!==255 || photo.at(-1)!==217 || photo.toString('base64')!==value)
-  throw problem('Choose a valid JPEG event photo.');
+ if (photo.length<16 || photo[0]!==255 || photo[1]!==216 || photo.at(-2)!==255 || photo.at(-1)!==217 || photo.toString('base64')!==value || !boundedJpeg(photo))
+  throw problem('Choose a valid JPEG event photo up to 1000 pixels on each side.');
  return value;
+}
+
+// Validate JPEG segment framing and dimensions without a native image dependency.
+function boundedJpeg(photo) {
+ let frame=false;
+ for(let offset=2;offset+4<photo.length;){
+  if(photo[offset++]!==255)return false;
+  while(photo[offset]===255)offset++;
+  const marker=photo[offset++];
+  if(offset+2>photo.length)return false;
+  const length=photo.readUInt16BE(offset);
+  if(length<2||offset+length>photo.length-2)return false;
+  if(marker===0xc0||marker===0xc2){
+   if(frame||length<8||photo[offset+2]!==8)return false;
+   const height=photo.readUInt16BE(offset+3),width=photo.readUInt16BE(offset+5);
+   if(!width||!height||width>1000||height>1000)return false;
+   frame=true;
+  }
+  if(marker===0xda)return frame&&offset+length<photo.length-2;
+  offset+=length;
+ }
+ return false;
 }
 
 function activityInput(body, kind) {
@@ -125,7 +147,7 @@ async function assignOpportunity(db, item, personId, existingId, actor, {recordA
 }
 
 async function lockedActivity(db, actor, id, kind, manage) {
- const {rows:[item]} = await db.query(`SELECT *, id::text AS id FROM hub_activities WHERE id=$1 AND kind=$2
+ const {rows:[item]} = await db.query(`SELECT id::text,title,description,audience,starts_at,ends_at,deadline,capacity,approval_required,make_assignment,published,event_tag,archived_at,revision,schedule_revision FROM hub_activities WHERE id=$1 AND kind=$2
   AND ($3::boolean OR (archived_at IS NULL AND (audience='all' OR audience=$4))) FOR UPDATE`,
  [id, kind, manage, actor.gateType]);
  if (!item) throw problem('This item is unavailable.', 404);
@@ -138,7 +160,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
-  a.make_assignment,a.published,a.event_tag,(a.photo_data<>'') AS has_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  a.make_assignment,a.published,a.event_tag,(octet_length(a.photo_data)>0) AS has_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
@@ -225,7 +247,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
-    if (kind==='event' && req.body.photo_data===undefined) values[15]=item.photo_data;
+    if (req.body.photo_data===undefined || kind!=='event') values[15]=null;
     const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
      COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
       AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
@@ -236,7 +258,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
-     make_assignment=$14,published=$15,event_tag=$16,photo_data=$17,revision=revision+1,schedule_revision=schedule_revision+$18,updated_at=NOW()
+     make_assignment=$14,published=$15,event_tag=$16,photo_data=COALESCE($17,photo_data),revision=revision+1,schedule_revision=schedule_revision+$18,updated_at=NOW()
      WHERE id=$1`, [id, ...values, moved ? 1 : 0]);
     if (item.published && !values[13]) {
      // Cancel the formerly public UID without revealing any new private details.

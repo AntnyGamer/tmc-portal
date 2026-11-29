@@ -97,7 +97,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  // This read-only feed intentionally excludes participation, meeting links and private events.
  app.get('/tmc-events.json', async (req,res) => {
   if (!publicCalendarFeed()) return res.sendStatus(404);
-  const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN photo_data<>'' THEN '/tmc-event-photo/'||id END AS photo_url
+  const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url
    FROM hub_activities WHERE kind='event' AND published AND audience='all' AND archived_at IS NULL
    ORDER BY starts_at,id`);
   res.set('Access-Control-Allow-Origin','*').set('Cache-Control','no-store').json({items:rows});
@@ -109,7 +109,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const id=requiredId(req.params.id,safeId);
   const {rows:[item]}=await pool.query(`SELECT photo_data FROM hub_activities WHERE id=$1 AND kind='event'
-   AND published AND audience='all' AND archived_at IS NULL AND photo_data<>''`,[id]);
+   AND published AND audience='all' AND archived_at IS NULL AND octet_length(photo_data)>0`,[id]);
   if (!item) return res.sendStatus(404);
   res.set('Cache-Control','no-store').type('jpeg').send(Buffer.from(item.photo_data,'base64'));
  });

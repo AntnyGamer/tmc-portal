@@ -3847,11 +3847,41 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
  editor.closest('details').open=true;
  editor.elements.title.value=item.title;editor.elements.description.value=item.description;
  editor.elements.starts.value='2027-01-02';editor.elements.starts_time.value='14:00';editor.elements.ends.value='2027-01-02';editor.elements.ends_time.value='15:00';
- editor.elements.location.value=item.location;editor.elements.published.checked=false;
+ editor.elements.location.value=item.location;
+ const publicWarning=editor.querySelector('[data-public-event-warning]');
+ assert.equal(publicWarning.hidden,false);
+ editor.elements.published.checked=false;
+ editor.elements.published.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(publicWarning.hidden,true);
  editor.elements.event_tag.value='outside_event';
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(posted.published,false);
  assert.equal(posted.event_tag,'outside_event');
+});
+
+test('event photo selection reads only shared resources and saves a compressed photo',async t=>{
+ const item={id:'73',kind:'event',title:'Photo test',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true,has_photo:true};
+ let saved;
+ const id='examplephoto123';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/73'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/73')return json({item,canManage:true});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]});
+  if(url==='/api/resources/'+id+'/file?scope=member')return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
+ },{withHub:true});
+ p.w.createImageBitmap=async()=>({width:1200,height:600,close(){}});
+ p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){},drawImage(){}});
+ p.w.HTMLCanvasElement.prototype.toDataURL=function(){assert.equal(this.width,1000);assert.equal(this.height,500);return 'data:image/jpeg;base64,abc=';};
+ p.w.location.hash='#event-73';p.activate();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const picker=form.querySelector('[data-photo-resources]');
+ picker.open=true;picker.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ assert.equal(picker.querySelectorAll('[data-photo-resource]').length,1);
+ picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
+ assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
+ form.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.photo_data,'abc=');
 });
 
 test('event list cards keep actions in event details',async t=>{
