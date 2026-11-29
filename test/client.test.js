@@ -3891,8 +3891,60 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(picker.querySelectorAll('[data-photo-resource]').length,1);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
+ const remove=form.querySelector('[data-photo-remove]');
+ assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'\u00d7');assert.equal(remove.hidden,false);
+ remove.click();assert.equal(remove.hidden,true);
+ assert.match(form.querySelector('[data-photo-status]').textContent,/No photo selected/);
+ picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
+ assert.equal(remove.hidden,false);
  form.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(saved.photo_data,'abc=');
+});
+
+test('recap photo removal uses an X and saves an empty photo',async t=>{
+ const item={id:'83',title:'Completed event',revision:1,recap_description:'A great event.',has_recap_photo:true,published:true};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(!saved?{recap:item}:{})});
+  if(url==='/api/hub/events/83/recap'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
+ const remove=popup.querySelector('[data-photo-remove]');
+ assert.equal(remove.tagName,'BUTTON');assert.equal(remove.hidden,false);
+ remove.click();assert.equal(remove.hidden,true);
+ popup.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.photo_data,'');assert.equal(popup.open,false);
+});
+
+test('attendance and RSVPs can be opened, closed and reopened',async t=>{
+ const item={id:'84',kind:'event',title:'Event',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ let reads=0,finishOld;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/84')return json({item,canManage:true});
+  if(url==='/api/hub/events/84/participants/1'&&options?.method==='PATCH')return json({ok:true});
+  if(url==='/api/hub/events/84/participants'){
+   if(++reads===3)return new Promise(resolve=>{finishOld=resolve;});
+   return json({items:[{person_id:'1',name:'Test member',response:'going',...(reads===4?{attended_at:'2027-01-02T14:30:00Z'}:{})}]});
+  }
+ },{withHub:true});
+ p.w.location.hash='#event-84';p.activate();await turn();await turn();
+ const control=p.$('hubDialogContent').querySelector('[data-hub="participants"]'),panel=p.$('hubParticipants');
+ control.click();await turn();await turn();
+ assert.equal(control.getAttribute('aria-expanded'),'true');assert.match(panel.textContent,/Test member/);
+ control.click();await turn();
+ assert.equal(control.getAttribute('aria-expanded'),'false');assert.ok(panel.classList.contains('hidden'));assert.equal(reads,1);
+ control.click();await turn();await turn();
+ assert.equal(control.getAttribute('aria-expanded'),'true');assert.equal(reads,2);
+ panel.querySelector('[data-hub="attendance"]').click();await turn();await turn();
+ assert.equal(reads,3);
+ control.click();await turn();
+ control.click();await turn();await turn();
+ assert.equal(reads,4);assert.match(panel.textContent,/Remove attendance/);
+ finishOld(json({items:[{person_id:'1',name:'Stale member',response:'going'}]}));
+ await turn();await turn();
+ assert.match(panel.textContent,/Remove attendance/);assert.doesNotMatch(panel.textContent,/Stale member/);
 });
 
 test('event recap prompt closes when the manager snoozes it',async t=>{
