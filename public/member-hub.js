@@ -3,6 +3,10 @@
  const dialog = $('hubDialog');
  const content = $('hubDialogContent');
  const taskDialog = $('hubAssignmentDialog');
+ const recapDialog=document.createElement('dialog');
+ recapDialog.className='modal hub-dialog';
+ recapDialog.setAttribute('aria-label','Event recap');
+ document.body.append(recapDialog);
  const eventTags = {'':'No tag',tmc_hosted:'TMC Hosted',outside_event:'Outside Event',member_hosted:'Member Hosted'};
  const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
@@ -213,6 +217,7 @@
    if (version!==sessionVersion || dashboardPending!==pending) return;
    dashboard = result;
    renderDashboard();
+   if(result.recap&&!document.querySelector('dialog[open]'))showRecap(result.recap);
   } catch {
    if (version===sessionVersion && !dashboard) {
     if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
@@ -382,6 +387,52 @@
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
+ function showRecap(item) {
+  if(recapDialog.open)return;
+  recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2></div><p><strong>'+esc(item.title)+'</strong></p>'+
+   '<p class="muted">Tell us what happened at this event. Use a photo taken at the event, rather than the promotional image. Recaps for public events appear on the website.</p>'+
+   form('recap',textarea('description','End description (120 characters maximum)',item.recap_description,120,true)+
+    photoEditor({has_photo:item.has_recap_photo})+hidden('revision',item.revision)+
+    '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id)+
+   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>';
+  recapDialog.showModal();
+ }
+ async function saveRecap(element,snooze=false) {
+  if(!recapDialog.open||!element?.isConnected||element.dataset.saving)return;
+  element.dataset.saving='true';
+  const id=element.dataset.item,version=sessionVersion;
+  const error=element.querySelector('.hub-form-error');
+  const controls=recapDialog.querySelectorAll('button');
+  for(const control of controls)control.disabled=true;
+  error.textContent='';
+  try{
+   const body=snooze?{snooze:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
+   if(!snooze)applyPhoto(element,body);
+   await request('events/'+id+'/recap','PATCH',body);
+   if(version!==sessionVersion||!element.isConnected||!recapDialog.open)return;
+   recapDialog.close();
+   if(view==='events'&&dialog.open&&!snooze&&(!focused||focused===id))await open('events',focused,true);
+   void refreshDashboard(true);
+  }catch(e){if(element.isConnected)error.textContent=e.message;}
+  finally{delete element.dataset.saving;for(const control of controls)control.disabled=false;}
+ }
+ function applyPhoto(element,body) {
+  const photo=photoSelections.get(element);
+  if(photo?.pending)throw Error('Wait for the photo to finish preparing.');
+  if(photo?.error)throw Error(photo.error);
+  if(element.querySelector('[data-photo-remove]')?.checked)body.photo_data='';
+  else if(photo?.data)body.photo_data=photo.data;
+ }
+ recapDialog.addEventListener('submit',event=>{
+  event.preventDefault();void saveRecap(event.target);
+ });
+ recapDialog.addEventListener('click',event=>{
+  if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),true);
+ });
+ recapDialog.addEventListener('cancel',event=>{
+  event.preventDefault();if(!recapDialog.querySelector('[data-recap-snooze]')?.disabled)void saveRecap(recapDialog.querySelector('form'),true);
+ });
+ recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item) {
   return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
    '<p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
@@ -444,13 +495,14 @@
     (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
- content.addEventListener('toggle',event=>{
+ for(const root of [content,recapDialog]){
+ root.addEventListener('toggle',event=>{
   const panel=event.target;
   if(!panel.matches('[data-photo-resources]')||!panel.open)return;
   const list=panel.querySelector('[data-photo-list]');
   if(!list.hasChildNodes()||list.dataset.retry){delete list.dataset.retry;void showPhotoResources(panel);}
  },true);
- content.addEventListener('change',event=>{
+ root.addEventListener('change',event=>{
   const field=event.target;
   if(field.matches('[data-photo-upload]')&&field.files[0])void chooseEventPhoto(field.form,field.files[0],field.files[0].name);
   if(field.matches('[data-photo-remove]')){
@@ -461,7 +513,7 @@
    }else message.textContent='Current photo will be kept, if one exists.';
   }
  });
- content.addEventListener('click',async event=>{
+ root.addEventListener('click',async event=>{
   const target=event.target.closest('[data-photo-folder],[data-photo-resource]');
   if(!target||target.disabled)return;
   const panel=target.closest('[data-photo-resources]'),form=target.form;
@@ -495,6 +547,7 @@
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});form.querySelector('[data-photo-status]').textContent=error.message;}}
   finally{target.disabled=false;}
  });
+ }
  function activities() {
   const event=view==='events';
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
@@ -580,6 +633,8 @@
     '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
+   (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
+    '<div class="hub-tools">'+button('event-recap',item.recap_description?'Edit event recap':'Add event recap',item.id)+'</div>':'')+
    manage+'</article>';
  }
  function calendarLinks(kind,id) {
@@ -1067,7 +1122,7 @@
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];
-  dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
+  recapDialog.close();recapDialog.replaceChildren();dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
   $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
   for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates']) $(id).replaceChildren();
   extraNotices.replaceChildren();$('hubGettingStarted').classList.add('hidden');
@@ -1076,6 +1131,11 @@
 
  async function action({hub:code,item:id,value},target) {
   if (code==='participation-preferences') return open('onboarding','',false,true);
+  if(code==='event-recap'&&validId(id)&&view==='events'&&data?.canManage){
+   const item=data.item?.id===id?data.item:data.items?.find(event=>event.id===id);
+   if(item)showRecap(item);
+   return;
+  }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if (code==='back') return open(value);
@@ -1439,11 +1499,7 @@
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
     if(section==='events'){
      body.published=body.audience==='all'&&checked('published');
-     const photo=photoSelections.get(element);
-     if(photo?.pending)throw Error('Wait for the photo to finish preparing.');
-     if(photo?.error)throw Error(photo.error);
-     if(element.querySelector('[data-photo-remove]')?.checked)body.photo_data='';
-     else if(photo?.data)body.photo_data=photo.data;
+     applyPhoto(element,body);
     }
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;

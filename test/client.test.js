@@ -3895,6 +3895,50 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(saved.photo_data,'abc=');
 });
 
+test('event recap prompt closes when the manager snoozes it',async t=>{
+ let snoozed=false;
+ const item={id:'81',title:'Completed event',revision:1,recap_description:'',has_recap_photo:false,published:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(snoozed?{}:{recap:item})});
+  if(url==='/api/hub/events/81/recap'&&options?.method==='PATCH'){
+   assert.deepEqual(JSON.parse(options.body),{snooze:true});snoozed=true;return json({ok:true});
+  }
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
+ assert.equal(popup.open,true);
+ assert.equal(popup.querySelector('textarea').maxLength,120);
+ assert.ok(popup.querySelector('[data-photo-upload]'));
+ popup.querySelector('[data-recap-snooze]').click();await turn();await turn();
+ assert.equal(snoozed,true);assert.equal(popup.open,false);
+});
+
+test('saving an event recap refreshes the event list and prevents duplicate requests',async t=>{
+ const item={id:'82',kind:'event',title:'Completed event',description:'Original invitation',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2020-01-01T14:00:00Z',ends_at:'2020-01-01T15:00:00Z',capacity:null,taken:0,revision:1,published:true,recap_description:'',has_recap_photo:false};
+ let writes=0,reads=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'||url==='/api/hub/events?past=1&archived=1'){reads++;return json({items:[item],canManage:true});}
+  if(url==='/api/hub/events/82/recap'&&options?.method==='PATCH'){
+   writes++;const body=JSON.parse(options.body);assert.equal(body.revision,item.revision);
+   item.recap_description=body.description;item.revision++;
+   return json({ok:true});
+  }
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub="event-recap"]').click();
+ const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
+ const form=popup.querySelector('form');
+ form.elements.description.value='A great event.';
+ form.dispatchEvent(new p.w.Event('submit',{cancelable:true,bubbles:true}));
+ form.dispatchEvent(new p.w.Event('submit',{cancelable:true,bubbles:true}));
+ await turn();await turn();await turn();
+ assert.equal(writes,1);assert.equal(reads,2);assert.equal(popup.open,false);
+ p.$('hubDialogContent').querySelector('[data-hub="event-recap"]').click();
+ assert.equal(popup.querySelector('[name="revision"]').value,'2');
+ assert.equal(popup.querySelector('textarea').value,'A great event.');
+});
+
 test('event list cards keep actions in event details',async t=>{
  const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',event_tag:'tmc_hosted',
   location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+30*60000).toISOString(),

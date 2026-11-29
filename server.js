@@ -70,7 +70,7 @@ app.use('/api',restrictOrigin,(req,res,next)=>{
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
-const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17})?\/?$/;
+const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/;
 const eventJson=express.json({limit:'420kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
