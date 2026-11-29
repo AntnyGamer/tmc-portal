@@ -96,22 +96,24 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
  });
  // This read-only feed intentionally excludes participation, meeting links and private events.
  app.get('/tmc-events.json', async (req,res) => {
+  res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url
    FROM hub_activities WHERE kind='event' AND published AND audience='all' AND archived_at IS NULL
    ORDER BY starts_at,id`);
-  res.set('Access-Control-Allow-Origin','*').set('Cache-Control','no-store').json({items:rows});
+  res.set('Access-Control-Allow-Origin','*').json({items:rows});
  });
  app.get('/tmc-event-placeholder.svg', (req,res) => {
   res.set('Cache-Control','public, max-age=86400').type('svg').send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000"><rect width="1000" height="1000" fill="#f2eff6"/><g fill="none" stroke="#756984" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="300" y="340" width="400" height="320" rx="30"/><path d="M300 425h400M395 305v70M605 305v70"/><path d="M390 500h40m50 0h40m50 0h40M390 570h40m50 0h40m50 0h40"/></g></svg>');
  });
  app.get('/tmc-event-photo/:id', async (req,res) => {
+  res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const id=requiredId(req.params.id,safeId);
   const {rows:[item]}=await pool.query(`SELECT photo_data FROM hub_activities WHERE id=$1 AND kind='event'
    AND published AND audience='all' AND archived_at IS NULL AND octet_length(photo_data)>0`,[id]);
   if (!item) return res.sendStatus(404);
-  res.set('Cache-Control','no-store').type('jpeg').send(Buffer.from(item.photo_data,'base64'));
+  res.type('jpeg').send(Buffer.from(item.photo_data,'base64'));
  });
  app.get(PUBLIC_CALENDAR_PATH, async (req, res) => {
   if (!publicCalendarFeed()) return res.sendStatus(404);

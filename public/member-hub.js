@@ -472,7 +472,8 @@
   form.querySelector('[data-photo-status]').textContent='Loading shared photo...';
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
-   if(!response.ok)throw Error('Could not read this shared photo.');
+   if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
+   if(!response.ok){await response.body?.cancel();throw Error('Could not read this shared photo.');}
    const mime=response.headers.get('content-type')?.split(';')[0]||'';
    if(!photoMime.test(mime)||Number(response.headers.get('content-length'))>maxPhotoBytes){
     await response.body?.cancel();throw Error(invalidPhoto);
