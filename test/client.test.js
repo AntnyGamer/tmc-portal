@@ -3892,7 +3892,7 @@ test('event photo selection reads only shared resources and saves a compressed p
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
  const remove=form.querySelector('[data-photo-remove]');
- assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'?');assert.equal(remove.hidden,false);
+ assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'\u00d7');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
  assert.match(form.querySelector('[data-photo-status]').textContent,/No photo selected/);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
