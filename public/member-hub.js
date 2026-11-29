@@ -490,11 +490,22 @@
     if(file.mimeType==='application/vnd.google-apps.folder')folders.push(file);
     else if(photoMime.test(file.mimeType))photos.push(file);
    }
-   const back=(folder?'<button type="button" class="text-btn" data-photo-folder="">Shared Resources root</button>':'')+
-    (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'');
-   list.innerHTML=back+folders.map(file=>'<button type="button" class="text-btn" data-photo-folder="'+esc(file.id)+'">'+esc(file.name)+' (folder)</button>').join('')+
-    photos.map(file=>'<button type="button" class="small-btn" data-photo-resource="'+esc(file.id)+'">'+esc(file.name)+'</button>').join('')+
-    (!folders.length&&!photos.length?'<p class="muted">No compatible photos here.</p>':'')+
+   const path=result.path?.length?result.path:[{id:'',name:'Resources'},...(folder?[{id:folder,name:'Folder'}]:[])];
+   const nav='<nav class="resources-path" aria-label="Photo directory">'+path.map((entry,index)=>{
+    const name=esc(index?entry.name:'Shared Resources');
+    return (index?'<span class="separator" aria-hidden="true">/</span>':'')+
+     (index===path.length-1?'<span aria-current="location">'+name+'</span>':
+      '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
+   }).join('')+'</nav>';
+   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'">'+
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
+    (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
+     '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
+    '</svg><span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
+   list.innerHTML=nav+
+    (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
+     '<p class="muted">No compatible photos here.</p>')+
+    (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'')+
     (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }

@@ -3869,8 +3869,9 @@ test('event photo selection reads only shared resources and saves a compressed p
   if(url==='/api/hub/events/73')return json({item,canManage:true});
   if(url==='/api/resources?scope=member'){
    if(++listRequests===1)return json({configured:false,files:[]});
-   return json({configured:true,files:[{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]});
+   return json({configured:true,path:[{id:'sharedroot123',name:'Resources'}],files:[{id:'eventfolder123',name:'Event photos',mimeType:'application/vnd.google-apps.folder'},{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]});
   }
+  if(url==='/api/resources?scope=member&folder=eventfolder123')return json({configured:true,path:[{id:'sharedroot123',name:'Resources'},{id:'eventfolder123',name:'Event photos'}],files:[{id,name:'Photo.png',mimeType:'image/png'}]});
   if(url==='/api/resources/'+id+'/file?scope=member')return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
  },{withHub:true});
  p.w.createImageBitmap=async()=>({width:1200,height:600,close(){}});
@@ -3889,6 +3890,13 @@ test('event photo selection reads only shared resources and saves a compressed p
  await togglePicker(true);
  assert.equal(listRequests,2);
  assert.equal(picker.querySelectorAll('[data-photo-resource]').length,1);
+ assert.equal(picker.querySelector('.hub-photo-directory').firstElementChild.dataset.photoFolder,'eventfolder123');
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Shared Resources');
+ picker.querySelector('[data-photo-folder="eventfolder123"]').click();await turn();await turn();
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Event photos');
+ picker.querySelector('nav [data-photo-folder=""]').click();await turn();await turn();
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Shared Resources');
+ assert.equal(picker.querySelectorAll('.hub-photo-file').length,2);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
  const remove=form.querySelector('[data-photo-remove]');
