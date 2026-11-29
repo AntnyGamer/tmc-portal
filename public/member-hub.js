@@ -420,8 +420,7 @@
   const photo=photoSelections.get(element);
   if(photo?.pending)throw Error('Wait for the photo to finish preparing.');
   if(photo?.error)throw Error(photo.error);
-  if(element.querySelector('[data-photo-remove]')?.checked)body.photo_data='';
-  else if(photo?.data)body.photo_data=photo.data;
+  if(photo?.data!==undefined)body.photo_data=photo.data;
  }
  recapDialog.addEventListener('submit',event=>{
   event.preventDefault();void saveRecap(event.target);
@@ -435,10 +434,10 @@
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item) {
   return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
-   '<p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
+   '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
+   '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>?</button></div>'+
    '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
-   '<details class="hub-details" data-photo-resources><summary>Choose from shared Resources</summary><div data-photo-list></div></details>'+
-   '<label class="hub-check"><input type="checkbox" data-photo-remove><span>Remove photo</span></label></div>';
+   '<details class="hub-details" data-photo-resources><summary>Choose from shared Resources</summary><div data-photo-list></div></details></div>';
  }
  const photoSelections=new WeakMap();
  const maxPhotoBytes=40*1024*1024;
@@ -461,11 +460,12 @@
  async function chooseEventPhoto(form,blob,label) {
   const message=form.querySelector('[data-photo-status]');
   const selection={pending:true};photoSelections.set(form,selection);
+  form.querySelector('[data-photo-remove]').hidden=false;
   message.textContent='Preparing photo...';
   try{
    const data=await encodeEventPhoto(blob);
    if(photoSelections.get(form)!==selection||!form.isConnected)return;
-   selection.data=data;form.querySelector('[data-photo-remove]').checked=false;
+   selection.data=data;
    message.textContent=label+' selected.';
   }catch(error){
    if(photoSelections.get(form)===selection&&form.isConnected){selection.error=error.message;message.textContent=error.message;}
@@ -505,22 +505,25 @@
  root.addEventListener('change',event=>{
   const field=event.target;
   if(field.matches('[data-photo-upload]')&&field.files[0])void chooseEventPhoto(field.form,field.files[0],field.files[0].name);
-  if(field.matches('[data-photo-remove]')){
-   const message=field.form.querySelector('[data-photo-status]');
-   if(field.checked){
-    photoSelections.delete(field.form);field.form.querySelector('[data-photo-upload]').value='';
-    message.textContent='Photo will be removed when saved.';
-   }else message.textContent='Current photo will be kept, if one exists.';
-  }
  });
  root.addEventListener('click',async event=>{
-  const target=event.target.closest('[data-photo-folder],[data-photo-resource]');
+  const target=event.target.closest('[data-photo-remove],[data-photo-folder],[data-photo-resource]');
   if(!target||target.disabled)return;
-  const panel=target.closest('[data-photo-resources]'),form=target.form;
+  const form=target.form;
+  if(target.hasAttribute('data-photo-remove')){
+   photoSelections.set(form,{data:''});
+   form.querySelector('[data-photo-upload]').value='';
+   form.querySelector('[data-photo-status]').textContent='No photo selected; a placeholder will be used when saved.';
+   target.hidden=true;
+   form.querySelector('[data-photo-upload]').focus();
+   return;
+  }
+  const panel=target.closest('[data-photo-resources]');
   if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
   const pending={pending:true};photoSelections.set(form,pending);
+  form.querySelector('[data-photo-remove]').hidden=false;
   form.querySelector('[data-photo-status]').textContent='Loading shared photo...';
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -618,9 +621,9 @@
   const tools=event&&!expanded?'':responses+calendar;
   const manage=expanded&&data.canManage?
    details(event?'Manage event':'Manage opportunity',
-    '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
+    '<div class="hub-tools"><button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">'+(event?'Attendance &amp; RSVPs':'Manage signups')+'</button>'+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
-    '<div id="hubParticipants"></div>'+
+    '<div id="hubParticipants" class="hidden"></div>'+
     (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item),false,event?'hub-edit-event':'')),false,event?'hub-manage-action':''):'';
   const edit=event&&data.canManage&&!archived&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
@@ -725,11 +728,18 @@
 
  async function participants(id,initialButton) {
   const token=revision,version=sessionVersion,activeView=view;
+  const panel=$('hubParticipants'),control=initialButton||content.querySelector('[data-hub="participants"]');
+  if(!panel||!control)return;
+  if(initialButton&&control.getAttribute('aria-expanded')==='true'){
+   control.setAttribute('aria-expanded','false');panel.classList.add('hidden');panel.replaceChildren();return;
+  }
+  if(!initialButton&&control.getAttribute('aria-expanded')!=='true')return;
   const {items}=await request(activeView+'/'+id+'/participants');
-  if (!fresh(token,version)) return;
+  if (!fresh(token,version)||!panel.isConnected||(!initialButton&&control.getAttribute('aria-expanded')!=='true')) return;
+  control.setAttribute('aria-expanded','true');panel.classList.remove('hidden');
   const event=activeView==='events';
   const archived=Boolean(data?.item?.archived_at);
-  $('hubParticipants').innerHTML=items.map(person=>{
+  panel.innerHTML=items.map(person=>{
    const key=id+'/'+person.person_id;
    const actions=archived?'':event?button('attendance',person.attended_at?'Remove attendance':'Mark attended',key,person.attended_at?'no':'yes'):
     person.response==='pending'?button('decision','Approve',key,'approved')+button('decision','Decline',key,'denied'):
@@ -737,7 +747,7 @@
       button('decision','Withdraw signup',key,'withdrawn'):'';
    return `<div class="hub-entry"><strong>${esc(person.name)}</strong><p class="muted">${esc(labels[person.response])}${person.attended_at?' · Attended':''}</p><div class="hub-tools">${actions}</div></div>`;
   }).join('') || empty('No responses yet.');
-  if (initialButton) $('hubParticipants').firstElementChild?.scrollIntoView?.({block:'nearest'});
+  if (initialButton) panel.firstElementChild?.scrollIntoView?.({block:'nearest'});
  }
 
  function memberCard() {
