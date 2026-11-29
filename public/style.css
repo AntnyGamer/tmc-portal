@@ -448,7 +448,18 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-location-suggestions {position:absolute;z-index:30;inset-inline:0;top:calc(100% + 3px);box-shadow:0 8px 22px #0002}
 .hub-event-actions {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:8px 0}
 .hub-event-actions>.hub-details {margin:0}
-.hub-event-photo-editor [data-photo-list]{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.hub-form>.hub-event-photo{margin-bottom:0}
+.hub-form>.hub-event-photo+.hub-details{margin-top:0}
+.hub-event-photo-editor [data-photo-list]{margin-top:8px;min-width:0}
+.hub-event-photo-editor .resources-path{overflow-wrap:anywhere}
+.hub-event-photo-editor .resources-path>*{min-width:0;max-width:100%}
+.hub-photo-directory{max-height:280px;overflow:auto;border:1px solid var(--hub-border);border-radius:8px}
+.hub-photo-file{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:44px;padding:10px;background:transparent;color:inherit;border:0;text-align:left;font:inherit}
+.hub-photo-file+.hub-photo-file{border-top:1px solid var(--hub-rule)}
+.hub-photo-file:hover{background:var(--hub-soft)}
+.hub-photo-file svg{flex:none;width:20px;height:20px;color:var(--hub-accent)}
+.hub-photo-file svg:last-child{width:16px;height:16px}
+.hub-photo-file span{flex:1;min-width:0;overflow-wrap:anywhere}
 .hub-photo-status-row{display:flex;align-items:center;gap:8px}
 .hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
 .hub-photo-remove{font-size:24px;line-height:1;min-width:32px;min-height:32px;padding:4px}

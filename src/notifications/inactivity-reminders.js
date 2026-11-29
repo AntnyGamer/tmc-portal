@@ -20,7 +20,8 @@ async function recordPortalVisit(pool,personId){
   AND (portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '1 minute'
    OR (email_inactivity_enabled AND (portal_last_visit_at IS NULL OR portal_last_visit_at<=NOW()-INTERVAL '1 minute')))`,[personId]);
 }
-const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 let processing=false;
 async function sendInactivityReminders(pool){
  if(!emailAvailable()||processing)return;

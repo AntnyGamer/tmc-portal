@@ -33,7 +33,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,getMemberResources,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -3861,7 +3861,7 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
 
 test('event photo selection reads only shared resources and saves a compressed photo',async t=>{
  const item={id:'73',kind:'event',title:'Photo test',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true,has_photo:true};
- let saved,listRequests=0;
+ let saved,listRequests=0,folderRequests=0,finishRoot;
  const id='examplephoto123';
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -3869,7 +3869,13 @@ test('event photo selection reads only shared resources and saves a compressed p
   if(url==='/api/hub/events/73')return json({item,canManage:true});
   if(url==='/api/resources?scope=member'){
    if(++listRequests===1)return json({configured:false,files:[]});
-   return json({configured:true,files:[{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]});
+   const result={configured:true,path:[{id:'sharedroot123',name:'Resources'}],files:[{id:'eventfolder123',name:'Event photos',mimeType:'application/vnd.google-apps.folder'},{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]};
+   if(listRequests===2)return new Promise(resolve=>{finishRoot=()=>resolve(json(result));});
+   return json(result);
+  }
+  if(url==='/api/resources?scope=member&folder=eventfolder123'){
+   if(++folderRequests===1)return json({configured:false,files:[]});
+   return json({configured:true,path:[{id:'sharedroot123',name:'Resources'},{id:'eventfolder123',name:'Event photos'}],files:[{id,name:'Photo.png',mimeType:'image/png'}]});
   }
   if(url==='/api/resources/'+id+'/file?scope=member')return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
  },{withHub:true});
@@ -3886,9 +3892,23 @@ test('event photo selection reads only shared resources and saves a compressed p
  await togglePicker(true);
  assert.match(picker.textContent,/Shared Resources are unavailable/);
  await togglePicker(false);
+ const concurrentRoot=p.client.getMemberResources();
  await togglePicker(true);
  assert.equal(listRequests,2);
+ finishRoot();await concurrentRoot;await turn();
  assert.equal(picker.querySelectorAll('[data-photo-resource]').length,1);
+ assert.equal(picker.querySelector('.hub-photo-directory').firstElementChild.dataset.photoFolder,'eventfolder123');
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Shared Resources');
+ picker.querySelector('[data-photo-folder="eventfolder123"]').click();await turn();await turn();
+ assert.match(picker.textContent,/Shared Resources are unavailable/);
+ await togglePicker(false);await togglePicker(true);
+ assert.equal(folderRequests,2);assert.equal(listRequests,2);
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Event photos');
+ await togglePicker(false);await togglePicker(true);
+ assert.equal(folderRequests,2);
+ picker.querySelector('nav [data-photo-folder=""]').click();await turn();await turn();
+ assert.equal(picker.querySelector('[aria-current="location"]').textContent,'Shared Resources');
+ assert.equal(picker.querySelectorAll('.hub-photo-file').length,2);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
  const remove=form.querySelector('[data-photo-remove]');
