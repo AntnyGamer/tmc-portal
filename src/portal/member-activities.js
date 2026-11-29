@@ -126,9 +126,10 @@ const activeSlot = "response IN ('going','approved')";
 
 async function guardCapacity(db, item, personId) {
  if (item.capacity === null) return;
- const {rows:[row]} = await db.query(`SELECT COUNT(*)::int AS count FROM hub_participation
-  WHERE item_id=$1 AND person_id<>$2 AND ${activeSlot}`, [item.id, personId]);
- if (row.count >= item.capacity) throw problem('All available places have been filled.', 409);
+ const {rows:[row]} = await db.query(`SELECT EXISTS (
+  SELECT 1 FROM hub_participation WHERE item_id=$1 AND person_id<>$2 AND ${activeSlot}
+  LIMIT 1 OFFSET $3) AS full`, [item.id, personId, item.capacity-1]);
+ if (row.full) throw problem('All available places have been filled.', 409);
 }
 
 async function participationNotice(db, id, actor, response, revision) {

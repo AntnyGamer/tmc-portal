@@ -100,10 +100,11 @@ function referralQR(link) {
 }
 
 async function profileFor(db, id) {
- const existing = await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id]);
- if (existing.rowCount) return existing.rows[0];
+ const lookup = 'SELECT * FROM hub_profiles WHERE person_id=$1';
+ const {rows:[existing]} = await db.query(lookup, [id]);
+ if (existing) return existing;
  const {rows:[created]} = await db.query('INSERT INTO hub_profiles(person_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING *', [id]);
- return created ?? (await db.query('SELECT * FROM hub_profiles WHERE person_id=$1', [id])).rows[0];
+ return created ?? (await db.query(lookup, [id])).rows[0];
 }
 
 function cardSignature(key, data) {
