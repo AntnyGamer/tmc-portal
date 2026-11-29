@@ -1556,11 +1556,11 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
- assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ assert.equal(manage.open,true);assert.ok(manage.querySelector('[data-hub="participants"]'));
  const edit=card.querySelector('.hub-edit-event');
- assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,manage);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
- assert.equal(manage.querySelector('form[data-hub-form="activity"]'),null);
+ assert.equal(manage.querySelectorAll('form[data-hub-form="activity"]').length,1);
  p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
  assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);
@@ -3847,20 +3847,62 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
  editor.closest('details').open=true;
  editor.elements.title.value=item.title;editor.elements.description.value=item.description;
  editor.elements.starts.value='2027-01-02';editor.elements.starts_time.value='14:00';editor.elements.ends.value='2027-01-02';editor.elements.ends_time.value='15:00';
- editor.elements.location.value=item.location;editor.elements.published.checked=false;
+ editor.elements.location.value=item.location;
+ const publicWarning=editor.querySelector('[data-public-event-warning]');
+ assert.equal(publicWarning.hidden,false);
+ editor.elements.published.checked=false;
+ editor.elements.published.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(publicWarning.hidden,true);
  editor.elements.event_tag.value='outside_event';
  editor.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(posted.published,false);
  assert.equal(posted.event_tag,'outside_event');
 });
 
-test('event list cards group RSVP and calendar actions into collapsed controls',async t=>{
+test('event photo selection reads only shared resources and saves a compressed photo',async t=>{
+ const item={id:'73',kind:'event',title:'Photo test',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true,has_photo:true};
+ let saved,listRequests=0;
+ const id='examplephoto123';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/73'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/73')return json({item,canManage:true});
+  if(url==='/api/resources?scope=member'){
+   if(++listRequests===1)return json({configured:false,files:[]});
+   return json({configured:true,files:[{id,name:'Photo.png',mimeType:'image/png'},{id:'otherfile12345',name:'Text',mimeType:'text/plain'}]});
+  }
+  if(url==='/api/resources/'+id+'/file?scope=member')return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
+ },{withHub:true});
+ p.w.createImageBitmap=async()=>({width:1200,height:600,close(){}});
+ p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){},drawImage(){}});
+ p.w.HTMLCanvasElement.prototype.toDataURL=function(){assert.equal(this.width,1000);assert.equal(this.height,500);return 'data:image/jpeg;base64,abc=';};
+ p.w.location.hash='#event-73';p.activate();await turn();await turn();
+ const form=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
+ const picker=form.querySelector('[data-photo-resources]');
+ const togglePicker=async open=>{
+  const toggled=new Promise(resolve=>picker.addEventListener('toggle',resolve,{once:true}));
+  picker.open=open;await toggled;await turn();
+ };
+ await togglePicker(true);
+ assert.match(picker.textContent,/Shared Resources are unavailable/);
+ await togglePicker(false);
+ await togglePicker(true);
+ assert.equal(listRequests,2);
+ assert.equal(picker.querySelectorAll('[data-photo-resource]').length,1);
+ picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
+ assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
+ form.querySelector('[type=submit]').click();await turn();await turn();
+ assert.equal(saved.photo_data,'abc=');
+});
+
+test('event list cards keep actions in event details',async t=>{
  const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',event_tag:'tmc_hosted',
   location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+30*60000).toISOString(),
   ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events')return json({items:[item],canManage:false,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/51')return json({item,canManage:false});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
@@ -3871,9 +3913,12 @@ test('event list cards group RSVP and calendar actions into collapsed controls',
  urgent.dataset.eventStart=String(Date.now()-60000);
  p.w.TMCHub.onNotificationCounts({});
  assert.equal(urgent.classList.contains('hidden'),true);
- const rsvp=card.querySelector('[data-hub="rsvp"][data-value="going"]');
+ assert.equal(card.querySelector('.hub-event-actions'),null);
+ card.querySelector('.hub-item-link').click();await turn();await turn();
+ const expanded=p.$('hub-item-51');
+ const rsvp=expanded.querySelector('[data-hub="rsvp"][data-value="going"]');
  assert.ok(rsvp);assert.equal(rsvp.closest('details').open,false);
- const calendar=[...card.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
+ const calendar=[...expanded.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
  assert.ok(calendar);assert.equal(calendar.open,false);
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));

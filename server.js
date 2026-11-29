@@ -70,7 +70,11 @@ app.use('/api',restrictOrigin,(req,res,next)=>{
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
-app.use(express.json({limit:'12kb'}));
+const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17})?\/?$/;
+const eventJson=express.json({limit:'420kb'});
+const standardJson=express.json({limit:'12kb'});
+app.use((req,res,next)=>eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
+ eventJson(req,res,next):standardJson(req,res,next));
 const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
