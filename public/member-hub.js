@@ -394,8 +394,11 @@
    '<label class="hub-check"><input type="checkbox" data-photo-remove><span>Remove photo</span></label></div>';
  }
  const photoSelections=new WeakMap();
+ const maxPhotoBytes=40*1024*1024;
+ const photoMime=/^image\/(jpeg|png|webp|gif)$/;
+ const invalidPhoto='Choose a JPEG, PNG, WebP or GIF image up to 40 MB.';
  async function encodeEventPhoto(blob) {
-  if(!blob || blob.size>40*1024*1024 || !/^image\/(jpeg|png|webp|gif)$/.test(blob.type))throw Error('Choose a JPEG, PNG, WebP or GIF image up to 40 MB.');
+  if(!blob || blob.size>maxPhotoBytes || !photoMime.test(blob.type))throw Error(invalidPhoto);
   const image=await createImageBitmap(blob);
   try{
    const ratio=Math.min(1,1000/Math.max(image.width,image.height));
@@ -410,11 +413,10 @@
  }
  async function chooseEventPhoto(form,blob,label) {
   const message=form.querySelector('[data-photo-status]');
-  const selection={};photoSelections.set(form,selection);
+  const selection={pending:true};photoSelections.set(form,selection);
   message.textContent='Preparing photo...';
   try{
-   selection.pending=encodeEventPhoto(blob);
-   const data=await selection.pending;
+   const data=await encodeEventPhoto(blob);
    if(photoSelections.get(form)!==selection||!form.isConnected)return;
    selection.data=data;form.querySelector('[data-photo-remove]').checked=false;
    message.textContent=label+' selected.';
@@ -435,7 +437,7 @@
    const folders=[],photos=[];
    for(const file of result.files){
     if(file.mimeType==='application/vnd.google-apps.folder')folders.push(file);
-    else if(/^image\/(jpeg|png|webp|gif)$/.test(file.mimeType))photos.push(file);
+    else if(photoMime.test(file.mimeType))photos.push(file);
    }
    const back=(folder?'<button type="button" class="text-btn" data-photo-folder="">Shared Resources root</button>':'')+
     (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'');
@@ -472,20 +474,23 @@
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Could not read this shared photo.');
-   const maxBytes=40*1024*1024;
-   if(Number(response.headers.get('content-length'))>maxBytes){await response.body?.cancel();throw Error('Choose an image up to 40 MB.');}
+   const mime=response.headers.get('content-type')?.split(';')[0]||'';
+   if(!photoMime.test(mime)||Number(response.headers.get('content-length'))>maxPhotoBytes){
+    await response.body?.cancel();throw Error(invalidPhoto);
+   }
    const reader=response.body.getReader(),chunks=[];
    let bytes=0;
    try{
     while(true){
      const {done,value}=await reader.read();
      if(done)break;
+     if(photoSelections.get(form)!==pending||!form.isConnected){await reader.cancel();return;}
      bytes+=value.byteLength;
-     if(bytes>maxBytes){await reader.cancel();throw Error('Choose an image up to 40 MB.');}
+     if(bytes>maxPhotoBytes){await reader.cancel();throw Error(invalidPhoto);}
      chunks.push(value);
     }
    }finally{reader.releaseLock();}
-   const blob=new Blob(chunks,{type:response.headers.get('content-type')?.split(';')[0]||''});
+   const blob=new Blob(chunks,{type:mime});
    if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending)await chooseEventPhoto(form,blob,target.textContent);
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});form.querySelector('[data-photo-status]').textContent=error.message;}}
   finally{target.disabled=false;}
