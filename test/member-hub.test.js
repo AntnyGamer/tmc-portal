@@ -247,6 +247,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   t.after(()=>{if(previous===undefined)delete process.env.TMC_PUBLIC_CALENDAR;else process.env.TMC_PUBLIC_CALENDAR=previous;});
   process.env.TMC_PUBLIC_CALENDAR='false';
   assert.equal((await call('/tmc-events.ics')).status,404);
+   assert.equal((await call('/tmc-events.json')).status,404);
   assert.equal((await hub('events','member')).body.publicCalendar,null);
   delete process.env.TMC_PUBLIC_CALENDAR;
   const emptyFeed=await call('/tmc-events.ics');
@@ -256,7 +257,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(eventsResponse.publicCalendar,'/tmc-events.ics');
   assert.equal(Object.hasOwn(eventsResponse,'isAdmin'),false);
   const {published:optOut,...automatic}=event;
-  const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop'});
+  const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop',photo_data:'/9j/AP/Z'});
   assert.equal(item.status,201);
   const id=item.body.item.id;
   const detail=(await hub('events/'+id,'events')).body;
@@ -280,6 +281,16 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const feed=await call('/tmc-events.ics');
   assert.equal(feed.status,200);
   assert.match(feed.body,/SUMMARY:Public TMC workshop/);
+   const website=await call('/tmc-events.json');
+   assert.equal(website.status,200);
+   const visible=website.body.items.find(x=>x.id===id);
+   assert.equal(visible.description,event.description);
+   assert.equal(visible.photo_url,'/tmc-event-photo/'+id);
+   assert.equal(Object.hasOwn(visible,'photo_data'),false);
+   assert.equal((await call(visible.photo_url)).status,200);
+   assert.equal(Object.hasOwn(visible,'meeting_url'),false);
+   assert.equal(Object.hasOwn(visible,'creator_id'),false);
+   assert.ok(!website.body.items.some(x=>x.title.includes('Private')));
   assert.match(feed.body,/LOCATION:Meeting hall/);
   assert.doesNotMatch(feed.body,/Private by choice|Private meeting address/);
   assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
@@ -318,6 +329,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(withdrawn.includes('UID:'+uid));
   assert.match(withdrawn,/STATUS:CANCELLED/);
   assert.doesNotMatch(withdrawn,/New private title|LOCATION:Meeting hall/);
+   assert.equal((await call('/tmc-event-photo/'+id)).status,404);
+   assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',published:true,revision:3})).status,200);
   const republished=(await call('/tmc-events.ics')).body;
   assert.match(republished,/SUMMARY:Public again/);
@@ -326,6 +339,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const cancelled=(await call('/tmc-events.ics')).body;
   assert.ok(cancelled.includes('UID:'+uid));
   assert.match(cancelled,/STATUS:CANCELLED/);
+   assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
  });
 
  await t.test('event tags are validated, visible and editable',async()=>{

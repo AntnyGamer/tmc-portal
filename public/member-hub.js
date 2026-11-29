@@ -273,7 +273,7 @@
    if (focused) {
     const row=$('hub-item-'+focused);
     const editor=section==='events'&&expandForm?row?.querySelector('.hub-edit-event'):null;
-    if(editor)editor.open=true;
+    if(editor){editor.closest('.hub-manage-action').open=true;editor.open=true;}
     const focusTarget=editor?.querySelector('summary')||row;
     focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
@@ -369,7 +369,8 @@
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
    occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone)+
-   check('published','Publish on the public TMC calendar',item?.published??true):
+   check('published','Publish on the public TMC website and calendar',item?.published??true)+
+   '<p class="muted hub-tools-description">Public events display their title, description, location, date and photo. Meeting links remain in the portal.</p>':
    zoneOptions(timeZone,item?.deadline)+
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
@@ -380,10 +381,98 @@
    select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
-   when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||''):'')+details('More options',options)+
+   when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
+    details('Event photo (optional)',photoEditor(item)):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
+ function photoEditor(item) {
+  return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
+   '<p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
+   '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
+   '<details class="hub-details" data-photo-resources><summary>Choose from shared Resources</summary><div data-photo-list></div></details>'+
+   '<label class="hub-check"><input type="checkbox" data-photo-remove><span>Remove photo</span></label></div>';
+ }
+ const photoSelections=new WeakMap();
+ async function encodeEventPhoto(blob) {
+  if(!blob || blob.size>40*1024*1024 || !/^image\/(jpeg|png|webp|gif)$/.test(blob.type))throw Error('Choose a JPEG, PNG, WebP or GIF image up to 40 MB.');
+  const image=await createImageBitmap(blob);
+  try{
+   const ratio=Math.min(1,1000/Math.max(image.width,image.height));
+   const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*ratio));canvas.height=Math.max(1,Math.round(image.height*ratio));
+   const context=canvas.getContext('2d');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height);
+   for(const quality of [.85,.7,.5,.3]){
+    const data=canvas.toDataURL('image/jpeg',quality).split(',')[1];
+    if(data&&data.length<=400000)return data;
+   }
+   throw Error('Photo could not be reduced to the upload limit.');
+  }finally{image.close();}
+ }
+ async function chooseEventPhoto(form,blob,label) {
+  const message=form.querySelector('[data-photo-status]');
+  const selection={};photoSelections.set(form,selection);
+  message.textContent='Preparing photo...';
+  try{
+   selection.pending=encodeEventPhoto(blob);
+   const data=await selection.pending;
+   if(photoSelections.get(form)!==selection||!form.isConnected)return;
+   selection.data=data;form.querySelector('[data-photo-remove]').checked=false;
+   message.textContent=label+' selected.';
+  }catch(error){
+   if(photoSelections.get(form)===selection&&form.isConnected){selection.error=error.message;message.textContent=error.message;}
+  }finally{delete selection.pending;}
+ }
+ async function showPhotoResources(panel,folder='',page=''){
+  const list=panel.querySelector('[data-photo-list]');
+  const token=String((Number(list.dataset.load)||0)+1);list.dataset.load=token;
+  list.textContent='Loading shared Resources...';
+  try{
+   const query=new URLSearchParams({scope:'member'});
+   if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
+   const result=await api('/api/resources?'+query);
+   if(!list.isConnected||list.dataset.load!==token)return;
+   const folders=result.files.filter(file=>file.mimeType==='application/vnd.google-apps.folder');
+   const photos=result.files.filter(file=>/^image\/(jpeg|png|webp|gif)$/.test(file.mimeType));
+   const back=(folder?'<button type="button" class="text-btn" data-photo-folder="">Shared Resources root</button>':'')+
+    (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'');
+   list.innerHTML=back+folders.map(file=>'<button type="button" class="text-btn" data-photo-folder="'+esc(file.id)+'">'+esc(file.name)+' (folder)</button>').join('')+
+    photos.map(file=>'<button type="button" class="small-btn" data-photo-resource="'+esc(file.id)+'">'+esc(file.name)+'</button>').join('')+
+    (!folders.length&&!photos.length?'<p class="muted">No compatible photos here.</p>':'')+
+    (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
+  }catch(error){if(list.isConnected&&list.dataset.load===token)list.textContent=error.message;}
+ }
+ content.addEventListener('toggle',event=>{
+  const panel=event.target;
+  if(panel.matches('[data-photo-resources]')&&panel.open&&!panel.querySelector('[data-photo-list]').hasChildNodes())void showPhotoResources(panel);
+ },true);
+ content.addEventListener('change',event=>{
+  const field=event.target;
+  if(field.matches('[data-photo-upload]')&&field.files[0])void chooseEventPhoto(field.form,field.files[0],field.files[0].name);
+  if(field.matches('[data-photo-remove]')){
+   const message=field.form.querySelector('[data-photo-status]');
+   if(field.checked){
+    photoSelections.delete(field.form);field.form.querySelector('[data-photo-upload]').value='';
+    message.textContent='Photo will be removed when saved.';
+   }else message.textContent='Current photo will be kept, if one exists.';
+  }
+ });
+ content.addEventListener('click',async event=>{
+  const target=event.target.closest('[data-photo-folder],[data-photo-resource]');
+  if(!target||target.disabled)return;
+  const panel=target.closest('[data-photo-resources]'),form=target.form;
+  if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
+  if(!resourcePattern.test(target.dataset.photoResource))return;
+  target.disabled=true;
+  const pending={pending:true};photoSelections.set(form,pending);
+  form.querySelector('[data-photo-status]').textContent='Loading shared photo...';
+  try{
+   const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
+   if(!response.ok)throw Error('Could not read this shared photo.');
+   const blob=await response.blob();
+   if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending)await chooseEventPhoto(form,blob,target.textContent);
+  }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});form.querySelector('[data-photo-status]').textContent=error.message;}}
+  finally{target.disabled=false;}
+ });
  function activities() {
   const event=view==='events';
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
@@ -451,25 +540,26 @@
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
   const calendar=event&&!archived?
    details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
-  const tools=responses+calendar;
+  const tools=event&&!expanded?'':responses+calendar;
   const manage=expanded&&data.canManage?
    details(event?'Manage event':'Manage opportunity',
     '<div class="hub-tools">'+button('participants',event?'Attendance & RSVPs':'Manage signups',item.id)+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants"></div>'+
-    (archived||event?'':details('Edit opportunity details',activityEditor(item))),false,event?'hub-manage-action':''):'';
+    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item),false,event?'hub-edit-event':'')),false,event?'hub-manage-action':''):'';
   const canEditEvent=event&&data.canManage&&!archived;
-  const edit=canEditEvent?(expanded?details('Edit event details',activityEditor(item),false,'hub-edit-event'):
+  const edit=canEditEvent&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3>'+heading+(event?eventBadges(item):'')+(expanded?'':edit)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
+   (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
-   (expanded?edit:'')+manage+'</article>';
+   manage+'</article>';
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
@@ -1228,6 +1318,8 @@
   if(view!=='events') return;
   fields.location.required=fields.mode.value!=='remote';
   fields.meeting_url.required=fields.mode.value!=='in_person';
+  fields.location.closest('.hub-location-field').hidden=fields.mode.value==='remote'&&!fields.location.value;
+  fields.meeting_url.closest('label').hidden=fields.mode.value==='in_person'&&!fields.meeting_url.value;
   const published=fields.namedItem('published');
   if(published)published.closest('label').hidden=fields.audience.value!=='all';
  }
@@ -1322,7 +1414,14 @@
     body.capacity=body.capacity?Number(body.capacity):null;
     if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
-    if(section==='events')body.published=body.audience==='all'&&checked('published');
+    if(section==='events'){
+     body.published=body.audience==='all'&&checked('published');
+     const photo=photoSelections.get(element);
+     if(photo?.pending)throw Error('Wait for the photo to finish preparing.');
+     if(photo?.error)throw Error(photo.error);
+     if(element.querySelector('[data-photo-remove]')?.checked)body.photo_data='';
+     else if(photo?.data)body.photo_data=photo.data;
+    }
     const result=await request(section+(id?'/'+id:''),id?'PATCH':'POST',body);
     if (!fresh(token,version)) return;
     void refreshDashboard(true);

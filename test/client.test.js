@@ -1556,11 +1556,11 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
- assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ assert.equal(manage.open,true);assert.ok(manage.querySelector('[data-hub="participants"]'));
  const edit=card.querySelector('.hub-edit-event');
- assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,manage);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
- assert.equal(manage.querySelector('form[data-hub-form="activity"]'),null);
+ assert.equal(manage.querySelectorAll('form[data-hub-form="activity"]').length,1);
  p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
  assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);
@@ -3854,13 +3854,14 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
  assert.equal(posted.event_tag,'outside_event');
 });
 
-test('event list cards group RSVP and calendar actions into collapsed controls',async t=>{
+test('event list cards keep actions in event details',async t=>{
  const item={id:'51',kind:'event',title:'Community service day',description:'',audience:'all',mode:'in_person',event_tag:'tmc_hosted',
   location:'Hall',meeting_url:'',time_zone:'America/New_York',starts_at:new Date(Date.now()+30*60000).toISOString(),
   ends_at:new Date(Date.now()+90000000).toISOString(),deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events')return json({items:[item],canManage:false,publicCalendar:'/tmc-events.ics'});
+  if(url==='/api/hub/events/51')return json({item,canManage:false});
  },{withHub:true});
  p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
@@ -3871,9 +3872,12 @@ test('event list cards group RSVP and calendar actions into collapsed controls',
  urgent.dataset.eventStart=String(Date.now()-60000);
  p.w.TMCHub.onNotificationCounts({});
  assert.equal(urgent.classList.contains('hidden'),true);
- const rsvp=card.querySelector('[data-hub="rsvp"][data-value="going"]');
+ assert.equal(card.querySelector('.hub-event-actions'),null);
+ card.querySelector('.hub-item-link').click();await turn();await turn();
+ const expanded=p.$('hub-item-51');
+ const rsvp=expanded.querySelector('[data-hub="rsvp"][data-value="going"]');
  assert.ok(rsvp);assert.equal(rsvp.closest('details').open,false);
- const calendar=[...card.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
+ const calendar=[...expanded.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
  assert.ok(calendar);assert.equal(calendar.open,false);
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
