@@ -383,7 +383,7 @@
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public TMC website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are not included in the public feed.</p>'+
-    details('Event photo (optional)',photoEditor(item)):'')+details('More options',options)+
+    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
  }
@@ -477,6 +477,7 @@
  async function showPhotoResources(panel,folder='',page=''){
   const list=panel.querySelector('[data-photo-list]');
   const token=String((Number(list.dataset.load)||0)+1);list.dataset.load=token;
+  list.dataset.folder=folder;list.dataset.page=page;delete list.dataset.retry;
   list.textContent='Loading shared Resources...';
   try{
    const query=new URLSearchParams({scope:'member'});
@@ -484,7 +485,6 @@
    const result=await api('/api/resources?'+query);
    if(!list.isConnected||list.dataset.load!==token)return;
    if(!result.configured){list.textContent='Shared Resources are unavailable.';list.dataset.retry='true';return;}
-   delete list.dataset.retry;
    const folders=[],photos=[];
    for(const file of result.files){
     if(file.mimeType==='application/vnd.google-apps.folder')folders.push(file);
@@ -497,7 +497,7 @@
      (index===path.length-1?'<span aria-current="location">'+name+'</span>':
       '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
    }).join('')+'</nav>';
-   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'">'+
+   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'" aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
     '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
     (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
      '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
@@ -514,7 +514,7 @@
   const panel=event.target;
   if(!panel.matches('[data-photo-resources]')||!panel.open)return;
   const list=panel.querySelector('[data-photo-list]');
-  if(!list.hasChildNodes()||list.dataset.retry){delete list.dataset.retry;void showPhotoResources(panel);}
+  if(!list.hasChildNodes()||list.dataset.retry)void showPhotoResources(panel,list.dataset.folder,list.dataset.page);
  },true);
  root.addEventListener('change',event=>{
   const field=event.target;
