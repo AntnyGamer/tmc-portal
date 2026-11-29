@@ -364,16 +364,12 @@
    input('ends','End date (optional)',endValue.slice(0,10),'type="date"')+
    input('ends_time','End time (optional)',endValue.slice(11),'type="time"'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
-  const options=event?
-   zoneOptions(timeZone,item?.starts_at || item?.deadline)+
+  const options=zoneOptions(timeZone,item?.starts_at || item?.deadline)+
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
-   occurrenceControl('occurrence','Repeated start time',startOccurrence,startValue,timeZone)+
-   occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
-   zoneOptions(timeZone,item?.deadline)+
-   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
-   occurrenceControl('occurrence','Repeated deadline time',startOccurrence,deadlineValue,timeZone)+
-   check('approval_required','Review signups before confirming',item?.approval_required)+
-   check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment);
+   occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
+   (event?occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
+    check('approval_required','Review signups before confirming',item?.approval_required)+
+    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment));
   return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
    textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
    select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
@@ -433,7 +429,8 @@
    if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
    const result=await api('/api/resources?'+query);
    if(!list.isConnected||list.dataset.load!==token)return;
-   if(!result.configured){list.textContent='Shared Resources are unavailable.';return;}
+   if(!result.configured){list.textContent='Shared Resources are unavailable.';list.dataset.retry='true';return;}
+   delete list.dataset.retry;
    const folders=[],photos=[];
    for(const file of result.files){
     if(file.mimeType==='application/vnd.google-apps.folder')folders.push(file);
@@ -445,11 +442,13 @@
     photos.map(file=>'<button type="button" class="small-btn" data-photo-resource="'+esc(file.id)+'">'+esc(file.name)+'</button>').join('')+
     (!folders.length&&!photos.length?'<p class="muted">No compatible photos here.</p>':'')+
     (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
-  }catch(error){if(list.isConnected&&list.dataset.load===token)list.textContent=error.message;}
+  }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
  content.addEventListener('toggle',event=>{
   const panel=event.target;
-  if(panel.matches('[data-photo-resources]')&&panel.open&&!panel.querySelector('[data-photo-list]').hasChildNodes())void showPhotoResources(panel);
+  if(!panel.matches('[data-photo-resources]')||!panel.open)return;
+  const list=panel.querySelector('[data-photo-list]');
+  if(!list.hasChildNodes()||list.dataset.retry){delete list.dataset.retry;void showPhotoResources(panel);}
  },true);
  content.addEventListener('change',event=>{
   const field=event.target;
