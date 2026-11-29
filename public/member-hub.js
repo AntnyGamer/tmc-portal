@@ -398,6 +398,8 @@
   recapDialog.showModal();
  }
  async function saveRecap(element,snooze=false) {
+  if(!recapDialog.open||!element?.isConnected||element.dataset.saving)return;
+  element.dataset.saving='true';
   const id=element.dataset.item,version=sessionVersion;
   const error=element.querySelector('.hub-form-error');
   const controls=recapDialog.querySelectorAll('button');
@@ -407,12 +409,12 @@
    const body=snooze?{snooze:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
    if(!snooze)applyPhoto(element,body);
    await request('events/'+id+'/recap','PATCH',body);
-   if(version!==sessionVersion||!recapDialog.open)return;
+   if(version!==sessionVersion||!element.isConnected||!recapDialog.open)return;
    recapDialog.close();
-   if(view==='events'&&dialog.open&&focused===id&&!snooze)await open('events',id,true);
+   if(view==='events'&&dialog.open&&!snooze&&(!focused||focused===id))await open('events',focused,true);
    void refreshDashboard(true);
   }catch(e){if(element.isConnected)error.textContent=e.message;}
-  finally{for(const control of controls)control.disabled=false;}
+  finally{delete element.dataset.saving;for(const control of controls)control.disabled=false;}
  }
  function applyPhoto(element,body) {
   const photo=photoSelections.get(element);

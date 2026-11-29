@@ -233,7 +233,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item=await lockedActivity(db,actor,id,kind,true);
     if(item.archived_at||new Date(item.ends_at||item.starts_at)>new Date())throw problem('Recaps are available after the event ends.',409);
     if(body.snooze===true){
-     await db.query(`INSERT INTO hub_event_recap_snoozes(item_id,person_id,remind_at) VALUES($1,$2,NOW()+INTERVAL '1 hour')
+     await db.query(`INSERT INTO hub_event_recap_snoozes(item_id,person_id,remind_at)
+      SELECT id,$2,NOW()+INTERVAL '1 hour' FROM hub_activities WHERE id=$1 AND recap_description=''
       ON CONFLICT(item_id,person_id) DO UPDATE SET remind_at=EXCLUDED.remind_at`,[id,actor.personId]);
      return;
     }
@@ -390,7 +391,7 @@ async function notifyParticipants(db, id, kind, reason) {
 async function pendingEventRecap(db,user) {
  if(!canManage(user,'events'))return null;
  const {rows:[item]}=await db.query(`SELECT a.id::text,a.title,a.revision,a.recap_description,
-  (octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.published
+  (octet_length(a.recap_photo_data)>0) AS has_recap_photo
   FROM hub_activities a LEFT JOIN hub_event_recap_snoozes s ON s.item_id=a.id AND s.person_id=$1
   WHERE a.kind='event' AND a.archived_at IS NULL AND a.recap_description=''
    AND COALESCE(a.ends_at,a.starts_at)<=NOW() AND (s.remind_at IS NULL OR s.remind_at<=NOW())

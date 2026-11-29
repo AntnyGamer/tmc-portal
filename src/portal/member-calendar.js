@@ -100,7 +100,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url,
    CASE WHEN COALESCE(ends_at,starts_at)<=NOW() THEN recap_description ELSE '' END AS recap_description,
-   CASE WHEN COALESCE(ends_at,starts_at)<=NOW() AND octet_length(recap_photo_data)>0 THEN '/tmc-event-recap-photo/'||id||'?v='||revision END AS recap_photo_url
+   CASE WHEN COALESCE(ends_at,starts_at)<=NOW() AND recap_description<>'' AND octet_length(recap_photo_data)>0 THEN '/tmc-event-recap-photo/'||id||'?v='||revision END AS recap_photo_url
    FROM hub_activities WHERE kind='event' AND published AND audience='all' AND archived_at IS NULL
    ORDER BY starts_at,id`);
   res.set('Access-Control-Allow-Origin','*').json({items:rows});
@@ -112,7 +112,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const id=requiredId(req.params.id,safeId);
-  const recap=req.path.startsWith('/tmc-event-recap-photo/');
+  const recap=req.path.toLowerCase().startsWith('/tmc-event-recap-photo/');
   const {rows:[item]}=await pool.query(`SELECT CASE WHEN $2 THEN recap_photo_data ELSE photo_data END AS photo_data
    FROM hub_activities WHERE id=$1 AND kind='event' AND published AND audience='all' AND archived_at IS NULL
    AND (NOT $2 OR (COALESCE(ends_at,starts_at)<=NOW() AND recap_description<>''))

@@ -390,8 +390,11 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(publicItem.recap_description,detail.recap_description);
   assert.equal(publicItem.recap_photo_url,'/tmc-event-recap-photo/'+id+'?v=2');
   assert.equal((await fetch(origin+publicItem.recap_photo_url)).status,200);
+  assert.equal((await hub(path,'events','PATCH',{snooze:true})).status,200);
+  assert.equal((await database.query('SELECT item_id FROM hub_event_recap_snoozes WHERE item_id=$1',[id])).rowCount,0);
   assert.equal((await hub(path,'events','PATCH',{description:'Updated recap',revision:2,photo_data:''})).status,200);
   assert.equal((await fetch(origin+publicItem.recap_photo_url)).status,404);
+  assert.equal((await fetch(origin+publicItem.recap_photo_url.replace('tmc-event-recap-photo','TMC-EVENT-RECAP-PHOTO'))).status,404);
   assert.equal((await fetch(origin+publicItem.photo_url)).status,200);
   await hub('events/'+id,'events','DELETE');
   assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
