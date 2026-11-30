@@ -7,10 +7,10 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
   if(!probe)return 'Configured';
   let timer;
   try{
-   await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
+   const result=await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
     timer=setTimeout(()=>reject(Error('Integration check timed out')),timeoutMs);
    })]);
-   return success;
+   return result==='Configured'?'Configured':success;
   }catch{return 'Unavailable';}
   finally{clearTimeout(timer);}
  }
