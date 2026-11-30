@@ -261,7 +261,7 @@
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
    // Load account display preferences alongside the page so deep links never
    // render timestamps or new editors in the wrong time zone.
-   const [result] = await Promise.all([request(path),section==='socials'?null:loadAccountSettings()]);
+   const [result] = await Promise.all([request(path),['socials','rules','offers'].includes(section)?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
     const starts=displayDateParts(new Date(item.starts_at));
@@ -287,7 +287,7 @@
   } catch (error) {
    if(fresh(token,version)){
     status(error.message);
-    content.innerHTML=button('retry-page','Retry');
+    content.innerHTML=button('retry-page','Retry','',expandForm?'expand':'');
    }
   }
  }
@@ -1269,7 +1269,7 @@
    return;
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
-  if(code==='retry-page')return open(view,focused,true);
+  if(code==='retry-page')return open(view,focused,true,value==='expand');
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');

@@ -4424,3 +4424,18 @@ test('activation codes clear on close and late responses cannot appear in anothe
  p.$('personDialog').close();assert.equal(p.$('activationIssuedCode').textContent,'');
  p.$('activationIssuedCode').textContent='stale-code';p.client.screen('locked');assert.equal(p.$('activationIssuedCode').textContent,'');
 });
+
+test('retrying an event edit retains the expanded editor',async t=>{
+ const item={id:'42',kind:'event',title:'Retry event',description:'Test event',mode:'remote',
+  starts_at:'2026-12-01T15:00:00.000Z',ends_at:'2026-12-01T16:00:00.000Z',
+  location:'',meeting_url:'',time_zone:'America/New_York',capacity:null,taken:0};
+ let requests=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/events')return json({items:[item],canManage:true});
+  if(url==='/api/hub/events/42')return ++requests===1?json({error:'Temporary failure'},503):json({item,canManage:true});
+ },{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=events]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub=edit-event]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub=retry-page]').click();await turn();await turn();
+ assert.equal(requests,2);assert.equal(p.$('hubDialogContent').querySelector('.hub-edit-event').open,true);
+});

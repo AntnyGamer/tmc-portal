@@ -18,7 +18,7 @@ function createVideoViewRegistry(){
   if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return null;
   const idKey=key(scope,source.id,source.md5Checksum);
   let slot=entries.get(idKey);
-  if(slot?.deleting){await slot.deleting;slot=entries.get(idKey);}
+  while(slot?.deleting){await slot.deleting;slot=entries.get(idKey);}
   if(!slot){
    slot={key:idKey,scope,source,drive,viewers:new Map(),jobs:0,deleting:null};
    entries.set(idKey,slot);
@@ -29,10 +29,12 @@ function createVideoViewRegistry(){
  function touch(scope,sourceId,checksum,sid,viewId){
   const id=validViewId(viewId);
   if(!id)return false;
-  const slot=entries.get(key(scope,sourceId,checksum)),owner=viewer(sid,id);
+  return renew(entries.get(key(scope,sourceId,checksum)),viewer(sid,id),Date.now());
+ }
+ function renew(slot,owner,now){
   const expiry=slot?.viewers.get(owner);
-  if(!expiry||expiry<=Date.now()){if(expiry)slot.viewers.delete(owner);return false;}
-  slot.viewers.set(owner,Date.now()+VIEW_IDLE_MS);
+  if(!expiry||expiry<=now){if(expiry)slot.viewers.delete(owner);return false;}
+  slot.viewers.set(owner,now+VIEW_IDLE_MS);
   return true;
  }
  function cleanup(slot){
@@ -62,10 +64,11 @@ function createVideoViewRegistry(){
  function keepAlive(scope,sourceId,sid,viewId){
   const id=validViewId(viewId);
   if(!id)return false;
+  const owner=viewer(sid,id),now=Date.now();
   let found=false;
   for(const slot of entries.values()){
    if(slot.scope===scope&&slot.source.id===sourceId)
-    found=touch(scope,sourceId,slot.source.md5Checksum,sid,id)||found;
+    found=renew(slot,owner,now)||found;
   }
   return found;
  }

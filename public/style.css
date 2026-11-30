@@ -807,7 +807,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .icon-control:focus-visible{outline:2px solid var(--portal-accent,#6b347d);outline-offset:2px}
 .icon-control[data-hub=favorite][aria-pressed=true] svg{fill:currentColor}
 .hub-tools .icon-control{width:42px}
-@media(pointer:coarse){.icon-control,.hub-tools .icon-control{width:44px;min-height:44px}}
+@media(pointer:coarse){.icon-control,.hub-tools .icon-control,#app .portal-panel .hub-tools .icon-control{width:44px;min-height:44px}}
 
 .portal-more-group{margin-top:22px}
 .portal-more-group h2{font-size:13px;color:var(--portal-muted);margin:0 0 8px;font-weight:650}
