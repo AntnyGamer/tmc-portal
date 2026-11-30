@@ -163,6 +163,12 @@ async function lockedActivity(db, actor, id, kind, manage) {
  return item;
 }
 
+async function lockedEditableActivity(db, actor, id, kind) {
+ const item = await lockedActivity(db, actor, id, kind, true);
+ if (item.archived_at) throw problem('This item is archived.', 409);
+ return item;
+}
+
 async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
  const fields = summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response' :
@@ -272,8 +278,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const id = requiredId(req.params.id, safeId);
    const values = activityInput(req.body || {}, kind);
    await transaction(pool, req.user, async (db, actor) => {
-    const item = await lockedActivity(db, actor, id, kind, true);
-    if (item.archived_at) throw problem('This item is archived.', 409);
+    const item = await lockedEditableActivity(db, actor, id, kind);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
@@ -346,8 +351,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const id = requiredId(req.params.id, safeId);
    const person = requiredId(req.params.person, safeId);
    await transaction(pool, req.user, async (db, actor) => {
-    const item = await lockedActivity(db, actor, id, kind, true);
-    if (item.archived_at) throw problem('This item is archived.', 409);
+    const item = await lockedEditableActivity(db, actor, id, kind);
     const {rows:[p]} = await db.query(`SELECT p.response,p.task_id::text,member.is_active,member.portal_type,member.is_admin
      FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1 AND p.person_id=$2`, [id, person]);
     if (!p) throw problem('Participant not found.', 404);
