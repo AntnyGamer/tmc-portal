@@ -4204,7 +4204,7 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
 
-test('rules and offers open from More and existing links without adding sidebar entries',async t=>{
+test('rules and offers open from existing links and both navigation menus',async t=>{
  let acknowledged=false;
  const rules=require('../content/member-rules.json');
  const p=await portal(t,(url,options)=>{
@@ -4216,8 +4216,8 @@ test('rules and offers open from More and existing links without adding sidebar 
  p.activate();
  const d=p.w.document,content=p.$('hubDialogContent');
  assert.equal(d.getElementById('rulesAcknowledge'),null,'Rules are acknowledged only on the rules page');
- assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
- assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
+ assert.ok(d.querySelector('.portal-sidebar [data-page-link="rules"]'));
+ assert.ok(d.querySelector('.portal-sidebar [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
  d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
@@ -4390,12 +4390,25 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
  assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library","resources"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ const sidebar=p.w.document.querySelector('.portal-sidebar');
+ const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
+ const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
+ const links=group=>[...group.querySelectorAll('[data-page-link]')].map(link=>[link.dataset.pageLink,link.textContent,link.getAttribute('href'),link.hidden]);
+ assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.map(group=>[group.querySelector('h2').textContent,links(group)]));
+ assert.ok(desktopGroups.every(group=>group.open));
+ assert.equal(sidebar.querySelectorAll('[data-page-link=signout]').length,1);
+ const community=desktopGroups[1],summary=community.querySelector('summary');
+ summary.click();assert.equal(community.open,false);
+ assert.equal(desktopGroups[0].open,true);
+ summary.click();assert.equal(community.open,true);
+ summary.click();assert.equal(community.open,false);
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,false);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,false);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,true);
  assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));assert.ok(more.querySelector('[data-page-link=offers]'));
  more.querySelector('[data-page-link=socials]').click();await turn();await turn();
  const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');
+ assert.equal(community.open,true,'Navigation to a page reveals its desktop category');
  assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
  assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
@@ -4404,6 +4417,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
+ assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
