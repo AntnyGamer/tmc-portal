@@ -4411,5 +4411,9 @@ test('activation codes clear on close and late responses cannot appear in anothe
  assert.equal(p.$('activationIssuedCode').textContent,'');
  assert.equal(p.$('activationIssued').classList.contains('hidden'),true);
  p.$('activationIssuedCode').textContent='654321';p.$('activationIssued').classList.remove('hidden');
+ p.$('personPassword').value='new-password';
+ p.$('personDialog').dispatchEvent(new p.w.Event('close'));
+ assert.equal(p.$('activationIssuedCode').textContent,'654321');assert.equal(p.$('personPassword').value,'new-password');
  p.$('personDialog').close();assert.equal(p.$('activationIssuedCode').textContent,'');
+ p.$('activationIssuedCode').textContent='stale-code';p.client.screen('locked');assert.equal(p.$('activationIssuedCode').textContent,'');
 });
