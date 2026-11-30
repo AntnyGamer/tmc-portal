@@ -28,7 +28,6 @@ const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announceme
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
-for(const page of ['rules','offers'])portalLinks.set(page,document.querySelector('#app a[data-page-link='+page+']'));
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
@@ -54,7 +53,11 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   $('portalPageTitle').textContent=portalPages[page];
   for(const item of app.querySelectorAll('[data-page-link]')){
    const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
-   if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
+   if(active){
+    item.setAttribute('aria-current','page');
+    const group=item.closest('.portal-nav-group');
+    if(group)group.open=true;
+   }else item.removeAttribute('aria-current');
   }
  }
  for(const id of portalPanelIds){
@@ -238,6 +241,11 @@ function resetPagedCollection(cache,key='items'){
  }
 }
 
+function resetTaskHistory(){
+ resetPagedCollection(archive,'tasks');
+ resetPagedCollection(trash);
+ resetPagedCollection(activity);
+}
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const controlIcons=Object.freeze({"refresh":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","folder":"M3 6h7l2 2h9v12H3z","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7"});
@@ -369,9 +377,7 @@ function clearPrivateData(){
  $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
- resetPagedCollection(archive,'tasks');
- resetPagedCollection(trash);
- resetPagedCollection(activity);
+ resetTaskHistory();
  Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
@@ -592,9 +598,7 @@ async function loadOverview({background=false}={}){
  }
  state.people=d.people;state.tasks=d.tasks;state.ranks=d.ranks;
  if(archiveChanged){
-  resetPagedCollection(archive,'tasks');
-  resetPagedCollection(trash);
-  resetPagedCollection(activity);
+  resetTaskHistory();
  }
  render();window.TMCContent?.onRender();window.TMCHub?.onRender();
  if(firstOverview&&location.pathname!=='/'&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home')restorePortalRoute();
@@ -1286,6 +1290,10 @@ function renderResourceFiles(){
  const hideEmptyMessage=matched>0||resources.files.length===0;
  if(resources.emptyMessage.hidden!==hideEmptyMessage)resources.emptyMessage.hidden=hideEmptyMessage;
 }
+function applyResourceSort(){
+ if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
+ else sortResourceCards();
+}
 function sortResourceCards(){
  const order=$('resourcesSort').value;
  if(resources.nextPageToken||resources.renderedOrder===order||!resources.emptyMessage)return;
@@ -1545,8 +1553,7 @@ async function loadResources(){
    else $('resourcesMessage').innerHTML='<span class="portal-empty-state">'+(folderId?'This folder is empty.':'No resources have been added yet.')+'</span>';
   renderResourceFiles();
   if(scope==='member'&&!folderId)window.TMCContent?.onResources();
-  if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
-  else sortResourceCards();
+  applyResourceSort();
  }catch(error){
   if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
  }
@@ -1656,10 +1663,7 @@ $('resourcesPath').addEventListener('click',event=>{
  void openResourceFolder(id);
 });
 $('resourcesSearch').addEventListener('input',renderResourceFiles);
-$('resourcesSort').addEventListener('change',()=>{
- if(resources.nextPageToken&&$('resourcesSort').value!=='name-asc')void loadMoreResources();
- else sortResourceCards();
-});
+$('resourcesSort').addEventListener('change',applyResourceSort);
 $('resourcesRefresh').addEventListener('click',loadResources);
 $('resourcesMore').addEventListener('click',loadMoreResources);
 $('resourcesHistoryPanel').addEventListener('toggle',()=>{

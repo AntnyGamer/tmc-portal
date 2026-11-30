@@ -76,10 +76,11 @@ function createVideoViewRegistry(){
  function close(scope,sourceId,sid,viewId){
   const id=validViewId(viewId);
   if(!id)return false;
+  const owner=viewer(sid,id);
   let removed=false;
   for(const slot of entries.values()){
    if(slot.scope!==scope||slot.source.id!==sourceId)continue;
-   removed=slot.viewers.delete(viewer(sid,id))||removed;
+   removed=slot.viewers.delete(owner)||removed;
    void cleanup(slot);
   }
   return removed;
