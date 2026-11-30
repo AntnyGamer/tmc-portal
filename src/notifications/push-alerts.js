@@ -54,7 +54,7 @@ function parsePushEndpoint(value){
 }
 const validEndpoint=value=>parsePushEndpoint(value)!==null;
 function validEncryptionKeys(keys){
- if(!keys||!/^[A-Za-z0-9_-]{87}$/.test(keys.p256dh)||!/^[A-Za-z0-9_-]{22}$/.test(keys.auth))return false;
+ if(typeof keys?.p256dh!=='string'||typeof keys.auth!=='string'||!/^[A-Za-z0-9_-]{87}$/.test(keys.p256dh)||!/^[A-Za-z0-9_-]{22}$/.test(keys.auth))return false;
  try{
   const publicKey=Buffer.from(keys.p256dh,'base64url');
   return publicKey[0]===4&&crypto.ECDH.convertKey(publicKey,'prime256v1').equals(publicKey);

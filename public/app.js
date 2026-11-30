@@ -348,10 +348,10 @@ function clearPrivateData(){
  resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  resetResourceListing();
- $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
- $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
+ resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
@@ -1615,11 +1615,16 @@ async function loadResourceActivity(more=false,refresh=false){
   }
  }
 }
+function updateResourceScopeControl(){
+ const select=$('resourcesScope');
+ select.classList.toggle('hidden',!state.admin);
+ select.querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+}
 $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
  resources.scope='member';resources.folderId=null;resources.path=[];$('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
- $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+ updateResourceScopeControl();
  showPortalPage($('resourcesDialog'),'library');
  loadResources();
  if(state.admin&&$('resourcesHistoryPanel').open)void loadResourceActivity();
@@ -1955,11 +1960,10 @@ $('emailPendingResend').addEventListener('click',async()=>{
   if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
-async function openEmailPreferences(setupPrompt=false){
+async function openEmailPreferences(){
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
- $('emailSkip').classList.toggle('hidden',!setupPrompt);
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailInactivityEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
@@ -1969,12 +1973,12 @@ async function openEmailPreferences(setupPrompt=false){
   $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
   $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
   $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
-let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false;
+let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false,setupEmailLoaded=false;
 let deferredInstallPrompt=null;
 window.addEventListener('beforeinstallprompt',event=>{
  event.preventDefault();
@@ -2103,30 +2107,49 @@ $('pushDisable').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
+function resetSetupEmail(email=''){
+ const existing=Boolean(email);
+ $('setupEmailLabel').classList.toggle('hidden',existing);
+ $('setupEmailAddress').classList.toggle('hidden',existing);
+ $('setupEmailAddress').readOnly=existing;
+ $('setupEmailAddress').value=email;
+ $('setupExistingEmail').classList.toggle('hidden',!existing);
+ $('setupExistingEmail').textContent=existing?'Email alerts will use '+email+'.':'';
+ $('setupEmailConfirmation').classList.toggle('hidden',existing);
+}
 async function openNotificationSetup(){
  if(!authenticated()||$('notificationSetupDialog').open)return;
  emailPromptShownFor=state.personId;
- const version=sessionVersion;
- setupPushPublicKey=null;setupEmailAvailable=false;
- $('notificationSetupForm').reset();
+ setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
+ $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
- $('notificationSetupSave').disabled=true;
- $('notificationSetupMessage').textContent='Checking notification options…';
  $('notificationSetupDialog').showModal();
+ await loadNotificationSetupOptions();
+}
+async function loadNotificationSetupOptions(){
+ const version=sessionVersion,button=$('notificationSetupSave');
+ button.disabled=true;button.textContent='Save preferences';
+ $('notificationSetupMessage').textContent='Checking notification options…';
  const [email,push]=await Promise.all([
   refreshEmailStatus(),
   api('/api/push').catch(()=>null)
  ]);
  if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
- setupEmailAvailable=Boolean(email?.configured);
+ setupEmailLoaded=Boolean(email);
+ if(!setupEmailLoaded){
+  $('notificationSetupMessage').textContent='Could not load email preferences. Retry, or skip setup for now.';
+  button.textContent='Retry';button.disabled=false;return;
+ }
+ setupEmailAvailable=Boolean(email.configured);
  setupPushPublicKey=push?.configured?push.publicKey:null;
- $('setupEmailAddress').value=email?.pending||email?.email||'';
+ resetSetupEmail(email?.email&&!email.pending?email.email:'');
+ if(email?.pending)$('setupEmailAddress').value=email.pending;
  const warnings=[];
  if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
  $('notificationSetupMessage').textContent=warnings.join(' ');
- $('notificationSetupSave').disabled=false;
+ button.disabled=false;
 }
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
@@ -2148,6 +2171,7 @@ $('notificationSetupSkip').addEventListener('click',async()=>{
 $('notificationSetupForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('notificationSetupSave').disabled)return;
+ if(!setupEmailLoaded){void loadNotificationSetupOptions();return;}
  const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked,emailInactivity=$('setupInactivityEmail').checked;
  const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
  const emailRequested=emailTasks||emailAnnouncements||emailInactivity,pushRequested=pushTasks||pushAnnouncements;
@@ -2173,6 +2197,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
     email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements,inactivityEnabled:emailInactivity
    })});
+   if(version!==sessionVersion)return;
    emailStatusRevision++;emailStatusRequest=null;
    showPendingEmail(emailResult);
   }else{
@@ -2180,18 +2205,22 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    if(emailRequested)warnings.push('Email alerts are not configured. Enable them later in Settings.');
   }
  }catch(error){emailFailed=true;warnings.push('Email settings: '+error.message);}
+ if(version!==sessionVersion)return;
  if(pushRequested){
   if(!setupPushPublicKey)warnings.push('Push alerts are not configured on the server.');
   else if(!pushSupported())warnings.push('Push not enabled on this device. Add the portal to your Home Screen and enable it in Settings.');
   else{
    try{
     const permission=await permissionPromise;
+    if(version!==sessionVersion)return;
     if(permission!=='granted')warnings.push('Push permission was not granted. Enable it in your browser settings.');
     else{
      const {registration,subscription:existing}=await currentPushSubscription();
+     if(version!==sessionVersion)return;
      const subscription=existing||await registration.pushManager.subscribe({
       userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(setupPushPublicKey)
      });
+     if(version!==sessionVersion)return;
      await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
       endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements,
       keys:subscription.toJSON?.().keys
@@ -2211,13 +2240,6 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
   }
   button.disabled=false;$('notificationSetupSkip').disabled=false;
  }
-});
-$('emailSkip').addEventListener('click',async()=>{
- if(!authenticated())return;
- const version=sessionVersion;const button=$('emailSkip');button.disabled=true;
- try{await api('/api/email-preferences/skip',{method:'POST'});if(version!==sessionVersion)return;state.needsEmailPrompt=false;$('emailDialog').close();}
- catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
- finally{button.disabled=false;}
 });
 $('emailForm').addEventListener('submit',async event=>{
  event.preventDefault();

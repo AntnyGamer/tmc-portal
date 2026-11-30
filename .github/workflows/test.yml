@@ -37,6 +37,10 @@ jobs:
         env:
           VIDEO_WORKER_ORIGIN: https://video.example
           VIDEO_WORKER_SHARED_SECRET: synthetic-video-worker-key-for-install-tests
+          RENDER_GIT_BRANCH: main
+          RENDER_IS_PULL_REQUEST: "false"
+          WIX_MEMBERSHIP_API_KEY: synthetic-wix-read-key-for-install-tests
+          WIX_APPLICATION_REVIEW_API_KEY: synthetic-wix-write-key-for-install-tests
       - name: Verify immutable frontend assets
         run: |
           node - <<'NODE'

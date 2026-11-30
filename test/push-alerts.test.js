@@ -164,6 +164,8 @@ test('encrypted push delivers an opaque deep link using the registered browser k
  assert.ok(validEncryptionKeys(keys));
  assert.equal(validEncryptionKeys({...keys,p256dh:Buffer.alloc(65).toString('base64url')}),false);
  assert.equal(validEncryptionKeys({...keys,auth:'invalid'}),false);
+ assert.equal(validEncryptionKeys({...keys,auth:[keys.auth]}),false);
+ assert.equal(validEncryptionKeys({...keys,p256dh:[keys.p256dh]}),false);
  const destination='/#hub-notice-128';
  const mock=t.mock.method(global,'fetch',async (url,options)=>{
   assert.equal(url,ENDPOINT);

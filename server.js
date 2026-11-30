@@ -372,7 +372,7 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_address,p.email_pending,p.email_prompt_dismissed_at,p.email_inactivity_enabled,p.is_active,p.other_label,p.roles
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_pending,p.email_prompt_dismissed_at,p.email_inactivity_enabled,p.is_active,p.other_label,p.roles
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
@@ -386,7 +386,7 @@ async function session(req,res,next){
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
    }
-   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_pending&&!row.email_prompt_dismissed_at};
    return next();
   }
   clearSession(res);req.user=null;next();
@@ -1121,7 +1121,7 @@ app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try
   announcementsEnabled:Boolean(preference.email_announcements_enabled),inactivityEnabled:Boolean(preference.email_inactivity_enabled),pending,
   pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),pendingInactivity:Boolean(preference.email_pending_inactivity),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
-  prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
+  prompt:!preference.email_prompt_dismissed_at&&!pending});
 }catch(error){next(error);}});
 app.post('/api/email-preferences/skip',session,requireMember,async(req,res,next)=>{try{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
@@ -1501,26 +1501,26 @@ if(require.main===module)initDb().then(()=>{
  const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
- let pushRunning=false;
- async function pushTick(){
-  if(pushRunning)return;
-  pushRunning=true;
+ let remindersRunning=false;
+ async function reminderTick(){
+  if(remindersRunning)return;
+  remindersRunning=true;
   try{
-   await Promise.all([queueDeadlineReminders(pool),queueEventReminders(pool)]);
+   await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
    await sendPendingPushes(pool);
-  }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
-  finally{pushRunning=false;}
+  }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
+  finally{remindersRunning=false;}
  }
- const pushTimer=pushAvailable()?setInterval(pushTick,60_000):null;
- pushTimer?.unref();
- if(pushAvailable())setTimeout(pushTick,5000).unref();
+ const reminderTimer=pushAvailable()||emailAvailable()?setInterval(reminderTick,60_000):null;
+ reminderTimer?.unref();
+ if(reminderTimer)setTimeout(reminderTick,5000).unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(emailTick,2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

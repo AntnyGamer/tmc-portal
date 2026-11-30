@@ -710,7 +710,23 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(person.email_enabled,false);
   assert.equal(person.password_hash,null);
   const code=deliveries[1].text.match(/activation code is (\d{6})/)[1];
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'})).status,200);
+  const activated=await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'});
+  assert.equal(activated.status,200);
+  credentials.wix=activated.cookie;
+  assert.equal((await call('/api/session','wix')).body.emailPrompt,true);
+  const prefs=(await call('/api/email-preferences','wix')).body;
+  assert.equal(prefs.email,approved.loginEmail);
+  assert.equal(prefs.prompt,true);
+  assert.equal(prefs.enabled,false);
+  const envKeys=['RESEND_API_KEY','EMAIL_FROM'],previous=envKeys.map(k=>process.env[k]);
+  try{
+   process.env.RESEND_API_KEY='synthetic-only';process.env.EMAIL_FROM='test@example.invalid';
+   const result=await call('/api/email-preferences','wix','POST',{email:prefs.email,enabled:true,announcementsEnabled:true,inactivityEnabled:false});
+   assert.equal(result.status,200);assert.equal(result.body.verified,true);assert.equal(result.body.pending,undefined);
+   assert.equal((await call('/api/session','wix')).body.emailPrompt,false);
+   const saved=(await call('/api/email-preferences','wix')).body;
+   assert.equal(saved.enabled,true);assert.equal(saved.announcementsEnabled,true);assert.equal(saved.pending,'');assert.equal(saved.prompt,false);
+  }finally{envKeys.forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];});}
   const {rows:[referral]}=await database.query('SELECT status FROM hub_referrals WHERE referred_id=$1',[person.id]);
   assert.equal(referral.status,'approved');
   assert.equal((await database.query("SELECT count(*)::int AS count FROM people WHERE name='Wix Applicant'")).rows[0].count,1);
