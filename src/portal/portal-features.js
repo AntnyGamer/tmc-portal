@@ -59,10 +59,6 @@ function validateAnnouncement(body){
  typeof body?.requires_ack!=='boolean'||typeof body?.pinned!=='boolean')throw bad('Enter a title, body, audience and valid announcement options.');
  return {title,body:text,audience,requires_ack:body.requires_ack,pinned:body.pinned};
 }
-function rulesVersion(){
- const v=String(process.env.MEMBER_RULES_VERSION||'1');
- return /^[a-zA-Z0-9._-]{1,40}$/.test(v)?v:'1';
-}
 function scopeFrom(request){
  const scope=request.query?.scope??'member';
  if(!['member','admin'].includes(scope))throw bad('Unknown resource section.');

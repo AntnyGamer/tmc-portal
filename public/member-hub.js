@@ -1009,7 +1009,7 @@
  }
  function memberOffers() {
   return (state.admin&&data.items.length<10?offerEditor():'')+
-   (data.items.length?'<div class="hub-offer-list">'+data.items.map((item,i)=>'<figure class="hub-panel hub-offer"><img src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption>'+
+   (data.items.length?'<div class="hub-offer-list">'+data.items.map((item,i)=>'<figure class="hub-panel hub-offer"><img loading="lazy" decoding="async" src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption>'+
    (state.admin?'<div class="hub-offer-editor">'+offerEditor(item)+'<div class="hub-tools">'+
     (i?button('offer-action','Move up',item.id,'up'):'')+(i<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
     button('offer-action','Remove',item.id,'remove')+'</div></div>':'')+'</figure>').join('')+'</div>':empty('No member offers are currently listed.'));
@@ -1700,7 +1700,7 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;if(view==='applications')data=null;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};

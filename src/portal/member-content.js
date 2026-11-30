@@ -1,5 +1,6 @@
 'use strict';
 const path=require('node:path');
+const {isDeepStrictEqual}=require('node:util');
 const express=require('express');
 const crypto=require('node:crypto');
 const {problem,field}=require('./member-hub-common');
@@ -42,6 +43,10 @@ function validateImage(value){
  if(!mime)throw problem('Choose a PNG, JPEG or WebP image.');
  return {image:value,mime};
 }
+async function getRulesToken(pool,scope){
+ const {rows:[row]}=await pool.query("SELECT ack_token FROM portal_member_content WHERE scope=$1 AND kind='rules'",[scope]);
+ return row?.ack_token||'';
+}
 async function getContent(pool,scope,kind){
  const {rows:[row]}=await pool.query('SELECT revision,body,ack_token FROM portal_member_content WHERE scope=$1 AND kind=$2',[scope,kind]);
  return row||{revision:0,body:kind==='rules'?defaultRules:defaultOffers,ack_token:''};
@@ -59,20 +64,21 @@ async function saveContent(pool,scope,kind,current,body,token,user){
 function registerMemberContent(app,{pool,member,admin,changes}){
  const scope=contentScope(),ackId=scope==='production'?'wix-member-rules':'wix-member-rules-'+scope;
  app.get('/api/rules/acknowledgments',...admin,async(req,res)=>{
-  const current=await getContent(pool,scope,'rules'),version=rulesVersion(current.ack_token);
+  const version=rulesVersion(await getRulesToken(pool,scope));
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules' AND k.item_id=$2 AND k.revision=$1
    WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL ORDER BY p.name`,[version,ackId]);
   res.json({people:rows,version});
  });
  app.get(['/api/rules','/api/hub/rules'],...member,async(req,res)=>{
-  const current=await getContent(pool,scope,'rules'),version=rulesVersion(current.ack_token);
+  const current=req.path.startsWith('/api/hub/')?await getContent(pool,scope,'rules'):null;
+  const version=rulesVersion(current?current.ack_token:await getRulesToken(pool,scope));
   const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id=$3 AND revision=$2",[req.user.personId,version,ackId]);
   res.json({url:'/member-rules',version,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null,
-   ...(req.path==='/api/hub/rules'?{rules:current.body,revision:current.revision}:{})});
+   ...(current?{rules:current.body,revision:current.revision}:{})});
  });
  app.post('/api/rules/acknowledge',...member,async(req,res)=>{
-  const current=await getContent(pool,scope,'rules'),version=rulesVersion(current.ack_token);
+  const version=rulesVersion(await getRulesToken(pool,scope));
   if(req.body?.version!==undefined&&req.body.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
   await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
    VALUES($1,'rules',$3,$2) ON CONFLICT(person_id,kind,item_id)
@@ -84,7 +90,7 @@ function registerMemberContent(app,{pool,member,admin,changes}){
   checkRevision(req.body,current);
   if(typeof req.body.requireAcknowledgment!=='boolean')throw problem('Choose whether to require renewed acknowledgment.');
   const rules=validatedRules(req.body.rules);
-  if(!req.body.requireAcknowledgment&&JSON.stringify(rules)===JSON.stringify(current.body))return res.json({ok:true});
+  if(!req.body.requireAcknowledgment&&isDeepStrictEqual(rules,current.body))return res.json({ok:true});
   const token=req.body.requireAcknowledgment?crypto.randomBytes(8).toString('hex'):current.ack_token;
   await saveContent(pool,scope,'rules',current,rules,token,req.user);
   if(scope==='production')await changes(req.user,'member_rules_updated','Member rules',req.body.requireAcknowledgment?'Renewed acknowledgment required':'');

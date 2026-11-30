@@ -4230,3 +4230,60 @@ test('rules and offers open from existing links without adding sidebar entries',
  assert.deepEqual([...content.querySelectorAll('img')].map(x=>x.getAttribute('src')),['/api/hub/offers/recruitment/image','/api/hub/offers/donation/image']);
  p.client.screen('locked');assert.equal(content.textContent,'');
 });
+test('rule editor preserves unsaved edits during reordering and saves the requested acknowledgment choice',async t=>{
+ const original=require('../content/member-rules.json');
+ let rules=original,rev=0,submitted;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/rules'&&options.method==='PATCH'){submitted=JSON.parse(options.body);rules=submitted.rules;rev++;return json({ok:true});}
+  if(url==='/api/hub/rules')return json({rules,revision:rev,version:'1',acknowledged:false});
+  if(url==='/api/rules')return json({version:'1',acknowledged:false});
+ },{withHub:true,withContent:true});
+ p.activate();
+ p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
+ const rows=form.querySelector('[data-rule-rows]');
+ rows.firstElementChild.querySelector('[name="text"]').value='Updated example rule.';
+ rows.firstElementChild.querySelector('[data-value="down"]').click();
+ form.querySelector('[data-hub="rule-add"]').click();
+ const last=rows.lastElementChild;
+ last.querySelector('[name="label"]').value='New rule';
+ last.querySelector('[name="text"]').value='New guidance.';
+ form.querySelector('[name="requireAcknowledgment"]').checked=true;
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();await turn();
+ assert.equal(submitted.revision,0);
+ assert.equal(submitted.rules.items[1].text,'Updated example rule.');
+ assert.equal(submitted.rules.items.at(-1).label,'New rule');
+ assert.equal(submitted.requireAcknowledgment,true);
+ assert.match(content.textContent,/Updated example rule/);
+});
+test('offer editor supports title updates, removal confirmation and admin-only editing',async t=>{
+ let items=[{id:'recruitment',title:'Original'},{id:'donation',title:'Second'}],revision=0,updates=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/offers'&&options.method==='PATCH'){
+   const body=JSON.parse(options.body);updates.push(body);revision++;
+   if(body.action==='update')items=items.map(x=>x.id===body.id?{...x,title:body.title}:x);
+   if(body.action==='remove')items=items.filter(x=>x.id!==body.id);
+   return json({ok:true});
+  }
+  if(url==='/api/hub/offers')return json({items,revision});
+ },{withHub:true});
+ p.activate();
+ p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const form=content.querySelector('[data-hub-form="offer-edit"][data-item="recruitment"]');
+ form.querySelector('[name="title"]').value='Updated title';
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();await turn();
+ assert.deepEqual(updates[0],{revision:0,action:'update',id:'recruitment',title:'Updated title'});
+ p.w.confirm=()=>false;
+ content.querySelector('[data-hub="offer-action"][data-value="remove"]').click();await turn();
+ assert.equal(updates.length,1);
+ p.w.confirm=()=>true;
+ content.querySelector('[data-hub="offer-action"][data-value="remove"]').click();await turn();await turn();
+ assert.equal(items.length,1);
+ p.client.screen('locked');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.screen('member');
+ p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ assert.equal(content.querySelector('[data-hub-form="offer-edit"]'),null);
+ assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
+});

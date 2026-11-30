@@ -279,6 +279,8 @@ test('administrators edit rules with optional acknowledgment resets and stale-wr
  assert.deepEqual(current.rules,updated);
  assert.equal(current.acknowledged,true);
  assert.equal(current.version,original.version);
+ assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision})).status,200);
+ assert.equal((await req(url,'admin')).body.revision,current.revision,'unchanged save does not bump the revision');
  assert.equal((await req(url,'admin','PATCH',payload)).status,409);
  assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision,rules:{...updated,items:[]}})).status,400);
  assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision,requireAcknowledgment:true})).status,200);

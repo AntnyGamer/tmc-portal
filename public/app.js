@@ -91,7 +91,7 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-admin-only]'))item.hidden=!state.admin;
  const cardAllowed=canAccessMembershipCard();
  for(const item of $('app').querySelectorAll('[data-hub="card"]'))item.hidden=!cardAllowed;
- if(!cardAllowed&&$('app').dataset.page==='card')navigatePortal('home',null,'',true);
+ if((!cardAllowed&&$('app').dataset.page==='card')||(!state.admin&&$('app').dataset.page==='applications'))navigatePortal('home',null,'',true);
  if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home',null,'',true);
 }
 for(const id of portalPanelIds){

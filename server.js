@@ -75,7 +75,7 @@ const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$
 const eventJson=express.json({limit:'420kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
- eventJson(req,res,next):req.method==='PATCH'&&['/api/hub/rules','/api/hub/offers'].includes(req.path)?next():standardJson(req,res,next));
+ eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/.test(req.path)?next():standardJson(req,res,next));
 const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
