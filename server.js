@@ -17,7 +17,7 @@ const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
 const {registerWixApplications,reviewConfig}=require('./src/portal/wix-applications');
-const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
+const {startGoogleCalendarSync,config:calendarConfig}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -468,11 +468,13 @@ app.get('/api/hub/diagnostics',session,requireMember,(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
   const wix=reviewConfig();
+  let calendarConfigured=false;
+  try{calendarConfigured=Boolean(calendarConfig());}catch{}
   body.integrations={
    'Member resources':resourceDrives.member.enabled(),
    'Administrator resources':resourceDrives.admin.enabled(),
    'Donation log':Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),
-   'Google Calendar':Boolean(process.env.GOOGLE_CALENDAR_ID&&process.env.GOOGLE_CALENDAR_CREDENTIALS),
+   'Google Calendar':calendarConfigured,
    'Wix application review':Boolean(wix.readKey),
    'Wix application decisions':Boolean(wix.writeKey),
    'Email alerts':emailAvailable(),
