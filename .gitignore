@@ -8,3 +8,5 @@ node_modules/
 # historical bundles must not be committed.
 /public/assets/app.*.js
 /public/assets/style.*.css
+
+/.portal-release.json
