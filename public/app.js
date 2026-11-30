@@ -827,8 +827,7 @@ function render(){
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
-  const assigned=tasksFor(p,state.view);
-  const tasks=state.overdueOnly?assigned.filter(isOverdue):state.upcomingOnly?upcomingFor(p):assigned;
+  const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
@@ -1236,10 +1235,10 @@ function resourceCardMarkup(file){
  // Keep the existing 50 MB Render download route for small videos. Larger
  // videos use the separate Worker and never pass their bytes through Render.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
- const openAction=folder?'':
+ const downloadAction=folder?'':
  largeVideo?`<button class="inline-button icon-control" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}</button>`:
   `<a class="inline-button icon-control" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}</a>`;
- const favorite=resources.favoriteIds?.has(file.id)||false;
+ const favorite=!folder&&Boolean(resources.favoriteIds?.has(file.id));
  return `<article class="resource-row" id="resource-${id}" tabindex="-1">
   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
@@ -1250,11 +1249,11 @@ function resourceCardMarkup(file){
    <button class="resource-title" type="button" ${interaction}="${id}">${name}</button>
    <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
   </div>
-  <div class="resource-actions">
-   ${openAction}
+  ${folder&&!manage?'':`<div class="resource-actions">
+   ${downloadAction}
    ${folder?'':`<button class="inline-button icon-control" type="button" data-hub="favorite" data-item="${id}" aria-pressed="${favorite}" aria-label="Favorite" title="${favorite?'Remove favorite':'Add favorite'}">${controlIcon('star')}</button>`}
    ${manage}
-  </div>
+  </div>`}
  </article>`;
 }
 function renderResourceFiles(){
