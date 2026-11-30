@@ -690,3 +690,17 @@ test('a single video poster lookup follows continuation pages and rejects incomp
  broken=true;
  await assert.rejects(drive.thumbnail(FILE),{status:503,message:'Google Drive returned an incomplete preview listing.'});
 });
+
+test('resource health checks read only root folder metadata and reject inaccessible folders',async()=>{
+ const calls=[];
+ const root={id:FOLDER,mimeType:'application/vnd.google-apps.folder',trashed:false,capabilities:{canListChildren:true}};
+ let data=root;
+ const drive=createResourceDrive({folderId:FOLDER,request:async options=>{calls.push(options);return {data};}});
+ await drive.checkAccess();
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].method,'GET');
+ assert.ok(calls[0].url.endsWith('/'+FOLDER));
+ for(const invalid of [{...root,trashed:true},{...root,id:OTHER},{...root,mimeType:'image/png'},{...root,capabilities:{canListChildren:false}}]){
+  data=invalid;await assert.rejects(drive.checkAccess(),{status:503});
+ }
+});
