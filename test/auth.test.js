@@ -155,7 +155,7 @@ async function withServer(work){const server=app.listen(0);try{return await work
 async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  return request(base,'/api/member','POST',{entry_type:'leadership',person_id:id,password},'',extraHeaders);
 }
-test('diagnostics is authenticated and exposes integration configuration only to administrators',()=>withServer(async base=>{
+test('diagnostics is authenticated and exposes integration health only to administrators',()=>withServer(async base=>{
  const path='/api/hub/diagnostics';
  assert.equal((await request(base,path)).status,401);
  const member=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.243'});
@@ -167,8 +167,8 @@ test('diagnostics is authenticated and exposes integration configuration only to
  assert.ok(links.json.items.every(item=>new URL(item[1]).protocol==='https:'));
  const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
  assert.equal(admin.status,200);
- const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.ok(result.json.integrations);assert.ok(Object.values(result.json.integrations).every(v=>typeof v==='boolean'));
- assert.equal(result.json.integrations['Wix application decisions'],false);
+ const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.ok(result.json.integrations);assert.ok(Object.values(result.json.integrations).every(v=>v==='Not configured'));
+ assert.equal(result.json.integrations['Wix application decisions'],'Not configured');
 }));
 
 
