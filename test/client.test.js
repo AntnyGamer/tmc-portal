@@ -2983,7 +2983,7 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.match(item.textContent,/Meeting.mp4/);
  assert.match(item.textContent,/1024.0 MB/);
  assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
- assert.equal(item.querySelector('button[data-resource-download]').textContent,'Download');
+ assert.equal(item.querySelector('button[data-resource-download]').getAttribute('aria-label'),'Download');
  item.querySelector('[data-resource-preview]').click();await turn();await turn();
  const video=p.$('resourcePreviewStage').querySelector('video');
  assert.ok(video,'a native HTML5 video player should appear');
@@ -4243,6 +4243,9 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
  p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
  const rows=form.querySelector('[data-rule-rows]');
+ assert.deepEqual([...form.querySelectorAll('input,textarea')].slice(0,2).map(field=>field.name),['heading','intro']);
+ const down=rows.firstElementChild.querySelector('[data-value="down"]');
+ assert.equal(down.getAttribute('aria-label'),'Move down');assert.equal(down.title,'Move down');assert.ok(down.querySelector('svg[aria-hidden="true"]'));
  assert.equal(rows.firstElementChild.querySelector('[data-value="up"]').classList.contains('hidden'),true);
  assert.equal(rows.lastElementChild.querySelector('[data-value="down"]').classList.contains('hidden'),true);
  rows.firstElementChild.querySelector('[name="text"]').value='Updated example rule.';
@@ -4348,4 +4351,11 @@ test('notification setup retries unavailable email preferences without dismissin
  assert.equal(p.$('setupEmailAddress').value,'existing@example.org');
  assert.equal(p.$('setupEmailAddress').classList.contains('hidden'),true);
  assert.equal(p.$('notificationSetupDialog').open,true);
+});
+
+test('static refresh and donation navigation controls have accessible icons',async t=>{
+ const p=await portal(t);
+ for(const [id,label] of [['donationRefresh','Refresh donation log'],['resourcesRefresh','Refresh resources'],['announcementsRefresh','Refresh announcements'],['donationPrevious','Previous rows'],['donationNext','Next rows'],['copyActivation','Copy code']]){
+  const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);assert.equal(button.title,label);assert.ok(button.querySelector('svg[aria-hidden="true"]'));assert.equal(button.textContent.trim(),'');
+ }
 });
