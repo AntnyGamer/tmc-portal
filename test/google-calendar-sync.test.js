@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {schema,config,eventId,eventData,syncEvent,calendarSyncStatus,syncPending}=require('../src/portal/google-calendar-sync');
+const {schema,config,verifyCalendarAccess,eventId,eventData,syncEvent,calendarSyncStatus,syncPending}=require('../src/portal/google-calendar-sync');
 const {PGlite}=require('@electric-sql/pglite');
 const calendar='example@group.calendar.google.com';
 const row={item_id:'42',publication_revision:1,desired_revision:1,active:true,title:'Trivia night',location:'Meeting hall',
@@ -256,4 +256,12 @@ test('repeated calendar queue initialization preserves publication state',async 
  assert.deepEqual(columns,{has_claim:true,has_lease:true,has_error:true});
  const {rows}=await db.query('SELECT item_id::text AS item_id,desired_revision,synced_revision FROM hub_google_calendar_sync');
  assert.deepEqual(rows,[{item_id:'7',desired_revision:2,synced_revision:1}]);
+});
+
+test('calendar health verifies writer or owner access without changing events',async()=>{
+ for(const accessRole of ['writer','owner']){
+  await verifyCalendarAccess(async(method,id)=>{assert.equal(method,'GET');assert.equal(id,null);return {accessRole};});
+ }
+ for(const accessRole of ['reader','freeBusyReader',undefined])
+  await assert.rejects(verifyCalendarAccess(async()=>({accessRole})),/not writable/);
 });

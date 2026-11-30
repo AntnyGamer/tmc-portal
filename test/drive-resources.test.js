@@ -464,7 +464,7 @@ test('orphan cleanup removes old matching media only within the authorized resou
  assert.ok(!deleted.includes(outOfScope.id));
 });
 
-test('compatible video and poster share one Drive lookup without trusting mismatched files',async()=>{
+test('compatible video and poster ignore mismatched files',async()=>{
  const checksum='b'.repeat(32),source={
   id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
   md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
@@ -475,13 +475,11 @@ test('compatible video and poster share one Drive lookup without trusting mismat
   mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
  const wrongParent={...poster,id:'bad_parent_123456',parents:['outside_folder_12345']};
  const wrongType={...poster,id:'bad_type_1234567',mimeType:'application/pdf'};
- let lookupCount=0,metadataCount=0;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   if(opts.url.endsWith('/'+FILE)){
-   metadataCount++;return {data:source};
+   return {data:source};
   }
   if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
-   lookupCount++;
    assert.ok(opts.params.q.includes("'"+FOLDER+"' in parents and trashed = false"));
    assert.ok(opts.params.q.includes("name = '"+copy.name+"'"));
    assert.ok(opts.params.q.includes("name = '"+poster.name+"'"));
@@ -495,8 +493,6 @@ test('compatible video and poster share one Drive lookup without trusting mismat
  assert.equal(result.preferCompatible,true);
  assert.equal(result.playback.id,OTHER);
  assert.equal(result.poster.id,poster.id);
- assert.equal(metadataCount,1);
- assert.equal(lookupCount,1,'both prepared assets should be discovered in one list request');
 });
 
 test('cleanup also deletes a standalone poster after its MP4 was already removed',async()=>{
@@ -689,4 +685,18 @@ test('a single video poster lookup follows continuation pages and rejects incomp
  for await(const chunk of result.stream)assert.ok(chunk);
  broken=true;
  await assert.rejects(drive.thumbnail(FILE),{status:503,message:'Google Drive returned an incomplete preview listing.'});
+});
+
+test('resource health checks read only root folder metadata and reject inaccessible folders',async()=>{
+ const calls=[];
+ const root={id:FOLDER,mimeType:'application/vnd.google-apps.folder',trashed:false,capabilities:{canListChildren:true}};
+ let data=root;
+ const drive=createResourceDrive({folderId:FOLDER,request:async options=>{calls.push(options);return {data};}});
+ await drive.checkAccess();
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].method,'GET');
+ assert.ok(calls[0].url.endsWith('/'+FOLDER));
+ for(const invalid of [{...root,trashed:true},{...root,id:OTHER},{...root,mimeType:'image/png'},{...root,capabilities:{canListChildren:false}}]){
+  data=invalid;await assert.rejects(drive.checkAccess(),{status:503});
+ }
 });

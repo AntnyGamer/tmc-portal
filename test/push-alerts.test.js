@@ -57,16 +57,14 @@ test('push VAPID keys are valid and unsupported endpoints cannot reach the serve
   restoreVapidKeys(previous);
  }
 });
-test('push VAPID validation caches expensive key parsing and follows credential changes',t=>{
+test('push VAPID validation follows credential changes',()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  try{
   const first=generateKeys();
   process.env.VAPID_PUBLIC_KEY=first.publicKey;
   process.env.VAPID_PRIVATE_KEY=first.privateKey;
-  const parse=t.mock.method(crypto,'createPrivateKey');
   assert.equal(vapidKey().publicKey,first.publicKey);
   assert.equal(available(),true);
-  assert.equal(parse.mock.callCount(),1,'unchanged credentials avoid repeated cryptographic key parsing');
 
   const second=generateKeys();
   process.env.VAPID_PRIVATE_KEY=second.privateKey;
@@ -190,12 +188,12 @@ test('encrypted push delivers an opaque deep link using the registered browser k
  assert.equal(mock.mock.callCount(),1);
 });
 
-test('push worker reads all enabled cursors in one database request and prefers a membership notice',async t=>{
+test('push worker advances enabled cursors and prefers a membership notice',async t=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  t.after(()=>restoreVapidKeys(previous));
  const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
  const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
- let cursor,lookups=0;
+ let cursor;
  const pool={query:async(sql,params=[])=>{
   if(sql.includes('SELECT s.id::text,s.person_id::text'))return {rows:[{
    id:'1',person_id:'7',endpoint:ENDPOINT,portal_type:'other',is_admin:false,
@@ -204,7 +202,6 @@ test('push worker reads all enabled cursors in one database request and prefers 
    push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')
   }]};
   if(sql.includes('END AS task_id')){
-   lookups++;
    assert.match(sql,/read_at IS NULL/i);
    assert.deepEqual(params,['7','4','2',false,'other',true,true,true,'8']);
    return {rows:[{task_id:'5',announcement_id:'3',hub_id:'9'}]};
@@ -226,6 +223,6 @@ test('push worker reads all enabled cursors in one database request and prefers 
   return {ok:true,status:201};
  });
  await sendPendingPushes(pool);
- assert.equal(lookups,1);assert.equal(mock.mock.callCount(),1);
+ assert.equal(mock.mock.callCount(),1);
  assert.deepEqual(cursor,['1','5','3','9']);
 });

@@ -248,7 +248,7 @@ function resetTaskHistory(){
 }
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
-const controlIcons=Object.freeze({"refresh":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","folder":"M3 6h7l2 2h9v12H3z","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7"});
+const controlIcons=Object.freeze({"refresh":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7"});
 const controlIcon=name=>`<svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${controlIcons[name]}"/></svg>`;
 const same=(a,b)=>String(a)===String(b);
 const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
@@ -827,8 +827,7 @@ function render(){
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
-  const assigned=tasksFor(p,state.view);
-  const tasks=state.overdueOnly?assigned.filter(isOverdue):state.upcomingOnly?upcomingFor(p):assigned;
+  const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
@@ -1236,10 +1235,10 @@ function resourceCardMarkup(file){
  // Keep the existing 50 MB Render download route for small videos. Larger
  // videos use the separate Worker and never pass their bytes through Render.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
- const openAction=folder?`<button class="inline-button icon-control" type="button" data-resource-open="${id}" aria-label="Open folder" title="Open folder">${controlIcon('folder')}</button>`:
+ const downloadAction=folder?'':
  largeVideo?`<button class="inline-button icon-control" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}</button>`:
   `<a class="inline-button icon-control" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}</a>`;
- const favorite=resources.favoriteIds?.has(file.id)||false;
+ const favorite=!folder&&Boolean(resources.favoriteIds?.has(file.id));
  return `<article class="resource-row" id="resource-${id}" tabindex="-1">
   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
@@ -1250,11 +1249,11 @@ function resourceCardMarkup(file){
    <button class="resource-title" type="button" ${interaction}="${id}">${name}</button>
    <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
   </div>
-  <div class="resource-actions">
-   ${openAction}
+  ${folder&&!manage?'':`<div class="resource-actions">
+   ${downloadAction}
    ${folder?'':`<button class="inline-button icon-control" type="button" data-hub="favorite" data-item="${id}" aria-pressed="${favorite}" aria-label="Favorite" title="${favorite?'Remove favorite':'Add favorite'}">${controlIcon('star')}</button>`}
    ${manage}
-  </div>
+  </div>`}
  </article>`;
 }
 function renderResourceFiles(){
@@ -1540,7 +1539,7 @@ async function loadResources(){
    const videoExtensions='.mp4,.webm,.mov';
    $('resourcesFile').accept=videoOnly?videoExtensions:videoExtensions+',.pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.docx,.xlsx,.pptx';
    $('resourcesUploadLabel').textContent=(videoOnly?'Upload a video':'Upload a resource')+' ('+maxBytes/1048576+' MB max)';
-   $('resourcesUploadTypes').textContent=videoOnly?'MP4, WebM or MOV.':'MP4, WebM, MOV, PDF, images, text, CSV and Office files.';
+   $('resourcesUploadTypes').textContent=videoOnly?'MP4, WebM or MOV.':'Accepts MP4, WebM, MOV, PDF, images, text, CSV and Office files.';
    $('resourcesUploadPanel').classList.remove('hidden');
   }
   resources.files=Array.isArray(result.files)?result.files:[];

@@ -1007,7 +1007,7 @@
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
    '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
-   (state.admin&&data.integrations?'<h3>Integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
+   (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){

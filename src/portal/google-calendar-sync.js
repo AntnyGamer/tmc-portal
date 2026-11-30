@@ -92,6 +92,10 @@ function calendarClient({id,credentials}){
  };
 }
 
+async function verifyCalendarAccess(request){
+ const access=await request('GET',null);
+ if(!['writer','owner'].includes(access?.accessRole))throw Error('Google Calendar is not writable.');
+}
 async function syncEvent(request,calendarId,row){
  const id=eventId(calendarId,row);
  let existing;
@@ -208,8 +212,7 @@ async function syncPending(pool,id,request,log=console.error,backoff={failures:0
  // Verify access after the claim transaction has committed. A missing event can
  // also mean the calendar is inaccessible, so never acknowledge a 404 blindly.
  try{
-  const access=await request('GET',null);
-  if(!['writer','owner'].includes(access?.accessRole))throw Error('Google Calendar is not writable.');
+  await verifyCalendarAccess(request);
   backoff.failures=0;
  }catch(error){
   const label=errorLabel(error);
@@ -290,4 +293,4 @@ function startGoogleCalendarSync(pool){
  return ()=>{stopped=true;clearInterval(timer);};
 }
 
-module.exports={schema,config,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};
+module.exports={schema,config,calendarClient,verifyCalendarAccess,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};

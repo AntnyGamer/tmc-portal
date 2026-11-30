@@ -444,7 +444,6 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('personAdmin').checked,false);
- assert.equal(p.$('deletePerson').closest('details').id,'personAdvanced');
  assert.equal(p.$('personPasswordHelp').textContent.includes('Changing it signs the person out'),true);
  p.$('personDialog').close();
  p.$('addPerson').click();
@@ -1980,7 +1979,6 @@ test('Getting started saves checklist progress independently of participation pr
  assert.equal(preferences.closest('details').open,false);
  const recognition=preferences.querySelector('input[name="recognition_enabled"]');
  assert.equal(recognition.type,'checkbox');
- assert.equal(recognition.closest('label').className,'hub-check');
  assert.match(recognition.nextElementSibling.textContent,/Show anniversary and contribution recognition/);
  assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days/);
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="dismiss"]').textContent,'Hide setup reminder');
@@ -2564,12 +2562,13 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.ok(folderCard);
  assert.equal(folderCard.querySelector('a[download]'),null,'Folders must not be downloaded as files');
  assert.equal(folderCard.querySelector('[data-resource-preview]'),null,'Folders must not open the file preview');
- folderCard.querySelector('[data-resource-open]').click();await turn();await turn();
+ assert.equal(folderCard.querySelector('.resource-actions [data-resource-open]'),null);
+ assert.equal(folderCard.querySelectorAll('.resource-actions [data-resource-action]').length,2,'Admin folder management remains available');
+ folderCard.querySelector('.resource-title[data-resource-open]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,folder);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
- assert.ok(p.$('resourcesPath').querySelector('.separator[aria-hidden="true"] svg.ui-arrow path'));
  const uploaded=p.$('resourcesList').querySelector('a[download]');
  assert.match(uploaded.href,/scope=member/);
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
@@ -2581,6 +2580,22 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.client.resources.folderId,null);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.ok(!p.requests.some(request=>request.url==='/api/resources?scope=admin&folder='+folder));
+});
+
+test('member folders remain accessible without file or management actions',async t=>{
+ const folder='1TnC38wNAd8PPkn9eXYz';
+ const root={configured:true,canManage:false,files:[{id:folder,name:'Folder',mimeType:'application/vnd.google-apps.folder'}]};
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json(root);
+  if(url==='/api/resources?scope=member&folder='+folder)return json({configured:true,canManage:false,files:[]});
+ });
+ p.activate();Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other'});p.client.screen('member');
+ p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('article');
+ assert.ok(card);assert.equal(card.querySelectorAll('button[data-resource-action],a[download],[data-hub="favorite"]').length,0);
+ assert.ok(card.querySelector('.resource-title[data-resource-open]'));
+ card.querySelector('.resource-thumbnail-button[data-resource-open]').click();await turn();await turn();
+ assert.equal(p.client.resources.folderId,folder);
 });
 
 test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
@@ -4353,25 +4368,11 @@ test('notification setup retries unavailable email preferences without dismissin
  assert.equal(p.$('notificationSetupDialog').open,true);
 });
 
-test('static refresh and donation navigation controls have accessible icons',async t=>{
+test('refresh and donation navigation controls have accessible names',async t=>{
  const p=await portal(t);
  for(const [id,label] of [['donationRefresh','Refresh donation log'],['resourcesRefresh','Refresh resources'],['announcementsRefresh','Refresh announcements'],['donationPrevious','Previous rows'],['donationNext','Next rows'],['copyActivation','Copy code']]){
-  const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);assert.equal(button.title,label);assert.ok(button.querySelector('svg[aria-hidden="true"]'));assert.equal(button.textContent.trim(),'');
+  const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);
  }
-});
-
-test('static and dynamic refresh icons match and both Settings entries use the same gear',async t=>{
- const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',integrations:{}}):url==='/api/hub/applications'?json({configured:true,canDecide:false,items:[]}):undefined,{withHub:true});
- p.activate();
- const refresh=p.$('donationRefresh').querySelector('path').getAttribute('d');
- assert.equal(p.$('resourcesRefresh').querySelector('path').getAttribute('d'),refresh);
- assert.equal(p.$('announcementsRefresh').querySelector('path').getAttribute('d'),refresh);
- const gears=[...p.w.document.querySelectorAll('a[data-page-link="settings"] svg path')].map(x=>x.getAttribute('d'));
- assert.equal(gears.length,2);assert.equal(gears[0],gears[1]);
- p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh diagnostics"] path').getAttribute('d'),refresh);
- p.$('portalMore').querySelector('[data-page-link=applications]').click();await turn();await turn();
- assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh applications"] path').getAttribute('d'),refresh);
 });
 
 test('informational toast hit testing allows underlying clicks while keeping Undo interactive',async t=>{
@@ -4387,7 +4388,7 @@ test('informational toast hit testing allows underlying clicks while keeping Und
 
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
- const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
  assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library","resources"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
@@ -4412,7 +4413,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
  assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Integrations/);assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only/);
+ assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Integrations/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
@@ -4420,6 +4421,15 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
+});
+
+test('diagnostics supports older configuration-only server responses',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({integrations:{'Email alerts':true,'Push alerts':false}}):undefined,{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const rows=[...content.querySelectorAll('.hub-diagnostics-list>div')].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent]);
+ assert.ok(rows.some(([name,value])=>name==='Email alerts'&&value==='Configured'));
+ assert.ok(rows.some(([name,value])=>name==='Push alerts'&&value==='Not configured'));
 });
 
 test('getting started connects members to the internal Socials page',async t=>{

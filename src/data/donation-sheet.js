@@ -100,6 +100,6 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const saved=(await cells(sheet,address))[0]?.values?.[0]||{};
   return {ok:true,cell:cell(saved,address)};
  }
- return {read,update};
+ return {read,update,checkAccess:metadata};
 }
 module.exports={createDonationSheet,SPREADSHEET_ID,columnName};

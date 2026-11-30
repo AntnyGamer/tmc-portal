@@ -118,6 +118,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    throw driveConnectionFailure(error);
   }
  }
+ async function checkAccess(){
+  const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(folderId),timeout:5000,params:{
+   fields:'id,mimeType,trashed,capabilities(canListChildren)',supportsAllDrives:true
+  }});
+  if(data?.id!==folderId||data.trashed||data.mimeType!==FOLDER_MIME||data.capabilities?.canListChildren!==true)
+   throw failure('Resource folder is unavailable.');
+ }
  async function folderPath(id=folderId){
   const target=id||folderId;
   if(!validId(target))throw failure('Invalid resource folder.',400);
@@ -594,6 +601,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata,safeName};
