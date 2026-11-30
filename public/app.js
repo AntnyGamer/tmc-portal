@@ -954,9 +954,14 @@ function updatePersonVisitStats(p){
  const text=visible?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
  if(stats.textContent!==text)stats.textContent=text;
 }
-function openPerson(p=null){
- $('personForm').reset();
+let personEditorRevision=0;
+function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
+}
+function openPerson(p=null){
+ personEditorRevision++;
+ $('personForm').reset();
+ clearActivationCode();
  $('personAccountControls').classList.toggle('hidden',!p);
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
@@ -998,20 +1003,24 @@ function updatePersonRolesSummary(){
 $('personPortalType').addEventListener('change',personAreaFields);
 $('personRoles').addEventListener('change',updatePersonRolesSummary);
 $('issueActivation').addEventListener('click',async()=>{
- if(!state.admin||!$('personId').value)return;
- const button=$('issueActivation');button.disabled=true;
+ const id=$('personId').value,version=sessionVersion,revision=personEditorRevision;
+ const button=$('issueActivation');
+ if(!state.admin||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('personId').value===id;
+ button.disabled=true;
  try{
-  const result=await api('/api/people/'+encodeURIComponent($('personId').value)+'/activation',{method:'POST'});
+  const result=await api('/api/people/'+encodeURIComponent(id)+'/activation',{method:'POST'});
+  if(!current())return;
   $('activationIssuedCode').textContent=result.code;
   $('activationIssued').classList.remove('hidden');
   $('personError').textContent='';
- }catch(error){showError('personError',error);}
+ }catch(error){if(current())showError('personError',error);}
  finally{button.disabled=false;}
 });
 $('copyActivation').addEventListener('click',async()=>{
- const code=$('activationIssuedCode').textContent,version=sessionVersion;
+ const code=$('activationIssuedCode').textContent,version=sessionVersion,revision=personEditorRevision;
  if(!state.admin||!authenticated()||!$('personDialog').open||!code)return;
- const current=()=>version===sessionVersion&&state.admin&&$('personDialog').open&&$('activationIssuedCode').textContent===code;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('activationIssuedCode').textContent===code;
  try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);if(current())notice('Activation code copied. Share it privately.');}
  catch{if(current())window.prompt('Copy this one-time activation code',code);}
 });
@@ -1044,7 +1053,7 @@ document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',
  if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
 }));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
- $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{personEditorRevision++;clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
