@@ -254,6 +254,7 @@
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
+   if(section==='socials'){renderView();status('');return;}
    const target = section==='onboarding' ? 'profile' : section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
@@ -981,7 +982,32 @@
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
- const renderers={rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function socialLinks(){
+  const socials=[["Facebook","https://www.facebook.com/1144793668716927","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://x.com/MoralCoalition","@MoralCoalition"]];
+  return '<div class="hub-social-list">'+socials.map(([name,url,handle])=>'<a class="hub-panel hub-social-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"><div><strong>'+esc(name)+'</strong><span class="muted">'+esc(handle)+'</span></div>'+controlIcon('right')+'</a>').join('')+'</div>';
+ }
+ function diagnostics(){
+  const rows=(values)=>'<dl class="hub-diagnostics-list">'+values.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value??'Not reported')+'</dd></div>').join('')+'</dl>';
+  const n=navigator,screenSize=window.screen,ua=n.userAgentData;
+  const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
+  const device=[
+   ['Platform',ua?.platform||n.platform||null],
+   ['Browser',ua?.brands?.map(b=>b.brand+' '+b.version).join(', ')||n.userAgent||null],
+   ['Screen',screenSize?.width&&screenSize?.height?screenSize.width+' × '+screenSize.height+' CSS px':null],
+   ['Viewport',viewport],['Pixel ratio',window.devicePixelRatio||null],
+   ['Logical CPU cores',n.hardwareConcurrency||null],['Approximate RAM',n.deviceMemory?n.deviceMemory+' GB':null],
+   ['Touch points',n.maxTouchPoints??null],['Language',n.language||null],
+   ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
+   ['Network',n.onLine?'Online':'Offline'],
+   ['Display mode',window.matchMedia('(display-mode: standalone)').matches||n.standalone===true?'Installed app':'Browser']
+  ];
+  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
+  return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
+   '<h3>Portal</h3>'+rows(release)+'<p class="muted">The build timestamp identifies this release and does not change when the server restarts.</p>'+
+   '<h3>This device</h3>'+rows(device)+'<p class="muted">Specs are reported by your browser and may be approximate or unavailable. Device details stay on your device.</p>'+
+   (state.admin&&data.integrations?'<h3>Administrator · integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured']))+'<p class="muted">Configuration only; this does not test external API access.</p>':'');
+ }
+ const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
   return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
    textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+iconButton('rule-move','Move up','up','','up')+
