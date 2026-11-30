@@ -4363,7 +4363,7 @@ test('static refresh and donation navigation controls have accessible icons',asy
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');assert.equal(more.querySelectorAll('.portal-more-group').length,5);
- assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));
+ assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));assert.ok(more.querySelector('[data-page-link=offers]'));
  more.querySelector('[data-page-link=socials]').click();await turn();
  const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');assert.equal(content.querySelectorAll('.hub-social-link').length,5);assert.equal(p.requests.some(r=>r.url==='/api/hub/socials'),false);
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
