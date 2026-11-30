@@ -4204,7 +4204,7 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
 
-test('rules and offers open from existing links without adding sidebar entries',async t=>{
+test('rules and offers open from More and existing links without adding sidebar entries',async t=>{
  let acknowledged=false;
  const rules=require('../content/member-rules.json');
  const p=await portal(t,(url,options)=>{
@@ -4218,7 +4218,7 @@ test('rules and offers open from existing links without adding sidebar entries',
  assert.equal(d.getElementById('rulesAcknowledge'),null,'Rules are acknowledged only on the rules page');
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
- assert.equal(d.querySelector('#portalMore [data-page-link="offers"]'),null);
+ assert.ok(d.querySelector('#portalMore [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
  d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/member-rules');
@@ -4361,13 +4361,16 @@ test('static refresh and donation navigation controls have accessible icons',asy
 });
 
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
- const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):undefined,{withHub:true});
+ const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');assert.equal(more.querySelectorAll('.portal-more-group').length,5);
  assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));assert.ok(more.querySelector('[data-page-link=offers]'));
- more.querySelector('[data-page-link=socials]').click();await turn();
- const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');assert.equal(content.querySelectorAll('.hub-social-link').length,5);assert.equal(p.requests.some(r=>r.url==='/api/hub/socials'),false);
+ more.querySelector('[data-page-link=socials]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');
+ assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/Administrator · integrations/);
+ assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Administrator · integrations/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
