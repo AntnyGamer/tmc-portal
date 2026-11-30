@@ -78,14 +78,14 @@ function registerMemberContent(app,{pool,member,admin,changes}){
    ...(current?{rules:current.body,revision:current.revision}:{})});
  });
  app.post('/api/rules/acknowledge',...member,async(req,res)=>{
-  const version=rulesVersion(await getRulesToken(pool,scope));
-  if(req.body?.version!==undefined&&req.body.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
+  const token=await getRulesToken(pool,scope),version=rulesVersion(token);
+  if((token||req.body?.version!==undefined)&&req.body?.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
   await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
    VALUES($1,'rules',$3,$2) ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,[req.user.personId,version,ackId]);
   res.json({ok:true,version});
  });
- app.patch('/api/hub/rules',...admin,express.json({limit:'64kb'}),async(req,res)=>{
+ app.patch('/api/hub/rules',...admin,express.json({limit:'256kb'}),async(req,res)=>{
   const current=await getContent(pool,scope,'rules');
   checkRevision(req.body,current);
   if(typeof req.body.requireAcknowledgment!=='boolean')throw problem('Choose whether to require renewed acknowledgment.');
@@ -132,9 +132,10 @@ function registerMemberContent(app,{pool,member,admin,changes}){
     [items[index],items[other]]=[items[other],items[index]];
    }else throw problem('Invalid offer action.');
   }
+  if(isDeepStrictEqual(items,current.body))return res.json({ok:true});
   await saveContent(pool,scope,'offers',current,items,'',req.user);
   if(scope==='production')await changes(req.user,'member_offers_updated','Member offers',action);
   res.json({ok:true});
  });
 }
-module.exports={schema,registerMemberContent,contentScope};
+module.exports={schema,registerMemberContent};

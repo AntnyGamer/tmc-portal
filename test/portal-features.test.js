@@ -288,6 +288,7 @@ test('administrators edit rules with optional acknowledgment resets and stale-wr
  assert.equal(reset.acknowledged,false);
  assert.notEqual(reset.version,current.version);
  assert.equal((await req('/api/rules/acknowledge','volunteer','POST',{version:current.version})).status,409);
+ assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,409,'old clients cannot acknowledge a new required version without reading it');
  assert.equal((await req('/api/rules/acknowledge','volunteer','POST',{version:reset.version})).status,200);
  assert.equal((await req(url,'volunteer')).body.acknowledged,true);
  const report=await req('/api/rules/acknowledgments','admin');
@@ -315,6 +316,8 @@ test('offer editing preserves defaults, supports upload, replacement, reorder an
  assert.equal((await patch({action:'update',id:'recruitment',title:'Renamed',image})).status,200);
  data=(await req(url,'volunteer')).body;revision=data.revision;
  assert.equal(data.items[0].title,'Renamed');
+ assert.equal((await patch({action:'update',id:'recruitment',title:'Renamed'})).status,200);
+ assert.equal((await req(url,'volunteer')).body.revision,revision,'unchanged offer saves preserve the revision');
  const response=await fetch(base+url+'/recruitment/image',{headers:{'X-Account':'volunteer'}});
  assert.equal(response.status,200);
  assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'),image);
