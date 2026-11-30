@@ -487,7 +487,11 @@ const integrationHealth=createIntegrationHealth(()=>{
 });
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
- if(req.user.level==='admin')body.integrations=await integrationHealth();
+ if(req.user.level==='admin'){
+  body.integrationHealth=await integrationHealth();
+  // Preserve the configuration-only response for already-open, older portal tabs.
+  body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
+ }
  res.json(body);
 });
 app.get('/api/session',session,async(req,res)=>{
