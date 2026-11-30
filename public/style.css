@@ -814,3 +814,17 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .icon-control:hover{text-decoration:none}
 .hub-tools .icon-control{width:42px}
 @media(pointer:coarse){.icon-control{width:44px;min-height:44px}}
+
+.portal-more-group{margin-top:22px}
+.portal-more-group h2{font-size:13px;color:var(--portal-muted);margin:0 0 8px;font-weight:650}
+.portal-more-group .portal-more-grid{margin-top:0}
+.portal-more-group:not(:has(.portal-nav-item:not([hidden]))){display:none}
+.hub-social-list{display:grid;gap:10px}
+.hub-social-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;text-decoration:none;color:inherit}
+.hub-social-link:hover{background:var(--portal-soft)}
+.hub-social-link strong,.hub-social-link span{display:block;overflow-wrap:anywhere}
+.hub-social-link span{margin-top:4px;font-size:12px}
+.hub-diagnostics-list{margin:0 0 12px;display:grid;gap:0}
+.hub-diagnostics-list>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--portal-line)}
+.hub-diagnostics-list dt{color:var(--portal-muted);font-size:13px}
+.hub-diagnostics-list dd{margin:0;overflow-wrap:anywhere;font-size:13px}
