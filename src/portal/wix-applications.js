@@ -27,6 +27,11 @@ async function wixRequest(key,path,body,request=fetch){
   return await response.json();
  }catch{throw problem('Wix could not complete the request. Refresh to check the current status before retrying.',503);}
 }
+async function checkApplicationAccess(key,request=fetch){
+ const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit:1,offset:0}}},request);
+ if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0)
+  throw problem('Unexpected Wix membership response.',503);
+}
 async function listApplications(key,offset,request=fetch){
  const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit:PAGE_SIZE,offset}},fieldsets:['FULL']},request);
  if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0||result.members.length>PAGE_SIZE)throw problem('Unexpected Wix membership response.',503);
@@ -69,4 +74,4 @@ function registerWixApplications(app,{session,requireMember,requireAdmin,config=
   finally{deciding.delete(id);}
  });
 }
-module.exports={registerWixApplications,applicant,listApplications,decideApplication,reviewConfig};
+module.exports={registerWixApplications,applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig};
