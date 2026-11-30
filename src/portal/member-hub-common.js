@@ -3,11 +3,12 @@
 const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
 const publicCalendarFeed = () => (process.env.TMC_PUBLIC_CALENDAR ?? 'true') === 'true' ? PUBLIC_CALENDAR_PATH : null;
 
+const sharedManagerRoles = ['President', 'Vice President', 'Executive Director'];
 const managerRoles = {
- events: ['President', 'Vice President', 'Executive Director', 'Events Director'],
- opportunities: ['President', 'Vice President', 'Executive Director', 'Volunteer Coordinator'],
- membership: ['President', 'Vice President', 'Executive Director', 'Chief Membership Officer', 'Membership Director'],
- engagement: ['President', 'Vice President', 'Executive Director', 'Chief Communications Officer', 'Communications Director']
+ events: [...sharedManagerRoles, 'Events Director'],
+ opportunities: [...sharedManagerRoles, 'Volunteer Coordinator'],
+ membership: [...sharedManagerRoles, 'Chief Membership Officer', 'Membership Director'],
+ engagement: [...sharedManagerRoles, 'Chief Communications Officer', 'Communications Director']
 };
 
 function problem(message, status = 400) {
