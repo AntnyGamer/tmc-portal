@@ -1058,7 +1058,7 @@
  }
  function offerImage(file){
   if(!file||file.size===0)return Promise.resolve(undefined);
-  if(file.size>4*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return Promise.reject(Error('Choose a PNG, JPEG or WebP image up to 4 MB.'));
+  if(file.size>4*1024*1024||(file.type&&!['image/png','image/jpeg','image/webp'].includes(file.type)))return Promise.reject(Error('Choose a PNG, JPEG or WebP image up to 4 MB.'));
   return new Promise((resolve,reject)=>{
    const reader=new FileReader();
    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
