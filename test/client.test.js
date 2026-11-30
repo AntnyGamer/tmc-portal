@@ -4363,7 +4363,11 @@ test('static refresh and donation navigation controls have accessible icons',asy
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
- p.activate();const more=p.$('portalMore');assert.equal(more.querySelectorAll('.portal-more-group').length,5);
+ p.activate();const more=p.$('portalMore');
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library","resources"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.equal(more.querySelector('[data-page-link=applications]').hidden,false);
+ assert.equal(more.querySelector('[data-page-link=donations]').hidden,false);
+ assert.equal(more.querySelector('[data-page-link=account]').hidden,true);
  assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));assert.ok(more.querySelector('[data-page-link=offers]'));
  more.querySelector('[data-page-link=socials]').click();await turn();await turn();
  const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');
@@ -4372,6 +4376,9 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Administrator · integrations/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
+ assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
+ assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
+ assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
