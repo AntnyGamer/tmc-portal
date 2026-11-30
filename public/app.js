@@ -28,7 +28,6 @@ const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announceme
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
-for(const page of ['rules','offers'])portalLinks.set(page,document.querySelector('#app a[data-page-link='+page+']'));
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
@@ -54,7 +53,11 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   $('portalPageTitle').textContent=portalPages[page];
   for(const item of app.querySelectorAll('[data-page-link]')){
    const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
-   if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
+   if(active){
+    item.setAttribute('aria-current','page');
+    const group=item.closest('.portal-nav-group');
+    if(group)group.open=true;
+   }else item.removeAttribute('aria-current');
   }
  }
  for(const id of portalPanelIds){
