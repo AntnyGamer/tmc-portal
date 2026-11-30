@@ -163,7 +163,7 @@
    const mark=a.is_read?'':`<button class="small-btn" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
    const ack=a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
     `<button class="small-btn" type="button" data-ann-action="ack" data-id="${id}">I have read this</button>`):'';
-   const admin=state.admin?`<button class="inline-button" type="button" data-ann-action="edit" data-id="${id}">Edit</button>
+   const admin=state.admin?`<button class="inline-button icon-control" type="button" data-ann-action="edit" data-id="${id}" aria-label="Edit announcement" title="Edit announcement">${controlIcon('edit')}</button>
     <button class="inline-button" type="button" data-ann-action="archive" data-id="${id}">Archive</button>
     ${a.requires_ack?`<button class="inline-button" type="button" data-ann-action="report" data-id="${id}">Responses</button>`:''}`:'';
    const badges=[a.pinned?'<span class="announcement-pill">Pinned</span>':'',
