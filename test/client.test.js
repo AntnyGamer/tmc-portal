@@ -4170,3 +4170,120 @@ test('real activity can be reported immediately without waiting for the session 
  assert.equal(count(),2,'a new session is not throttled by the previous account');
  await turn();
 });
+test('application review is admin-only, escapes application text and clears it on sign-out',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let pending=true;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/applications')return json({configured:true,canDecide:true,items:pending?[{id,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
+ },{withHub:true});
+ p.activate();
+ const nav=p.w.document.querySelector('[data-page-link="applications"]');
+ assert.equal(nav.hidden,false);
+ nav.click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Test Applicant/);
+ assert.match(content.textContent,/<img src=x onerror=alert\(1\)>/);
+ assert.equal(content.querySelector('img'),null);
+ assert.match(content.textContent,/Terms\/Privacy test/);
+ assert.equal(p.w.location.pathname,'/applications');
+ p.w.confirm=()=>false;
+ content.querySelector('[data-value="approve"]').click();await turn();
+ assert.equal(pending,true);
+ p.w.confirm=()=>true;
+ content.querySelector('[data-value="approve"]').click();await turn();await turn();await turn();
+ assert.equal(pending,false);
+ assert.match(content.textContent,/No pending membership applications/);
+ p.client.screen('locked');
+ assert.equal(content.textContent,'');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
+ p.client.screen('member');
+ assert.equal(nav.hidden,true);
+ const previous=p.requests.filter(r=>r.url==='/api/hub/applications').length;
+ nav.click();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
+});
+
+test('rules and offers open from existing links without adding sidebar entries',async t=>{
+ let acknowledged=false;
+ const rules=require('../content/member-rules.json');
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/rules')return json({rules,acknowledged});
+  if(url==='/api/rules')return json({acknowledged});
+  if(url==='/api/rules/acknowledge'&&options.method==='POST'){acknowledged=true;return json({ok:true});}
+  if(url==='/api/hub/offers')return json({items:[{id:'recruitment',title:'Recruitment offer'},{id:'donation',title:'Donation offer'}]});
+ },{withHub:true,withContent:true});
+ p.activate();
+ const d=p.w.document,content=p.$('hubDialogContent');
+ assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
+ assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
+ assert.equal(d.querySelector('#portalMore [data-page-link="offers"]'),null);
+ assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
+ d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/member-rules');
+ assert.equal(content.querySelectorAll('ol li').length,6);
+ content.querySelector('[data-hub="rules-acknowledge"]').click();await turn();await turn();await turn();
+ assert.equal(acknowledged,true);
+ assert.match(content.textContent,/Acknowledged for current version/);
+ d.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/offers');
+ assert.deepEqual([...content.querySelectorAll('img')].map(x=>x.getAttribute('src')),['/api/hub/offers/recruitment/image','/api/hub/offers/donation/image']);
+ p.client.screen('locked');assert.equal(content.textContent,'');
+});
+test('rule editor preserves unsaved edits during reordering and saves the requested acknowledgment choice',async t=>{
+ const original=require('../content/member-rules.json');
+ let rules=original,rev=0,submitted;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/rules'&&options.method==='PATCH'){submitted=JSON.parse(options.body);rules=submitted.rules;rev++;return json({ok:true});}
+  if(url==='/api/hub/rules')return json({rules,revision:rev,version:'1',acknowledged:false});
+  if(url==='/api/rules')return json({version:'1',acknowledged:false});
+ },{withHub:true,withContent:true});
+ p.activate();
+ p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
+ const rows=form.querySelector('[data-rule-rows]');
+ rows.firstElementChild.querySelector('[name="text"]').value='Updated example rule.';
+ rows.firstElementChild.querySelector('[data-value="down"]').click();
+ form.querySelector('[data-hub="rule-add"]').click();
+ const last=rows.lastElementChild;
+ last.querySelector('[name="label"]').value='New rule';
+ last.querySelector('[name="text"]').value='New guidance.';
+ form.querySelector('[name="requireAcknowledgment"]').checked=true;
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();await turn();
+ assert.equal(submitted.revision,0);
+ assert.equal(submitted.rules.items[1].text,'Updated example rule.');
+ assert.equal(submitted.rules.items.at(-1).label,'New rule');
+ assert.equal(submitted.requireAcknowledgment,true);
+ assert.match(content.textContent,/Updated example rule/);
+});
+test('offer editor supports title updates, removal confirmation and admin-only editing',async t=>{
+ let items=[{id:'recruitment',title:'Original'},{id:'donation',title:'Second'}],revision=0,updates=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/offers'&&options.method==='PATCH'){
+   const body=JSON.parse(options.body);updates.push(body);revision++;
+   if(body.action==='update')items=items.map(x=>x.id===body.id?{...x,title:body.title}:x);
+   if(body.action==='remove')items=items.filter(x=>x.id!==body.id);
+   return json({ok:true});
+  }
+  if(url==='/api/hub/offers')return json({items,revision});
+ },{withHub:true});
+ p.activate();
+ p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const form=content.querySelector('[data-hub-form="offer-edit"][data-item="recruitment"]');
+ form.querySelector('[name="title"]').value='Updated title';
+ form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();await turn();
+ assert.deepEqual(updates[0],{revision:0,action:'update',id:'recruitment',title:'Updated title'});
+ p.w.confirm=()=>false;
+ content.querySelector('[data-hub="offer-action"][data-value="remove"]').click();await turn();
+ assert.equal(updates.length,1);
+ p.w.confirm=()=>true;
+ content.querySelector('[data-hub="offer-action"][data-value="remove"]').click();await turn();await turn();
+ assert.equal(items.length,1);
+ p.client.screen('locked');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.screen('member');
+ p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ assert.equal(content.querySelector('[data-hub-form="offer-edit"]'),null);
+ assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
+});

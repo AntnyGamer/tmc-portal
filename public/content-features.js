@@ -235,7 +235,7 @@
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsList').hidden=false;$('announcementsMessage').textContent='';
-  $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
+  $('rulesStatus').textContent='';$('rulesAcknowledge').disabled=true;$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
   alertDialog.close();
  }
@@ -285,10 +285,11 @@
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
  $('rulesAcknowledge').addEventListener('click',async()=>{
-  if(!authenticated())return;
+  if(!authenticated()||!f.rules?.version)return;
   const button=$('rulesAcknowledge');button.disabled=true;
-  try{await api('/api/rules/acknowledge',{method:'POST'});await refreshRules(true);}
-  catch(error){$('rulesStatus').textContent=error.message;button.disabled=false;}
+  const version=sessionVersion;
+  try{await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:f.rules?.version})});if(version===sessionVersion)await refreshRules(true);}
+  catch(error){if(version===sessionVersion){$('rulesStatus').textContent=error.message;button.disabled=false;}}
  });
  $('announcementsList').addEventListener('click',async event=>{
   const button=event.target.closest('button[data-ann-action]');if(!button||!authenticated())return;
@@ -325,7 +326,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

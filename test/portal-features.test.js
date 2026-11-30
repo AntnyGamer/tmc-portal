@@ -57,7 +57,7 @@ async function setup(t){
    body:body===undefined?undefined:JSON.stringify(body)});
   return {status:response.status,body:await response.json()};
  };
- return {req,pg};
+ return {req,pg,base};
 }
 test('announcements enforce audience, admin writes, and revocable acknowledgment revision',async t=>{
  const {req}=await setup(t);
@@ -136,7 +136,7 @@ test('rules acknowledgement is per person and review is admin-only',async t=>{
  const {req}=await setup(t);
  assert.equal((await req('/api/rules/acknowledgments','leader')).status,403);
  const initialRules=await req('/api/rules','volunteer');
- assert.equal(initialRules.body.url,'https://www.themoralcoalition.org/member-rules');
+ assert.equal(initialRules.body.url,'/member-rules');
  assert.equal(initialRules.body.acknowledged,false);
  assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,200);
  assert.equal((await req('/api/rules','volunteer')).body.acknowledged,true);
@@ -238,4 +238,91 @@ test('deep-linked older announcements stay visible without leaking inaccessible 
  assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
  assert.equal((await req('/api/announcements?focus=abc','leader')).status,400);
  assert.equal((await req('/api/announcements?focus=1',null)).status,401);
+});
+
+test('migrated rules and offer images require a signed-in portal account',async t=>{
+ const {req,base}=await setup(t);
+ assert.equal((await req('/api/hub/rules',null)).status,401);
+ assert.equal((await req('/api/hub/offers',null)).status,401);
+ const r=await req('/api/hub/rules','volunteer');
+ assert.equal(r.status,200);
+ assert.equal(r.body.rules.items.length,6);
+ assert.equal(r.body.rules.items[0].label,'Respect and Civility:');
+ assert.equal(r.body.acknowledged,false);
+ await req('/api/rules/acknowledge','volunteer','POST');
+ assert.equal((await req('/api/hub/rules','volunteer')).body.acknowledged,true);
+ const offers=await req('/api/hub/offers','volunteer');
+ assert.deepEqual(offers.body.items.map(x=>x.id),['recruitment','donation']);
+ assert.equal((await req('/api/hub/offers/recruitment/image',null)).status,401);
+ assert.equal((await req('/api/hub/offers/invalid/image','volunteer')).status,404);
+ for(const id of ['recruitment','donation']){
+  const response=await fetch(base+'/api/hub/offers/'+id+'/image',{headers:{'X-Account':'volunteer'}});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/image\/png/);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  const bytes=Buffer.from(await response.arrayBuffer());
+  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ }
+});
+
+test('administrators edit rules with optional acknowledgment resets and stale-write protection',async t=>{
+ const {req,pg}=await setup(t);
+ const url='/api/hub/rules';
+ const original=(await req(url,'admin')).body;
+ await req('/api/rules/acknowledge','volunteer','POST',{version:original.version});
+ const updated={...original.rules,items:[...original.rules.items].reverse()};
+ const payload={revision:original.revision,rules:updated,requireAcknowledgment:false};
+ assert.equal((await req(url,null,'PATCH',payload)).status,401);
+ assert.equal((await req(url,'leader','PATCH',payload)).status,403);
+ assert.equal((await req(url,'admin','PATCH',payload)).status,200);
+ const current=(await req(url,'volunteer')).body;
+ assert.deepEqual(current.rules,updated);
+ assert.equal(current.acknowledged,true);
+ assert.equal(current.version,original.version);
+ assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision})).status,200);
+ assert.equal((await req(url,'admin')).body.revision,current.revision,'unchanged save does not bump the revision');
+ assert.equal((await req(url,'admin','PATCH',payload)).status,409);
+ assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision,rules:{...updated,items:[]}})).status,400);
+ assert.equal((await req(url,'admin','PATCH',{...payload,revision:current.revision,requireAcknowledgment:true})).status,200);
+ const reset=(await req(url,'volunteer')).body;
+ assert.equal(reset.acknowledged,false);
+ assert.notEqual(reset.version,current.version);
+ assert.equal((await req('/api/rules/acknowledge','volunteer','POST',{version:current.version})).status,409);
+ assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,409,'old clients cannot acknowledge a new required version without reading it');
+ assert.equal((await req('/api/rules/acknowledge','volunteer','POST',{version:reset.version})).status,200);
+ assert.equal((await req(url,'volunteer')).body.acknowledged,true);
+ const report=await req('/api/rules/acknowledgments','admin');
+ assert.ok(report.body.people.find(x=>x.name==='Volunteer').acknowledged_at);
+ await pg.query('UPDATE people SET credential_version=2 WHERE id=1');
+ assert.equal((await req(url,'admin','PATCH',{...payload,revision:reset.revision,requireAcknowledgment:true})).status,409);
+});
+test('offer editing preserves defaults, supports upload, replacement, reorder and removal, and does not expose image bytes in list',async t=>{
+ const {req,base}=await setup(t);
+ const url='/api/hub/offers';
+ const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jA1sAAAAASUVORK5CYII=';
+ let revision=0;
+ const patch=(payload,role='admin')=>req(url,role,'PATCH',{revision,...payload});
+ assert.equal((await patch({action:'add',title:'New',image},'leader')).status,403);
+ assert.equal((await patch({action:'add',title:'New',image:'PHN2Zz4='})).status,400);
+ assert.equal((await patch({action:'add',title:'New',image})).status,200);
+ let data=(await req(url,'volunteer')).body;
+ revision=data.revision;
+ assert.equal(data.items.length,3);
+ const added=data.items[2];
+ assert.deepEqual(Object.keys(added).sort(),['id','title']);
+ assert.equal((await patch({action:'up',id:added.id})).status,200);
+ data=(await req(url,'volunteer')).body;revision=data.revision;
+ assert.equal(data.items[1].id,added.id);
+ assert.equal((await patch({action:'update',id:'recruitment',title:'Renamed',image})).status,200);
+ data=(await req(url,'volunteer')).body;revision=data.revision;
+ assert.equal(data.items[0].title,'Renamed');
+ assert.equal((await patch({action:'update',id:'recruitment',title:'Renamed'})).status,200);
+ assert.equal((await req(url,'volunteer')).body.revision,revision,'unchanged offer saves preserve the revision');
+ const response=await fetch(base+url+'/recruitment/image',{headers:{'X-Account':'volunteer'}});
+ assert.equal(response.status,200);
+ assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'),image);
+ assert.equal((await patch({action:'remove',id:added.id})).status,200);
+ assert.equal((await patch({action:'remove',id:'donation'})).status,409);
+ assert.equal((await req(url+'/'+added.id+'/image','volunteer')).status,404);
+ assert.equal((await req(url,'volunteer')).body.items.length,2);
 });

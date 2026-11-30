@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.c53bdb2a76c2.css">
- <script defer src="/assets/app.02c137a2fdd6.js"></script>
- <script defer src="/content-features.js?v=8d6985b0b1f0"></script>
- <script defer src="/member-hub.js?v=0ffe60ae8fc3"></script>
+ <link rel="stylesheet" href="/assets/style.e5a5e64e13d2.css">
+ <script defer src="/assets/app.13bef65c2f47.js"></script>
+ <script defer src="/content-features.js?v=03fb8f252eaa"></script>
+ <script defer src="/member-hub.js?v=41fcfdd53ab7"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -32,7 +32,7 @@
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
    <p class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
    <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
-   <a class="public-roles-link" href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+   <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
   </div>
  </main>
  <main id="identity" class="center-screen hidden">
@@ -95,6 +95,7 @@
 <a href="/account" class="portal-nav-item" data-page-link="account" data-portal-action="account" data-personal-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Account overview</span></a>
 <a href="/notifications" class="portal-nav-item" data-page-link="notifications" data-portal-action="notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/></svg><span>Notifications</span></a>
  <a href="/settings" class="portal-nav-item" data-page-link="settings" data-portal-action="settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2"/></svg><span>Settings</span></a>
+<a href="/applications" class="portal-nav-item" data-page-link="applications" data-hub="applications" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Membership applications</span></a>
 <a href="/donations" class="portal-nav-item" data-page-link="donations" data-portal-action="donations" data-leadership-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20 M17 6H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H6"/></svg><span>Donation log</span></a></div>
  </nav>
  <div class="portal-sidebar-footer"><div class="portal-sidebar-person"><span id="portalAvatar" aria-hidden="true">M</span><div><strong id="portalPersonName"></strong><small id="portalPersonRole"></small></div></div><button type="button" class="portal-nav-item" data-page-link="signout" data-portal-action="signout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4"/></svg><span>Sign out</span></button></div>
@@ -113,7 +114,7 @@
      <div id="accountMenu" class="account-menu hidden" aria-label="Account options">
       <button id="openSettings" class="account-menu-item" type="button">Settings</button>
       <a class="account-menu-item" href="/roles">Leadership Roles</a>
-      <a class="account-menu-item" href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member Rules</a>
+      <a class="account-menu-item" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules</a>
       <button id="donationLog" class="account-menu-item hidden" type="button">Donation Log</button>
       <button id="exitButton" type="button" class="account-menu-item account-menu-lock">Sign out</button>
      </div>
@@ -135,11 +136,11 @@
      <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New resources (7 days)</span></button>
     </div>
     <p id="dashboardNotice" class="dashboard-notice muted"></p>
-    <nav class="website-links" aria-label="TMC website links">
-     <span class="website-links-label">On the TMC website:</span>
-     <a href="https://www.themoralcoalition.org/offers" target="_blank" rel="noopener noreferrer">Offers</a>
+    <nav class="website-links" aria-label="Membership links">
+     <span class="website-links-label">Membership links:</span>
+     <a href="/offers" data-page-link="offers" data-hub="offers">Offers</a>
      <a href="https://www.themoralcoalition.org/member-support" target="_blank" rel="noopener noreferrer">Member support</a>
-     <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member rules</a>
+     <a href="/member-rules" data-page-link="rules" data-hub="rules">Member rules</a>
     </nav>
    </section>
      <nav class="hub-nav" aria-label="Member hub">
@@ -217,9 +218,9 @@
     <section class="profile-panel profile-links-panel" aria-labelledby="profileMembershipHeading">
      <div class="profile-panel-heading"><h2 id="profileMembershipHeading">Membership &amp; support</h2></div>
      <nav class="profile-external-links" aria-label="Membership links">
-      <a href="https://www.themoralcoalition.org/offers" target="_blank" rel="noopener noreferrer">Member offers</a>
+      <a href="/offers" data-page-link="offers" data-hub="offers">Member offers</a>
       <a href="https://www.themoralcoalition.org/member-support" target="_blank" rel="noopener noreferrer">Get support</a>
-      <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Member rules</a>
+      <a href="/member-rules" data-page-link="rules" data-hub="rules">Member rules</a>
      </nav>
     </section>
    </section>
@@ -263,11 +264,13 @@
 <a href="/recruitment" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></a>
 <a href="/polls-feedback" class="portal-nav-item" data-page-link="engagement" data-hub="engagement"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg><span>Polls & feedback</span></a>
 <a href="/membership" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Membership history</span></a>
+<a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Member rules</span></a>
 <a href="/membership-card" class="portal-nav-item" data-page-link="card" data-hub="card"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z M7 9h4v5H7z M14 10h4 M14 14h4"/></svg><span>Membership card</span></a>
 <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
 <a href="/account" class="portal-nav-item" data-page-link="account" data-portal-action="account" data-personal-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Account overview</span></a>
 <a href="/notifications" class="portal-nav-item" data-page-link="notifications" data-portal-action="notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/></svg><span>Notifications</span></a>
  <a href="/settings" class="portal-nav-item" data-page-link="settings" data-portal-action="settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2"/></svg><span>Settings</span></a>
+<a href="/applications" class="portal-nav-item" data-page-link="applications" data-hub="applications" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Membership applications</span></a>
 <a href="/donations" class="portal-nav-item" data-page-link="donations" data-portal-action="donations" data-leadership-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20 M17 6H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H6"/></svg><span>Donation log</span></a>
 <button type="button" class="portal-nav-item" data-page-link="signout" data-portal-action="signout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4"/></svg><span>Sign out</span></button></div></section>
    <section id="portalNotificationsHost" aria-label="Notification center"></section>
@@ -358,8 +361,8 @@
   <div class="rules-acknowledgment">
    <h3>Member Rules</h3>
    <p>Review the organization's member rules, then confirm you've read them.</p>
-   <a href="https://www.themoralcoalition.org/member-rules" target="_blank" rel="noopener noreferrer">Read member rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
-   <div class="rules-actions"><button id="rulesAcknowledge" class="small-btn" type="button">I have read these rules</button><button id="rulesReview" class="text-btn hidden" type="button">Check acknowledgments</button><span id="rulesStatus" class="muted"></span></div>
+   <a href="/member-rules" data-page-link="rules" data-hub="rules">Read member rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+   <div class="rules-actions"><button id="rulesAcknowledge" class="small-btn" type="button" disabled>I have read these rules</button><button id="rulesReview" class="text-btn hidden" type="button">Check acknowledgments</button><span id="rulesStatus" class="muted"></span></div>
   </div>
   <section id="acknowledgmentsReport" class="acknowledgments-report hidden" aria-label="Acknowledgment report">
    <div class="dialog-heading"><h3 id="acknowledgmentsReportHeading">Acknowledgments</h3><button id="acknowledgmentsClose" type="button" class="text-btn">Close</button></div>

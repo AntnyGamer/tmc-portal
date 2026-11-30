@@ -2,6 +2,7 @@
 
 // The database is authoritative: announcement visibility and acknowledgments
 // are never inferred from client-side controls, Drive links, or the sign-in directory.
+const {schema:memberContentSchema,registerMemberContent}=require('./member-content');
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_announcements (
   id BIGSERIAL PRIMARY KEY,
@@ -48,7 +49,7 @@ const schema=`
  CREATE INDEX IF NOT EXISTS acknowledgments_by_item ON portal_acknowledgments(kind,item_id,revision);
 
 `;
-const RULES_URL='https://www.themoralcoalition.org/member-rules';
+
 function bad(message,status=400){return Object.assign(Error(message),{status});}
 function validateAnnouncement(body){
  const title=typeof body?.title==='string'?body.title.trim():'';
@@ -57,10 +58,6 @@ function validateAnnouncement(body){
  if(!title||title.length>180||!text||text.length>3000||!['all','leadership','other'].includes(audience)||
  typeof body?.requires_ack!=='boolean'||typeof body?.pinned!=='boolean')throw bad('Enter a title, body, audience and valid announcement options.');
  return {title,body:text,audience,requires_ack:body.requires_ack,pinned:body.pinned};
-}
-function rulesVersion(){
- const v=String(process.env.MEMBER_RULES_VERSION||'1');
- return /^[a-zA-Z0-9._-]{1,40}$/.test(v)?v:'1';
 }
 function scopeFrom(request){
  const scope=request.query?.scope??'member';
@@ -185,26 +182,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   const people=personId===null?[]:rows.map(({title,requires_ack,...person})=>person);
   res.json({title,people,requiresAck});
  }catch(e){next(e);}});
- app.get('/api/rules/acknowledgments',...admin,async(req,res,next)=>{try{
-  const version=rulesVersion();
-  const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
-   LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules'
-   AND k.item_id='wix-member-rules' AND k.revision=$1
-   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL ORDER BY p.name`,[version]);
-  res.json({people:rows,version});
- }catch(e){next(e);}});
- app.get('/api/rules',...member,async(req,res,next)=>{try{
-  const v=rulesVersion();
-  const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id='wix-member-rules' AND revision=$2",[req.user.personId,v]);
-  res.json({url:RULES_URL,version:v,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null});
- }catch(e){next(e);}});
- app.post('/api/rules/acknowledge',...member,async(req,res,next)=>{try{
-  const v=rulesVersion();
-  await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'rules','wix-member-rules',$2) ON CONFLICT(person_id,kind,item_id)
-   DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,[req.user.personId,v]);
-  res.json({ok:true,version:v});
- }catch(e){next(e);}});
+ registerMemberContent(app,{pool,member,admin,changes});
  function activityPage(resourcesOnly=false){
   const actions=resourcesOnly?"action IN ('resource_added','resource_renamed','resource_trashed') AND ":'';
   return async(req,res,next)=>{try{
@@ -221,4 +199,4 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
  app.get('/api/activity',...admin,activityPage());
  app.get('/api/resources/activity',...admin,activityPage(true));
 }
-module.exports={schema,registerPortalFeatures,scopeFrom};
+module.exports={schema:schema+memberContentSchema,registerPortalFeatures,scopeFrom};
