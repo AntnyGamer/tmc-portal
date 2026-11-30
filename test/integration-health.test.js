@@ -10,6 +10,7 @@ test('integration checks run only when requested, in parallel, and share a five-
   ['ok',true,async()=>{calls++;await gate;}],
   ['partial',true,async()=>{calls++;await gate;},'Configured'],
   ['configured',true],
+  ['partialResult',true,()=> 'Configured'],
   ['missing',false,()=>{throw Error('must not run');}],
   ['failure',true,()=>{calls++;throw Error('sensitive provider details');}]
  ],{now:()=>now});
@@ -19,7 +20,7 @@ test('integration checks run only when requested, in parallel, and share a five-
  await Promise.resolve();
  assert.equal(calls,3);
  release();
- const expected={ok:'Operational',partial:'Configured',configured:'Configured',missing:'Not configured',failure:'Unavailable'};
+ const expected={ok:'Operational',partial:'Configured',configured:'Configured',partialResult:'Configured',missing:'Not configured',failure:'Unavailable'};
  assert.deepEqual(await first,expected);
  assert.deepEqual(await second,expected);
  now+=299999;assert.deepEqual(await health(),expected);assert.equal(calls,3);
