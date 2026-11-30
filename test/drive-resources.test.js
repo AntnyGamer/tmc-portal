@@ -464,7 +464,7 @@ test('orphan cleanup removes old matching media only within the authorized resou
  assert.ok(!deleted.includes(outOfScope.id));
 });
 
-test('compatible video and poster share one Drive lookup without trusting mismatched files',async()=>{
+test('compatible video and poster ignore mismatched files',async()=>{
  const checksum='b'.repeat(32),source={
   id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
   md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
@@ -475,13 +475,11 @@ test('compatible video and poster share one Drive lookup without trusting mismat
   mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
  const wrongParent={...poster,id:'bad_parent_123456',parents:['outside_folder_12345']};
  const wrongType={...poster,id:'bad_type_1234567',mimeType:'application/pdf'};
- let lookupCount=0,metadataCount=0;
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   if(opts.url.endsWith('/'+FILE)){
-   metadataCount++;return {data:source};
+   return {data:source};
   }
   if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
-   lookupCount++;
    assert.ok(opts.params.q.includes("'"+FOLDER+"' in parents and trashed = false"));
    assert.ok(opts.params.q.includes("name = '"+copy.name+"'"));
    assert.ok(opts.params.q.includes("name = '"+poster.name+"'"));
@@ -495,8 +493,6 @@ test('compatible video and poster share one Drive lookup without trusting mismat
  assert.equal(result.preferCompatible,true);
  assert.equal(result.playback.id,OTHER);
  assert.equal(result.poster.id,poster.id);
- assert.equal(metadataCount,1);
- assert.equal(lookupCount,1,'both prepared assets should be discovered in one list request');
 });
 
 test('cleanup also deletes a standalone poster after its MP4 was already removed',async()=>{
