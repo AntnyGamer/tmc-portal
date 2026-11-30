@@ -113,3 +113,14 @@ test('new video viewers wait for in-flight deletion before acquiring a lease',as
  assert.equal(registry.keepAlive('member',source.id,'session-c','cccccccccccc'),true);
  assert.equal(attempts,1);
 });
+
+test('synchronous video deletion failure does not leave a permanently pending lease',async()=>{
+ let attempts=0;
+ const registry=createVideoViewRegistry();
+ const drive={deletePreparedVideoAssets:()=>{if(++attempts===1)throw Error('Drive unavailable');}};
+ await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ registry.close('member',source.id,'session-a','aaaaaaaaaaaa');
+ await tick();assert.equal(attempts,1);
+ registry.sweep();await tick();assert.equal(attempts,2);
+ assert.equal(registry.isActive('member',source.id,source.md5Checksum),false);
+});

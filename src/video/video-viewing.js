@@ -39,7 +39,8 @@ function createVideoViewRegistry(){
  }
  function cleanup(slot){
   if(slot.viewers.size||slot.jobs||slot.deleting)return slot.deleting;
-  slot.deleting=(async()=>{
+  // Publish the pending promise before invoking cleanup, even if the drive throws synchronously.
+  slot.deleting=Promise.resolve().then(async()=>{
    let cleaned=false;
    try{await slot.drive.deletePreparedVideoAssets(slot.source);cleaned=true;}
    catch(error){console.error('Temporary video cleanup failed:',error.code||error.name);}
@@ -48,7 +49,7 @@ function createVideoViewRegistry(){
     if(cleaned&&entries.get(slot.key)===slot&&!slot.viewers.size&&!slot.jobs)
      entries.delete(slot.key);
    }
-  })();
+  });
   return slot.deleting;
  }
  function finishWork(idKey){

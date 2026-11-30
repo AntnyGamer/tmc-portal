@@ -1,7 +1,7 @@
 'use strict';
 // Network-only service worker. Never cache private tasks, member data or credentials.
 // It enables home-screen installation, but an internet connection is still required.
-self.addEventListener('install',()=>self.skipWaiting());
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 function pushDestination(raw){
  return typeof raw==='string'&&/^\/#(?:notice|announcement|hub-notice)-[1-9][0-9]{0,17}$/.test(raw)?raw:'/';
@@ -21,11 +21,14 @@ self.addEventListener('notificationclick',event=>{
  event.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(async clients=>{
   const existing=clients.find(client=>new URL(client.url).origin===self.location.origin);
   const destination=pushDestination(event.notification.data?.url);
+  const url=self.location.origin+destination;
   if(existing){
-   if(destination!=='/')await existing.navigate(self.location.origin+destination);
-   await existing.focus();return;
+   try{
+    const client=destination==='/'?existing:await existing.navigate(url);
+    if(client){await client.focus();return;}
+   }catch{ /* A closed or replaced client cannot be focused. */ }
   }
-  if(self.clients.openWindow)await self.clients.openWindow(self.location.origin+destination);
+  if(self.clients.openWindow)await self.clients.openWindow(url);
  }));
 });
 self.addEventListener('fetch',event=>{
