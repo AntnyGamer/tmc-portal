@@ -1009,9 +1009,11 @@ $('issueActivation').addEventListener('click',async()=>{
  finally{button.disabled=false;}
 });
 $('copyActivation').addEventListener('click',async()=>{
- const code=$('activationIssuedCode').textContent;if(!code)return;
- try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);notice('Activation code copied. Share it privately.');}
- catch{window.prompt('Copy this one-time activation code',code);}
+ const code=$('activationIssuedCode').textContent,version=sessionVersion;
+ if(!state.admin||!authenticated()||!$('personDialog').open||!code)return;
+ const current=()=>version===sessionVersion&&state.admin&&$('personDialog').open&&$('activationIssuedCode').textContent===code;
+ try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);if(current())notice('Activation code copied. Share it privately.');}
+ catch{if(current())window.prompt('Copy this one-time activation code',code);}
 });
 $('personActiveToggle').addEventListener('click',async()=>{
  const id=$('personId').value,profile=state.people.find(p=>same(p.id,id));
