@@ -93,7 +93,8 @@
  const apiRoot = '/api/hub/';
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
- const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
+ const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
+ const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
  const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
  const details = (name,html,expanded=false,extraClass='') => `<details class="hub-details${extraClass?' '+extraClass:''}"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
@@ -585,7 +586,7 @@
     <label class="hub-feed-label">Calendar subscription URL
      <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
     </label>
-    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
+    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
      <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
      <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
     </div>
@@ -613,7 +614,7 @@
   }).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
-  return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
+  return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
@@ -893,7 +894,7 @@
     path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
    }
   }
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${button('download-qr','Download QR code')}</div>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${iconButton('download-qr','Download QR code','download')}</div>`;
  }
 
  function downloadReferralQR(rows) {
@@ -936,7 +937,7 @@
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">Share the application link or give the applicant your code to enter during activation.</p>
-   <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
+   <div class="hub-tools">${iconButton('copy-referral','Copy code','copy')}${iconButton('copy-link','Copy referral link','link')}</div></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
@@ -983,8 +984,8 @@
  const renderers={rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
   return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
-   textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+button('rule-move','Move up','','up')+
-   button('rule-move','Move down','','down')+button('rule-remove','Remove')+'</div></div>';
+   textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+iconButton('rule-move','Move up','up','','up')+
+   iconButton('rule-move','Move down','down','','down')+iconButton('rule-remove','Remove rule','remove')+'</div></div>';
  }
  function syncRuleControls(rows){
   if(!rows)return;
@@ -998,7 +999,7 @@
  }
  function ruleEditor(r){
   return details('Edit member rules',form('rules-edit',
-   textarea('intro','Introduction',r.intro,1500)+input('heading','Heading',r.heading,'maxlength="180" required')+
+   input('heading','Heading',r.heading,'maxlength="180" required')+textarea('intro','Introduction',r.intro,1500)+
    '<div data-rule-rows>'+r.items.map(ruleEditorRow).join('')+'</div>'+button('rule-add','Add rule')+
    textarea('closing','Closing text',r.closing,2000)+textarea('note','Note',r.note,1500)+
    check('requireAcknowledgment','Require members to acknowledge the rules again',false)+
@@ -1017,8 +1018,8 @@
    '<label>'+ (item?'Replace image (optional)':'Offer image')+'<input type="file" name="image" accept="image/png,image/jpeg,image/webp"'+(item?'':' required')+'></label>'+
    '<p class="muted">PNG, JPEG or WebP, up to 4 MB.</p><p class="hub-form-error error" role="status"></p>';
   const actions=item?'<div class="hub-tools">'+
-   (index>0?button('offer-action','Move up',item.id,'up'):'')+(index<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
-   button('offer-action','Remove',item.id,'remove')+'</div>':'';
+   (index>0?iconButton('offer-action','Move up','up',item.id,'up'):'')+(index<data.items.length-1?iconButton('offer-action','Move down','down',item.id,'down'):'')+
+   iconButton('offer-action','Remove offer','trash',item.id,'remove')+'</div>':'';
   return details(item?'Manage offer':'Add offer',form('offer-edit',fields,item?'Save offer':'Add offer',item?.id||'')+actions);
  }
  function memberOffers() {
@@ -1041,7 +1042,7 @@
   if(!state.admin)return '';
   if(!data.configured)return empty('Wix application review is not connected in this environment.');
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
-  return '<div class="hub-tools">'+button('applications','Refresh')+'</div>'+
+  return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>'+
    (!data.canDecide?'<p class="muted">Read-only access. Approval and blocking require a Wix review API key.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
