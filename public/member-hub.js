@@ -999,7 +999,7 @@
    ['Touch points',n.maxTouchPoints??null],['Language',n.language||null],
    ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
    ['Network',n.onLine?'Online':'Offline'],
-   ['Display mode',window.matchMedia('(display-mode: standalone)').matches||n.standalone===true?'Installed app':'Browser']
+   ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
