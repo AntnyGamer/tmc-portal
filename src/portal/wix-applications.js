@@ -27,14 +27,15 @@ async function wixRequest(key,path,body,request=fetch){
   return await response.json();
  }catch{throw problem('Wix could not complete the request. Refresh to check the current status before retrying.',503);}
 }
-async function checkApplicationAccess(key,request=fetch){
- const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit:1,offset:0}}},request);
- if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0)
+async function queryPendingMembers(key,offset,limit,request,full=false){
+ const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit,offset}},...(full?{fieldsets:['FULL']}:{})},request);
+ if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0||result.members.length>limit)
   throw problem('Unexpected Wix membership response.',503);
+ return result;
 }
+const checkApplicationAccess=(key,request=fetch)=>queryPendingMembers(key,0,1,request);
 async function listApplications(key,offset,request=fetch){
- const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit:PAGE_SIZE,offset}},fieldsets:['FULL']},request);
- if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0||result.members.length>PAGE_SIZE)throw problem('Unexpected Wix membership response.',503);
+ const result=await queryPendingMembers(key,offset,PAGE_SIZE,request,true);
  const items=[];
  for(let i=0;i<result.members.length;i+=5){
   const batch=await Promise.all(result.members.slice(i,i+5).map(async member=>{
