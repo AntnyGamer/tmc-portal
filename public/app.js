@@ -351,7 +351,7 @@ function clearPrivateData(){
  $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
- $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
+ resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
@@ -1974,7 +1974,7 @@ async function openEmailPreferences(setupPrompt=false){
   $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
   $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
   $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
@@ -2108,12 +2108,22 @@ $('pushDisable').addEventListener('click',async()=>{
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
+function resetSetupEmail(email=''){
+ const existing=Boolean(email);
+ $('setupEmailLabel').classList.toggle('hidden',existing);
+ $('setupEmailAddress').classList.toggle('hidden',existing);
+ $('setupEmailAddress').readOnly=existing;
+ $('setupEmailAddress').value=email;
+ $('setupExistingEmail').classList.toggle('hidden',!existing);
+ $('setupExistingEmail').textContent=existing?'Email alerts will use '+email+'.':'';
+ $('setupEmailConfirmation').classList.toggle('hidden',existing);
+}
 async function openNotificationSetup(){
  if(!authenticated()||$('notificationSetupDialog').open)return;
  emailPromptShownFor=state.personId;
  const version=sessionVersion;
  setupPushPublicKey=null;setupEmailAvailable=false;
- $('notificationSetupForm').reset();
+ $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
  $('notificationSetupSave').disabled=true;
  $('notificationSetupMessage').textContent='Checking notification options…';
@@ -2125,7 +2135,8 @@ async function openNotificationSetup(){
  if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
  setupEmailAvailable=Boolean(email?.configured);
  setupPushPublicKey=push?.configured?push.publicKey:null;
- $('setupEmailAddress').value=email?.pending||email?.email||'';
+ resetSetupEmail(email?.email&&!email.pending?email.email:'');
+ if(email?.pending)$('setupEmailAddress').value=email.pending;
  const warnings=[];
  if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
@@ -2178,6 +2189,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
     email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements,inactivityEnabled:emailInactivity
    })});
+   if(version!==sessionVersion)return;
    emailStatusRevision++;emailStatusRequest=null;
    showPendingEmail(emailResult);
   }else{
@@ -2185,18 +2197,22 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    if(emailRequested)warnings.push('Email alerts are not configured. Enable them later in Settings.');
   }
  }catch(error){emailFailed=true;warnings.push('Email settings: '+error.message);}
+ if(version!==sessionVersion)return;
  if(pushRequested){
   if(!setupPushPublicKey)warnings.push('Push alerts are not configured on the server.');
   else if(!pushSupported())warnings.push('Push not enabled on this device. Add the portal to your Home Screen and enable it in Settings.');
   else{
    try{
     const permission=await permissionPromise;
+    if(version!==sessionVersion)return;
     if(permission!=='granted')warnings.push('Push permission was not granted. Enable it in your browser settings.');
     else{
      const {registration,subscription:existing}=await currentPushSubscription();
+     if(version!==sessionVersion)return;
      const subscription=existing||await registration.pushManager.subscribe({
       userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(setupPushPublicKey)
      });
+     if(version!==sessionVersion)return;
      await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
       endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements,
       keys:subscription.toJSON?.().keys

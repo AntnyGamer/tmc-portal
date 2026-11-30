@@ -386,7 +386,7 @@ async function session(req,res,next){
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
    }
-   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_address&&!row.email_pending&&!row.email_prompt_dismissed_at};
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_pending&&!row.email_prompt_dismissed_at};
    return next();
   }
   clearSession(res);req.user=null;next();
@@ -1121,7 +1121,7 @@ app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try
   announcementsEnabled:Boolean(preference.email_announcements_enabled),inactivityEnabled:Boolean(preference.email_inactivity_enabled),pending,
   pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),pendingInactivity:Boolean(preference.email_pending_inactivity),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
-  prompt:!preference.email_prompt_dismissed_at&&!preference.email_address&&!pending});
+  prompt:!preference.email_prompt_dismissed_at&&!pending});
 }catch(error){next(error);}});
 app.post('/api/email-preferences/skip',session,requireMember,async(req,res,next)=>{try{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);

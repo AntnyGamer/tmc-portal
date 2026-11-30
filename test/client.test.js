@@ -4309,3 +4309,25 @@ test('resource scope selector appears only when there is an administrative choic
  assert.equal(p.$('resourcesScope').value,'member');
  assert.equal(p.client.resources.scope,'member');
 });
+
+test('notification setup uses the existing account email without asking for input or verification',async t=>{
+ let submitted;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences'&&options.method==='POST'){submitted=JSON.parse(options.body);return json({ok:true,verified:true,enabled:true,announcementsEnabled:true});}
+  if(url==='/api/email-preferences')return json({configured:true,email:'wix@example.org',pending:'',enabled:false,prompt:true});
+  if(url==='/api/push')return json({configured:false,publicKey:null});
+ });
+ p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await turn();await turn();
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.$('setupEmailLabel').classList.contains('hidden'),true);
+ assert.equal(p.$('setupEmailAddress').classList.contains('hidden'),true);
+ assert.equal(p.$('setupEmailConfirmation').classList.contains('hidden'),true);
+ assert.match(p.$('setupExistingEmail').textContent,/wix@example.org/);
+ p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.deepEqual(submitted,{email:'wix@example.org',enabled:true,announcementsEnabled:true,inactivityEnabled:false});
+ assert.equal(p.$('notificationSetupDialog').open,false);
+ assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
+ p.client.screen('locked');assert.equal(p.$('setupExistingEmail').textContent,'');
+ assert.equal(p.$('setupEmailAddress').value,'');
+});
