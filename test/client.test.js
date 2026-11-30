@@ -4170,3 +4170,36 @@ test('real activity can be reported immediately without waiting for the session 
  assert.equal(count(),2,'a new session is not throttled by the previous account');
  await turn();
 });
+test('application review is admin-only, escapes application text and clears it on sign-out',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let pending=true;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/applications')return json({configured:true,canDecide:true,items:pending?[{id,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
+ },{withHub:true});
+ p.activate();
+ const nav=p.w.document.querySelector('[data-page-link="applications"]');
+ assert.equal(nav.hidden,false);
+ nav.click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Test Applicant/);
+ assert.match(content.textContent,/<img src=x onerror=alert\(1\)>/);
+ assert.equal(content.querySelector('img'),null);
+ assert.match(content.textContent,/Terms\/Privacy test/);
+ assert.equal(p.w.location.pathname,'/applications');
+ p.w.confirm=()=>false;
+ content.querySelector('[data-value="approve"]').click();await turn();
+ assert.equal(pending,true);
+ p.w.confirm=()=>true;
+ content.querySelector('[data-value="approve"]').click();await turn();await turn();await turn();
+ assert.equal(pending,false);
+ assert.match(content.textContent,/No pending membership applications/);
+ p.client.screen('locked');
+ assert.equal(content.textContent,'');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
+ p.client.screen('member');
+ assert.equal(nav.hidden,true);
+ const previous=p.requests.filter(r=>r.url==='/api/hub/applications').length;
+ nav.click();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
+});

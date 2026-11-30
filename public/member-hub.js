@@ -91,7 +91,7 @@
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body)});
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
@@ -242,6 +242,7 @@
  async function open(section,id='',preserve=false,expandForm=false) {
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='card'&&!canAccessMembershipCard())return;
+  if(section==='applications'&&!state.admin)return;
   closeMemberSearch();closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
@@ -979,7 +980,17 @@
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
- const renderers={events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ const renderers={applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function applications() {
+  if(!state.admin)return '';
+  if(!data.configured)return empty('Wix application review is not connected in this environment.');
+  const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
+  return '<div class="hub-tools">'+button('applications','Refresh')+'</div>'+
+   (!data.canDecide?'<p class="muted">Read-only access. Approval and blocking require a Wix review API key.</p>':'')+
+   (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
+   (data.nextOffset!==null?button('applications-next','Load more','',''+data.nextOffset):'');
+ }
  function renderView() {
   content.innerHTML=renderers[view]();
   if(view==='events')updateEventUrgency(content);
@@ -1169,6 +1180,21 @@
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
+  if(code==='applications-next'&&state.admin&&view==='applications'){
+   const token=revision,version=sessionVersion;
+   const page=await request('applications?offset='+encodeURIComponent(value));
+   if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
+   return;
+  }
+  if(code==='application-decision'&&state.admin&&view==='applications'){
+   const item=data?.items.find(x=>x.id===id);
+   if(!item||!data.canDecide||!['approve','block'].includes(value))return;
+   if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant? They cannot sign up again with the same email unless unblocked.'))return;
+   const token=revision,version=sessionVersion;
+   await request('applications/'+id,'POST',{decision:value});
+   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved in Wix.':'Applicant blocked in Wix.');}
+   return;
+  }
   if (code==='back') return open(value);
   if (code==='tasks') return openMyTasks();
   if (code==='announcement' && validId(id)) {
@@ -1589,7 +1615,7 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;if(view==='applications')data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
   openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};

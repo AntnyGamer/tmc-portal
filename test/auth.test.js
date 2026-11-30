@@ -149,6 +149,21 @@ async function withServer(work){const server=app.listen(0);try{return await work
 async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  return request(base,'/api/member','POST',{entry_type:'leadership',person_id:id,password},'',extraHeaders);
 }
+test('membership applications are administrator-only and disabled without production credentials',()=>withServer(async base=>{
+ const path='/api/hub/applications';
+ const id='11111111-1111-4111-8111-111111111111';
+ assert.equal((await request(base,path)).status,401);
+ assert.equal((await request(base,path+'/'+id,'POST',{decision:'approve'})).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.241'});
+ assert.equal(member.status,200);
+ assert.equal((await request(base,path,'GET',null,member.cookie)).status,403);
+ assert.equal((await request(base,path+'/'+id,'POST',{decision:'block'},member.cookie)).status,403);
+ const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.242'});
+ assert.equal(admin.status,200);
+ assert.deepEqual((await request(base,path,'GET',null,admin.cookie)).json,{configured:false,canDecide:false,items:[],nextOffset:null});
+ assert.equal((await request(base,path+'/'+id,'POST',{decision:'approve'},admin.cookie)).status,503);
+}));
+
 test('email confirmation accepts valid tokens behind proxies without weakening API origin checks',()=>withServer(async base=>{
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');

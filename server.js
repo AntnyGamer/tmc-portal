@@ -16,6 +16,7 @@ const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/p
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
+const {registerWixApplications}=require('./src/portal/wix-applications');
 const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
@@ -53,7 +54,7 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|more)\/?)?$/;
 // Redirect only browser-facing pages from the legacy host after the new origin
 // is configured. Old calendar subscriptions, worker requests, and API clients
 // continue to work on their original URLs.
@@ -1480,6 +1481,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
 registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
+registerWixApplications(app,{session,requireMember,requireAdmin});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
 app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
