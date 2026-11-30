@@ -4359,3 +4359,16 @@ test('static refresh and donation navigation controls have accessible icons',asy
   const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);assert.equal(button.title,label);assert.ok(button.querySelector('svg[aria-hidden="true"]'));assert.equal(button.textContent.trim(),'');
  }
 });
+
+test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):undefined,{withHub:true});
+ p.activate();const more=p.$('portalMore');assert.equal(more.querySelectorAll('.portal-more-group').length,5);
+ assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));
+ more.querySelector('[data-page-link=socials]').click();await turn();
+ const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');assert.equal(content.querySelectorAll('.hub-social-link').length,5);assert.equal(p.requests.some(r=>r.url==='/api/hub/socials'),false);
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/Administrator · integrations/);
+ p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
+ assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
+});
