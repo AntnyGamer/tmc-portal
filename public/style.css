@@ -796,6 +796,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 .hub-application-field {overflow-wrap:anywhere;white-space:pre-wrap}
 
+.hub-member-rules {padding:clamp(18px,3vw,28px)}
+.hub-member-rules > :first-child {margin-top:0}
+.hub-member-rules > :last-child {margin-bottom:0}
+.hub-member-rules ol {padding-inline-start:24px}
 .hub-member-rules li {margin:0 0 12px;line-height:1.55}
 .hub-member-rules p {line-height:1.55}
 .hub-offer-list {display:grid;gap:16px;max-width:850px;margin:auto}
