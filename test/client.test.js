@@ -2565,6 +2565,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(folderCard.querySelector('a[download]'),null,'Folders must not be downloaded as files');
  assert.equal(folderCard.querySelector('[data-resource-preview]'),null,'Folders must not open the file preview');
  assert.equal(folderCard.querySelector('.resource-actions [data-resource-open]'),null);
+ assert.equal(folderCard.querySelectorAll('.resource-actions [data-resource-action]').length,2,'Admin folder management remains available');
  folderCard.querySelector('.resource-title[data-resource-open]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,folder);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
@@ -2582,6 +2583,22 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.client.resources.folderId,null);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.ok(!p.requests.some(request=>request.url==='/api/resources?scope=admin&folder='+folder));
+});
+
+test('member folders have no redundant action container and still open from the title and thumbnail',async t=>{
+ const folder='1TnC38wNAd8PPkn9eXYz';
+ const root={configured:true,canManage:false,files:[{id:folder,name:'Folder',mimeType:'application/vnd.google-apps.folder'}]};
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json(root);
+  if(url==='/api/resources?scope=member&folder='+folder)return json({configured:true,canManage:false,files:[]});
+ });
+ p.activate();Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other'});p.client.screen('member');
+ p.$('shortcutResources').click();await turn();await turn();
+ const card=p.$('resourcesList').querySelector('article');
+ assert.ok(card);assert.equal(card.querySelector('.resource-actions'),null);
+ assert.ok(card.querySelector('.resource-title[data-resource-open]'));
+ card.querySelector('.resource-thumbnail-button[data-resource-open]').click();await turn();await turn();
+ assert.equal(p.client.resources.folderId,folder);
 });
 
 test('Resources show visual thumbnails and preview images, PDFs, and Office thumbnails securely',async t=>{
@@ -4421,6 +4438,15 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
+});
+
+test('diagnostics supports older configuration-only server responses',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({integrations:{'Email alerts':true,'Push alerts':false}}):undefined,{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const rows=[...content.querySelectorAll('.hub-diagnostics-list>div')].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent]);
+ assert.ok(rows.some(([name,value])=>name==='Email alerts'&&value==='Configured'));
+ assert.ok(rows.some(([name,value])=>name==='Push alerts'&&value==='Not configured'));
 });
 
 test('getting started connects members to the internal Socials page',async t=>{
