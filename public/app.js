@@ -351,7 +351,7 @@ function clearPrivateData(){
  $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
- resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
+ resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
@@ -1979,7 +1979,7 @@ async function openEmailPreferences(setupPrompt=false){
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
-let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false;
+let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false,setupEmailLoaded=false;
 let deferredInstallPrompt=null;
 window.addEventListener('beforeinstallprompt',event=>{
  event.preventDefault();
@@ -2121,19 +2121,28 @@ function resetSetupEmail(email=''){
 async function openNotificationSetup(){
  if(!authenticated()||$('notificationSetupDialog').open)return;
  emailPromptShownFor=state.personId;
- const version=sessionVersion;
- setupPushPublicKey=null;setupEmailAvailable=false;
+ setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
  $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
- $('notificationSetupSave').disabled=true;
- $('notificationSetupMessage').textContent='Checking notification options…';
  $('notificationSetupDialog').showModal();
+ await loadNotificationSetupOptions();
+}
+async function loadNotificationSetupOptions(){
+ const version=sessionVersion,button=$('notificationSetupSave');
+ button.disabled=true;button.textContent=button.dataset.originalLabel||button.textContent;
+ button.dataset.originalLabel=button.textContent;
+ $('notificationSetupMessage').textContent='Checking notification options…';
  const [email,push]=await Promise.all([
   refreshEmailStatus(),
   api('/api/push').catch(()=>null)
  ]);
  if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
- setupEmailAvailable=Boolean(email?.configured);
+ setupEmailLoaded=Boolean(email);
+ if(!setupEmailLoaded){
+  $('notificationSetupMessage').textContent='Could not load email preferences. Retry, or skip setup for now.';
+  button.textContent='Retry';button.disabled=false;return;
+ }
+ setupEmailAvailable=Boolean(email.configured);
  setupPushPublicKey=push?.configured?push.publicKey:null;
  resetSetupEmail(email?.email&&!email.pending?email.email:'');
  if(email?.pending)$('setupEmailAddress').value=email.pending;
@@ -2142,7 +2151,7 @@ async function openNotificationSetup(){
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
  $('notificationSetupMessage').textContent=warnings.join(' ');
- $('notificationSetupSave').disabled=false;
+ button.disabled=false;
 }
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
@@ -2164,6 +2173,7 @@ $('notificationSetupSkip').addEventListener('click',async()=>{
 $('notificationSetupForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('notificationSetupSave').disabled)return;
+ if(!setupEmailLoaded){void loadNotificationSetupOptions();return;}
  const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked,emailInactivity=$('setupInactivityEmail').checked;
  const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
  const emailRequested=emailTasks||emailAnnouncements||emailInactivity,pushRequested=pushTasks||pushAnnouncements;

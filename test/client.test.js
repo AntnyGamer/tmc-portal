@@ -4331,3 +4331,21 @@ test('notification setup uses the existing account email without asking for inpu
  p.client.screen('locked');assert.equal(p.$('setupExistingEmail').textContent,'');
  assert.equal(p.$('setupEmailAddress').value,'');
 });
+
+test('notification setup retries unavailable email preferences without dismissing setup',async t=>{
+ let fail=true,skips=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
+  if(url==='/api/email-preferences')return fail?json({error:'Temporary failure'},503):json({configured:true,email:'existing@example.org',pending:''});
+  if(url==='/api/email-preferences/skip'){skips++;return json({ok:true});}
+  if(url==='/api/push')return json({configured:false});
+ });
+ p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await turn();await turn();
+ assert.equal(p.$('notificationSetupSave').textContent,'Retry');
+ assert.equal(p.$('notificationSetupDialog').open,true);
+ fail=false;p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(skips,0);assert.notEqual(p.$('notificationSetupSave').textContent,'Retry');
+ assert.equal(p.$('setupEmailAddress').value,'existing@example.org');
+ assert.equal(p.$('setupEmailAddress').classList.contains('hidden'),true);
+ assert.equal(p.$('notificationSetupDialog').open,true);
+});
