@@ -18,6 +18,7 @@ const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient}=require('./src/portal/google-calendar-sync');
+const {createIntegrationHealth}=require('./src/portal/integration-health');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -465,25 +466,10 @@ app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 // Diagnostics are demand-driven, shared across administrators and cached in memory.
-let integrationHealthCache,integrationHealthPending;
-async function integrationStatus(configured,probe,success='Operational'){
- if(!configured)return 'Not configured';
- if(!probe)return 'Configured';
- let timer;
- try{
-  await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
-   timer=setTimeout(()=>reject(Error('Integration check timed out')),5000);
-  })]);
-  return success;
- }catch{return 'Unavailable';}
- finally{clearTimeout(timer);}
-}
-function integrationHealth(){
- if(integrationHealthCache&&integrationHealthCache.expires>Date.now())return integrationHealthCache.data;
- if(integrationHealthPending)return integrationHealthPending;
+const integrationHealth=createIntegrationHealth(()=>{
  const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
- const checks=[
+ return [
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
@@ -501,14 +487,7 @@ function integrationHealth(){
    if(response.status!==400||body!=='Invalid video link.')throw Error('Video worker did not respond as expected');
   },'Configured']
  ];
- integrationHealthPending=Promise.all(checks.map(async ([name,configured,probe,success])=>
-  [name,await integrationStatus(configured,probe,success)])).then(entries=>{
-  const data=Object.fromEntries(entries);
-  integrationHealthCache={data,expires:Date.now()+5*60_000};
-  return data;
- }).finally(()=>{integrationHealthPending=null;});
- return integrationHealthPending;
-}
+});
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin')body.integrations=await integrationHealth();
