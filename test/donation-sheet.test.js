@@ -73,3 +73,11 @@ test('asynchronous Google failures are sanitized for service account requests',a
  const sheet=createDonationSheet({signingKey:'secret',credentialJson:JSON.stringify({type:'service_account',client_email:'synthetic@example.com',private_key:'synthetic-secret'})});
  await assert.rejects(sheet.read(),e=>e.status===503&&e.message==='Donation log is unavailable. Ask an administrator to check its Google connection.');
 });
+
+test('donation health checks metadata without reading donor cell values',async()=>{
+ const {sheet,calls}=fixture();
+ await sheet.checkAccess();
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].method,'GET');
+ assert.equal(calls[0].params.ranges,undefined);
+});
