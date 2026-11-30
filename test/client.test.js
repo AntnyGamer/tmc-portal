@@ -4398,3 +4398,18 @@ test('a delayed clipboard failure cannot show an activation code after sign-out'
  p.client.screen('locked');rejectCopy(Error('Clipboard denied'));await turn();await turn();
  assert.equal(prompts,0);
 });
+
+test('activation codes clear on close and late responses cannot appear in another person editor',async t=>{
+ let resolveIssue;
+ const p=await portal(t,url=>url==='/api/people/2/activation'?new Promise(resolve=>{resolveIssue=resolve;}):undefined);
+ p.activate();p.client.state.people[1].has_password=false;
+ p.client.openPerson(p.client.state.people[1]);
+ p.$('issueActivation').click();assert.equal(typeof resolveIssue,'function');
+ p.$('personDialog').close();
+ p.client.openPerson(p.client.state.people[0]);
+ resolveIssue(json({code:'123456'}));await turn();await turn();
+ assert.equal(p.$('activationIssuedCode').textContent,'');
+ assert.equal(p.$('activationIssued').classList.contains('hidden'),true);
+ p.$('activationIssuedCode').textContent='654321';p.$('activationIssued').classList.remove('hidden');
+ p.$('personDialog').close();assert.equal(p.$('activationIssuedCode').textContent,'');
+});
