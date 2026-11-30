@@ -538,3 +538,15 @@ test('private video endpoints do not expose data when Drive and the Worker are u
   assert.equal(JSON.stringify(broker.json).includes('accessToken'),false);
  }finally{people.pop();}
 }));
+
+test('diagnostics is authenticated and exposes integration configuration only to administrators',()=>withServer(async base=>{
+ const path='/api/hub/diagnostics';
+ assert.equal((await request(base,path)).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.243'});
+ assert.equal(member.status,200);
+ const user=await request(base,path,'GET',null,member.cookie);assert.equal(user.status,200);assert.deepEqual(Object.keys(user.json).sort(),['builtAt','version']);
+ const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
+ assert.equal(admin.status,200);
+ const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.ok(result.json.integrations);assert.ok(Object.values(result.json.integrations).every(v=>typeof v==='boolean'));
+ assert.equal(result.json.integrations['Wix application decisions'],false);
+}));
