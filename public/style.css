@@ -612,7 +612,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .hub-panel h2{font-size:15px}
 #app .hub-utility{border:1px solid var(--portal-line);border-radius:14px;padding:14px;background:var(--portal-surface);margin-top:16px}
 #app .hub-utility h2{font-size:16px;color:var(--portal-text)}
-#app .hub-tools-description{margin:4px 0 10px;font-size:12px;color:var(--portal-muted);line-height:1.4}
 #app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px;margin-top:10px}
 #app .hub-tool-card{display:flex;align-items:center;gap:8px;min-width:0;min-height:48px;padding:7px 9px;border:1px solid var(--portal-line);border-radius:8px;text-align:left;text-decoration:none;color:var(--portal-text);background:var(--portal-bg)}
 #app .hub-tool-card:hover,#app .hub-tool-card:focus-visible{background:var(--portal-soft);border-color:var(--portal-accent);text-decoration:none}
@@ -812,8 +811,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .icon-control{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;min-height:36px;padding:6px;line-height:1;text-decoration:none;border-radius:7px}
 .icon-control .ui-arrow{width:18px;height:18px;pointer-events:none}
 .icon-control:hover{text-decoration:none}
+.icon-control:focus-visible{outline:2px solid var(--portal-accent,#6b347d);outline-offset:2px}
+.icon-control[data-hub=favorite][aria-pressed=true] svg{fill:currentColor}
 .hub-tools .icon-control{width:42px}
-@media(pointer:coarse){.icon-control{width:44px;min-height:44px}}
+@media(pointer:coarse){.icon-control,.hub-tools .icon-control{width:44px;min-height:44px}}
 
 .portal-more-group{margin-top:22px}
 .portal-more-group h2{font-size:13px;color:var(--portal-muted);margin:0 0 8px;font-weight:650}
