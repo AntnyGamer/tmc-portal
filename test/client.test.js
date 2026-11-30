@@ -4375,3 +4375,26 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
+
+test('failed hub pages can be retried without changing their route',async t=>{
+ let requests=0;
+ const p=await portal(t,url=>url==='/api/hub/socials'?++requests===1?json({error:'Temporarily unavailable'},503):json({items:[['Website','https://www.themoralcoalition.org','TMC']]}):undefined,{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=socials]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');
+ assert.match(p.$('hubStatus').textContent,/Temporarily unavailable/);
+ p.$('hubDialogContent').querySelector('[data-hub=retry-page]').click();await turn();await turn();
+ assert.equal(requests,2);assert.equal(p.w.location.pathname,'/socials');
+ assert.equal(p.$('hubDialogContent').querySelector('.hub-social-link').href,'https://www.themoralcoalition.org/');
+ assert.equal(p.$('hubStatus').textContent,'');
+});
+
+test('a delayed clipboard failure cannot show an activation code after sign-out',async t=>{
+ let rejectCopy,prompts=0;
+ const p=await portal(t);
+ p.activate();p.$('personDialog').showModal();p.$('activationIssuedCode').textContent='123456';
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{rejectCopy=reject;})}});
+ p.w.prompt=()=>{prompts++;};
+ p.$('copyActivation').click();assert.equal(typeof rejectCopy,'function');
+ p.client.screen('locked');rejectCopy(Error('Clipboard denied'));await turn();await turn();
+ assert.equal(prompts,0);
+});
