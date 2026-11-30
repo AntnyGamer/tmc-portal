@@ -2564,7 +2564,8 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.ok(folderCard);
  assert.equal(folderCard.querySelector('a[download]'),null,'Folders must not be downloaded as files');
  assert.equal(folderCard.querySelector('[data-resource-preview]'),null,'Folders must not open the file preview');
- folderCard.querySelector('[data-resource-open]').click();await turn();await turn();
+ assert.equal(folderCard.querySelector('.resource-actions [data-resource-open]'),null);
+ folderCard.querySelector('.resource-title[data-resource-open]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,folder);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
@@ -4387,7 +4388,7 @@ test('informational toast hit testing allows underlying clicks while keeping Und
 
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
- const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
  assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library","resources"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
