@@ -284,7 +284,12 @@
     const focusTarget=editor?.querySelector('summary')||row;
     focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
-  } catch (error) { if (fresh(token,version)) status(error.message); }
+  } catch (error) {
+   if(fresh(token,version)){
+    status(error.message);
+    content.innerHTML=button('retry-page','Retry');
+   }
+  }
  }
 
  function adjacentMonth(date,delta) {
@@ -1076,10 +1081,13 @@
   content.innerHTML=renderers[view]();
   if(view==='rules')syncRuleControls(content.querySelector('[data-rule-rows]'));
   if(view==='events')updateEventUrgency(content);
-  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
-   syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
+  if(view==='events'||view==='opportunities'){
+   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
+    syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
+   }
+  }else if(view==='engagement'){
+   for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
   }
-  for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
 
  async function openResource(id,scope='member') {
@@ -1261,6 +1269,7 @@
    return;
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
+  if(code==='retry-page')return open(view,focused,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');
