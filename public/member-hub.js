@@ -811,7 +811,7 @@
  }
 
  const setupSteps = [
-  ['rules','Read the member rules','Member rules','https://www.themoralcoalition.org/member-rules'],
+  ['rules','Read the member rules','Member rules','rules'],
   ['resources','Explore member resources','Open resources','library'],
   ['notifications','Choose your notifications','Open settings','preferences'],
   ['communication','Connect on Discord or WhatsApp','Get connected','https://www.themoralcoalition.org/member-support'],
@@ -980,7 +980,17 @@
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
- const renderers={applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ const renderers={rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function memberRules() {
+  const r=data.rules;
+  const terms='Terms & Conditions',index=r.intro.indexOf(terms);
+  const intro=index<0?esc(r.intro):esc(r.intro.slice(0,index))+'<a href="https://www.themoralcoalition.org/terms-conditions" target="_blank" rel="noopener noreferrer">'+esc(terms)+'</a>'+esc(r.intro.slice(index+terms.length));
+  return '<article class="hub-panel hub-member-rules"><p>'+intro+'</p><h3>'+esc(r.heading)+'</h3><ol>'+r.items.map(item=>'<li><strong>'+esc(item.label)+'</strong> '+esc(item.text)+'</li>').join('')+'</ol><p><em>'+esc(r.closing)+'</em></p><p>'+esc(r.note)+'</p></article>'+
+   '<div class="hub-tools">'+(data.acknowledged?'<span class="muted">Acknowledged for current version</span>':button('rules-acknowledge','I have read these rules','','','primary'))+'</div>';
+ }
+ function memberOffers() {
+  return data.items.length?'<div class="hub-offer-list">'+data.items.map(item=>'<figure class="hub-panel hub-offer"><img src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption></figure>').join('')+'</div>':empty('No member offers are currently listed.');
+ }
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return empty('Wix application review is not connected in this environment.');
@@ -1180,6 +1190,13 @@
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
+  if(code==='rules-acknowledge'&&view==='rules'&&!data?.acknowledged){
+   const token=revision,version=sessionVersion;
+   await api('/api/rules/acknowledge',{method:'POST'});
+   if(version===sessionVersion)void window.TMCContent?.refreshRules(true);
+   if(fresh(token,version))await open('rules');
+   return;
+  }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
    const page=await request('applications?offset='+encodeURIComponent(value));

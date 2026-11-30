@@ -795,3 +795,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .hub-event-actions>a:hover{background:var(--hub-soft)}
 
 .hub-application-field {overflow-wrap:anywhere;white-space:pre-wrap}
+
+.hub-member-rules li {margin:0 0 12px;line-height:1.55}
+.hub-member-rules p {line-height:1.55}
+.hub-offer-list {display:grid;gap:16px;max-width:850px;margin:auto}
+.hub-offer {margin:0;text-align:center}
+.hub-offer img {display:block;width:100%;height:auto;max-height:800px;object-fit:contain}
+.hub-offer figcaption {margin-top:8px}

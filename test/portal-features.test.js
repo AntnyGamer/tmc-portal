@@ -57,7 +57,7 @@ async function setup(t){
    body:body===undefined?undefined:JSON.stringify(body)});
   return {status:response.status,body:await response.json()};
  };
- return {req,pg};
+ return {req,pg,base};
 }
 test('announcements enforce audience, admin writes, and revocable acknowledgment revision',async t=>{
  const {req}=await setup(t);
@@ -136,7 +136,7 @@ test('rules acknowledgement is per person and review is admin-only',async t=>{
  const {req}=await setup(t);
  assert.equal((await req('/api/rules/acknowledgments','leader')).status,403);
  const initialRules=await req('/api/rules','volunteer');
- assert.equal(initialRules.body.url,'https://www.themoralcoalition.org/member-rules');
+ assert.equal(initialRules.body.url,'/member-rules');
  assert.equal(initialRules.body.acknowledged,false);
  assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,200);
  assert.equal((await req('/api/rules','volunteer')).body.acknowledged,true);
@@ -238,4 +238,29 @@ test('deep-linked older announcements stay visible without leaking inaccessible 
  assert.equal((await req('/api/announcements?focus=1','leader')).body.items.some(a=>a.id==='1'),false);
  assert.equal((await req('/api/announcements?focus=abc','leader')).status,400);
  assert.equal((await req('/api/announcements?focus=1',null)).status,401);
+});
+
+test('migrated rules and offer images require a signed-in portal account',async t=>{
+ const {req,base}=await setup(t);
+ assert.equal((await req('/api/hub/rules',null)).status,401);
+ assert.equal((await req('/api/hub/offers',null)).status,401);
+ const r=await req('/api/hub/rules','volunteer');
+ assert.equal(r.status,200);
+ assert.equal(r.body.rules.items.length,6);
+ assert.equal(r.body.rules.items[0].label,'Respect and Civility:');
+ assert.equal(r.body.acknowledged,false);
+ await req('/api/rules/acknowledge','volunteer','POST');
+ assert.equal((await req('/api/hub/rules','volunteer')).body.acknowledged,true);
+ const offers=await req('/api/hub/offers','volunteer');
+ assert.deepEqual(offers.body.items.map(x=>x.id),['recruitment','donation']);
+ assert.equal((await req('/api/hub/offers/recruitment/image',null)).status,401);
+ assert.equal((await req('/api/hub/offers/invalid/image','volunteer')).status,404);
+ for(const id of ['recruitment','donation']){
+  const response=await fetch(base+'/api/hub/offers/'+id+'/image',{headers:{'X-Account':'volunteer'}});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/image\/png/);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  const bytes=Buffer.from(await response.arrayBuffer());
+  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ }
 });

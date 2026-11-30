@@ -86,3 +86,7 @@ Administrators can view each account?s recorded visit count and latest activity 
 ### Membership application review
 
 Administrators can open Membership applications to read pending Wix members and their CRM contact fields, including the original application reason and consent record. The data is fetched on demand and is not copied into the portal database. Production can reuse WIX_MEMBERSHIP_API_KEY (Read Members and Read Contacts) for read-only review. Set a separate WIX_APPLICATION_REVIEW_API_KEY with Read Members, Read Contacts and Manage Members to enable approval and blocking. Preview environments never read or mutate real applications. Reject & block uses Wix member blocking (not deletion); applicants cannot reapply with that email until unblocked. Approval leaves account provisioning to the existing scheduled sync and its configured cutoff.
+
+### Member rules and offers
+
+The Wix member rules are copied verbatim into content/member-rules.json, and the two original Wix offer graphics are stored in content/offers. Both portal pages and the offer-image endpoints require an authenticated session. The existing acknowledgment revision and records are preserved. Update the content files when the rules or offers change; bump MEMBER_RULES_VERSION only when the rules or applicable terms change. The Wix originals remain in place during the transition.

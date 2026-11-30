@@ -2,6 +2,7 @@
 
 // The database is authoritative: announcement visibility and acknowledgments
 // are never inferred from client-side controls, Drive links, or the sign-in directory.
+const path=require('node:path');
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_announcements (
   id BIGSERIAL PRIMARY KEY,
@@ -48,7 +49,9 @@ const schema=`
  CREATE INDEX IF NOT EXISTS acknowledgments_by_item ON portal_acknowledgments(kind,item_id,revision);
 
 `;
-const RULES_URL='https://www.themoralcoalition.org/member-rules';
+const RULES_URL='/member-rules';
+const memberRules=require('../../content/member-rules.json');
+const offerAssets=Object.freeze({recruitment:'Membership recruitment drive',donation:'Fundraising promo'});
 function bad(message,status=400){return Object.assign(Error(message),{status});}
 function validateAnnouncement(body){
  const title=typeof body?.title==='string'?body.title.trim():'';
@@ -193,11 +196,17 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL ORDER BY p.name`,[version]);
   res.json({people:rows,version});
  }catch(e){next(e);}});
- app.get('/api/rules',...member,async(req,res,next)=>{try{
+ app.get(['/api/rules','/api/hub/rules'],...member,async(req,res,next)=>{try{
   const v=rulesVersion();
   const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id='wix-member-rules' AND revision=$2",[req.user.personId,v]);
-  res.json({url:RULES_URL,version:v,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null});
+  res.json({url:RULES_URL,version:v,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null,...(req.path==='/api/hub/rules'?{rules:memberRules}:{})});
  }catch(e){next(e);}});
+ app.get('/api/hub/offers',...member,(req,res)=>res.json({items:Object.entries(offerAssets).map(([id,title])=>({id,title}))}));
+ app.get('/api/hub/offers/:id/image',...member,(req,res,next)=>{
+  if(!Object.hasOwn(offerAssets,req.params.id))return next(bad('Offer not found.',404));
+  res.setHeader('Cache-Control','private, no-store');
+  res.sendFile(req.params.id+'.png',{root:path.resolve(__dirname,'../../content/offers'),cacheControl:false},error=>{if(error)next(error);});
+ });
  app.post('/api/rules/acknowledge',...member,async(req,res,next)=>{try{
   const v=rulesVersion();
   await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)

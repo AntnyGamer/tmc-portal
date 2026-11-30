@@ -4203,3 +4203,30 @@ test('application review is admin-only, escapes application text and clears it o
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
+
+test('rules and offers open from existing links without adding sidebar entries',async t=>{
+ let acknowledged=false;
+ const rules=require('../content/member-rules.json');
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/rules')return json({rules,acknowledged});
+  if(url==='/api/rules')return json({acknowledged});
+  if(url==='/api/rules/acknowledge'&&options.method==='POST'){acknowledged=true;return json({ok:true});}
+  if(url==='/api/hub/offers')return json({items:[{id:'recruitment',title:'Recruitment offer'},{id:'donation',title:'Donation offer'}]});
+ },{withHub:true,withContent:true});
+ p.activate();
+ const d=p.w.document,content=p.$('hubDialogContent');
+ assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
+ assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
+ assert.equal(d.querySelector('#portalMore [data-page-link="offers"]'),null);
+ assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
+ d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/member-rules');
+ assert.equal(content.querySelectorAll('ol li').length,6);
+ content.querySelector('[data-hub="rules-acknowledge"]').click();await turn();await turn();await turn();
+ assert.equal(acknowledged,true);
+ assert.match(content.textContent,/Acknowledged for current version/);
+ d.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/offers');
+ assert.deepEqual([...content.querySelectorAll('img')].map(x=>x.getAttribute('src')),['/api/hub/offers/recruitment/image','/api/hub/offers/donation/image']);
+ p.client.screen('locked');assert.equal(content.textContent,'');
+});
