@@ -4360,6 +4360,31 @@ test('static refresh and donation navigation controls have accessible icons',asy
  }
 });
 
+test('static and dynamic refresh icons match and both Settings entries use the same gear',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',integrations:{}}):url==='/api/hub/applications'?json({configured:true,canDecide:false,items:[]}):undefined,{withHub:true});
+ p.activate();
+ const refresh=p.$('donationRefresh').querySelector('path').getAttribute('d');
+ assert.equal(p.$('resourcesRefresh').querySelector('path').getAttribute('d'),refresh);
+ assert.equal(p.$('announcementsRefresh').querySelector('path').getAttribute('d'),refresh);
+ const gears=[...p.w.document.querySelectorAll('a[data-page-link="settings"] svg path')].map(x=>x.getAttribute('d'));
+ assert.equal(gears.length,2);assert.equal(gears[0],gears[1]);
+ p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh diagnostics"] path').getAttribute('d'),refresh);
+ p.$('portalMore').querySelector('[data-page-link=applications]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh applications"] path').getAttribute('d'),refresh);
+});
+
+test('informational toast hit testing allows underlying clicks while keeping Undo interactive',async t=>{
+ const p=await portal(t),d=p.w.document;
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ const style=d.createElement('style');
+ style.textContent=css.match(/\.notice\{[^}]*\}/)[0]+css.match(/\.toast-undo\{[^}]*\}/)[0];
+ d.head.appendChild(style);
+ const notice=p.$('notice'),undo=d.createElement('button');undo.className='toast-undo';notice.appendChild(undo);
+ assert.equal(p.w.getComputedStyle(notice).pointerEvents,'none');
+ assert.equal(p.w.getComputedStyle(undo).pointerEvents,'auto');
+});
+
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
