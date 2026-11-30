@@ -807,3 +807,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 .hub-rule-editor-row {border:1px solid var(--hub-border);border-radius:8px;padding:12px;display:grid;gap:8px;margin:8px 0}
 .hub-offer-editor {padding:0 14px 14px;text-align:left}
+
+/* Familiar secondary actions use consistently sized, accessible icon controls. */
+.icon-control{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;min-height:36px;padding:6px;line-height:1;text-decoration:none;border-radius:7px}
+.icon-control .ui-arrow{width:18px;height:18px;pointer-events:none}
+.icon-control:hover{text-decoration:none}
+.hub-tools .icon-control{width:42px}
+@media(pointer:coarse){.icon-control{width:44px;min-height:44px}}
