@@ -185,7 +185,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .settings-modal .form-fields label{margin-top:10px}
 .settings-modal .form-fields h3{font-size:14px;margin:12px 0 0}
 .settings-modal .form-fields h3:first-child{margin-top:0}
-:root:not([data-theme="dark"]) :is(.settings-modal .form-fields h3,.settings-account-section h3){color:#382044}
+:root:not([data-theme="dark"]) :is(.settings-modal .form-fields h3,.settings-account-section h3){color:#211a27}
 .settings-modal .form-fields select{max-width:100%}
 
 /* Dark mode is applied only to the signed-in account. Public pages keep
