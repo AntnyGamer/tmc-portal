@@ -254,7 +254,6 @@
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
-   if(section==='socials'){renderView();status('');return;}
    const target = section==='onboarding' ? 'profile' : section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
@@ -262,7 +261,7 @@
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
    // Load account display preferences alongside the page so deep links never
    // render timestamps or new editors in the wrong time zone.
-   const [result] = await Promise.all([request(path),loadAccountSettings()]);
+   const [result] = await Promise.all([request(path),section==='socials'?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
     const starts=displayDateParts(new Date(item.starts_at));
@@ -983,8 +982,7 @@
  }
 
  function socialLinks(){
-  const socials=[["Facebook","https://www.facebook.com/1144793668716927","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://x.com/MoralCoalition","@MoralCoalition"]];
-  return '<div class="hub-social-list">'+socials.map(([name,url,handle])=>'<a class="hub-panel hub-social-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"><div><strong>'+esc(name)+'</strong><span class="muted">'+esc(handle)+'</span></div>'+controlIcon('right')+'</a>').join('')+'</div>';
+  return '<div class="hub-social-list">'+data.items.map(([name,url,handle])=>'<a class="hub-panel hub-social-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"><div><strong>'+esc(name)+'</strong><span class="muted">'+esc(handle)+'</span></div>'+controlIcon('external')+'</a>').join('')+'</div>';
  }
  function diagnostics(){
   const rows=(values)=>'<dl class="hub-diagnostics-list">'+values.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value??'Not reported')+'</dd></div>').join('')+'</dl>';
@@ -1337,14 +1335,14 @@
   if (code==='notice'||code==='hub-notice') return openNotice(code,id);
   if (code==='older-hub') return loadNotices(true);
   if (code==='favorite') {
-   const scope=resources.scope;
+   const scope=resources.scope,version=sessionVersion;
    const favorite=target.getAttribute('aria-pressed')!=='true';
    await request('resources/'+id+'?scope='+scope,'PATCH',{favorite});
-   if (scope!==resources.scope || !target.isConnected) return;
+   if (version!==sessionVersion||scope!==resources.scope||!authenticated())return;
    if (favorite) resources.favoriteIds?.add(id);else resources.favoriteIds?.delete(id);
    if (scope==='member') memberResourcesRequest=null;
-   target.setAttribute('aria-pressed',String(favorite));
-   target.textContent=favorite?'Remove favorite':'Favorite';
+   const current=$('resource-'+id)?.querySelector('[data-hub="favorite"]');
+   if(current){current.setAttribute('aria-pressed',String(favorite));current.title=favorite?'Remove favorite':'Add favorite';}
    return;
   }
   if (code==='print') return window.print();
