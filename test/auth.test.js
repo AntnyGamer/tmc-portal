@@ -10,6 +10,8 @@ delete process.env.VAPID_PUBLIC_KEY;
 delete process.env.VAPID_PRIVATE_KEY;
 delete process.env.VIDEO_WORKER_ORIGIN;
 delete process.env.VIDEO_WORKER_SHARED_SECRET;
+delete process.env.WIX_MEMBERSHIP_API_KEY;
+delete process.env.WIX_APPLICATION_REVIEW_API_KEY;
 const crypto=require('node:crypto');
 const pg=require('pg');
 const {test}=require('node:test');
