@@ -17,7 +17,7 @@ const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
-const {startGoogleCalendarSync,config:calendarConfig,calendarClient}=require('./src/portal/google-calendar-sync');
+const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth}=require('./src/portal/integration-health');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
@@ -473,10 +473,7 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
-  ['Google Calendar',calendarConfigured,async()=>{
-   const access=await calendarClient(calendarConfig())('GET',null);
-   if(!['writer','owner'].includes(access?.accessRole))throw Error('Calendar is not writable');
-  }],
+  ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
   ['Wix application review',Boolean(wix.readKey),()=>checkApplicationAccess(wix.readKey)],
   ['Wix application decisions',Boolean(wix.writeKey)],
   ['Email alerts',emailAvailable()],
