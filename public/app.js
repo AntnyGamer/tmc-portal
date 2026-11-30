@@ -1960,11 +1960,10 @@ $('emailPendingResend').addEventListener('click',async()=>{
   if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
  }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
 });
-async function openEmailPreferences(setupPrompt=false){
+async function openEmailPreferences(){
  toggleAccountMenu(false);
  if(!authenticated())return;
  const version=sessionVersion;
- $('emailSkip').classList.toggle('hidden',!setupPrompt);
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailInactivityEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
  try{
   const prefs=await refreshEmailStatus();
@@ -2129,8 +2128,7 @@ async function openNotificationSetup(){
 }
 async function loadNotificationSetupOptions(){
  const version=sessionVersion,button=$('notificationSetupSave');
- button.disabled=true;button.textContent=button.dataset.originalLabel||button.textContent;
- button.dataset.originalLabel=button.textContent;
+ button.disabled=true;button.textContent='Save preferences';
  $('notificationSetupMessage').textContent='Checking notification options…';
  const [email,push]=await Promise.all([
   refreshEmailStatus(),
@@ -2242,13 +2240,6 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
   }
   button.disabled=false;$('notificationSetupSkip').disabled=false;
  }
-});
-$('emailSkip').addEventListener('click',async()=>{
- if(!authenticated())return;
- const version=sessionVersion;const button=$('emailSkip');button.disabled=true;
- try{await api('/api/email-preferences/skip',{method:'POST'});if(version!==sessionVersion)return;state.needsEmailPrompt=false;$('emailDialog').close();}
- catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
- finally{button.disabled=false;}
 });
 $('emailForm').addEventListener('submit',async event=>{
  event.preventDefault();

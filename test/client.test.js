@@ -1608,13 +1608,13 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.$('deactivatePassword').value,'');
 });
 
-test('email preferences opened from Settings hide the first-time Skip button',async t=>{
+test('email preferences opened from Settings have no first-time Skip button',async t=>{
  const p=await portal(t,(url)=>url==='/api/email-preferences'?json({configured:true,email:'member@example.org',enabled:true,pending:''}):undefined);
  p.activate();
- assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ assert.equal(p.$('emailSkip'),null);
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('emailDialog').open,true);
- assert.equal(p.$('emailSkip').classList.contains('hidden'),true);
+ assert.equal(p.$('emailSkip'),null);
  assert.equal(p.$('emailSave').disabled,false);
 });
 

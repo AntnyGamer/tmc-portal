@@ -1501,26 +1501,26 @@ if(require.main===module)initDb().then(()=>{
  const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
- let pushRunning=false;
- async function pushTick(){
-  if(pushRunning)return;
-  pushRunning=true;
+ let remindersRunning=false;
+ async function reminderTick(){
+  if(remindersRunning)return;
+  remindersRunning=true;
   try{
-   await Promise.all([queueDeadlineReminders(pool),queueEventReminders(pool)]);
+   await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
    await sendPendingPushes(pool);
-  }catch(error){console.error('Push notification check failed:',error.code||error.name||'Error');}
-  finally{pushRunning=false;}
+  }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
+  finally{remindersRunning=false;}
  }
- const pushTimer=pushAvailable()?setInterval(pushTick,60_000):null;
- pushTimer?.unref();
- if(pushAvailable())setTimeout(pushTick,5000).unref();
+ const reminderTimer=pushAvailable()||emailAvailable()?setInterval(reminderTick,60_000):null;
+ reminderTimer?.unref();
+ if(reminderTimer)setTimeout(reminderTick,5000).unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(emailTick,2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(pushTimer)clearInterval(pushTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
