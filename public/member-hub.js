@@ -986,6 +986,16 @@
    textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+button('rule-move','Move up','','up')+
    button('rule-move','Move down','','down')+button('rule-remove','Remove')+'</div></div>';
  }
+ function syncRuleControls(rows){
+  if(!rows)return;
+  const count=rows.children.length;
+  for(const [i,row] of Array.from(rows.children).entries()){
+   row.querySelector('[data-value="up"]').classList.toggle('hidden',i===0);
+   row.querySelector('[data-value="down"]').classList.toggle('hidden',i===count-1);
+   row.querySelector('[data-hub="rule-remove"]').classList.toggle('hidden',count===1);
+  }
+  rows.parentElement.querySelector('[data-hub="rule-add"]').classList.toggle('hidden',count>=20);
+ }
  function ruleEditor(r){
   return details('Edit member rules',form('rules-edit',
    textarea('intro','Introduction',r.intro,1500)+input('heading','Heading',r.heading,'maxlength="180" required')+
@@ -998,21 +1008,23 @@
   const r=data.rules;
   const terms='Terms & Conditions',index=r.intro.indexOf(terms);
   const intro=index<0?esc(r.intro):esc(r.intro.slice(0,index))+'<a href="https://www.themoralcoalition.org/terms-conditions" target="_blank" rel="noopener noreferrer">'+esc(terms)+'</a>'+esc(r.intro.slice(index+terms.length));
-  return (state.admin?ruleEditor(r):'')+'<article class="hub-panel hub-member-rules"><p>'+intro+'</p><h3>'+esc(r.heading)+'</h3><ol>'+r.items.map(item=>'<li><strong>'+esc(item.label)+'</strong> '+esc(item.text)+'</li>').join('')+'</ol><p><em>'+esc(r.closing)+'</em></p><p>'+esc(r.note)+'</p></article>'+
+  return (state.admin?ruleEditor(r):'')+'<article class="hub-panel hub-member-rules">'+(intro?'<p>'+intro+'</p>':'')+'<h3>'+esc(r.heading)+'</h3><ol>'+r.items.map(item=>'<li><strong>'+esc(item.label)+'</strong> '+esc(item.text)+'</li>').join('')+'</ol>'+
+   (r.closing?'<p><em>'+esc(r.closing)+'</em></p>':'')+(r.note?'<p>'+esc(r.note)+'</p>':'')+'</article>'+
    '<div class="hub-tools">'+(data.acknowledged?'<span class="muted">Acknowledged for current version</span>':button('rules-acknowledge','I have read these rules','','','primary'))+'</div>';
  }
- function offerEditor(item){
+ function offerEditor(item,index){
   const fields=input('title','Offer title',item?.title||'','maxlength="180" required')+
    '<label>'+ (item?'Replace image (optional)':'Offer image')+'<input type="file" name="image" accept="image/png,image/jpeg,image/webp"'+(item?'':' required')+'></label>'+
    '<p class="muted">PNG, JPEG or WebP, up to 4 MB.</p><p class="hub-form-error error" role="status"></p>';
-  return details(item?'Edit offer':'Add offer',form('offer-edit',fields,item?'Save offer':'Add offer',item?.id||''));
+  const actions=item?'<div class="hub-tools">'+
+   (index>0?button('offer-action','Move up',item.id,'up'):'')+(index<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
+   button('offer-action','Remove',item.id,'remove')+'</div>':'';
+  return details(item?'Manage offer':'Add offer',form('offer-edit',fields,item?'Save offer':'Add offer',item?.id||'')+actions);
  }
  function memberOffers() {
   return (state.admin&&data.items.length<10?offerEditor():'')+
    (data.items.length?'<div class="hub-offer-list">'+data.items.map((item,i)=>'<figure class="hub-panel hub-offer"><img loading="lazy" decoding="async" src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption>'+
-   (state.admin?'<div class="hub-offer-editor">'+offerEditor(item)+'<div class="hub-tools">'+
-    (i?button('offer-action','Move up',item.id,'up'):'')+(i<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
-    button('offer-action','Remove',item.id,'remove')+'</div></div>':'')+'</figure>').join('')+'</div>':empty('No member offers are currently listed.'));
+   (state.admin?'<div class="hub-offer-editor">'+offerEditor(item,i)+'</div>':'')+'</figure>').join('')+'</div>':empty('No member offers are currently listed.'));
  }
  function offerImage(file){
   if(!file||file.size===0)return Promise.resolve(undefined);
@@ -1037,6 +1049,7 @@
  }
  function renderView() {
   content.innerHTML=renderers[view]();
+  if(view==='rules')syncRuleControls(content.querySelector('[data-rule-rows]'));
   if(view==='events')updateEventUrgency(content);
   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
    syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
@@ -1052,7 +1065,7 @@
   const result=await request('resources/'+id+'/location?scope='+scope);
   if (!current() || initialListing!==resources.revision) return;
   const old=$('resourcesDialog');
-  $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+  updateResourceScopeControl();
   showPortalPage(old,'library',scope==='member'?'#resource-'+id:'');
   navigation=portalNavigationRevision;
   resources.scope=scope;$('resourcesScope').value=scope;
@@ -1234,11 +1247,14 @@
     rows.lastElementChild.querySelector('input').focus();
    }else if(row&&code==='rule-remove'){
     if(rows.children.length<=1)throw Error('At least one rule is required.');
-    row.remove();
+    const neighbor=row.nextElementSibling||row.previousElementSibling;
+    row.remove();neighbor?.querySelector('input').focus();
    }else if(row&&code==='rule-move'){
     const sibling=value==='up'?row.previousElementSibling:row.nextElementSibling;
     if(sibling)rows.insertBefore(value==='up'?row:sibling,value==='up'?sibling:row);
    }
+   syncRuleControls(rows);
+   if(row?.isConnected&&target.classList.contains('hidden'))row.querySelector('input').focus();
    return;
   }
   if(state.admin&&view==='offers'&&code==='offer-action'&&data?.items.some(x=>x.id===id)){

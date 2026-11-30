@@ -82,7 +82,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .task-response select{width:auto;max-width:110px;min-height:30px;padding:4px 6px;font-size:11px;color:#65416f;border:1px solid #e1d8e7;border-radius:6px;background:#fff}.response-label{display:inline-block;margin-left:7px;color:#794775;font-size:11px;font-weight:650}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 .resources-modal{width:min(94vw,590px)}
-.resources-help{font-size:13px;line-height:1.65;margin:0 0 14px}
 .resources-toolbar{display:flex;gap:8px;margin-bottom:12px}
 .resources-list{max-height:47vh;overflow:auto;border-top:1px solid #eee8f0}
 .resource-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eee8f0}
@@ -130,7 +129,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .announcement-pill.pending{background:#fff4e5;color:#8b622e}
 .rules-acknowledgment{margin-top:18px;padding-top:15px;border-top:1px solid #ebe5ed}
 .rules-acknowledgment h3,.announcements-editor h3,.acknowledgments-report h3{font-size:14px;margin:0 0 7px}
-.rules-acknowledgment p{margin:0 0 7px;line-height:1.6;font-size:12px;color:#746879}
 .rules-acknowledgment>a{font-size:12px;color:#603469}
 .rules-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .rules-actions span{font-size:11px}
@@ -615,7 +613,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .hub-utility{border:1px solid var(--portal-line);border-radius:14px;padding:14px;background:var(--portal-surface);margin-top:16px}
 #app .hub-utility h2{font-size:16px;color:var(--portal-text)}
 #app .hub-tools-description{margin:4px 0 10px;font-size:12px;color:var(--portal-muted);line-height:1.4}
-#app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px}
+#app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px;margin-top:10px}
 #app .hub-tool-card{display:flex;align-items:center;gap:8px;min-width:0;min-height:48px;padding:7px 9px;border:1px solid var(--portal-line);border-radius:8px;text-align:left;text-decoration:none;color:var(--portal-text);background:var(--portal-bg)}
 #app .hub-tool-card:hover,#app .hub-tool-card:focus-visible{background:var(--portal-soft);border-color:var(--portal-accent);text-decoration:none}
 .hub-tool-icon{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;background:var(--portal-soft);color:var(--portal-accent)}

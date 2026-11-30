@@ -348,7 +348,7 @@ function clearPrivateData(){
  resources.historyCursor=null;resources.historyLoaded=false;resources.historyLoading=false;resources.historyRefreshPending=false;resources.historyRevision++;
  memberResourcesRequest=null;
  resetResourceListing();
- $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
+ $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  $('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=false;
@@ -1615,11 +1615,16 @@ async function loadResourceActivity(more=false,refresh=false){
   }
  }
 }
+function updateResourceScopeControl(){
+ const select=$('resourcesScope');
+ select.classList.toggle('hidden',!state.admin);
+ select.querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+}
 $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
  resources.scope='member';resources.folderId=null;resources.path=[];$('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
- $('resourcesScope').querySelector('[value="admin"]').classList.toggle('hidden',!state.admin);
+ updateResourceScopeControl();
  showPortalPage($('resourcesDialog'),'library');
  loadResources();
  if(state.admin&&$('resourcesHistoryPanel').open)void loadResourceActivity();

@@ -4215,6 +4215,7 @@ test('rules and offers open from existing links without adding sidebar entries',
  },{withHub:true,withContent:true});
  p.activate();
  const d=p.w.document,content=p.$('hubDialogContent');
+ assert.equal(d.getElementById('rulesAcknowledge'),null,'Rules are acknowledged only on the rules page');
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
  assert.equal(d.querySelector('#portalMore [data-page-link="offers"]'),null);
@@ -4242,10 +4243,14 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
  p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
  const rows=form.querySelector('[data-rule-rows]');
+ assert.equal(rows.firstElementChild.querySelector('[data-value="up"]').classList.contains('hidden'),true);
+ assert.equal(rows.lastElementChild.querySelector('[data-value="down"]').classList.contains('hidden'),true);
  rows.firstElementChild.querySelector('[name="text"]').value='Updated example rule.';
  rows.firstElementChild.querySelector('[data-value="down"]').click();
  form.querySelector('[data-hub="rule-add"]').click();
  const last=rows.lastElementChild;
+ assert.equal(last.querySelector('[data-value="down"]').classList.contains('hidden'),true);
+ assert.equal(last.previousElementSibling.querySelector('[data-value="down"]').classList.contains('hidden'),false);
  last.querySelector('[name="label"]').value='New rule';
  last.querySelector('[name="text"]').value='New guidance.';
  form.querySelector('[name="requireAcknowledgment"]').checked=true;
@@ -4271,6 +4276,11 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
  const form=content.querySelector('[data-hub-form="offer-edit"][data-item="recruitment"]');
+ const panel=form.closest('details');
+ assert.equal(panel.open,false);
+ assert.equal(panel.querySelector('summary').textContent,'Manage offer');
+ assert.ok(panel.querySelector('[data-hub="offer-action"][data-value="remove"]'));
+ panel.open=true;
  form.querySelector('[name="title"]').value='Updated title';
  form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();await turn();
  assert.deepEqual(updates[0],{revision:0,action:'update',id:'recruitment',title:'Updated title'});
@@ -4286,4 +4296,16 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub-form="offer-edit"]'),null);
  assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
+});
+
+test('resource scope selector appears only when there is an administrative choice',async t=>{
+ const p=await portal(t,url=>url.startsWith('/api/resources?')?json({configured:true,files:[],path:[]}):undefined);
+ p.activate();p.$('shortcutResources').click();await turn();
+ assert.equal(p.$('resourcesScope').classList.contains('hidden'),false);
+ p.client.screen('locked');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});
+ p.client.screen('member');p.$('shortcutResources').click();await turn();
+ assert.equal(p.$('resourcesScope').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesScope').value,'member');
+ assert.equal(p.client.resources.scope,'member');
 });

@@ -121,7 +121,6 @@
     if(version!==sessionVersion||revision!==f.rulesRevision)return;
     f.rules=r;
     $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
-    $('rulesAcknowledge').disabled=!!r.acknowledged;
     $('rulesReview').classList.toggle('hidden',!state.admin);
     recalc();
    }catch(error){
@@ -235,7 +234,7 @@
   f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsList').hidden=false;$('announcementsMessage').textContent='';
-  $('rulesStatus').textContent='';$('rulesAcknowledge').disabled=true;$('acknowledgmentsReportContent').replaceChildren();
+  $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
   $('acknowledgmentsReport').classList.add('hidden');resetEditor();
   alertDialog.close();
  }
@@ -284,13 +283,7 @@
   f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
- $('rulesAcknowledge').addEventListener('click',async()=>{
-  if(!authenticated()||!f.rules?.version)return;
-  const button=$('rulesAcknowledge');button.disabled=true;
-  const version=sessionVersion;
-  try{await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:f.rules?.version})});if(version===sessionVersion)await refreshRules(true);}
-  catch(error){if(version===sessionVersion){$('rulesStatus').textContent=error.message;button.disabled=false;}}
- });
+
  $('announcementsList').addEventListener('click',async event=>{
   const button=event.target.closest('button[data-ann-action]');if(!button||!authenticated())return;
   const id=button.dataset.id,action=button.dataset.annAction,decodedId=decodeURIComponent(id);
