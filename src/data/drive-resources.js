@@ -138,6 +138,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   path.push({id:folderId,name:'Resources'});
   return path.reverse();
  }
+ function validateResourceListing(data){
+  if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
+   (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
+   throw failure('Google Drive returned an incomplete resource listing.');
+ }
  async function browse(id=folderId,{pageToken}={}){
   if(pageToken!==undefined&&(typeof pageToken!=='string'||!pageToken||pageToken.length>8192||/[\u0000-\u0020\u007f]/.test(pageToken)))
    throw failure('Invalid resource page. Refresh the folder and try again.',400);
@@ -147,9 +152,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
-  if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
-   (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
-   throw failure('Google Drive returned an incomplete resource listing.');
+  validateResourceListing(data);
   const files=[];
   for(const file of data.files){
    if(reservedName(file?.name))continue;
@@ -179,9 +182,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }});
     // A malformed successful response is not an empty folder: applying an
     // incomplete snapshot could incorrectly remove every tracked resource.
-    if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
-     (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
-     throw failure('Google Drive returned an incomplete resource listing.');
+    validateResourceListing(data);
     for(const file of data.files){
      if(!file||typeof file!=='object'||!validId(file.id)||typeof file.name!=='string'||
       typeof file.mimeType!=='string'||!Array.isArray(file.parents))
