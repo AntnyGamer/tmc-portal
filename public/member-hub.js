@@ -1004,7 +1004,7 @@
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
    '<h3>Portal</h3>'+rows(release)+'<p class="muted">The build timestamp identifies this release and does not change when the server restarts.</p>'+
-   '<h3>This device</h3>'+rows(device)+'<p class="muted">Specs are reported by your browser and may be approximate or unavailable. Device details stay on your device.</p>'+
+   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
    (state.admin&&data.integrations?'<h3>Administrator · integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured']))+'<p class="muted">Configuration only; this does not test external API access.</p>':'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
