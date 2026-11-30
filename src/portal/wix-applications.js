@@ -27,8 +27,8 @@ async function wixRequest(key,path,body,request=fetch){
   return await response.json();
  }catch{throw problem('Wix could not complete the request. Refresh to check the current status before retrying.',503);}
 }
-async function queryPendingMembers(key,offset,limit,request,full=false){
- const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit,offset}},...(full?{fieldsets:['FULL']}:{})},request);
+async function queryPendingMembers(key,offset,limit,request){
+ const result=await wixRequest(key,'/members/v1/members/query',{query:{filter:{status:'PENDING'},paging:{limit,offset}},fieldsets:['FULL']},request);
  if(!Array.isArray(result.members)||!Number.isSafeInteger(result.metadata?.total)||result.metadata.total<0||result.members.length>limit)
   throw problem('Unexpected Wix membership response.',503);
  return result;
@@ -40,17 +40,16 @@ async function applicationContact(key,member,request){
  return contact;
 }
 async function checkApplicationAccess(key,request=fetch){
- const {members}=await queryPendingMembers(key,0,1,request,true);
+ const {members}=await queryPendingMembers(key,0,1,request);
  if(!members.length)return 'Configured';
  await applicationContact(key,members[0],request);
 }
 async function listApplications(key,offset,request=fetch){
- const result=await queryPendingMembers(key,offset,PAGE_SIZE,request,true);
+ const result=await queryPendingMembers(key,offset,PAGE_SIZE,request);
  const items=[];
  for(let i=0;i<result.members.length;i+=5){
-  const batch=await Promise.all(result.members.slice(i,i+5).map(async member=>{
-   return applicant(member,await applicationContact(key,member,request));
-  }));
+  const batch=await Promise.all(result.members.slice(i,i+5).map(async member=>
+   applicant(member,await applicationContact(key,member,request))));
   items.push(...batch);
  }
  return {items,nextOffset:items.length&&offset+items.length<result.metadata.total?offset+items.length:null};
