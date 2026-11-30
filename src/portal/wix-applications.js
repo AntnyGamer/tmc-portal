@@ -33,16 +33,23 @@ async function queryPendingMembers(key,offset,limit,request,full=false){
   throw problem('Unexpected Wix membership response.',503);
  return result;
 }
-const checkApplicationAccess=(key,request=fetch)=>queryPendingMembers(key,0,1,request);
+async function applicationContact(key,member,request){
+ if(member.status!=='PENDING'||!UUID.test(member.id||'')||!UUID.test(member.contactId||''))throw problem('Unexpected Wix member record.',503);
+ const {contact}=await wixRequest(key,'/contacts/v4/contacts/'+member.contactId,undefined,request);
+ if(contact?.id!==member.contactId)throw problem('Unexpected Wix contact record.',503);
+ return contact;
+}
+async function checkApplicationAccess(key,request=fetch){
+ const {members}=await queryPendingMembers(key,0,1,request,true);
+ if(!members.length)return 'Configured';
+ await applicationContact(key,members[0],request);
+}
 async function listApplications(key,offset,request=fetch){
  const result=await queryPendingMembers(key,offset,PAGE_SIZE,request,true);
  const items=[];
  for(let i=0;i<result.members.length;i+=5){
   const batch=await Promise.all(result.members.slice(i,i+5).map(async member=>{
-   if(member.status!=='PENDING'||!UUID.test(member.id||'')||!UUID.test(member.contactId||''))throw problem('Unexpected Wix member record.',503);
-   const {contact}=await wixRequest(key,'/contacts/v4/contacts/'+member.contactId,undefined,request);
-   if(contact?.id!==member.contactId)throw problem('Unexpected Wix contact record.',503);
-   return applicant(member,contact);
+   return applicant(member,await applicationContact(key,member,request));
   }));
   items.push(...batch);
  }
