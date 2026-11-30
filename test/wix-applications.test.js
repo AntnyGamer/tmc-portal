@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {applicant,listApplications,decideApplication,reviewConfig}=require('../src/portal/wix-applications');
+const {applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig}=require('../src/portal/wix-applications');
 const id='11111111-1111-4111-8111-111111111111',contactId='22222222-2222-4222-8222-222222222222';
 const member={id,contactId,status:'PENDING',loginEmail:'applicant@example.invalid',createdDate:'2026-11-30T01:08:25Z',contact:{firstName:'Example',lastName:'Applicant',birthdate:'2000-01-01'}};
 const source='I want to help. [Terms/Privacy 2026-11-28-v8; 2026-11-30T01:08:24.385Z; adult]';
@@ -62,4 +62,19 @@ test('review credentials are disabled outside production main',()=>{
   delete process.env.WIX_APPLICATION_REVIEW_API_KEY;
   assert.deepEqual(reviewConfig(),{readKey:'read',writeKey:undefined});
  }finally{for(const k of keys){if(before[k]===undefined)delete process.env[k];else process.env[k]=before[k];}}
+});
+
+test('health check verifies a pending contact without modifying applications',async()=>{
+ const calls=[];
+ const read=async(url,options)=>{
+  calls.push([url,options]);
+  return url.endsWith('/query')?ok({members:[member],metadata:{total:1}}):ok({contact});
+ };
+ assert.equal(await checkApplicationAccess('key',read),undefined);
+ assert.equal(calls.length,2);
+ assert.deepEqual(JSON.parse(calls[0][1].body).query.paging,{limit:1,offset:0});
+ assert.deepEqual(calls[1].slice(0,1),['https://www.wixapis.com/contacts/v4/contacts/'+contactId]);
+ assert.equal(calls[1][1].method,'GET');
+ assert.equal(await checkApplicationAccess('key',async()=>ok({members:[],metadata:{total:0}})),'Configured');
+ await assert.rejects(checkApplicationAccess('key',async url=>url.endsWith('/query')?ok({members:[member],metadata:{total:1}}):ok({contact:{id:'wrong'}})),{status:503});
 });
