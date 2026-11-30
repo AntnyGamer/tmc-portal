@@ -759,10 +759,11 @@
   }
   if(!initialButton&&control.getAttribute('aria-expanded')!=='true')return;
   const load=++participantLoad;
+  if(initialButton){control.setAttribute('aria-expanded','true');panel.classList.remove('hidden');panel.innerHTML=empty('Loading responses…');}
   const current=()=>load===participantLoad&&fresh(token,version)&&panel.isConnected;
   let items;
   try{({items}=await request(activeView+'/'+id+'/participants'));}
-  catch(error){if(current())throw error;return;}
+  catch(error){if(current()){if(initialButton){control.setAttribute('aria-expanded','false');panel.classList.add('hidden');panel.replaceChildren();}throw error;}return;}
   if(!current())return;
   control.setAttribute('aria-expanded','true');panel.classList.remove('hidden');
   const event=activeView==='events';
@@ -820,7 +821,7 @@
   ['rules','Read the member rules','Member rules','rules'],
   ['resources','Explore member resources','Open resources','library'],
   ['notifications','Choose your notifications','Open settings','preferences'],
-  ['communication','Connect on Discord or WhatsApp','Get connected','https://www.themoralcoalition.org/member-support'],
+  ['communication','Connect on Discord or WhatsApp','Get connected','socials'],
   ['participation','Find a way to take part','Browse opportunities','opportunities']
  ];
  const setupProgress = completed => completed + ' of ' + setupSteps.length + ' complete';
@@ -829,9 +830,7 @@
   const settings=data.profile;
   const completed=settings.onboarding_steps.length;
   const checklist=setupSteps.map(([key,title,label,target])=>{
-   const action=target.startsWith('https:') ?
-    `<a href="${esc(target)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` :
-    button(target,label,'','','text-btn');
+   const action=button(target,label,'','','text-btn');
    return `<li><label><input type="checkbox" data-onboarding-step="${key}"${settings.onboarding_steps.includes(key)?' checked':''}>
     <span>${esc(title)}</span></label>${action}</li>`;
   }).join('');
@@ -1006,9 +1005,9 @@
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
-   '<h3>Portal</h3>'+rows(release)+'<p class="muted">The build timestamp identifies this release and does not change when the server restarts.</p>'+
+   '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
-   (state.admin&&data.integrations?'<h3>Administrator · integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured']))+'<p class="muted">Configuration only; this does not test external API access.</p>':'');
+   (state.admin&&data.integrations?'<h3>Integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
@@ -1632,12 +1631,13 @@
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   const version=sessionVersion;
-  if(target.tagName==='BUTTON')target.disabled=true;
+  const disable=target.tagName==='BUTTON'&&target.dataset.hub!=='participants';
+  if(disable)target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
    if (version!==sessionVersion) return;
    if (dialog.open) status(error.message);else notice(error.message);
-  } finally { if (target.isConnected&&target.tagName==='BUTTON') target.disabled=false; }
+  } finally { if (disable&&target.isConnected) target.disabled=false; }
  });
 
  content.addEventListener('submit',async event=>{

@@ -4360,6 +4360,31 @@ test('static refresh and donation navigation controls have accessible icons',asy
  }
 });
 
+test('static and dynamic refresh icons match and both Settings entries use the same gear',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',integrations:{}}):url==='/api/hub/applications'?json({configured:true,canDecide:false,items:[]}):undefined,{withHub:true});
+ p.activate();
+ const refresh=p.$('donationRefresh').querySelector('path').getAttribute('d');
+ assert.equal(p.$('resourcesRefresh').querySelector('path').getAttribute('d'),refresh);
+ assert.equal(p.$('announcementsRefresh').querySelector('path').getAttribute('d'),refresh);
+ const gears=[...p.w.document.querySelectorAll('a[data-page-link="settings"] svg path')].map(x=>x.getAttribute('d'));
+ assert.equal(gears.length,2);assert.equal(gears[0],gears[1]);
+ p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh diagnostics"] path').getAttribute('d'),refresh);
+ p.$('portalMore').querySelector('[data-page-link=applications]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogContent').querySelector('[aria-label="Refresh applications"] path').getAttribute('d'),refresh);
+});
+
+test('informational toast hit testing allows underlying clicks while keeping Undo interactive',async t=>{
+ const p=await portal(t),d=p.w.document;
+ const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
+ const style=d.createElement('style');
+ style.textContent=css.match(/\.notice\{[^}]*\}/)[0]+css.match(/\.toast-undo\{[^}]*\}/)[0];
+ d.head.appendChild(style);
+ const notice=p.$('notice'),undo=d.createElement('button');undo.className='toast-undo';notice.appendChild(undo);
+ assert.equal(p.w.getComputedStyle(notice).pointerEvents,'none');
+ assert.equal(p.w.getComputedStyle(undo).pointerEvents,'auto');
+});
+
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
@@ -4374,13 +4399,40 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
  assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Administrator · integrations/);
+ assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Integrations/);assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
- more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
+});
+
+test('getting started connects members to the internal Socials page',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,interests:'',skills:'',recognition_enabled:false}});
+  if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
+ },{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=onboarding]').click();await turn();await turn();
+ const control=p.$('hubDialogContent').querySelector('[data-hub=socials]');assert.equal(control.textContent,'Get connected');
+ control.click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');assert.match(p.$('hubDialogContent').textContent,/Discord/);
+});
+
+test('attendance can be closed while responses are loading',async t=>{
+ const item={id:'84',kind:'event',title:'Event',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ let finish;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events/84')return json({item,canManage:true});
+  if(url==='/api/hub/events/84/participants')return new Promise(resolve=>{finish=resolve;});
+ },{withHub:true});
+ p.w.location.hash='#event-84';p.activate();await turn();await turn();
+ const control=p.$('hubDialogContent').querySelector('[data-hub="participants"]'),panel=p.$('hubParticipants');
+ control.click();await turn();assert.equal(control.disabled,false);assert.equal(control.getAttribute('aria-expanded'),'true');assert.match(panel.textContent,/Loading responses/);
+ control.click();assert.equal(control.getAttribute('aria-expanded'),'false');assert.ok(panel.classList.contains('hidden'));
+ finish(json({items:[{person_id:'1',name:'Late response',response:'going'}]}));await turn();await turn();
+ assert.ok(panel.classList.contains('hidden'));assert.doesNotMatch(panel.textContent,/Late response/);
 });
 
 test('failed hub pages can be retried without changing their route',async t=>{
