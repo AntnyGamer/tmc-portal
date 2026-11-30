@@ -97,3 +97,30 @@ test('missing video posters can be regenerated from the existing playable copy',
   assert.equal(published,true);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('new video viewers wait for in-flight deletion before acquiring a lease',async()=>{
+ let finishDeletion,attempts=0;
+ const drive={deletePreparedVideoAssets:()=>{attempts++;return new Promise(resolve=>{finishDeletion=resolve;});}};
+ const registry=createVideoViewRegistry();
+ await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ registry.close('member',source.id,'session-a','aaaaaaaaaaaa');
+ const next=registry.remember('member',drive,source,'session-b','bbbbbbbbbbbb');
+ const other=registry.remember('member',drive,source,'session-c','cccccccccccc');
+ await tick();
+ assert.equal(registry.keepAlive('member',source.id,'session-b','bbbbbbbbbbbb'),false);
+ finishDeletion();await Promise.all([next,other]);
+ assert.equal(registry.keepAlive('member',source.id,'session-b','bbbbbbbbbbbb'),true);
+ assert.equal(registry.keepAlive('member',source.id,'session-c','cccccccccccc'),true);
+ assert.equal(attempts,1);
+});
+
+test('synchronous video deletion failure does not leave a permanently pending lease',async()=>{
+ let attempts=0;
+ const registry=createVideoViewRegistry();
+ const drive={deletePreparedVideoAssets:()=>{if(++attempts===1)throw Error('Drive unavailable');}};
+ await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ registry.close('member',source.id,'session-a','aaaaaaaaaaaa');
+ await tick();assert.equal(attempts,1);
+ registry.sweep();await tick();assert.equal(attempts,2);
+ assert.equal(registry.isActive('member',source.id,source.md5Checksum),false);
+});

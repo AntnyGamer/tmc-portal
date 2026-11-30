@@ -155,6 +155,23 @@ async function withServer(work){const server=app.listen(0);try{return await work
 async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
  return request(base,'/api/member','POST',{entry_type:'leadership',person_id:id,password},'',extraHeaders);
 }
+test('diagnostics is authenticated and exposes integration configuration only to administrators',()=>withServer(async base=>{
+ const path='/api/hub/diagnostics';
+ assert.equal((await request(base,path)).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.243'});
+ assert.equal(member.status,200);
+ const user=await request(base,path,'GET',null,member.cookie);assert.equal(user.status,200);assert.deepEqual(Object.keys(user.json).sort(),['builtAt','version']);
+ const socials='/api/hub/socials';assert.equal((await request(base,socials)).status,401);
+ const links=await request(base,socials,'GET',null,member.cookie);assert.equal(links.status,200);
+ assert.deepEqual(links.json.items.map(item=>item[0]),['Website','Discord','WhatsApp','Facebook Group','Facebook Page','Instagram','TikTok','YouTube','X / Twitter','Reddit']);
+ assert.ok(links.json.items.every(item=>new URL(item[1]).protocol==='https:'));
+ const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
+ assert.equal(admin.status,200);
+ const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.ok(result.json.integrations);assert.ok(Object.values(result.json.integrations).every(v=>typeof v==='boolean'));
+ assert.equal(result.json.integrations['Wix application decisions'],false);
+}));
+
+
 test('membership applications are administrator-only and disabled without production credentials',()=>withServer(async base=>{
  const path='/api/hub/applications';
  const id='11111111-1111-4111-8111-111111111111';

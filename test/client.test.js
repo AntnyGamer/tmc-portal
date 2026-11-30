@@ -2983,7 +2983,7 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.match(item.textContent,/Meeting.mp4/);
  assert.match(item.textContent,/1024.0 MB/);
  assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
- assert.equal(item.querySelector('button[data-resource-download]').textContent,'Download');
+ assert.equal(item.querySelector('button[data-resource-download]').getAttribute('aria-label'),'Download');
  item.querySelector('[data-resource-preview]').click();await turn();await turn();
  const video=p.$('resourcePreviewStage').querySelector('video');
  assert.ok(video,'a native HTML5 video player should appear');
@@ -4204,7 +4204,7 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
 
-test('rules and offers open from existing links without adding sidebar entries',async t=>{
+test('rules and offers open from More and existing links without adding sidebar entries',async t=>{
  let acknowledged=false;
  const rules=require('../content/member-rules.json');
  const p=await portal(t,(url,options)=>{
@@ -4218,7 +4218,7 @@ test('rules and offers open from existing links without adding sidebar entries',
  assert.equal(d.getElementById('rulesAcknowledge'),null,'Rules are acknowledged only on the rules page');
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="rules"]'),null);
  assert.equal(d.querySelector('.portal-sidebar [data-page-link="offers"]'),null);
- assert.equal(d.querySelector('#portalMore [data-page-link="offers"]'),null);
+ assert.ok(d.querySelector('#portalMore [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
  d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/member-rules');
@@ -4243,6 +4243,9 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
  p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
  const rows=form.querySelector('[data-rule-rows]');
+ assert.deepEqual([...form.querySelectorAll('input,textarea')].slice(0,2).map(field=>field.name),['heading','intro']);
+ const down=rows.firstElementChild.querySelector('[data-value="down"]');
+ assert.equal(down.getAttribute('aria-label'),'Move down');assert.equal(down.title,'Move down');assert.ok(down.querySelector('svg[aria-hidden="true"]'));
  assert.equal(rows.firstElementChild.querySelector('[data-value="up"]').classList.contains('hidden'),true);
  assert.equal(rows.lastElementChild.querySelector('[data-value="down"]').classList.contains('hidden'),true);
  rows.firstElementChild.querySelector('[name="text"]').value='Updated example rule.';
@@ -4348,4 +4351,91 @@ test('notification setup retries unavailable email preferences without dismissin
  assert.equal(p.$('setupEmailAddress').value,'existing@example.org');
  assert.equal(p.$('setupEmailAddress').classList.contains('hidden'),true);
  assert.equal(p.$('notificationSetupDialog').open,true);
+});
+
+test('static refresh and donation navigation controls have accessible icons',async t=>{
+ const p=await portal(t);
+ for(const [id,label] of [['donationRefresh','Refresh donation log'],['resourcesRefresh','Refresh resources'],['announcementsRefresh','Refresh announcements'],['donationPrevious','Previous rows'],['donationNext','Next rows'],['copyActivation','Copy code']]){
+  const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);assert.equal(button.title,label);assert.ok(button.querySelector('svg[aria-hidden="true"]'));assert.equal(button.textContent.trim(),'');
+ }
+});
+
+test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
+ const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
+ p.activate();const more=p.$('portalMore');
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library","resources"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.equal(more.querySelector('[data-page-link=applications]').hidden,false);
+ assert.equal(more.querySelector('[data-page-link=donations]').hidden,false);
+ assert.equal(more.querySelector('[data-page-link=account]').hidden,true);
+ assert.ok(more.querySelector('[data-page-link=socials]'));assert.ok(more.querySelector('[data-page-link=diagnostics]'));assert.ok(more.querySelector('[data-page-link=offers]'));
+ more.querySelector('[data-page-link=socials]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');assert.equal(p.w.location.pathname,'/socials');
+ assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Administrator · integrations/);
+ p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
+ assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
+ assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
+ assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Administrator · integrations/);
+ assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
+});
+
+test('failed hub pages can be retried without changing their route',async t=>{
+ let requests=0;
+ const p=await portal(t,url=>url==='/api/hub/socials'?++requests===1?json({error:'Temporarily unavailable'},503):json({items:[['Website','https://www.themoralcoalition.org','TMC']]}):undefined,{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=socials]').click();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');
+ assert.match(p.$('hubStatus').textContent,/Temporarily unavailable/);
+ p.$('hubDialogContent').querySelector('[data-hub=retry-page]').click();await turn();await turn();
+ assert.equal(requests,2);assert.equal(p.w.location.pathname,'/socials');
+ assert.equal(p.$('hubDialogContent').querySelector('.hub-social-link').href,'https://www.themoralcoalition.org/');
+ assert.equal(p.$('hubStatus').textContent,'');
+});
+
+test('a delayed clipboard failure cannot show an activation code after sign-out',async t=>{
+ let rejectCopy,prompts=0;
+ const p=await portal(t);
+ p.activate();p.$('personDialog').showModal();p.$('activationIssuedCode').textContent='123456';
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{writeText:()=>new Promise((resolve,reject)=>{rejectCopy=reject;})}});
+ p.w.prompt=()=>{prompts++;};
+ p.$('copyActivation').click();assert.equal(typeof rejectCopy,'function');
+ p.client.screen('locked');rejectCopy(Error('Clipboard denied'));await turn();await turn();
+ assert.equal(prompts,0);
+});
+
+test('activation codes clear on close and late responses cannot appear in another person editor',async t=>{
+ let resolveIssue;
+ const p=await portal(t,url=>url==='/api/people/2/activation'?new Promise(resolve=>{resolveIssue=resolve;}):undefined);
+ p.activate();p.client.state.people[1].has_password=false;
+ p.client.openPerson(p.client.state.people[1]);
+ p.$('issueActivation').click();assert.equal(typeof resolveIssue,'function');
+ p.$('personDialog').close();
+ p.client.openPerson(p.client.state.people[0]);
+ resolveIssue(json({code:'123456'}));await turn();await turn();
+ assert.equal(p.$('activationIssuedCode').textContent,'');
+ assert.equal(p.$('activationIssued').classList.contains('hidden'),true);
+ p.$('activationIssuedCode').textContent='654321';p.$('activationIssued').classList.remove('hidden');
+ p.$('personPassword').value='new-password';
+ p.$('personDialog').dispatchEvent(new p.w.Event('close'));
+ assert.equal(p.$('activationIssuedCode').textContent,'654321');assert.equal(p.$('personPassword').value,'new-password');
+ p.$('personDialog').close();assert.equal(p.$('activationIssuedCode').textContent,'');
+ p.$('activationIssuedCode').textContent='stale-code';p.client.screen('locked');assert.equal(p.$('activationIssuedCode').textContent,'');
+});
+
+test('retrying an event edit retains the expanded editor',async t=>{
+ const item={id:'42',kind:'event',title:'Retry event',description:'Test event',mode:'remote',
+  starts_at:'2026-12-01T15:00:00.000Z',ends_at:'2026-12-01T16:00:00.000Z',
+  location:'',meeting_url:'',time_zone:'America/New_York',capacity:null,taken:0};
+ let requests=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/events')return json({items:[item],canManage:true});
+  if(url==='/api/hub/events/42')return ++requests===1?json({error:'Temporary failure'},503):json({item,canManage:true});
+ },{withHub:true});
+ p.activate();p.$('portalMore').querySelector('[data-page-link=events]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub=edit-event]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub=retry-page]').click();await turn();await turn();
+ assert.equal(requests,2);assert.equal(p.$('hubDialogContent').querySelector('.hub-edit-event').open,true);
 });

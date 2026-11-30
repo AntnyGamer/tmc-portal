@@ -23,3 +23,8 @@ for(const module of ['content-features','member-hub']){
  for(const [page,html] of markup)markup.set(page,html.replace(pattern,`src="/${module}.js?v=${version}"`));
 }
 for(const [page,html] of markup)fs.writeFileSync(path.join(publicDir,page),html);
+
+// Keep the release timestamp stable across process restarts and free-tier wakeups.
+if(/^[a-f0-9]{40}$/i.test(process.env.RENDER_GIT_COMMIT||'')){
+ fs.writeFileSync(path.join(publicDir,'..','.portal-release.json'),JSON.stringify({commit:process.env.RENDER_GIT_COMMIT,builtAt:new Date().toISOString()}));
+}

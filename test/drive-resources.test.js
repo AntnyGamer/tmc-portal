@@ -48,9 +48,19 @@ test('large folders expose bounded pages without an item limit, including empty 
  assert.equal(calls.length,before,'malformed cursors fail before Drive access');
 });
 
-test('malformed resource listings still fail instead of appearing empty',async()=>{
- const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data:{files:'malformed listing'}})});
- await assert.rejects(drive.browse(),TypeError);
+test('malformed or incomplete resource listings fail with a retryable error instead of appearing empty',async()=>{
+ for(const data of [{},{files:'malformed listing'},{files:[],incompleteSearch:true},{files:[],nextPageToken:123}]){
+  const drive=createResourceDrive({folderId:FOLDER,request:async()=>({data})});
+  await assert.rejects(drive.browse(),{status:503,message:'Google Drive returned an incomplete resource listing.'});
+ }
+});
+
+test('missing Drive file and folder metadata retain a safe not-found status',async()=>{
+ const drive=createResourceDrive({folderId:FOLDER,request:async()=>{
+  throw Object.assign(Error('Private provider message'),{response:{status:404}});
+ }});
+ await assert.rejects(drive.locate(FILE),{status:404,message:'Resource not found.'});
+ await assert.rejects(drive.browse(OTHER),{status:404,message:'Resource folder not found.'});
 });
 
 test('the reader lists direct files and folders, but never Drive shortcuts',async()=>{
@@ -655,4 +665,28 @@ test('snapshot fills a freed request slot without waiting for slower siblings',a
   assert.equal(peak,4,'never exceed four concurrent folder requests');
  }finally{releaseSlow();}
  assert.deepEqual((await pending).map(file=>file.id).sort(),folders.map(id=>id+'_file').sort());
+});
+
+test('a single video poster lookup follows continuation pages and rejects incomplete results',async()=>{
+ const checksum='a'.repeat(32),posterId='poster_preview_12345';
+ const source={id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'100000',md5Checksum:checksum};
+ const poster={id:posterId,name:previewAssetName(FILE,checksum,'jpg'),mimeType:'image/jpeg',parents:[FOLDER],size:'12'};
+ let pages=0,broken=false;
+ const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.url.endsWith('/'+FILE))return {data:source};
+  if(opts.url.endsWith('/'+posterId)&&opts.params.alt==='media')return {data:Readable.from(['jpeg']),headers:new Headers({'content-type':'image/jpeg'})};
+  if(opts.params?.q){
+   assert.ok(opts.params.q.includes("mimeType = 'image/jpeg'"));
+   assert.ok(!opts.params.q.includes("mimeType = 'video/mp4'"));
+   pages++;
+   if(broken)return {data:{files:[],incompleteSearch:true}};
+   return {data:opts.params.pageToken?{files:[poster]}:{files:[],nextPageToken:'poster-next'}};
+  }
+  throw Error('Unexpected Drive request');
+ }});
+ const result=await drive.thumbnail(FILE);
+ assert.equal(result.mimeType,'image/jpeg');assert.equal(pages,2);
+ for await(const chunk of result.stream)assert.ok(chunk);
+ broken=true;
+ await assert.rejects(drive.thumbnail(FILE),{status:503,message:'Google Drive returned an incomplete preview listing.'});
 });

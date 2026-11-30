@@ -24,7 +24,7 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',more:'More'};
+const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
@@ -240,6 +240,8 @@ function resetPagedCollection(cache,key='items'){
 
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
+const controlIcons=Object.freeze({"refresh":"M20 7v5h-5 M4 17v-5h5 M20 12a8 8 0 0 0-14-5 M4 12a8 8 0 0 0 14 5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","folder":"M3 6h7l2 2h9v12H3z","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7"});
+const controlIcon=name=>`<svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${controlIcons[name]}"/></svg>`;
 const same=(a,b)=>String(a)===String(b);
 const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
 const normalizedPersonNames=new WeakMap();
@@ -379,7 +381,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- $('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -716,7 +718,7 @@ function taskRow(t,p,isOverdue){
  const responseNote=t.response_note?`<p class="response-note">Response note: ${escapeHtml(t.response_note)}</p>`:'';
  const noteAction=owns&&response!=='accepted'?`<button class="inline-button" type="button" data-action="response-note" data-id="${taskId}">${t.response_note?'Edit note':'Add explanation'}</button>`:'';
  const responseSelect=owns?`<label class="task-response"><span class="sr-only">Response to ${taskTitle}</span><select data-response-for="${taskId}" aria-label="Response to ${taskTitle}"><option value="accepted"${response==='accepted'?' selected':''}>Accepted</option><option value="need_help"${response==='need_help'?' selected':''}>Need Help</option><option value="cant_do"${response==='cant_do'?' selected':''}>Can’t Do</option></select></label>`:'';
- const edit=state.admin?`<button class="inline-button" type="button" data-action="edit" data-id="${taskId}">Edit</button>`:'';
+ const edit=state.admin?`<button class="inline-button icon-control" type="button" data-action="edit" data-id="${taskId}" aria-label="Edit task" title="Edit task">${controlIcon('edit')}</button>`:'';
  const history=t.has_history?`<details class="cycle-history" data-task-id="${taskId}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
@@ -823,7 +825,7 @@ function render(){
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const assigned=tasksFor(p,state.view);
   const tasks=state.overdueOnly?assigned.filter(isOverdue):state.upcomingOnly?upcomingFor(p):assigned;
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button" data-action="editperson" data-id="${p.id}">Edit</button></div>`:''}</div>
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
@@ -952,9 +954,14 @@ function updatePersonVisitStats(p){
  const text=visible?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
  if(stats.textContent!==text)stats.textContent=text;
 }
-function openPerson(p=null){
- $('personForm').reset();
+let personEditorRevision=0;
+function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
+}
+function openPerson(p=null){
+ personEditorRevision++;
+ $('personForm').reset();
+ clearActivationCode();
  $('personAccountControls').classList.toggle('hidden',!p);
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
@@ -996,20 +1003,26 @@ function updatePersonRolesSummary(){
 $('personPortalType').addEventListener('change',personAreaFields);
 $('personRoles').addEventListener('change',updatePersonRolesSummary);
 $('issueActivation').addEventListener('click',async()=>{
- if(!state.admin||!$('personId').value)return;
- const button=$('issueActivation');button.disabled=true;
+ const id=$('personId').value,version=sessionVersion,revision=personEditorRevision;
+ const button=$('issueActivation');
+ if(!state.admin||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('personId').value===id;
+ button.disabled=true;
  try{
-  const result=await api('/api/people/'+encodeURIComponent($('personId').value)+'/activation',{method:'POST'});
+  const result=await api('/api/people/'+encodeURIComponent(id)+'/activation',{method:'POST'});
+  if(!current())return;
   $('activationIssuedCode').textContent=result.code;
   $('activationIssued').classList.remove('hidden');
   $('personError').textContent='';
- }catch(error){showError('personError',error);}
+ }catch(error){if(current())showError('personError',error);}
  finally{button.disabled=false;}
 });
 $('copyActivation').addEventListener('click',async()=>{
- const code=$('activationIssuedCode').textContent;if(!code)return;
- try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);notice('Activation code copied. Share it privately.');}
- catch{window.prompt('Copy this one-time activation code',code);}
+ const code=$('activationIssuedCode').textContent,version=sessionVersion,revision=personEditorRevision;
+ if(!state.admin||!authenticated()||!$('personDialog').open||!code)return;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('activationIssuedCode').textContent===code;
+ try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);if(current())notice('Activation code copied. Share it privately.');}
+ catch{if(current())window.prompt('Copy this one-time activation code',code);}
 });
 $('personActiveToggle').addEventListener('click',async()=>{
  const id=$('personId').value,profile=state.people.find(p=>same(p.id,id));
@@ -1040,7 +1053,7 @@ document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',
  if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
 }));
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
- $('personDialog').addEventListener('close',()=>{$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
@@ -1214,14 +1227,14 @@ function resourceCardMarkup(file){
  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
- const manage=state.admin?`<button class="inline-button" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
-  <button class="inline-button" type="button" data-resource-action="remove" data-id="${id}">Remove</button>`:'';
+ const manage=state.admin?`<button class="inline-button icon-control" type="button" data-resource-action="rename" data-id="${id}" aria-label="Rename resource" title="Rename resource">${controlIcon('edit')}</button>
+  <button class="inline-button icon-control" type="button" data-resource-action="remove" data-id="${id}" aria-label="Move resource to trash" title="Move resource to trash">${controlIcon('trash')}</button>`:'';
  // Keep the existing 50 MB Render download route for small videos. Larger
  // videos use the separate Worker and never pass their bytes through Render.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
- const openAction=folder?`<button class="inline-button" type="button" data-resource-open="${id}">Open</button>`:
- largeVideo?`<button class="inline-button" type="button" data-resource-download="${id}">Download</button>`:
-  `<a class="inline-button" href="${resourcePath('/'+id+'/file')}" download>Download</a>`;
+ const openAction=folder?`<button class="inline-button icon-control" type="button" data-resource-open="${id}" aria-label="Open folder" title="Open folder">${controlIcon('folder')}</button>`:
+ largeVideo?`<button class="inline-button icon-control" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}</button>`:
+  `<a class="inline-button icon-control" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}</a>`;
  const favorite=resources.favoriteIds?.has(file.id)||false;
  return `<article class="resource-row" id="resource-${id}" tabindex="-1">
   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
@@ -1235,7 +1248,7 @@ function resourceCardMarkup(file){
   </div>
   <div class="resource-actions">
    ${openAction}
-   ${folder?'':`<button class="inline-button" type="button" data-hub="favorite" data-item="${id}" aria-pressed="${favorite}">${favorite?'Remove favorite':'Favorite'}</button>`}
+   ${folder?'':`<button class="inline-button icon-control" type="button" data-hub="favorite" data-item="${id}" aria-pressed="${favorite}" aria-label="Favorite" title="${favorite?'Remove favorite':'Add favorite'}">${controlIcon('star')}</button>`}
    ${manage}
   </div>
  </article>`;

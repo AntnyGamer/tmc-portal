@@ -93,7 +93,8 @@
  const apiRoot = '/api/hub/';
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
- const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
+ const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
+ const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
  const link = (href,label) => `<a class="small-btn" href="${esc(href)}">${esc(label)}</a>`;
  const details = (name,html,expanded=false,extraClass='') => `<details class="hub-details${extraClass?' '+extraClass:''}"${expanded?' open':''}><summary>${esc(name)}</summary>${html}</details>`;
@@ -260,7 +261,7 @@
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
    // Load account display preferences alongside the page so deep links never
    // render timestamps or new editors in the wrong time zone.
-   const [result] = await Promise.all([request(path),loadAccountSettings()]);
+   const [result] = await Promise.all([request(path),['socials','rules','offers'].includes(section)?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
    data=month && result.items?{...result,items:result.items.filter(item=>{
     const starts=displayDateParts(new Date(item.starts_at));
@@ -283,7 +284,12 @@
     const focusTarget=editor?.querySelector('summary')||row;
     focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
-  } catch (error) { if (fresh(token,version)) status(error.message); }
+  } catch (error) {
+   if(fresh(token,version)){
+    status(error.message);
+    content.innerHTML=button('retry-page','Retry','',expandForm?'expand':'');
+   }
+  }
  }
 
  function adjacentMonth(date,delta) {
@@ -585,7 +591,7 @@
     <label class="hub-feed-label">Calendar subscription URL
      <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
     </label>
-    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
+    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
      <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
      <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
     </div>
@@ -613,7 +619,7 @@
   }).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
-  return `<div class="hub-month-nav">${button('month','Previous month','','-1')}<h3>${esc(name)}</h3>${button('month','Next month','','1')}</div>
+  return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
@@ -893,7 +899,7 @@
     path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
    }
   }
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${button('download-qr','Download QR code')}</div>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${iconButton('download-qr','Download QR code','download')}</div>`;
  }
 
  function downloadReferralQR(rows) {
@@ -936,7 +942,7 @@
   }).join('');
   return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
    <p class="muted">Share the application link or give the applicant your code to enter during activation.</p>
-   <div class="hub-tools">${button('copy-referral','Copy code')}${button('copy-link','Copy referral link')}</div></div>
+   <div class="hub-tools">${iconButton('copy-referral','Copy code','copy')}${iconButton('copy-link','Copy referral link','link')}</div></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
@@ -980,11 +986,35 @@
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
- const renderers={rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function socialLinks(){
+  return '<div class="hub-social-list">'+data.items.map(([name,url,handle])=>'<a class="hub-panel hub-social-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"><div><strong>'+esc(name)+'</strong><span class="muted">'+esc(handle)+'</span></div>'+controlIcon('external')+'</a>').join('')+'</div>';
+ }
+ function diagnostics(){
+  const rows=(values)=>'<dl class="hub-diagnostics-list">'+values.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value??'Not reported')+'</dd></div>').join('')+'</dl>';
+  const n=navigator,screenSize=window.screen,ua=n.userAgentData;
+  const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
+  const device=[
+   ['Platform',ua?.platform||n.platform||null],
+   ['Browser',ua?.brands?.map(b=>b.brand+' '+b.version).join(', ')||n.userAgent||null],
+   ['Screen',screenSize?.width&&screenSize?.height?screenSize.width+' × '+screenSize.height+' CSS px':null],
+   ['Viewport',viewport],['Pixel ratio',window.devicePixelRatio||null],
+   ['Logical CPU cores',n.hardwareConcurrency||null],['Approximate RAM',n.deviceMemory?n.deviceMemory+' GB':null],
+   ['Touch points',n.maxTouchPoints??null],['Language',n.language||null],
+   ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
+   ['Network',n.onLine?'Online':'Offline'],
+   ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
+  ];
+  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
+  return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
+   '<h3>Portal</h3>'+rows(release)+'<p class="muted">The build timestamp identifies this release and does not change when the server restarts.</p>'+
+   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
+   (state.admin&&data.integrations?'<h3>Administrator · integrations</h3>'+rows(Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured']))+'<p class="muted">Configuration only; this does not test external API access.</p>':'');
+ }
+ const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
   return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
-   textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+button('rule-move','Move up','','up')+
-   button('rule-move','Move down','','down')+button('rule-remove','Remove')+'</div></div>';
+   textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+iconButton('rule-move','Move up','up','','up')+
+   iconButton('rule-move','Move down','down','','down')+iconButton('rule-remove','Remove rule','remove')+'</div></div>';
  }
  function syncRuleControls(rows){
   if(!rows)return;
@@ -998,7 +1028,7 @@
  }
  function ruleEditor(r){
   return details('Edit member rules',form('rules-edit',
-   textarea('intro','Introduction',r.intro,1500)+input('heading','Heading',r.heading,'maxlength="180" required')+
+   input('heading','Heading',r.heading,'maxlength="180" required')+textarea('intro','Introduction',r.intro,1500)+
    '<div data-rule-rows>'+r.items.map(ruleEditorRow).join('')+'</div>'+button('rule-add','Add rule')+
    textarea('closing','Closing text',r.closing,2000)+textarea('note','Note',r.note,1500)+
    check('requireAcknowledgment','Require members to acknowledge the rules again',false)+
@@ -1017,8 +1047,8 @@
    '<label>'+ (item?'Replace image (optional)':'Offer image')+'<input type="file" name="image" accept="image/png,image/jpeg,image/webp"'+(item?'':' required')+'></label>'+
    '<p class="muted">PNG, JPEG or WebP, up to 4 MB.</p><p class="hub-form-error error" role="status"></p>';
   const actions=item?'<div class="hub-tools">'+
-   (index>0?button('offer-action','Move up',item.id,'up'):'')+(index<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
-   button('offer-action','Remove',item.id,'remove')+'</div>':'';
+   (index>0?iconButton('offer-action','Move up','up',item.id,'up'):'')+(index<data.items.length-1?iconButton('offer-action','Move down','down',item.id,'down'):'')+
+   iconButton('offer-action','Remove offer','trash',item.id,'remove')+'</div>':'';
   return details(item?'Manage offer':'Add offer',form('offer-edit',fields,item?'Save offer':'Add offer',item?.id||'')+actions);
  }
  function memberOffers() {
@@ -1028,7 +1058,7 @@
  }
  function offerImage(file){
   if(!file||file.size===0)return Promise.resolve(undefined);
-  if(file.size>4*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return Promise.reject(Error('Choose a PNG, JPEG or WebP image up to 4 MB.'));
+  if(file.size>4*1024*1024||(file.type&&!['image/png','image/jpeg','image/webp'].includes(file.type)))return Promise.reject(Error('Choose a PNG, JPEG or WebP image up to 4 MB.'));
   return new Promise((resolve,reject)=>{
    const reader=new FileReader();
    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
@@ -1041,7 +1071,7 @@
   if(!state.admin)return '';
   if(!data.configured)return empty('Wix application review is not connected in this environment.');
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
-  return '<div class="hub-tools">'+button('applications','Refresh')+'</div>'+
+  return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>'+
    (!data.canDecide?'<p class="muted">Read-only access. Approval and blocking require a Wix review API key.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
@@ -1051,10 +1081,13 @@
   content.innerHTML=renderers[view]();
   if(view==='rules')syncRuleControls(content.querySelector('[data-rule-rows]'));
   if(view==='events')updateEventUrgency(content);
-  for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
-   syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
+  if(view==='events'||view==='opportunities'){
+   for(const editor of content.querySelectorAll('form[data-hub-form=activity]')){
+    syncActivityRequirements(editor);syncEndRequirements(editor);syncOccurrenceControls(editor);
+   }
+  }else if(view==='engagement'){
+   for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
   }
-  for(const editor of content.querySelectorAll('form[data-hub-form=poll]'))syncOccurrenceControls(editor);
  }
 
  async function openResource(id,scope='member') {
@@ -1236,6 +1269,7 @@
    return;
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
+  if(code==='retry-page')return open(view,focused,true,value==='expand');
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');
@@ -1310,14 +1344,14 @@
   if (code==='notice'||code==='hub-notice') return openNotice(code,id);
   if (code==='older-hub') return loadNotices(true);
   if (code==='favorite') {
-   const scope=resources.scope;
+   const scope=resources.scope,version=sessionVersion;
    const favorite=target.getAttribute('aria-pressed')!=='true';
    await request('resources/'+id+'?scope='+scope,'PATCH',{favorite});
-   if (scope!==resources.scope || !target.isConnected) return;
+   if (version!==sessionVersion||scope!==resources.scope||!authenticated())return;
    if (favorite) resources.favoriteIds?.add(id);else resources.favoriteIds?.delete(id);
    if (scope==='member') memberResourcesRequest=null;
-   target.setAttribute('aria-pressed',String(favorite));
-   target.textContent=favorite?'Remove favorite':'Favorite';
+   const current=$('resource-'+id)?.querySelector('[data-hub="favorite"]');
+   if(current){current.setAttribute('aria-pressed',String(favorite));current.title=favorite?'Remove favorite':'Add favorite';}
    return;
   }
   if (code==='print') return window.print();

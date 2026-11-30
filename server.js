@@ -16,8 +16,8 @@ const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/p
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
-const {registerWixApplications}=require('./src/portal/wix-applications');
-const {startGoogleCalendarSync}=require('./src/portal/google-calendar-sync');
+const {registerWixApplications,reviewConfig}=require('./src/portal/wix-applications');
+const {startGoogleCalendarSync,config:calendarConfig}=require('./src/portal/google-calendar-sync');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -54,7 +54,7 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-rules|offers|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 // Redirect only browser-facing pages from the legacy host after the new origin
 // is configured. Old calendar subscriptions, worker requests, and API clients
 // continue to work on their original URLs.
@@ -451,7 +451,39 @@ async function adminWrite(user,work){
   await client.query('COMMIT');return result;
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
+const releaseInfo=(()=>{
+ const commit=process.env.RENDER_GIT_COMMIT||'';
+ const version=/^[a-f0-9]{40}$/i.test(commit)?commit.slice(0,12):null;
+ let builtAt=null;
+ try{
+  const build=JSON.parse(require('node:fs').readFileSync(path.join(__dirname,'.portal-release.json'),'utf8'));
+  if(version&&build.commit===commit&&typeof build.builtAt==='string'&&Number.isFinite(Date.parse(build.builtAt)))builtAt=build.builtAt;
+ }catch{}
+ return {version,builtAt};
+})();
 app.get('/health',(req,res)=>res.json({ok:true}));
+const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
+app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
+app.get('/api/hub/diagnostics',session,requireMember,(req,res)=>{
+ const body={...releaseInfo};
+ if(req.user.level==='admin'){
+  const wix=reviewConfig();
+  let calendarConfigured=false;
+  try{calendarConfigured=Boolean(calendarConfig());}catch{}
+  body.integrations={
+   'Member resources':resourceDrives.member.enabled(),
+   'Administrator resources':resourceDrives.admin.enabled(),
+   'Donation log':Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),
+   'Google Calendar':calendarConfigured,
+   'Wix application review':Boolean(wix.readKey),
+   'Wix application decisions':Boolean(wix.writeKey),
+   'Email alerts':emailAvailable(),
+   'Push alerts':pushAvailable(),
+   'Video worker':Boolean(VIDEO_WORKER_AUTH_KEY)
+  };
+ }
+ res.json(body);
+});
 app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){

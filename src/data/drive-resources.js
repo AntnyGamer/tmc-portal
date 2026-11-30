@@ -90,10 +90,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  const validFolder=validId(folderId);
  let connected=null;
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
- async function request(options){
+ async function request(options,notFound){
   if(!enabled())throw failure('Member resources are not connected yet.');
-  if(providedRequest)return providedRequest(options);
   try{
+   if(providedRequest)return await providedRequest(options);
    if(!connected){
     const credentials=JSON.parse(credentialJson);
     const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
@@ -112,6 +112,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    }
    return await (await connected).request({...options,timeout:options.timeout??15000,retry:false});
   }catch(error){
+   if(notFound&&(error?.response?.status===404||error?.status===404))throw failure(notFound,404);
+   if(providedRequest)throw error;
    connected=null;
    throw driveConnectionFailure(error);
   }
@@ -126,7 +128,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    visited.add(current);
    const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(current),params:{
     fields:'id,name,mimeType,trashed,parents',supportsAllDrives:true
-   }});
+   }},'Resource folder not found.');
    if(!data||data.id!==current||data.trashed||data.mimeType!==FOLDER_MIME||
     !Array.isArray(data.parents)||data.parents.length!==1||!validId(data.parents[0]))
     throw failure('Resource folder not found.',404);
@@ -142,15 +144,18 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
+   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
+  if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
+   (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
+   throw failure('Google Drive returned an incomplete resource listing.');
   const files=[];
-  (data.files||[]).forEach(file=>{
-   if(reservedName(file?.name))return;
+  for(const file of data.files){
+   if(reservedName(file?.name))continue;
    const safe=safeFile(file);
    if(safe)files.push(safe);
-  });
+  }
   return {files,path,nextPageToken:data.nextPageToken||null};
  }
  // Take a complete, validated snapshot of all file IDs below the resource
@@ -211,7 +216,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(id),params:{
    fields:'id,name,mimeType,size,modifiedTime,createdTime,trashed,parents,hasThumbnail'+fields,
    supportsAllDrives:true
-  }});
+  }},'Resource not found.');
   if(data?.id!==id||data.trashed||!Array.isArray(data.parents)||data.parents.length!==1||!supportedResourceType(data.mimeType)||
    (!allowPreviewAsset&&reservedName(data.name)))
    throw failure('Resource not found.',404);
@@ -232,36 +237,28 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!paths.has(parent))paths.set(parent,folderPath(parent));
   return {file:safeFile(data),path:await paths.get(parent)};
  }
- async function findVideoAsset(source,extension){
-  const name=previewAssetName(source.id,source.md5Checksum,extension);
-  if(!name)return null;
+ // Query only the requested assets, sharing pagination and validation for
+ // single-asset and combined lookups. Never treat a partial listing as absence.
+ async function findVideoAssets(source,extensions){
   const parent=source.parents[0];
-  const mimeType=extension==='mp4'?'video/mp4':'image/jpeg';
-  const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and name = '${name}' and mimeType = '${mimeType}'`,
-   fields:'files(id,name,mimeType,parents,size)',pageSize:10,supportsAllDrives:true
-  }});
-  return safeFile((data.files||[]).find(file=>file?.name===name&&file.mimeType===mimeType&&
-   file.parents?.length===1&&file.parents[0]===parent&&validId(file.id)&&Number(file.size)>0));
- }
- // Read both prepared assets with one scoped Drive search. The results are
- // still checked locally for exact names, types, parent and nonempty sizes.
- async function findVideoPreviewAssets(source){
-  const parent=source.parents[0];
-  const names=['mp4','jpg'].map(ext=>previewAssetName(source.id,source.md5Checksum,ext));
-  if(names.some(name=>!name))return {playback:null,poster:null};
-  const types=['video/mp4','image/jpeg'];
-  const found=[null,null];
+  const names=extensions.map(ext=>previewAssetName(source.id,source.md5Checksum,ext));
+  const found=names.map(()=>null);
+  if(names.some(name=>!name))return found;
+  const types=extensions.map(ext=>ext==='mp4'?'video/mp4':'image/jpeg');
+  const filters=names.map((name,i)=>"name = '"+name+"' and mimeType = '"+types[i]+"'");
+  const condition=filters.length===1?filters[0]:'(('+filters.join(') or (')+'))';
+  const tokens=new Set();
   let pageToken;
-  // Drive may return fewer than pageSize items and still supply a next page.
-  // Include MIME filters to avoid unrelated files with duplicate names.
   for(let page=0;page<20;page++){
    const {data}=await request({method:'GET',url:API,params:{
-    q:`'${parent}' in parents and trashed = false and ((name = '${names[0]}' and mimeType = '${types[0]}') or (name = '${names[1]}' and mimeType = '${types[1]}'))`,
-    fields:'nextPageToken,files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true,
+    q:`'${parent}' in parents and trashed = false and ${condition}`,
+    fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true,
     ...(pageToken?{pageToken}:{})
    }});
-   for(const file of data.files||[]){
+   if(!Array.isArray(data?.files)||(data.incompleteSearch!==undefined&&data.incompleteSearch!==false)||
+    (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
+    throw failure('Google Drive returned an incomplete preview listing.');
+   for(const file of data.files){
     const index=names.indexOf(file?.name);
     if(index<0||found[index]||file.mimeType!==types[index]||
      file.parents?.length!==1||file.parents[0]!==parent||
@@ -269,9 +266,19 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     found[index]=safeFile(file);
    }
    pageToken=data.nextPageToken||null;
-   if(!pageToken||found.every(Boolean))break;
+   if(!pageToken||found.every(Boolean))return found;
+   if(tokens.has(pageToken))throw failure('Google Drive returned repeated preview pages.');
+   tokens.add(pageToken);
   }
-  return {playback:found[0],poster:found[1]};
+  throw failure('Google Drive preview listing exceeds the safe scan limit.');
+ }
+ async function findVideoAsset(source,extension){
+  const [asset]=await findVideoAssets(source,[extension]);
+  return asset;
+ }
+ async function findVideoPreviewAssets(source){
+  const [playback,poster]=await findVideoAssets(source,['mp4','jpg']);
+  return {playback,poster};
  }
  async function videoPreviewInfo(id,forceCompatible=false){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');

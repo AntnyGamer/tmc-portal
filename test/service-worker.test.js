@@ -1,0 +1,38 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {runInNewContext}=require('node:vm');
+const {join}=require('node:path');
+const origin='https://portal.example';
+const source=readFileSync(join(__dirname,'../public/sw.js'),'utf8');
+function worker(clients=[]){
+ const handlers=new Map(),opened=[];
+ const skip=Promise.resolve();
+ runInNewContext(source,{URL,self:{location:{origin},addEventListener:(name,fn)=>handlers.set(name,fn),skipWaiting:()=>skip,clients:{matchAll:async()=>clients,openWindow:async url=>{opened.push(url);}}}});
+ return {handlers,opened,skip};
+}
+function click(w,destination){
+ let pending,closed=false;
+ w.handlers.get('notificationclick')({notification:{close:()=>{closed=true;},data:{url:destination}},waitUntil:p=>{pending=p;}});
+ assert.ok(closed);return pending;
+}
+test('worker installation tracks skipWaiting through waitUntil',()=>{
+ const w=worker();let pending;
+ w.handlers.get('install')({waitUntil:p=>{pending=p;}});
+ assert.equal(pending,w.skip);
+});
+test('notification click focuses the client returned by navigation',async()=>{
+ let focused=0;
+ const w=worker([{url:origin+'/',navigate:async url=>{assert.equal(url,origin+'/#notice-42');return {focus:async()=>{focused++;}};},focus:()=>{throw Error('old client');}}]);
+ await click(w,'/#notice-42');assert.equal(focused,1);assert.deepEqual(w.opened,[]);
+});
+test('notification click opens the requested page when existing navigation fails',async()=>{
+ for(const navigate of [async()=>null,async()=>{throw Error('Client closed');}]){
+  const w=worker([{url:origin+'/',navigate}]);
+  await click(w,'/#hub-notice-42');assert.deepEqual(w.opened,[origin+'/#hub-notice-42']);
+ }
+});
+test('notification click never opens an untrusted destination',async()=>{
+ const w=worker();await click(w,'https://example.invalid/');assert.deepEqual(w.opened,[origin+'/']);
+});
