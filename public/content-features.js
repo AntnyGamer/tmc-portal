@@ -287,8 +287,9 @@
  $('rulesAcknowledge').addEventListener('click',async()=>{
   if(!authenticated())return;
   const button=$('rulesAcknowledge');button.disabled=true;
-  try{await api('/api/rules/acknowledge',{method:'POST'});await refreshRules(true);}
-  catch(error){$('rulesStatus').textContent=error.message;button.disabled=false;}
+  const version=sessionVersion;
+  try{await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:f.rules?.version})});if(version===sessionVersion)await refreshRules(true);}
+  catch(error){if(version===sessionVersion){$('rulesStatus').textContent=error.message;button.disabled=false;}}
  });
  $('announcementsList').addEventListener('click',async event=>{
   const button=event.target.closest('button[data-ann-action]');if(!button||!authenticated())return;

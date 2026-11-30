@@ -91,7 +91,7 @@
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')?{timeoutMs:30000}:{})});
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn') => `<button type="button" class="${style}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}">${esc(text)}</button>`;
  const viewButton = (action,text,selected) => `<button type="button" class="small-btn hub-view-button" data-hub="${action}" aria-pressed="${selected}">${esc(text)}</button>`;
@@ -981,15 +981,49 @@
  }
 
  const renderers={rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ function ruleEditorRow(item={label:'',text:''}){
+  return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
+   textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+button('rule-move','Move up','','up')+
+   button('rule-move','Move down','','down')+button('rule-remove','Remove')+'</div></div>';
+ }
+ function ruleEditor(r){
+  return details('Edit member rules',form('rules-edit',
+   textarea('intro','Introduction',r.intro,1500)+input('heading','Heading',r.heading,'maxlength="180" required')+
+   '<div data-rule-rows>'+r.items.map(ruleEditorRow).join('')+'</div>'+button('rule-add','Add rule')+
+   textarea('closing','Closing text',r.closing,2000)+textarea('note','Note',r.note,1500)+
+   check('requireAcknowledgment','Require members to acknowledge the rules again',false)+
+   '<p class="muted">Leave unchecked to preserve existing acknowledgments.</p><p class="hub-form-error error" role="status"></p>','Save rules'));
+ }
  function memberRules() {
   const r=data.rules;
   const terms='Terms & Conditions',index=r.intro.indexOf(terms);
   const intro=index<0?esc(r.intro):esc(r.intro.slice(0,index))+'<a href="https://www.themoralcoalition.org/terms-conditions" target="_blank" rel="noopener noreferrer">'+esc(terms)+'</a>'+esc(r.intro.slice(index+terms.length));
-  return '<article class="hub-panel hub-member-rules"><p>'+intro+'</p><h3>'+esc(r.heading)+'</h3><ol>'+r.items.map(item=>'<li><strong>'+esc(item.label)+'</strong> '+esc(item.text)+'</li>').join('')+'</ol><p><em>'+esc(r.closing)+'</em></p><p>'+esc(r.note)+'</p></article>'+
+  return (state.admin?ruleEditor(r):'')+'<article class="hub-panel hub-member-rules"><p>'+intro+'</p><h3>'+esc(r.heading)+'</h3><ol>'+r.items.map(item=>'<li><strong>'+esc(item.label)+'</strong> '+esc(item.text)+'</li>').join('')+'</ol><p><em>'+esc(r.closing)+'</em></p><p>'+esc(r.note)+'</p></article>'+
    '<div class="hub-tools">'+(data.acknowledged?'<span class="muted">Acknowledged for current version</span>':button('rules-acknowledge','I have read these rules','','','primary'))+'</div>';
  }
+ function offerEditor(item){
+  const fields=input('title','Offer title',item?.title||'','maxlength="180" required')+
+   '<label>'+ (item?'Replace image (optional)':'Offer image')+'<input type="file" name="image" accept="image/png,image/jpeg,image/webp"'+(item?'':' required')+'></label>'+
+   '<p class="muted">PNG, JPEG or WebP, up to 4 MB.</p><p class="hub-form-error error" role="status"></p>';
+  return details(item?'Edit offer':'Add offer',form('offer-edit',fields,item?'Save offer':'Add offer',item?.id||''));
+ }
  function memberOffers() {
-  return data.items.length?'<div class="hub-offer-list">'+data.items.map(item=>'<figure class="hub-panel hub-offer"><img src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption></figure>').join('')+'</div>':empty('No member offers are currently listed.');
+  return (state.admin&&data.items.length<10?offerEditor():'')+
+   (data.items.length?'<div class="hub-offer-list">'+data.items.map((item,i)=>'<figure class="hub-panel hub-offer"><img src="/api/hub/offers/'+encodeURIComponent(item.id)+'/image" alt="'+esc(item.title)+'"><figcaption>'+esc(item.title)+'</figcaption>'+
+   (state.admin?'<div class="hub-offer-editor">'+offerEditor(item)+'<div class="hub-tools">'+
+    (i?button('offer-action','Move up',item.id,'up'):'')+(i<data.items.length-1?button('offer-action','Move down',item.id,'down'):'')+
+    button('offer-action','Remove',item.id,'remove')+'</div></div>':'')+'</figure>').join('')+'</div>':empty('No member offers are currently listed.'));
+ }
+ function offerImage(file){
+  if(!file||file.size===0)return Promise.resolve(undefined);
+  if(file.size>4*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return Promise.reject(Error('Choose a PNG, JPEG or WebP image up to 4 MB.'));
+  return new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+   reader.onerror=()=>reject(Error('The image could not be read.'));
+   reader.onabort=()=>reject(Error('The image could not be read.'));
+   reader.readAsDataURL(file);
+  });
  }
  function applications() {
   if(!state.admin)return '';
@@ -1190,9 +1224,33 @@
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
+  if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
+   const rows=target.closest('form')?.querySelector('[data-rule-rows]');
+   if(!rows)return;
+   const row=target.closest('[data-rule-row]');
+   if(code==='rule-add'){
+    if(rows.children.length>=20)throw Error('A maximum of 20 rules is allowed.');
+    rows.insertAdjacentHTML('beforeend',ruleEditorRow());
+    rows.lastElementChild.querySelector('input').focus();
+   }else if(row&&code==='rule-remove'){
+    if(rows.children.length<=1)throw Error('At least one rule is required.');
+    row.remove();
+   }else if(row&&code==='rule-move'){
+    const sibling=value==='up'?row.previousElementSibling:row.nextElementSibling;
+    if(sibling)rows.insertBefore(value==='up'?row:sibling,value==='up'?sibling:row);
+   }
+   return;
+  }
+  if(state.admin&&view==='offers'&&code==='offer-action'&&data?.items.some(x=>x.id===id)){
+   if(value==='remove'&&!window.confirm('Remove this member offer?'))return;
+   const token=revision,version=sessionVersion;
+   await request('offers','PATCH',{revision:data.revision,action:value,id});
+   if(fresh(token,version)&&state.admin)await open('offers');
+   return;
+  }
   if(code==='rules-acknowledge'&&view==='rules'&&!data?.acknowledged){
    const token=revision,version=sessionVersion;
-   await api('/api/rules/acknowledge',{method:'POST'});
+   await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:data.version})});
    if(version===sessionVersion)void window.TMCContent?.refreshRules(true);
    if(fresh(token,version))await open('rules');
    return;
@@ -1549,7 +1607,17 @@
   if(errorField)errorField.textContent='';
   status('');
   try {
-   if (mode==='activity') {
+   if(mode==='rules-edit'){
+    if(!state.admin||section!=='rules')return;
+    const rules={intro:body.intro,heading:body.heading,closing:body.closing,note:body.note,items:[...element.querySelectorAll('[data-rule-row]')].map(row=>({label:row.querySelector('[name="label"]').value,text:row.querySelector('[name="text"]').value}))};
+    await request('rules','PATCH',{revision:data.revision,rules,requireAcknowledgment:checked('requireAcknowledgment')});
+    if(version===sessionVersion)void window.TMCContent?.refreshRules(true);
+   }else if(mode==='offer-edit'){
+    if(!state.admin||section!=='offers')return;
+    const image=await offerImage(fields.get('image'));
+    if(!fresh(token,version)||!state.admin||!element.isConnected)return;
+    await request('offers','PATCH',{revision:data.revision,action:id?'update':'add',id,title:body.title,image});
+   }else if (mode==='activity') {
     if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);

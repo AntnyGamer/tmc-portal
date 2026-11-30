@@ -806,3 +806,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-offer {margin:0;text-align:center}
 .hub-offer img {display:block;width:100%;height:auto;max-height:800px;object-fit:contain}
 .hub-offer figcaption {margin-top:8px}
+
+.hub-rule-editor-row {border:1px solid var(--hub-border);border-radius:8px;padding:12px;display:grid;gap:8px;margin:8px 0}
+.hub-offer-editor {padding:0 14px 14px;text-align:left}
