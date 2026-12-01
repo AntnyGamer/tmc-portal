@@ -200,6 +200,7 @@
   $('hubGettingStarted').classList.toggle('hidden',!dashboard.onboarding);
   const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
+  $('hubDashboardSetupProgress').value=dashboard.onboardingCompleted??0;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
    dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
   updateEventUrgency($('hubEvents'));
@@ -773,7 +774,7 @@
    row=$('assignment-'+id);
    if (!row) {
     state.view=task.status;state.overdueOnly=false;state.upcomingOnly=false;
-    state.mineOnly=same(task.person_id,state.personId);state.peopleFilter='all';
+    state.mineOnly=same(task.person_id,state.personId);state.peopleFilter='all';memberAssignmentFilter=null;
     $('peopleSearch').value='';
     render();
     row=$('assignment-'+id);
@@ -883,7 +884,13 @@
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul class="hub-setup-list">${checklist}</ul></div>
-   ${details('Participation preferences',preferences)}
+   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Meet The Moral Coalition and follow a guided tour of the tools available to you.</p>
+    <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
+   <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
+    <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
+    <div class="onboarding-actions"><button type="button" class="small-btn" data-portal-install>Add to Home Screen</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
+   </aside>
+    ${details('Participation preferences',preferences)}
    <p class="hub-setup-reminder muted">The setup checklist reminder appears on your dashboard during your first 30 days, until you finish the checklist.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
@@ -1117,6 +1124,7 @@
  }
  function renderView() {
   content.innerHTML=renderers[view]();
+  if(view==='onboarding')updateStartActions(content);
   if(view==='rules')syncRuleControls(content.querySelector('[data-rule-rows]'));
   if(view==='events')updateEventUrgency(content);
   if(view==='events'||view==='opportunities'){
@@ -1339,7 +1347,7 @@
   if(code==='rules-acknowledge'&&view==='rules'&&!data?.acknowledged){
    const token=revision,version=sessionVersion;
    await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:data.version})});
-   if(version===sessionVersion)void window.TMCContent?.refreshRules(true);
+   if(version===sessionVersion){void window.TMCContent?.refreshRules(true);void refreshDashboard(true);}
    if(fresh(token,version))await open('rules');
    return;
   }
@@ -1489,7 +1497,7 @@
   if(!item||memberSearch!==search||!search.element.isConnected)return;
   search.field.value=item.name;
   closeMemberSearch();
-  $('hubMemberResults').innerHTML='<h4>'+esc(item.name)+'</h4>'+form('member-since',
+  $('hubMemberResults').innerHTML='<h4>'+esc(item.name)+'</h4>'+(state.admin?'<button type="button" class="small-btn" data-member-overview="'+esc(item.id)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">View member dashboard</button>':'')+form('member-since',
    input('member_since','Membership start date',item.member_since,'type="date"')+
    textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id);
   $('hubMemberResults').querySelector('input').focus();
@@ -1792,6 +1800,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

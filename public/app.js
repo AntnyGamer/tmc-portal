@@ -21,18 +21,25 @@ for(const input of document.querySelectorAll('input[type=password]')){
  input.form.addEventListener('submit',()=>setPasswordVisible(input,false));
  input.closest('dialog')?.addEventListener('close',()=>{if(!input.closest('dialog').open)setPasswordVisible(input,false);});
 }
-const state={stage:'locked',admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
+const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
-const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'].map($);
+const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
-portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
+const mobileNavigation=document.querySelector('.portal-mobile-nav');
+const mobileLinks=new Map([...mobileNavigation.querySelectorAll('a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+portalLinks.set('more',mobileLinks.get('more'));
+for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
+ if(mobileLinks.has(link.dataset.pageLink))link.classList.add('mobile-nav-duplicate');
+}
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
  if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
+ if((changed||hash!==location.hash)&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
@@ -51,8 +58,9 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  if(fullNotifications)toggleNotifications(true);
  if(changed){
   $('portalPageTitle').textContent=portalPages[page];
+  const moreLink=mobileLinks.has(page)?null:mobileLinks.get('more');
   for(const item of app.querySelectorAll('[data-page-link]')){
-   const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
+   const active=item.dataset.pageLink===page||item===moreLink;
    if(active){
     item.setAttribute('aria-current','page');
     const group=item.closest('.portal-nav-group');
@@ -60,27 +68,36 @@ function navigatePortal(page,panel=null,hash='',replace=false){
    }else item.removeAttribute('aria-current');
   }
  }
- for(const id of portalPanelIds){
-  const other=$(id);
+ for(const other of portalPanels){
   if(other!==panel&&other.open){delete other.dataset.activePage;other.close();}
  }
  if(changed&&authenticated()){
   if(!fullNotifications)toggleNotifications(false);
   toggleAccountMenu(false);
   $('portalWorkspace').scrollIntoView?.({block:'start'});
+  if(page==='home'){
+   if(state.personId!==null)$('hubWelcome').focus({preventScroll:true});
+   queueMicrotask(maybePromptEmail);
+  }
+  if(page==='more')$('portalMoreTitle').focus({preventScroll:true});
  }
 }
 function showPortalPage(panel,page,hash=''){
  if(!authenticated())return;
+ const entering=$('app').dataset.page!==page||!panel.open;
  navigatePortal(page,panel,hash);
  panel.dataset.activePage=page;
  if(!panel.open){
   if(typeof panel.show==='function')panel.show();else panel.open=true;
  }
+ if(entering){
+  const heading=panel.querySelector('.dialog-heading h2');
+  if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+ }
 }
 function canAccessMembershipCard(){
  const person=state.people.find(p=>same(p.id,state.personId));
- return person?person.other_label!=='volunteer':state.gateType==='leadership';
+ return (person?.other_label??state.otherLabel)!=='volunteer';
 }
 const nameInitials=name=>name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
 function updatePortalIdentity(){
@@ -97,8 +114,7 @@ function updatePortalIdentity(){
  if((!cardAllowed&&$('app').dataset.page==='card')||(!state.admin&&$('app').dataset.page==='applications'))navigatePortal('home',null,'',true);
  if((!personal&&$('app').dataset.page==='account')||(personal&&$('app').dataset.page==='donations'))navigatePortal('home',null,'',true);
 }
-for(const id of portalPanelIds){
- const panel=$(id);
+for(const panel of portalPanels){
  panel.addEventListener('close',()=>{
   if(panel.open||!authenticated())return;
   if(panel.dataset.activePage===$('app').dataset.page){delete panel.dataset.activePage;navigatePortal('home');}
@@ -106,6 +122,7 @@ for(const id of portalPanelIds){
 }
 function restorePortalRoute(){
  if(!authenticated()||!overviewLoaded)return;
+ if($('portalTourDialog').open)closePortalTour(false,false);
  if(window.TMCHub?.hasEntryLink()){
   window.TMCHub.openHash();window.TMCContent?.openLinkedAnnouncement();return;
  }
@@ -115,6 +132,9 @@ function restorePortalRoute(){
  link.click();
 }
 window.addEventListener('popstate',restorePortalRoute);
+window.addEventListener('hashchange',()=>{
+ if($('portalTourDialog').open&&window.TMCHub?.hasEntryLink())closePortalTour(false,false);
+});
 document.addEventListener('click',event=>{
  const link=event.target.closest('a[data-page-link]');
  if(!link)return;
@@ -125,10 +145,11 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-portal-action]');
  if(trigger&&authenticated()){
   const action=trigger.dataset.portalAction;
+  if(trigger.closest('#accountMenu'))toggleAccountMenu(false);
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
-  else if(action==='donations')$('donationLog').click();
+  else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
  const anchor=event.target.closest('#personalProfile a[href="#taskPageTitle"],#profilePortalLink');
@@ -313,14 +334,14 @@ function applyDisplaySettings(next,rerender=true){
   if(emailPendingState)showPendingEmail(emailPendingState);
  }
 }
-async function loadAccountSettings(){
+async function loadAccountSettings(force=false){
  if(!authenticated())return null;
- const id=String(state.personId),version=sessionVersion;
+ const id=String(state.personId),version=sessionVersion,tourRevision=tourPreferenceRevision;
  if(settingsSavePending){
   await settingsSavePending;
   if(version!==sessionVersion||id!==String(state.personId)||!authenticated())return null;
  }
- if(settingsPersonId===id)return displaySettings;
+ if(!force&&settingsPersonId===id)return displaySettings;
  if(settingsRequest)return settingsRequest;
  const pending=(async()=>{
   try{
@@ -328,6 +349,8 @@ async function loadAccountSettings(){
    if(version!==sessionVersion||id!==String(state.personId))return null;
    if(!data.preferences||typeof data.preferences!=='object')throw Error('Invalid settings response.');
    settingsPersonId=id;
+   if(!tourSavePending&&tourRevision===tourPreferenceRevision)portalTourStep=data.portalTour||null;
+   updateStartActions();
    applyDisplaySettings(data.preferences);
    return displaySettings;
   }catch{return null;}
@@ -351,7 +374,7 @@ function finishTaskAction(id,version){if(version!==sessionVersion)return;taskAct
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
- for(const id of portalPanelIds)delete $(id).dataset.activePage;
+ for(const panel of portalPanels)delete panel.dataset.activePage;
  portalVisitRevision=1;reportedPortalVisitRevision=0;lastVisitReportAt=0;
  resources.revision++;
  resources.scope='member';resources.path=[];resources.folderId=null;
@@ -359,10 +382,11 @@ function clearPrivateData(){
  memberResourcesRequest=null;
  resetResourceListing();
  $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
- $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
- $('notificationSetupDialog').close();$('notificationSetupForm').reset();
- resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
+ $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;setPushWriting(false);
+ $('notificationSetupDialog').close();resetNotificationSetup();
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
+ resetPortalTour();clearAdminMemberDashboard();
+ memberAssignmentFilter=null;
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
@@ -372,7 +396,7 @@ function clearPrivateData(){
  Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
  $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
- Object.assign(state,{admin:false,personId:null,personName:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
+ Object.assign(state,{admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
  $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
@@ -413,7 +437,7 @@ function screen(stage){
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;state.upcomingOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
  $(stage==='locked'?'login':stage==='identity'?'identity':stage==='activation'?'activation':isSignedInStage(stage)?'app':'loading').classList.remove('hidden');
- if(authenticated()){render();window.TMCContent?.onRender();window.TMCHub?.onRender();}
+ if(authenticated()){render();updateStartActions();window.TMCContent?.onRender();window.TMCHub?.onRender();}
 }
 function lockStatus(message,retry=false){
  $('loginError').textContent=message;
@@ -442,7 +466,10 @@ async function api(path,{timeoutMs=15000,...options}={}){
  const timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
  pendingRequests.set(controller,path);
  try{
-  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers};
+  // A shared browser session can change before another tab learns about it.
+  const expectedAccount=authenticated()&&state.personId!==null&&path!=='/api/session'&&path!=='/api/lock'
+   ?{'X-TMC-Expected-Account':String(state.personId)}:{};
+  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...expectedAccount,...options.headers};
   const r=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',headers,signal:controller.signal});
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
   let data={};
@@ -455,6 +482,12 @@ async function api(path,{timeoutMs=15000,...options}={}){
   if(r.status===401&&!['/api/member','/api/activate','/api/session','/api/lock'].includes(path)){
    screen('locked');
    try{await refreshSession();}catch{}
+  }
+  if(r.status===409&&data.code==='account_changed'){
+   try{
+    await refreshSession();
+    if(authenticated())void reload().catch(()=>{});
+   }catch{screen('locked');}
   }
   if(!r.ok){
    const error=Error(data.error||(r.status===401?'Your session has ended. Please sign in again.':'Couldn’t save. Try again.'));
@@ -490,7 +523,7 @@ function markPortalVisit(event){
  if(event.type!=='visibilitychange')reportPortalVisit();
 }
 for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.addEventListener(type,markPortalVisit,{passive:true});
-async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.otherLabel=r.otherLabel||null;state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
 function updateActivationPrompt(){
  const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
  $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
@@ -550,7 +583,7 @@ function refreshDeadlines(){
   if(wasLate!==late){
    filterChanged=true;
    const task=time.closest('.task');
-   const label=task?.querySelector('.overdue-label');
+   const label=task?.querySelector('.task-copy > .overdue-label');
    if(late&&!label)task?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
    else if(!late)label?.remove();
   }
@@ -589,7 +622,7 @@ async function loadOverview({background=false}={}){
    person.portal_visit_count=d.people[i].portal_visit_count;
    person.portal_activity_at=d.people[i].portal_activity_at;
   }
-  refreshDeadlines();return;
+  refreshDeadlines();renderAdminMemberSummary();return;
  }
  let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
  if(!archiveChanged){
@@ -600,7 +633,7 @@ async function loadOverview({background=false}={}){
  if(archiveChanged){
   resetTaskHistory();
  }
- render();window.TMCContent?.onRender();window.TMCHub?.onRender();
+ render();renderAdminMemberSummary();window.TMCContent?.onRender();window.TMCHub?.onRender();
  if(firstOverview&&location.pathname!=='/'&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home')restorePortalRoute();
  if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
@@ -741,9 +774,9 @@ function render(){
  if(profileOnly)state.mineOnly=true;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
- const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const focusedHistory=leaders.contains(active)?active.closest('.cycle-history')?.dataset.taskId:null;
  const focusedAssignment=highlightedTaskId&&active?.id==='assignment-'+highlightedTaskId?active.id:null;
- const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
+ const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,details]));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
@@ -777,7 +810,6 @@ function render(){
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
  $('trashToggle').classList.toggle('hidden',!state.admin);
- $('donationLog').classList.toggle('hidden',profileOnly);
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
@@ -789,7 +821,7 @@ function render(){
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  updatePortalIdentity();
- $('taskPageTitle').textContent=state.upcomingOnly?'Upcoming deadlines':profileOnly?'My assignments':'Tasks';
+ $('taskPageTitle').textContent=state.upcomingOnly?'Upcoming deadlines':profileOnly?'My assignments':'Assignments';
  if(profileOnly){
   const person=state.people.find(p=>same(p.id,state.personId));
   const name=state.personName||person?.name||'My profile';
@@ -814,6 +846,7 @@ function render(){
  const people=state.people.filter(person=>{
   if((state.mineOnly||profileOnly)&&!same(person.id,state.personId))return false;
   if(!state.mineOnly&&state.admin&&state.peopleFilter!=='all'&&person.portal_type!==state.peopleFilter)return false;
+  if(memberAssignmentFilter!==null&&!same(person.id,memberAssignmentFilter))return false;
   if(query&&!searchablePersonName(person).includes(query))return false;
   matchedPeople=true;
   return (!state.overdueOnly||tasksFor(person,'current').some(isOverdue))&&
@@ -828,21 +861,22 @@ function render(){
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${state.admin?'<button type="button" class="person-dashboard-link" data-action="memberdashboard" data-id="'+escapeHtml(p.id)+'" aria-label="View dashboard for '+escapeHtml(p.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+escapeHtml(p.name)+'</button>':escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
   for(const details of leaders.querySelectorAll('.cycle-history')){
    const saved=histories.get(details.dataset.taskId);
    if(!saved)continue;
-   if(saved.loaded&&saved.cycle===details.dataset.cycle){
-    details.dataset.loaded='true';
-    details.querySelector('.cycle-history-list').innerHTML=saved.html;
-   }
-   details.open=true;
+   if(saved.dataset.cycle===details.dataset.cycle)details.replaceWith(saved);
+   else details.open=true;
   }
  }
- if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ if(focusedButton||focusedHistory){
+  const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):
+   leaders.contains(active)&&!active.disabled?active:[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');
+  (target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});
+ }
  if(focusedAssignment)$(focusedAssignment)?.focus({preventScroll:true});
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
@@ -1050,12 +1084,19 @@ function openProgress(t){
  if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
 }
 function showError(id,e){$(id).textContent=e.message||String(e);}
-document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
- const dialog=b.closest('dialog');
- if(dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)return;
- if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
+function dismissDialog(dialog){
+ if((dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)||
+    (dialog.id==='notificationSetupDialog'&&setupWriting))return;
+ if(dialog.id==='portalTourDialog')closePortalTour();
+ else if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');
+ else dialog.close();
+}
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>dismissDialog(b.closest('dialog'))));
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
+ if(e.target!==d||d.hasAttribute('data-portal-panel'))return;
+ const bounds=d.getBoundingClientRect();
+ if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
-document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
@@ -1101,10 +1142,12 @@ $('activationForm').addEventListener('submit',async event=>{
    url.searchParams.delete('ref');history.replaceState(history.state,'',url);
    $('hubReferralEntry').classList.add('hidden');$('hubReferralCode').textContent='';
   }
-  state.gateType=user.gateType||state.gateType;
-  screen(user.admin?'admin':'member');await reload();
-  notice('Account activated. Your personal password is now set.');
-  openNotificationSetup();
+  state.gateType=user.gateType||state.gateType;state.otherLabel=user.otherLabel||null;state.admin=Boolean(user.admin);
+  screen(user.admin?'admin':'member');
+  state.needsEmailPrompt=true;
+  if(activationLanding())await openPortalTour(true);
+  else notice('Account activated. Your personal password is now set.');
+  await reload();
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;$('activationBack').disabled=false;}
 });
@@ -1128,7 +1171,10 @@ for(const [button,target] of [
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
  ['profilePush','pushSettingsButton'],['profileInstall','installHomeButton']
 ])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
-$('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');loadDonations();});
+function openDonations(){
+ if(!authenticated()||(!state.admin&&state.gateType==='other'))return;
+ toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');void loadDonations();
+}
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
  if(!authenticated()||donations.saving)return;
@@ -1831,7 +1877,7 @@ function populateSettingsTimeZones(current){
  const fragment=document.createDocumentFragment();
  for(const id of ['auto',...ids]){
   const option=document.createElement('option');option.value=id;
-  option.textContent=id==='auto'?'Automatic (device time zone)':id.replaceAll('_',' ');
+  option.textContent=id==='auto'?'Use device time zone':id.replaceAll('_',' ');
   fragment.append(option);
  }
  select.replaceChildren(fragment);select.value=current;
@@ -1994,45 +2040,73 @@ async function openEmailPreferences(){
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
-let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false,setupEmailLoaded=false;
-let deferredInstallPrompt=null;
-window.addEventListener('beforeinstallprompt',event=>{
- event.preventDefault();
- deferredInstallPrompt=event;
-});
-window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;});
+let pushPublicKey=null,setupPushPublicKey=null,setupEmailOptions=null;
+let setupLoading=false,setupWriting=false;
+let deferredInstallPrompt=null,installHandled=false;
+const homeDisplayMode=window.matchMedia?.('(display-mode: standalone)');
+const installPreference='tmc-hide-install-suggestion';
+function isAppleMobile(){
+ return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+}
 function isInstalledHome(){
- return navigator.standalone===true||
-  (typeof window.matchMedia==='function'&&window.matchMedia('(display-mode: standalone)').matches);
+ return navigator.standalone===true||Boolean(homeDisplayMode?.matches)||installHandled;
+}
+function hideInstallRecommendation(){
+ try{localStorage.setItem(installPreference,'1');}catch{}
+ installRecommendationDismissed=true;
+ updateStartActions();
+}
+let installRecommendationDismissed=false;
+try{installRecommendationDismissed=localStorage.getItem(installPreference)==='1';}catch{}
+function updateStartActions(root=document){
+ const suggest=Boolean(authenticated()&&!isInstalledHome()&&!installRecommendationDismissed
+  &&(deferredInstallPrompt||isAppleMobile()));
+ for(const promo of root.querySelectorAll('[data-install-recommendation]'))promo.hidden=!suggest;
+ const label=portalTourStep==='complete'?'Replay tour':portalTourStep?'Resume tour':'Start tour';
+ for(const button of root.querySelectorAll('[data-portal-tour]'))if(button.textContent!==label)button.textContent=label;
+}
+window.addEventListener('beforeinstallprompt',event=>{
+ event.preventDefault();deferredInstallPrompt=event;updateStartActions();
+});
+window.addEventListener('appinstalled',()=>{
+ deferredInstallPrompt=null;installHandled=true;hideInstallRecommendation();
+});
+homeDisplayMode?.addEventListener?.('change',()=>updateStartActions());
+window.addEventListener('storage',event=>{
+ if(event.key===installPreference||event.key===null){installRecommendationDismissed=event.newValue==='1';updateStartActions();}
+});
+function canOpenInstallHome(){
+ return authenticated()&&!document.querySelector(portalModalSelector+':not(#notificationSetupDialog)');
 }
 function openInstallHome(){
- if(!authenticated())return;
- if(isInstalledHome()){
-  $('installHomeInstructions').textContent='TMC Portal is already running from its installed Home Screen app.';
-  $('installHomeDialog').showModal();
-  return;
- }
- if(deferredInstallPrompt){
-  const prompt=deferredInstallPrompt;
+ if(!canOpenInstallHome())return;
+ if(deferredInstallPrompt&&!isInstalledHome()){
+  const prompt=deferredInstallPrompt,version=sessionVersion;
   deferredInstallPrompt=null;
   try{
-   prompt.prompt();
-   void Promise.resolve(prompt.userChoice).then(choice=>{
-    if(choice?.outcome==='accepted')notice('TMC Portal was added to your device.');
-   }).catch(()=>{});
+   const result=prompt.prompt();
+   void Promise.resolve(result).then(()=>prompt.userChoice).then(choice=>{
+    if(choice?.outcome==='accepted'){
+     installHandled=true;hideInstallRecommendation();
+     if(version===sessionVersion)notice('TMC Portal was added to your device.');
+    }else updateStartActions();
+   }).catch(()=>{if(version===sessionVersion)showInstallInstructions();});
    return;
   }catch{}
  }
- let message;
- if(/iPad|iPhone|iPod/.test(navigator.userAgent)||
-  (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){
-  message='On iPhone or iPad: open this site in Safari, tap the Share button, choose Add to Home Screen, then tap Add. Open the new icon to enable push notifications.';
- }else if(/Android/i.test(navigator.userAgent)){
-  message='On Android: open the browser menu (⋮) and choose Add to Home screen or Install app. Confirm, then open TMC Portal from your Home Screen.';
- }else{
-  message='Open your browser menu and choose Install app, Install this site as an app, or Add to Home screen. Your browser may show an install icon in the address bar.';
- }
- $('installHomeInstructions').textContent=message;
+ showInstallInstructions();
+}
+function showInstallInstructions(){
+ if(!canOpenInstallHome())return;
+ const installed=isInstalledHome(),apple=!installed&&isAppleMobile();
+ $('iosInstallGuide').classList.toggle('hidden',!apple);
+ $('iosInstallHelp').classList.toggle('hidden',!apple);
+ const macSafari=/Macintosh/.test(navigator.userAgent)&&/Version\/.*Safari/.test(navigator.userAgent);
+ $('installHomeInstructions').textContent=installed?'TMC Portal is installed on this device. Open it from your Home Screen or app launcher.':
+  apple?'Add the portal in Safari for quick access and push alerts on supported iPhone and iPad versions.':
+  macSafari?'On macOS Sonoma or later, choose File → Add to Dock in Safari, then click Add. If the option is unavailable, bookmark the portal.':
+  /Android/i.test(navigator.userAgent)?'In your browser menu, look for Install app or Add to Home screen. If available, confirm and open TMC Portal from your Home Screen.':
+  'Look for an install icon in the address bar or an Install option in your browser menu. If neither is available, bookmark the portal for quick access.';
  $('installHomeDialog').showModal();
 }
 $('installHomeButton').addEventListener('click',openInstallHome);
@@ -2048,26 +2122,35 @@ function pushSubscriptionKey(value){
  return Uint8Array.from(binary,ch=>ch.charCodeAt(0));
 }
 async function currentPushSubscription(){
- const registration=await navigator.serviceWorker.ready;
- return {registration,subscription:await registration.pushManager.getSubscription()};
+ let timer;
+ try{
+  return await Promise.race([
+   navigator.serviceWorker.ready.then(async registration=>({registration,subscription:await registration.pushManager.getSubscription()})),
+   new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('This browser hasn’t finished preparing push alerts. Try again in Settings.')),8000);
+   })
+  ]);
+ }finally{clearTimeout(timer);}
 }
+let pushLoadRevision=0;
 async function loadPhoneNotifications(){
  if(!authenticated())return;
- const version=sessionVersion;
+ const version=sessionVersion,revision=++pushLoadRevision;
+ const current=()=>version===sessionVersion&&revision===pushLoadRevision&&$('pushDialog').open;
  $('pushEnable').disabled=true;$('pushDisable').classList.add('hidden');
  pushStatus('Checking this device…');
  try{
   const config=await api('/api/push');
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   if(!config.configured){pushStatus('Push notifications are not configured on the server yet.');return;}
   pushPublicKey=config.publicKey;
   if(!pushSupported()){pushStatus('This browser does not support push notifications. On iPhone, open the portal from its Home Screen icon.');return;}
   const {subscription}=await currentPushSubscription();
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   if(Notification.permission==='denied'){pushStatus('Notifications are blocked. Allow them in your phone or browser settings.');return;}
   if(!subscription){pushStatus('Notifications are off on this device.');$('pushEnable').disabled=false;return;}
   const status=await api('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:subscription.endpoint})});
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
@@ -2075,53 +2158,67 @@ async function loadPhoneNotifications(){
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
   pushStatus(status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
- }catch(error){if(version===sessionVersion&&$('pushDialog').open)pushStatus(error.message);}
+ }catch(error){if(current())pushStatus(error.message);}
+}
+let pushWriting=false;
+function setPushWriting(writing){
+ pushWriting=writing;
+ $('pushEnable').disabled=$('pushDisable').disabled=writing;
 }
 $('pushSettingsButton').addEventListener('click',()=>{
- if(!authenticated())return;
+ if(!authenticated()||$('pushDialog').open)return;
+ if(pushWriting){$('pushDialog').showModal();return;}
  pushPublicKey=null;
  $('pushEnable').textContent='Enable notifications';
  $('pushTasks').checked=true;$('pushAnnouncements').checked=false;$('pushHub').checked=false;
  $('pushDialog').showModal();void loadPhoneNotifications();
 });
 $('pushEnable').addEventListener('click',async()=>{
- if(!authenticated()||!pushSupported()||!pushPublicKey)return;
- const version=sessionVersion,button=$('pushEnable');button.disabled=true;
+ if(!authenticated()||!pushSupported()||!pushPublicKey||pushWriting||$('pushEnable').disabled)return;
+ const version=sessionVersion,publicKey=pushPublicKey;
+ const choices={tasksEnabled:$('pushTasks').checked,announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked};
+ setPushWriting(true);
  try{
   // Invoke permission directly from the user's click (required on iOS).
   const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+  if(version!==sessionVersion)return;
   if(permission!=='granted')throw Error('Allow notifications in your browser settings to enable alerts.');
   pushStatus('Saving notification choices…');
   const {registration,subscription:existing}=await currentPushSubscription();
+  if(version!==sessionVersion)return;
   const subscription=existing||await registration.pushManager.subscribe({
-   userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(pushPublicKey)
+   userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(publicKey)
   });
+  if(version!==sessionVersion)return;
   await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
-   endpoint:subscription.endpoint,tasksEnabled:$('pushTasks').checked,
-   announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked,
+   endpoint:subscription.endpoint,...choices,
    keys:subscription.toJSON?.().keys
   })});
   if(version!==sessionVersion)return;
   $('pushEnable').textContent='Save choices';
   $('pushDisable').classList.remove('hidden');
   pushStatus('Push notifications are enabled. You can close the portal.');
+  void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion)setPushWriting(false);}
 });
 $('pushDisable').addEventListener('click',async()=>{
- if(!authenticated()||!pushSupported())return;
- const version=sessionVersion,button=$('pushDisable');button.disabled=true;
+ if(!authenticated()||!pushSupported()||pushWriting||$('pushDisable').disabled)return;
+ const version=sessionVersion;setPushWriting(true);
  try{
   const {subscription}=await currentPushSubscription();
+  if(version!==sessionVersion)return;
   if(subscription){
    await api('/api/push/subscription',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});
+   if(version!==sessionVersion)return;
    await subscription.unsubscribe();
   }
   if(version!==sessionVersion)return;
   $('pushDisable').classList.add('hidden');$('pushEnable').textContent='Enable notifications';
   pushStatus('Notifications are off on this device.');
+  void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion)setPushWriting(false);}
 });
 function resetSetupEmail(email=''){
  const existing=Boolean(email);
@@ -2133,48 +2230,68 @@ function resetSetupEmail(email=''){
  $('setupExistingEmail').textContent=existing?'Email alerts will use '+email+'.':'';
  $('setupEmailConfirmation').classList.toggle('hidden',existing);
 }
+function resetNotificationSetup(){
+ setupPushPublicKey=setupEmailOptions=null;
+ setupLoading=setupWriting=false;
+ $('notificationSetupForm').reset();resetSetupEmail();
+ $('notificationSetupMessage').textContent='';
+}
+function syncSetupControls(){
+ $('notificationSetupSave').disabled=setupLoading||setupWriting;
+ $('notificationSetupSkip').disabled=setupWriting;
+ $('notificationSetupDialog').querySelector('[data-close]').disabled=setupWriting;
+ $('setupInstallHome').disabled=setupWriting;
+ for(const input of $('notificationSetupForm').querySelectorAll('input'))input.disabled=!setupEmailOptions||setupWriting;
+}
+$('notificationSetupDialog').addEventListener('cancel',event=>{
+ if(setupWriting)event.preventDefault();
+});
 async function openNotificationSetup(){
- if(!authenticated()||$('notificationSetupDialog').open)return;
+ if(!authenticated()||document.querySelector(portalModalSelector))return;
  emailPromptShownFor=state.personId;
- setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
- $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
- for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
+ resetNotificationSetup();
+ updateStartActions($('notificationSetupDialog'));
  $('notificationSetupDialog').showModal();
  await loadNotificationSetupOptions();
 }
 async function loadNotificationSetupOptions(){
  const version=sessionVersion,button=$('notificationSetupSave');
- button.disabled=true;button.textContent='Save preferences';
+ setupLoading=true;syncSetupControls();button.textContent='Save preferences';
  $('notificationSetupMessage').textContent='Checking notification options…';
  const [email,push]=await Promise.all([
   refreshEmailStatus(),
   api('/api/push').catch(()=>null)
  ]);
  if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
- setupEmailLoaded=Boolean(email);
- if(!setupEmailLoaded){
+ setupLoading=false;
+ setupEmailOptions=email?{available:Boolean(email.configured),hasAddress:Boolean(email.email||email.pending)}:null;
+ syncSetupControls();
+ if(!email){
   $('notificationSetupMessage').textContent='Could not load email preferences. Retry, or skip setup for now.';
-  button.textContent='Retry';button.disabled=false;return;
+  button.textContent='Retry';return;
  }
- setupEmailAvailable=Boolean(email.configured);
  setupPushPublicKey=push?.configured?push.publicKey:null;
- resetSetupEmail(email?.email&&!email.pending?email.email:'');
- if(email?.pending)$('setupEmailAddress').value=email.pending;
+ resetSetupEmail(email.email&&!email.pending?email.email:'');
+ if(email.pending)$('setupEmailAddress').value=email.pending;
+ if(email.prompt===false||email.pending||email.enabled||email.announcementsEnabled||email.inactivityEnabled){
+  $('setupTasksEmail').checked=Boolean(email.pending?email.pendingTasks:email.enabled);
+  $('setupAnnouncementsEmail').checked=Boolean(email.pending?email.pendingAnnouncements:email.announcementsEnabled);
+  $('setupInactivityEmail').checked=Boolean(email.pending?email.pendingInactivity:email.inactivityEnabled);
+ }
  const warnings=[];
- if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
+ if(!setupEmailOptions.available)warnings.push('Email delivery is unavailable. You can enable email alerts later in Settings.');
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
  $('notificationSetupMessage').textContent=warnings.join(' ');
- button.disabled=false;
 }
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
- if(window.TMCHub?.hasEntryLink())return;
+ if(!activationLanding()||$('app').dataset.page!=='home')return;
  void openNotificationSetup();
 }
 $('notificationSetupSkip').addEventListener('click',async()=>{
- if(!authenticated()||$('notificationSetupSkip').disabled)return;
- const version=sessionVersion,button=$('notificationSetupSkip');button.disabled=true;
+ if(!authenticated()||!$('notificationSetupDialog').open||setupWriting)return;
+ const version=sessionVersion;setupWriting=true;syncSetupControls();
  try{
   await api('/api/email-preferences/skip',{method:'POST'});
   if(version!==sessionVersion)return;
@@ -2182,22 +2299,23 @@ $('notificationSetupSkip').addEventListener('click',async()=>{
   $('notificationSetupDialog').close();
  }catch(error){
   if(version===sessionVersion)$('notificationSetupMessage').textContent=error.message;
- }finally{if(version===sessionVersion)button.disabled=false;}
+ }finally{if(version===sessionVersion){setupWriting=false;syncSetupControls();}}
 });
 $('notificationSetupForm').addEventListener('submit',async event=>{
  event.preventDefault();
- if(!authenticated()||$('notificationSetupSave').disabled)return;
- if(!setupEmailLoaded){void loadNotificationSetupOptions();return;}
+ if(!authenticated()||!$('notificationSetupDialog').open||$('notificationSetupSave').disabled)return;
+ if(!setupEmailOptions){void loadNotificationSetupOptions();return;}
+ const {available:emailAvailable,hasAddress:hasEmail}=setupEmailOptions;
  const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked,emailInactivity=$('setupInactivityEmail').checked;
  const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
  const emailRequested=emailTasks||emailAnnouncements||emailInactivity,pushRequested=pushTasks||pushAnnouncements;
  const address=$('setupEmailAddress').value.trim();
- if(emailRequested&&setupEmailAvailable&&(!address||!$('setupEmailAddress').checkValidity())){
+ if(emailRequested&&emailAvailable&&(!address||!$('setupEmailAddress').checkValidity())){
   $('notificationSetupMessage').textContent='Enter a valid email address, or uncheck the Email options.';
   return;
  }
- const version=sessionVersion,button=$('notificationSetupSave');
- button.disabled=true;$('notificationSetupSkip').disabled=true;
+ const version=sessionVersion;
+ setupWriting=true;syncSetupControls();
  // Browser permission must be requested directly from this submit gesture.
  let permissionPromise=Promise.resolve(null);
  if(pushRequested&&setupPushPublicKey&&pushSupported()){
@@ -2207,9 +2325,9 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
  }
  $('notificationSetupMessage').textContent='Saving your notification preferences…';
  const warnings=[];
- let emailResult=null,emailFailed=false;
+ let emailResult=null,emailFailed=false,pushSaved=false;
  try{
-  if(emailRequested&&setupEmailAvailable){
+  if(emailRequested?emailAvailable:hasEmail){
    emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
     email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements,inactivityEnabled:emailInactivity
    })});
@@ -2241,6 +2359,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
       endpoint:subscription.endpoint,tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements,
       keys:subscription.toJSON?.().keys
      })});
+     pushSaved=true;
     }
    }catch(error){warnings.push('Push settings: '+error.message);}
   }
@@ -2250,11 +2369,12 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    $('notificationSetupMessage').textContent=warnings.join(' ');
   }else{
    state.needsEmailPrompt=false;
+   if(emailResult||pushSaved||(!emailRequested&&!pushRequested))void recordNotificationsSetup();
    $('notificationSetupDialog').close();
    notice(warnings.join(' ')||(emailResult?.pending?
     'Notification choices saved. Check your email to verify alerts.':'Notification choices saved.'));
   }
-  button.disabled=false;$('notificationSetupSkip').disabled=false;
+  setupWriting=false;syncSetupControls();
  }
 });
 $('emailForm').addEventListener('submit',async event=>{
@@ -2268,6 +2388,7 @@ $('emailForm').addEventListener('submit',async event=>{
   state.needsEmailPrompt=false;
   emailStatusRevision++;emailStatusRequest=null;
   showPendingEmail(result);
+  void recordNotificationsSetup();
   $('emailDialog').close();
   notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled||result.announcementsEnabled||result.inactivityEnabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
@@ -2310,7 +2431,7 @@ $('leaders').addEventListener('change',async event=>{
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='response-note'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
@@ -2334,12 +2455,61 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
   return;
  }
  if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.',t.id);}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
-$('leaders').addEventListener('toggle',async e=>{
- const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
- const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span><time datetime="${escapeHtml(c.cycle_started_at)}">${dateString(c.cycle_started_at)}</time> &ndash; <time datetime="${escapeHtml(c.ended_at)}">${dateString(c.ended_at)}</time></span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
- catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
+function cycleHistoryRecord(c){
+ return '<div class="cycle-record"><span><time datetime="'+escapeHtml(c.cycle_started_at)+'">'+dateString(c.cycle_started_at)+'</time> &ndash; <time datetime="'+
+  escapeHtml(c.ended_at)+'">'+dateString(c.ended_at)+'</time></span><strong>'+
+  (Number(c.progress_count)<Number(c.goal_count)?'<span class="overdue-label">Incomplete</span>':'')+
+  '<span>'+formatNumber(c.progress_count)+' of '+formatNumber(c.goal_count)+'</span></strong><span>'+escapeHtml(c.person_name)+'</span></div>';
+}
+async function loadCycleHistory(details,control=null){
+ if(details.dataset.loaded==='loading')return;
+ const list=details.querySelector('.cycle-history-list'),version=sessionVersion,cursor=control?.dataset.cursor;
+ const current=()=>version===sessionVersion&&authenticated()&&details.isConnected;
+ details.dataset.loaded='loading';
+ if(control){control.disabled=true;control.textContent='Loading…';}
+ else list.textContent='Loading…';
+ try{
+  const data=await api('/api/tasks/'+encodeURIComponent(details.dataset.taskId)+'/history'+(cursor?'?before='+encodeURIComponent(cursor):''));
+  if(!current())return;
+  const template=document.createElement('template');
+  template.innerHTML=data.cycles.map(cycleHistoryRecord).join('');
+  const firstRecord=template.content.firstElementChild;
+  if(cursor)control.remove();else list.replaceChildren();
+  list.append(template.content);
+  if(!cursor&&!firstRecord)list.textContent='No past cycles.';
+  if(data.nextCursor){
+   const next=document.createElement('button');next.type='button';next.className='text-btn';next.dataset.cycleMore='';
+   next.dataset.cursor=data.nextCursor;next.textContent='Show older cycles';list.append(next);
+  }
+  details.dataset.loaded='true';
+  if(control){
+   if(firstRecord){firstRecord.tabIndex=-1;firstRecord.focus();}
+   else details.querySelector('summary').focus();
+  }
+ }catch(error){
+  if(!current())return;
+  if(!control){
+   list.textContent='';
+   control=document.createElement('button');control.type='button';control.className='text-btn';control.dataset.cycleMore='';
+   list.append(control);
+  }
+  control.disabled=false;control.textContent='Retry loading cycles';
+  let status=list.querySelector('[data-cycle-error]');
+  if(!status){status=document.createElement('p');status.dataset.cycleError='';status.setAttribute('role','status');control.before(status);}
+  status.textContent=error.message;details.dataset.loaded='true';
+ }
+}
+$('leaders').addEventListener('toggle',event=>{
+ const details=event.target;
+ if(details.matches('details.cycle-history')&&details.open&&!details.dataset.loaded)void loadCycleHistory(details);
 },true);
+$('leaders').addEventListener('click',event=>{
+ const control=event.target.closest('[data-cycle-more]');
+ if(!control)return;
+ const status=control.previousElementSibling;
+ if(status?.matches('[data-cycle-error]'))status.remove();
+ void loadCycleHistory(control.closest('details'),control);
+});
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});
 async function loadActivity(){
  if(!state.admin||!authenticated()||activity.loading||(activity.loaded&&!activity.nextCursor))return;
@@ -2406,22 +2576,26 @@ $('archivedTasks').addEventListener('click',async e=>{
  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
 function showMyTasks(upcoming=false){
+ memberAssignmentFilter=null;
  state.mineOnly=true;state.upcomingOnly=upcoming;
  $('peopleSearch').value='';
  render();
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
-$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;state.mineOnly=false;state.upcomingOnly=false;render();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
+ memberAssignmentFilter=null;
  if($('peopleSearch').value.trim()){state.mineOnly=false;state.upcomingOnly=false;}
  render();
 });
 function openMyTasks(upcoming=false){
  if(!authenticated())return;
+ const entering=$('app').dataset.page!=='tasks';
  navigatePortal('tasks');
  state.view='current';state.overdueOnly=false;
- showMyTasks(upcoming);$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+ showMyTasks(upcoming);
+ if(entering)$('taskPageTitle').focus({preventScroll:true});
 }
 $('shortcutTasks').addEventListener('click',()=>openMyTasks());
 $('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
@@ -2511,4 +2685,248 @@ async function restorePortal(){
   $('retryPortal').classList.remove('hidden');
  }
 }
+const tourDialog=$('portalTourDialog');
+const tourSteps=[
+ {id:'welcome',title:'Welcome to The Moral Coalition',copy:'We’re glad you’re here. TMC is a youth-led coalition grounded in Christian faith, fidelity and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
+ {id:'organization',title:'Meet your organization',copy:'The Board governs TMC. Officers lead their assigned teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
+ {id:'home',title:'Your dashboard',copy:'Home brings together your assignments, upcoming events, announcements and new resources.'},
+ {id:'tasks',title:'Assignments',copy:'See your current and upcoming work, track progress, and let your team know if you need help.'},
+ {id:'events',title:'Events',copy:'Check dates and locations, RSVP and add events to your calendar.'},
+ {id:'opportunities',title:'Get involved',copy:'Find ways to volunteer in person or remotely and keep track of the opportunities you sign up for.'},
+ {id:'announcements',title:'Announcements',copy:'Read updates from TMC and acknowledge announcements when requested.'},
+ {id:'library',title:'Resource library',copy:'Browse shared documents and return to favorites and recently viewed files from Saved & recent files.'},
+ {id:'notifications',title:'Notifications',copy:'See what needs your attention. In Settings, choose email and device alerts, including an optional reminder after seven days away.'},
+ {id:'recruitment',title:'Recruitment',copy:'Find your referral link and see how eligible referrals are tracked.'},
+ {id:'profile',title:'Membership history',copy:'See your completed assignments and recorded contributions, including event attendance or volunteer work.'},
+ {id:'card',title:'Membership card',copy:'Open your digital membership card from the portal when you need it.'},
+ {id:'applications',title:'Membership applications',copy:'Administrators can review Wix applications and use member dashboards in Assignments to see accounts and activity.'},
+ {id:'onboarding',title:'Make yourself at home',copy:'Use Getting started to review the member rules, connect with the community, and set your preferences. You can reopen this tour any time.'}
+];
+let portalTourStep=null,tourSavePending=null,tourPreferenceRevision=0,tourIndex=0,activeTourSteps=[],tourTarget=null,tourGroup=null,tourFrame=null;
+let tourForActivation=false,tourReturnFocus=null;
+function activationLanding(){
+ return location.pathname==='/'&&!location.hash;
+}
+function saveTourStep(step){
+ if(portalTourStep==='complete'||portalTourStep===step)return;
+ portalTourStep=step;tourPreferenceRevision++;updateStartActions();
+ const version=sessionVersion,previous=tourSavePending;
+ const pending=(async()=>{
+  if(previous)await previous;
+  if(version!==sessionVersion)return;
+  try{
+   const result=await api('/api/settings/tour',{method:'PATCH',body:JSON.stringify({step}),keepalive:true});
+   if(version!==sessionVersion)return;
+   if(result.step==='complete'){portalTourStep='complete';updateStartActions();}
+   $('tourSaveStatus').textContent='';
+  }catch{
+   if(version!==sessionVersion||portalTourStep!==step)return;
+   portalTourStep=null;updateStartActions();
+   if(tourDialog.open)$('tourSaveStatus').textContent='Tour progress couldn’t sync. Continue to try again.';
+   else if(step==='complete')notice('The tour finished. Your completion couldn’t sync.');
+  }
+ })();
+ tourSavePending=pending;
+ void pending.then(()=>{if(tourSavePending===pending)tourSavePending=null;});
+}
+function clearTourTarget(){
+ if(tourFrame!==null)window.cancelAnimationFrame?.(tourFrame);
+ tourFrame=null;
+ tourTarget?.classList.remove('tour-target');tourTarget=null;
+ if(tourGroup){tourGroup.open=false;tourGroup=null;}
+ delete tourDialog.dataset.placement;
+}
+function syncTourTarget(){
+ const link=portalLinks.get(activeTourSteps[tourIndex]?.id);
+ if(!link||!tourDialog.open)return;
+ const mobile=mobileNavigation.getClientRects().length>0;
+ const mobileLink=mobile?mobileLinks.get(link.dataset.pageLink):null;
+ const target=mobile?(mobileLink??mobileLinks.get('more')):link;
+ if(tourTarget===target)return;
+ clearTourTarget();tourTarget=target;
+ const group=target.closest('details');
+ if(group&&!group.open){group.open=true;tourGroup=group;}
+ const tip=$('tourTip');
+ tip.textContent=mobile&&!mobileLink?'In More, choose '+link.textContent.trim()+'.':'';
+ tip.hidden=!tip.textContent;
+ target.scrollIntoView?.({block:'nearest',inline:'nearest'});
+ target.classList.add('tour-target');
+ tourDialog.dataset.placement=mobile?'top':'side';
+}
+function queueTourTargetUpdate(){
+ if(!tourDialog.open||tourFrame!==null)return;
+ if(!window.requestAnimationFrame){syncTourTarget();return;}
+ tourFrame=window.requestAnimationFrame(()=>{tourFrame=null;syncTourTarget();});
+}
+function renderPortalTour(){
+ const step=activeTourSteps[tourIndex],link=portalLinks.get(step.id),last=tourIndex===activeTourSteps.length-1;
+ clearTourTarget();
+ $('tourPosition').textContent='Step '+(tourIndex+1)+' of '+activeTourSteps.length;
+ $('tourProgress').max=activeTourSteps.length;$('tourProgress').value=tourIndex+1;
+ $('tourTitle').textContent=step.id==='welcome'&&state.personName?'Welcome, '+state.personName.trim().split(/\s+/)[0]+'!':step.title;
+ $('tourDescription').textContent=step.copy;
+ const person=state.people.find(p=>same(p.id,state.personId));
+ const role=state.gateType==='leadership'||state.admin?'leadership':(person?.other_label??state.otherLabel);
+ $('tourTip').textContent=step.id!=='welcome'?'':role==='volunteer'?'Start with an event or volunteer opportunity that fits your schedule.':
+  role==='leadership'?'Use the portal to coordinate your work and support members and volunteers.':'Start by exploring opportunities or joining an upcoming event.';
+ $('tourTip').hidden=!$('tourTip').textContent;
+ $('tourSources').hidden=step.id!=='organization';
+ $('tourVisit').hidden=!link||step.id==='onboarding';
+ $('tourVisit').textContent=step.id==='home'?'Go to Home':link?'Open '+link.textContent.trim():'';
+ $('tourBack').disabled=tourIndex===0;
+ $('tourNext').textContent=last?'Finish tour':'Next';
+ syncTourTarget();
+ tourDialog.scrollTop=0;
+ $('tourTitle').focus({preventScroll:true});
+}
+async function openPortalTour(first=false){
+ if(!authenticated()||document.querySelector(portalModalSelector))return;
+ const version=sessionVersion,trigger=document.activeElement,navRevision=portalNavigationRevision;
+ if(!first)await loadAccountSettings(true);
+ if(version!==sessionVersion||navRevision!==portalNavigationRevision||!authenticated()||
+  document.querySelector(portalModalSelector))return;
+ tourForActivation=first;tourReturnFocus=trigger;
+ activeTourSteps=tourSteps.filter(step=>step.id==='card'?canAccessMembershipCard():step.id==='applications'?state.admin:true);
+ tourIndex=first?0:Math.max(0,activeTourSteps.findIndex(step=>step.id===portalTourStep));
+ $('tourSaveStatus').textContent='';
+ tourDialog.showModal();
+ renderPortalTour();
+}
+function closePortalTour(prompt=true,restoreFocus=true){
+ if(!tourDialog.open)return;
+ const offerSetup=tourForActivation&&prompt;
+ const previous=tourReturnFocus;
+ tourForActivation=false;tourReturnFocus=null;clearTourTarget();
+ tourDialog.close();
+ if(restoreFocus&&previous?.isConnected&&previous.getClientRects().length)previous.focus();
+ else if(restoreFocus&&authenticated())$('portalWorkspace').querySelector('h1:not([hidden])')?.focus();
+ if(offerSetup)maybePromptEmail();
+}
+function resetPortalTour(){
+ closePortalTour(false,false);
+ portalTourStep=null;tourSavePending=null;activeTourSteps=[];tourIndex=0;
+ for(const id of ['tourTitle','tourDescription','tourTip','tourSaveStatus'])$(id).textContent='';
+}
+window.addEventListener('resize',queueTourTargetUpdate);
+window.visualViewport?.addEventListener('resize',queueTourTargetUpdate);
+tourDialog.addEventListener('cancel',event=>{event.preventDefault();closePortalTour();});
+$('tourClose').addEventListener('click',()=>closePortalTour());
+$('tourSkip').addEventListener('click',()=>closePortalTour());
+$('tourBack').addEventListener('click',()=>{
+ if(!tourIndex)return;
+ tourIndex--;renderPortalTour();saveTourStep(activeTourSteps[tourIndex].id);
+});
+$('tourNext').addEventListener('click',()=>{
+ if(tourIndex===activeTourSteps.length-1){saveTourStep('complete');closePortalTour();}
+ else{tourIndex++;renderPortalTour();saveTourStep(activeTourSteps[tourIndex].id);}
+});
+$('tourVisit').addEventListener('click',()=>{
+ const link=portalLinks.get(activeTourSteps[tourIndex]?.id);
+ if(!link||link.hidden)return;
+ closePortalTour(false);link.click();
+});
+document.addEventListener('click',event=>{
+ if(event.target.closest('[data-portal-tour]'))void openPortalTour();
+ else if(event.target.closest('[data-portal-install]'))openInstallHome();
+ else if(event.target.closest('[data-member-overview]'))openAdminMemberDashboard(event.target.closest('[data-member-overview]').dataset.memberOverview);
+ else if(event.target.closest('[data-dismiss-install]')){
+  const promo=event.target.closest('[data-install-recommendation]');
+  hideInstallRecommendation();
+  (promo?.closest('dialog')?.querySelector('#notificationSetupSave,[data-portal-tour]')??$('hubDashboardSetupProgress')).focus();
+ }
+});
+async function recordNotificationsSetup(){
+ const version=sessionVersion;
+ try{await api('/api/hub/onboarding/notifications',{method:'PATCH',body:JSON.stringify({complete:true})});
+  if(version===sessionVersion)window.TMCHub?.refreshChecklist();
+ }catch{}
+}
+const adminDashboard=$('adminMemberDashboard');
+let adminDashboardPerson=null,adminDashboardRevision=0,adminDashboardSummary='',adminDashboardTrigger=null;
+let memberAssignmentFilter=null;
+function clearAdminMemberDashboard(){
+ adminDashboardRevision++;adminDashboardPerson=null;adminDashboardSummary='';adminDashboardTrigger=null;
+ if(adminDashboard.open)adminDashboard.close();
+ $('adminMemberHeading').textContent='Member dashboard';$('adminMemberContext').textContent='';
+ $('adminMemberBody').replaceChildren();$('adminMemberHistory').replaceChildren();
+}
+function renderAdminMemberSummary(){
+ if(!state.admin||!adminDashboard.open)return;
+ const person=state.people.find(p=>same(p.id,adminDashboardPerson));
+ if(!person){clearAdminMemberDashboard();return;}
+ const current=tasksFor(person,'current'),future=tasksFor(person,'future');
+ const overdue=overdueAt();
+ const category=person.portal_type==='leadership'?'Leadership':person.other_label==='volunteer'?'Volunteer':'Member';
+ const fields=[
+  ['Account status',person.is_active===false?'Inactive':'Active'],
+  ['Activation',person.has_password===false?'Awaiting activation':'Activated'],
+  ['Category',category],
+  ['Member since',person.member_since?dateString(person.member_since):'Not recorded'],
+  ['Participation',person.participation_mode==='in_person'?'In person':person.participation_mode==='remote'?'Remote':'No preference recorded'],
+  ['Portal visits',formatNumber(person.portal_visit_count??0)],
+  ['Last portal activity',person.portal_activity_at?dateTimeString(person.portal_activity_at):'Not recorded']
+ ];
+ const row=t=>'<li><div><strong>'+escapeHtml(t.title)+'</strong>'+(overdue(t)?' <span class="overdue-label">Overdue</span>':'')+
+  (t.blocked_at?' <span class="blocked-label">Blocked</span>':'')+'</div>'+taskProgress(t)+'</li>';
+ const group=(label,tasks)=>'<section><h3>'+label+' <span>'+formatNumber(tasks.length)+'</span></h3>'+
+  (tasks.length?'<ul class="admin-assignment-list">'+tasks.map(row).join('')+'</ul>':'<p class="muted">No assignments in this section.</p>')+'</section>';
+ const heading=person.name+' — dashboard';
+ if($('adminMemberHeading').textContent!==heading)$('adminMemberHeading').textContent=heading;
+ const summary='<dl class="admin-member-details">'+fields.map(([label,value])=>'<div><dt>'+escapeHtml(label)+'</dt><dd>'+escapeHtml(value)+'</dd></div>').join('')+'</dl>'+
+  group('Current assignments',current)+group('Upcoming assignments',future);
+ if(summary!==adminDashboardSummary){$('adminMemberBody').innerHTML=summary;adminDashboardSummary=summary;}
+}
+async function loadAdminContributionHistory(){
+ const id=adminDashboardPerson,revision=++adminDashboardRevision,version=sessionVersion,body=$('adminMemberHistory');
+ const current=()=>revision===adminDashboardRevision&&version===sessionVersion&&state.admin&&adminDashboard.open;
+ body.textContent='Loading recent contributions…';
+ try{
+  const {history}=await api('/api/hub/admin/members/'+encodeURIComponent(id)+'/overview');
+  if(!current())return;
+  const labels={assignment:'Assignment',event:'Event attendance',opportunity:'Volunteer work',referral:'Referral'};
+  body.innerHTML=history.length?'<ul class="admin-contribution-list">'+history.map(item=>'<li><strong>'+escapeHtml(item.title)+'</strong><span class="muted">'+
+   escapeHtml([labels[item.kind]||'Contribution',dateTimeString(item.at),item.minutes==null?null:formatNumber(item.minutes)+' min'].filter(Boolean).join(' · '))+'</span></li>').join('')+'</ul>':
+   '<p class="muted">No contributions recorded yet.</p>';
+ }catch(error){
+  if(!current())return;
+  body.textContent=error.message+' ';
+  const retry=document.createElement('button');retry.type='button';retry.className='text-btn';retry.textContent='Retry contributions';
+  retry.addEventListener('click',()=>void loadAdminContributionHistory());body.append(retry);
+ }
+}
+function openAdminMemberDashboard(id){
+ if(!state.admin||!authenticated()||adminDashboard.open)return;
+ const person=state.people.find(p=>same(p.id,id));
+ if(!person){notice('This person is unavailable in Assignments. Refresh the portal and try again.');return;}
+ adminDashboardPerson=person.id;adminDashboardTrigger=document.activeElement;
+ $('adminMemberHeading').textContent=person.name+' — dashboard';
+ $('adminMemberContext').textContent='Administrator view · Signed in as '+(state.personName||'administrator');
+ adminDashboard.showModal();renderAdminMemberSummary();$('adminMemberHeading').focus({preventScroll:true});
+ void loadAdminContributionHistory();
+}
+adminDashboard.addEventListener('close',()=>{
+ if(adminDashboard.open||!adminDashboardPerson)return;
+ const id=adminDashboardPerson,trigger=adminDashboardTrigger;
+ clearAdminMemberDashboard();
+ if(document.querySelector(portalModalSelector))return;
+ if(trigger?.isConnected){trigger.focus();return;}
+ const replacement=Array.from($('leaders').querySelectorAll('[data-action=memberdashboard]')).find(button=>same(button.dataset.id,id));
+ replacement?.focus();
+});
+for(const [id,action] of [
+ ['adminMemberEdit',person=>openPerson(person)],
+ ['adminMemberAddTask',person=>openTask(null,person.id)],
+ ['adminMemberTasks',person=>{
+  state.mineOnly=false;state.peopleFilter='all';state.overdueOnly=false;state.upcomingOnly=false;state.view='current';
+  memberAssignmentFilter=person.id;$('peopleSearch').value=person.name;navigatePortal('tasks');render();
+  $('peopleSearch').focus();
+ }]
+]){
+ $(id).addEventListener('click',()=>{
+  if(!state.admin)return;
+  const person=state.people.find(p=>same(p.id,adminDashboardPerson));if(!person)return;
+  clearAdminMemberDashboard();action(person);
+ });
+}
+
 restorePortal();

@@ -80,9 +80,14 @@ function registerMemberContent(app,{pool,member,admin,changes}){
  app.post('/api/rules/acknowledge',...member,async(req,res)=>{
   const token=await getRulesToken(pool,scope),version=rulesVersion(token);
   if((token||req.body?.version!==undefined)&&req.body?.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
-  await pool.query(`INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'rules',$3,$2) ON CONFLICT(person_id,kind,item_id)
-   DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()`,[req.user.personId,version,ackId]);
+  await pool.query(`WITH acknowledged AS (
+    INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
+    VALUES($1,'rules',$3,$2) ON CONFLICT(person_id,kind,item_id)
+    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW() RETURNING person_id
+   )
+   INSERT INTO hub_profiles(person_id,onboarding_steps) SELECT person_id,ARRAY['rules'] FROM acknowledged
+   ON CONFLICT(person_id) DO UPDATE SET onboarding_steps=array_append(hub_profiles.onboarding_steps,'rules')
+   WHERE NOT ('rules'=ANY(hub_profiles.onboarding_steps))`,[req.user.personId,version,ackId]);
   res.json({ok:true,version});
  });
  app.patch('/api/hub/rules',...admin,express.json({limit:'256kb'}),async(req,res)=>{

@@ -139,9 +139,28 @@ const rewardDate = "r.created_at+c.minimum_days*INTERVAL '24 hours'";
 const rewardReady = `COALESCE(c.reward<>'' AND r.status<>'rejected' AND ${referralEligible}
  AND ${rewardDate}<=NOW() AND r.visit_days>=c.minimum_visits,FALSE)`;
 
-function registerMemberProfile(app, {pool, session, requireMember, safeId, signingKey, recordActivity}) {
+function contributionHistory(db,personId,limit){
+ return db.query(`SELECT kind,title,at,minutes FROM (
+  SELECT 'assignment' AS kind,title,COALESCE(completed_at,created_at) AS at,NULL::integer AS minutes
+  FROM tasks WHERE person_id=$1 AND status='completed' AND deleted_at IS NULL
+  UNION ALL
+  SELECT 'assignment',title,ended_at,NULL FROM task_cycle_history WHERE person_id=$1 AND progress_count>=goal_count
+  UNION ALL
+  SELECT a.kind,a.title,COALESCE(p.attended_at,p.verified_at,p.updated_at),p.verified_minutes
+  FROM hub_participation p JOIN hub_activities a ON a.id=p.item_id WHERE p.person_id=$1
+   AND (p.attended_at IS NOT NULL OR p.verified_minutes IS NOT NULL)
+  UNION ALL
+  SELECT 'referral','Approved referral',created_at,NULL FROM hub_referrals WHERE referrer_id=$1 AND status<>'rejected'
+ ) contributions ORDER BY at DESC,kind,title LIMIT $2`,[personId,limit]);
+}
+function registerMemberProfile(app, {pool, session, requireMember, requireAdmin, safeId, signingKey, recordActivity}) {
  const member = [session,requireMember];
  const manager = [...member,requireManager('membership')];
+ app.get('/api/hub/admin/members/:id/overview', ...member,requireAdmin,async(req,res)=>{
+  const id=requiredId(req.params.id,safeId);
+  const {rows}=await contributionHistory(pool,id,8);
+  res.json({history:rows});
+ });
  app.get('/api/hub/profile', ...member, async (req,res) => {
   const personId = req.user.personId;
   const [profile, {rows:[person]}, {rows:history}] = await Promise.all([
@@ -149,18 +168,7 @@ function registerMemberProfile(app, {pool, session, requireMember, safeId, signi
    pool.query(`SELECT p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,p.other_label,p.portal_type,
     p.participation_mode,c.membership_id FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
     WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[personId,req.user.version]),
-   pool.query(`SELECT kind,title,at,minutes FROM (
-    SELECT 'assignment' AS kind,title,COALESCE(completed_at,created_at) AS at,NULL::integer AS minutes
-    FROM tasks WHERE person_id=$1 AND status='completed' AND deleted_at IS NULL
-    UNION ALL
-    SELECT 'assignment',title,ended_at,NULL FROM task_cycle_history WHERE person_id=$1 AND progress_count>=goal_count
-    UNION ALL
-   SELECT a.kind,a.title,COALESCE(p.attended_at,p.verified_at,p.updated_at),p.verified_minutes
-    FROM hub_participation p JOIN hub_activities a ON a.id=p.item_id WHERE p.person_id=$1
-     AND (p.attended_at IS NOT NULL OR p.verified_minutes IS NOT NULL)
-    UNION ALL
-    SELECT 'referral','Approved referral',created_at,NULL FROM hub_referrals WHERE referrer_id=$1 AND status<>'rejected'
-   ) contributions ORDER BY at DESC LIMIT 100`, [personId])
+   contributionHistory(pool,personId,100)
   ]);
   if (!person) throw problem('Please sign in again.',401);
   const {interests,skills,participation,onboarding_steps,onboarding_dismissed,recognition_enabled,recognition_note} = profile;

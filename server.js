@@ -393,7 +393,13 @@ async function session(req,res,next){
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
-function requireMember(req,res,next){if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});next();}
+function requireMember(req,res,next){
+ if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});
+ const expected=req.get('X-TMC-Expected-Account');
+ if(expected!==undefined&&expected!==req.user.personId)
+  return res.status(409).json({code:'account_changed',error:'The signed-in account changed. Review your choices and try again.'});
+ next();
+}
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
@@ -500,7 +506,7 @@ app.get('/api/session',session,async(req,res)=>{
   portalVisitRecorded=true;
   try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
- res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
+ res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
 app.get('/api/people-options',ensureDatabase,async(req,res,next)=>{try{
  const area=req.query.entry_type;
@@ -545,7 +551,9 @@ function validPreferencePatch(value){
 app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
- res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+ const {ui_preferences:preferences}=rows[0];
+ const portalTour=preferences?.portalTour;
+ res.json({preferences:normalizedPreferences(preferences),...(portalTourSteps.has(portalTour)?{portalTour}:{})});
 }catch(error){next(error);}});
 app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
  if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
@@ -553,6 +561,19 @@ app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
   [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
+}catch(error){next(error);}});
+const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','complete']);
+app.patch('/api/settings/tour',session,requireMember,async(req,res,next)=>{try{
+ const step=req.body?.step;
+ if(!portalTourSteps.has(step))return res.status(400).json({error:'Invalid tour step.'});
+ const {rows:[account]}=await pool.query(`UPDATE people SET ui_preferences=
+  CASE WHEN ui_preferences->>'portalTour'='complete' THEN ui_preferences
+   ELSE (CASE WHEN jsonb_typeof(ui_preferences)='object' THEN ui_preferences ELSE '{}'::jsonb END)
+    || jsonb_build_object('portalTour',$2::text) END
+  WHERE id=$1 AND is_active AND credential_version=$3 RETURNING ui_preferences->>'portalTour' AS step`,
+ [req.user.personId,step,req.user.version]);
+ if(!account)return res.status(401).json({error:'Session expired.'});
+ res.json(account);
 }catch(error){next(error);}});
 app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res,next)=>{try{
  const {currentPassword,newPassword}=req.body||{};
@@ -627,9 +648,9 @@ app.post('/api/lock',async(req,res,next)=>{try{
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
-  ? 'id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password'
+  ? `id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
- await advanceTaskCycles(pool,null,group);
+ await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
@@ -759,7 +780,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
   const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
-   RETURNING id::text,name,credential_version,is_admin,portal_type`,[id,area,hash,digest]);
+   RETURNING id::text,name,credential_version,is_admin,portal_type,other_label`,[id,area,hash,digest]);
   if(!rows.length)return null;
   if(hasReferral)await recordActivationReferral(db,id,referral);
   else{
@@ -779,7 +800,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
  if(!person)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
- res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type});
+ res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
 }catch(error){next(error);}});
 app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
@@ -815,7 +836,7 @@ app.post('/api/tasks',session,requireMember,requireAdmin,async(req,res,next)=>{t
  const result=await adminWrite(req.user,async client=>{
   const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
   VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
-  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '1 day' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '24 hours' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
   await recordActivity(client,req.user,'task_added',p.title,'Assigned to '+(assignee.rows[0]?.name||'member'));
   await sendAssignmentNotice(client,req.user,r.rows[0].id,p.personId,p.title,'assigned');
@@ -839,7 +860,7 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
      response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
-     repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '1 day' ELSE repeat_at END,
+     repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '24 hours' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,
      progress_before_completion=NULL,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
@@ -949,7 +970,7 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
  const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
  if(!owned.rowCount)return res.status(403).json({error:'Only the assigned person can update progress.'});
- await advanceTaskCycles(pool,id,visibleGroup(req.user));
+ await advanceTaskCycles(pool,id,visibleGroup(req.user),req.user.personId);
  const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
  if(result.rowCount)return res.json({ok:true,...result.rows[0]});
  const current=await pool.query('SELECT person_id::text,blocked_at FROM tasks WHERE id=$1 AND deleted_at IS NULL',[id]);
@@ -960,12 +981,20 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{
 }catch(error){next(error);}});
 app.get('/api/tasks/:id/history',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,visibleGroup(req.user),personalProfileId(req.user)]);
+ let cursor;
+ try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid history cursor.'});}
+ const group=visibleGroup(req.user),self=personalProfileId(req.user);
+ const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,group,self]);
  if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
- await advanceTaskCycles(pool,id,visibleGroup(req.user));
- const result=await pool.query(`SELECT h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name
-  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint) ORDER BY h.ended_at DESC LIMIT 12`,[id,visibleGroup(req.user),personalProfileId(req.user)]);
- res.json({cycles:result.rows});
+ await advanceTaskCycles(pool,id,group,self);
+ const {rows}=await pool.query(`SELECT h.id::text,h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name,
+  to_char(h.ended_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+  FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL
+  WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint)
+   AND ($4::timestamptz IS NULL OR (h.ended_at,h.id)<($4::timestamptz,$5::bigint))
+  ORDER BY h.ended_at DESC,h.id DESC LIMIT 13`,[id,group,self,cursor.beforeDate,cursor.beforeId]);
+ const cycles=rows.slice(0,12).map(({id,cursor_at,...cycle})=>cycle);
+ res.json({cycles,nextCursor:rows.length>12?makeTimestampCursor(rows[11]):null});
 }catch(error){next(error);}});
 app.post('/api/tasks/:id/complete',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
@@ -1522,7 +1551,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible?{personId:notice.person_id}:{}),
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
-registerMemberHub(app,{pool,session,requireMember,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
+registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 registerWixApplications(app,{session,requireMember,requireAdmin});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});

@@ -59,6 +59,17 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const activated=await activate(issued.body.code);
   assert.equal(activated.status,200);
   assert.equal(activated.body.personName,'New Volunteer');
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'events'})).status,401);
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'unknown'},activated.cookie)).status,400);
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'events'},activated.cookie)).body.step,'events');
+  const secondDevice=await volunteerSignIn();
+  assert.equal((await request('/api/settings','GET',undefined,secondDevice.cookie)).body.portalTour,'events');
+  assert.equal((await request('/api/settings','PATCH',{appearance:'dark',timeFormat:'24h',dateFormat:'short'},secondDevice.cookie)).status,200);
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'complete'},activated.cookie)).body.step,'complete');
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'tasks'},secondDevice.cookie)).body.step,'complete');
+  const settings=(await request('/api/settings','GET',undefined,secondDevice.cookie)).body;
+  assert.equal(settings.portalTour,'complete');assert.equal(settings.preferences.appearance,'dark');
+  assert.equal((await request('/api/settings','GET',undefined,admin.cookie)).body.portalTour,undefined);
   assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=2')).rows[0].activation_hash,null);
   assert.equal((await request('/api/people-options?entry_type=other')).body.people[0].has_password,true);
   const listing=await request('/api/overview','GET',undefined,activated.cookie);

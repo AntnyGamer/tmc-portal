@@ -716,7 +716,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(deliveries[0].idempotencyKey,deliveries[1].idempotencyKey);
   assert.equal(deliveries[0].text,deliveries[1].text);
   assert.doesNotMatch(deliveries[1].text,/\?ref=/);
-  assert.match(deliveries[1].text,/referral will be applied automatically/);
+  assert.match(deliveries[1].text,/Choose Members & volunteers, select Wix Applicant, then find and click "Activate your account"\./);
+  assert.match(deliveries[1].text,/valid for 24 hours.*UTC/);
+  assert.match(deliveries[1].text,/we’ll apply an eligible referral when you activate/);
   const {rows:[person]}=await database.query("SELECT p.id::text,p.is_admin,p.portal_type,p.other_label,p.email_enabled,p.password_hash,w.sent_at FROM people p JOIN wix_member_provisioning w ON w.person_id=p.id WHERE w.wix_id=$1",[id]);
   assert.ok(person.sent_at);
   assert.equal(person.is_admin,false);
@@ -724,7 +726,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(person.other_label,'member');
   assert.equal(person.email_enabled,false);
   assert.equal(person.password_hash,null);
-  const code=deliveries[1].text.match(/activation code is (\d{6})/)[1];
+  const code=deliveries[1].text.match(/one-time code (\d{6})/)[1];
   const activated=await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'});
   assert.equal(activated.status,200);
   credentials.wix=activated.cookie;
@@ -752,7 +754,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await syncApproved(syncPool,{...opts,request:async()=>({ok:true,json:async()=>({members:[duplicateEmail,duplicateName,invalid],metadata:{total:3}})})});
   assert.equal(deliveries.length,3);
   const {rows:[invalidPerson]}=await database.query('SELECT person_id::text AS id FROM wix_member_provisioning WHERE wix_id=$1',[invalid.id]);
-  const invalidCode=deliveries[2].text.match(/activation code is (\d{6})/)[1];
+  const invalidCode=deliveries[2].text.match(/one-time code (\d{6})/)[1];
   assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:invalidPerson.id,code:invalidCode,password:'New Wix member password',referral_code:''})).status,200);
   assert.equal((await database.query('SELECT referred_id FROM hub_referrals WHERE referred_id=$1',[invalidPerson.id])).rows.length,0);
   assert.equal((await database.query('SELECT wix_id FROM wix_member_provisioning WHERE wix_id IN ($1,$2)',[duplicateEmail.id,duplicateName.id])).rows.length,0);
@@ -826,7 +828,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(eventProfile.interests,'Planning');
   assert.equal(eventProfile.skills,'Organizing');
   assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:true})).body.steps,['resources']);
-  assert.deepEqual((await hub('onboarding/rules','member','PATCH',{complete:true})).body.steps,['resources','rules']);
+  const {body:rules}=await call('/api/rules','member');
+  assert.equal((await call('/api/rules/acknowledge','member','POST',{version:rules.version})).status,200);
+  assert.deepEqual((await hub('profile','member')).body.profile.onboarding_steps,['resources','rules']);
+  assert.equal((await hub('admin/members/4/overview','member')).status,403);
+  assert.equal((await hub('admin/members/4/overview','membership')).status,403);
+  assert.ok(Array.isArray((await hub('admin/members/4/overview','admin')).body.history));
   assert.deepEqual((await hub('onboarding/resources','member','PATCH',{complete:false})).body.steps,['rules']);
   assert.equal((await hub('dashboard','member')).body.onboardingCompleted,1);
   assert.equal((await hub('profile','member','PATCH',{interests:'Outreach',skills:'Writing',participation:'remote',
