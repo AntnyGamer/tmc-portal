@@ -4598,3 +4598,119 @@ test('past cycles mark zero and partial progress but leave reached goals unmarke
  assert.equal(rows[1].querySelector('strong').textContent,'5 of 5');
  assert.equal(rows[3].querySelector('strong').textContent,'7 of 5');
 });
+
+test('deadline refresh keeps past Incomplete badges separate from live Overdue badges',async t=>{
+ const now=Date.now();
+ const p=await portal(t,url=>url==='/api/tasks/101/history'?json({cycles:[
+  {cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:0,goal_count:5,person_name:'Synthetic Admin'}
+ ]}):undefined);
+ p.activate();
+ Object.assign(p.client.state.tasks[0],{due_at:new Date(now+3600_000).toISOString(),has_history:true});
+ p.client.render();
+ const task=p.w.document.querySelector('#assignment-101');
+ const history=task.querySelector('details');
+ history.open=true;history.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ const originalNow=p.w.Date.now;
+ try{
+  p.w.Date.now=()=>now+7200_000;p.client.refreshDeadlines();
+  assert.equal(task.querySelector('.task-copy > .overdue-label').textContent,'Overdue');
+  assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
+  p.w.Date.now=()=>now;p.client.refreshDeadlines();
+  assert.equal(task.querySelector('.task-copy > .overdue-label'),null);
+  assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
+ }finally{p.w.Date.now=originalNow;}
+});
+
+test('first-time setup waits for preferences and saves turning off all alerts for a verified address',async t=>{
+ let resolvePreferences,posted,skipped=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/push')return json({configured:false});
+  if(url==='/api/email-preferences'&&options.method==='POST'){posted=JSON.parse(options.body);return json({ok:true,inactivityEnabled:false});}
+  if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
+  if(url==='/api/email-preferences')return new Promise(resolve=>{resolvePreferences=resolve;});
+ });
+ p.activate();p.client.state.needsEmailPrompt=true;
+ await p.client.reload();await turn();
+ assert.equal(p.$('setupInactivityEmail').disabled,true);
+ assert.equal(p.$('notificationSetupSave').disabled,true);
+ resolvePreferences(json({configured:false,email:'verified@example.org',pending:'',inactivityEnabled:true,prompt:true}));
+ await turn();await turn();
+ assert.equal(p.$('setupInactivityEmail').disabled,false);
+ assert.equal(p.$('setupInactivityEmail').checked,true);
+ p.$('setupInactivityEmail').checked=false;
+ p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(posted,{email:'verified@example.org',enabled:false,announcementsEnabled:false,inactivityEnabled:false});
+ assert.equal(skipped,0);
+});
+
+test('saving cannot race a pending Skip in notification setup',async t=>{
+ let finishSkip,posted=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
+  if(url==='/api/push')return json({configured:false});
+  if(url==='/api/email-preferences'&&options.method==='POST'){posted++;return json({ok:true});}
+  if(url==='/api/email-preferences/skip')return new Promise(resolve=>{finishSkip=resolve;});
+  if(url==='/api/email-preferences')return json({configured:true,email:'verified@example.org',pending:'',prompt:true});
+ });
+ p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await turn();
+ p.$('notificationSetupSkip').click();
+ assert.equal(p.$('notificationSetupSave').disabled,true);
+ p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ const cancel=new p.w.Event('cancel',{cancelable:true});
+ p.$('notificationSetupDialog').dispatchEvent(cancel);
+ assert.equal(cancel.defaultPrevented,true);
+ await turn();assert.equal(posted,0);
+ finishSkip(json({ok:true}));await turn();await turn();
+ assert.equal(p.$('notificationSetupDialog').open,false);
+});
+
+test('push enrollment does not carry a delayed permission response into another account',async t=>{
+ let finishPermission,subscribed=0,posts=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'});
+  if(url==='/api/push/subscription'&&options.method==='POST'){posts++;return json({ok:true});}
+ });
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'default',requestPermission:()=>new Promise(resolve=>{finishPermission=resolve;})};
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve({
+  pushManager:{getSubscription:async()=>null,subscribe:async()=>{subscribed++;return {endpoint:'https://fcm.googleapis.com/fcm/send/late'};}}
+ })}});
+ p.activate();p.$('pushSettingsButton').click();await turn();await turn();
+ p.$('pushEnable').click();assert.equal(typeof finishPermission,'function');
+ p.client.screen('locked');p.activate();
+ finishPermission('granted');await turn();await turn();
+ assert.equal(subscribed,0);assert.equal(posts,0);
+});
+
+test('a same-page entry link closes the tour before it opens the requested event',async t=>{
+ const p=await portal(t,url=>{
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/events'||url==='/api/hub/events/42')return json({items:[]});
+ },{withHub:true});
+ p.activate();await p.client.reload();
+ p.w.document.querySelector('.portal-sidebar [data-page-link=events]').click();await turn();
+ p.w.document.querySelector('[data-portal-tour]').click();await turn();await turn();
+ assert.equal(p.$('portalTourDialog').open,true);
+ p.w.history.pushState(null,'','/events#event-42');
+ p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
+ await turn();await turn();
+ assert.equal(p.$('portalTourDialog').open,false);
+ assert.equal(p.$('app').dataset.page,'events');
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/events/42'));
+});
+
+test('push settings recover when the service worker never becomes ready',async t=>{
+ const p=await portal(t,url=>url==='/api/push'?json({configured:true,publicKey:'BAbQbXL'}):undefined);
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'default'};
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:new Promise(()=>{})}});
+ const nativeTimeout=p.w.setTimeout.bind(p.w);
+ p.w.setTimeout=(fn,delay)=>nativeTimeout(fn,delay===8000?10:delay);
+ p.activate();p.$('pushSettingsButton').click();
+ await new Promise(resolve=>setTimeout(resolve,40));
+ assert.match(p.$('pushMessage').textContent,/hasn’t finished preparing push alerts/);
+ assert.equal(p.$('pushEnable').disabled,true);
+});

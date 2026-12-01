@@ -100,6 +100,24 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    assert.equal((await request(`/api/tasks/${ownTask}/history`,'GET',undefined,otherTwo)).status,404,'Volunteer cannot read another member’s task history');
    const history=await request(`/api/tasks/${repeatTask}/history`,'GET',undefined,leader);assert.equal(history.body.cycles.length,1);assert.equal(history.body.cycles[0].progress_count,3);
   });
+  await t.test('a stale browser account binding cannot use a new session or trigger rollover writes',async()=>{
+   const hidden=await request('/api/tasks','POST',{...taskBody(otherTwoId,'Other volunteer repeat'),goal_count:4,repeat_days:7},admin);
+   assert.equal(hidden.status,201);
+   const id=hidden.body.id;
+   await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '8 days',repeat_at=NOW()-INTERVAL '1 day',progress_count=3 WHERE id=$1",[id]);
+   const count=async()=>Number((await database.query('SELECT COUNT(*) AS n FROM task_cycle_history WHERE task_id=$1',[id])).rows[0].n);
+   const conflict=await fetch(base+'/api/overview?active=1',{headers:{Cookie:otherTwo,'X-TMC-Expected-Account':otherId}});
+   assert.equal(conflict.status,409);assert.equal((await conflict.json()).code,'account_changed');
+   const staleWrite=await fetch(base+'/api/email-preferences/skip',{method:'POST',headers:{Cookie:otherTwo,'X-TMC-Expected-Account':otherId}});
+   assert.equal(staleWrite.status,409);
+   assert.equal((await database.query('SELECT email_prompt_dismissed_at FROM people WHERE id=$1',[otherTwoId])).rows[0].email_prompt_dismissed_at,null);
+   assert.equal((await request('/api/overview?active=1','GET',undefined,other)).status,200);
+   assert.equal((await request('/api/tasks/'+id+'/history?before=invalid','GET',undefined,otherTwo)).status,400);
+   assert.equal(await count(),0);
+   const matched=await fetch(base+'/api/overview?active=1',{headers:{Cookie:otherTwo,'X-TMC-Expected-Account':otherTwoId}});
+   assert.equal(matched.status,200);
+   assert.equal(await count(),1);
+  });
   await t.test('ordinary users cannot manage either group or change another assignee task',async()=>{
    for(const cookie of [other,leader]){
     for(const endpoint of ['/api/donation-log','/api/activity','/api/trash'])assert.equal((await request(endpoint,'GET',undefined,cookie)).status,403);

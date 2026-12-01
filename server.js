@@ -393,7 +393,13 @@ async function session(req,res,next){
   clearSession(res);req.user=null;next();
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
-function requireMember(req,res,next){if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});next();}
+function requireMember(req,res,next){
+ if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});
+ const expected=req.get('X-TMC-Expected-Account');
+ if(expected!==undefined&&expected!==req.user.personId)
+  return res.status(409).json({code:'account_changed',error:'The signed-in account changed. Review your choices and try again.'});
+ next();
+}
 function requireAdmin(req,res,next){if(req.user?.level!=='admin')return res.status(403).json({error:'Administrator access required.'});next();}
 function cleanString(v,n){return typeof v==='string'?v.trim().slice(0,n):'';}
 function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowEmpty||roles.length>=1)&&roles.length<=RANKS.length&&roles.every(r=>typeof r==='string'&&ROLE_POSITION.has(r))&&new Set(roles).size===roles.length;}
@@ -644,7 +650,7 @@ app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const personFields=req.user.level==='admin'
   ? `id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
- await advanceTaskCycles(pool,null,group);
+ await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
   pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
@@ -964,7 +970,7 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
  const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
  if(!owned.rowCount)return res.status(403).json({error:'Only the assigned person can update progress.'});
- await advanceTaskCycles(pool,id,visibleGroup(req.user));
+ await advanceTaskCycles(pool,id,visibleGroup(req.user),req.user.personId);
  const result=await saveTaskProgress(pool,id,req.user.personId,count,version);
  if(result.rowCount)return res.json({ok:true,...result.rows[0]});
  const current=await pool.query('SELECT person_id::text,blocked_at FROM tasks WHERE id=$1 AND deleted_at IS NULL',[id]);
@@ -975,17 +981,18 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{
 }catch(error){next(error);}});
 app.get('/api/tasks/:id/history',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,visibleGroup(req.user),personalProfileId(req.user)]);
- if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
- await advanceTaskCycles(pool,id,visibleGroup(req.user));
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid history cursor.'});}
+ const group=visibleGroup(req.user),self=personalProfileId(req.user);
+ const visible=await pool.query('SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$2)) AND ($3::bigint IS NULL OR person_id=$3::bigint)',[id,group,self]);
+ if(!visible.rowCount)return res.status(404).json({error:'Task not found.'});
+ await advanceTaskCycles(pool,id,group,self);
  const {rows}=await pool.query(`SELECT h.id::text,h.cycle_started_at,h.ended_at,h.progress_count,h.goal_count,p.name AS person_name,
   to_char(h.ended_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
   FROM task_cycle_history h JOIN people p ON p.id=h.person_id JOIN tasks t ON t.id=h.task_id AND t.deleted_at IS NULL
   WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint)
    AND ($4::timestamptz IS NULL OR (h.ended_at,h.id)<($4::timestamptz,$5::bigint))
-  ORDER BY h.ended_at DESC,h.id DESC LIMIT 13`,[id,visibleGroup(req.user),personalProfileId(req.user),cursor.beforeDate,cursor.beforeId]);
+  ORDER BY h.ended_at DESC,h.id DESC LIMIT 13`,[id,group,self,cursor.beforeDate,cursor.beforeId]);
  const cycles=rows.slice(0,12).map(({id,cursor_at,...cycle})=>cycle);
  res.json({cycles,nextCursor:rows.length>12?makeTimestampCursor(rows[11]):null});
 }catch(error){next(error);}});

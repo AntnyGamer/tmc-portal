@@ -33,7 +33,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
  if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
- if(changed&&$('portalTourDialog').open)closePortalTour(false);
+ if((changed||hash!==location.hash)&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
@@ -69,6 +69,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   if(!fullNotifications)toggleNotifications(false);
   toggleAccountMenu(false);
   $('portalWorkspace').scrollIntoView?.({block:'start'});
+  if(page==='home')queueMicrotask(maybePromptEmail);
  }
 }
 function showPortalPage(panel,page,hash=''){
@@ -107,6 +108,7 @@ for(const id of portalPanelIds){
 }
 function restorePortalRoute(){
  if(!authenticated()||!overviewLoaded)return;
+ if($('portalTourDialog').open)closePortalTour(false,false);
  if(window.TMCHub?.hasEntryLink()){
   window.TMCHub.openHash();window.TMCContent?.openLinkedAnnouncement();return;
  }
@@ -116,6 +118,9 @@ function restorePortalRoute(){
  link.click();
 }
 window.addEventListener('popstate',restorePortalRoute);
+window.addEventListener('hashchange',()=>{
+ if($('portalTourDialog').open&&window.TMCHub?.hasEntryLink())closePortalTour(false,false);
+});
 document.addEventListener('click',event=>{
  const link=event.target.closest('a[data-page-link]');
  if(!link)return;
@@ -364,7 +369,8 @@ function clearPrivateData(){
  $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
- resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
+ resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;
+ setupEmailAvailable=setupEmailLoaded=setupHasEmail=setupLoading=setupWriting=false;
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  resetPortalTour();clearAdminMemberDashboard();
  memberAssignmentFilter=null;
@@ -447,7 +453,10 @@ async function api(path,{timeoutMs=15000,...options}={}){
  const timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
  pendingRequests.set(controller,path);
  try{
-  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers};
+  // A shared browser session can change before another tab learns about it.
+  const expectedAccount=authenticated()&&state.personId!==null&&path!=='/api/session'&&path!=='/api/lock'
+   ?{'X-TMC-Expected-Account':String(state.personId)}:{};
+  const headers={Accept:'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...expectedAccount,...options.headers};
   const r=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',headers,signal:controller.signal});
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
   let data={};
@@ -460,6 +469,12 @@ async function api(path,{timeoutMs=15000,...options}={}){
   if(r.status===401&&!['/api/member','/api/activate','/api/session','/api/lock'].includes(path)){
    screen('locked');
    try{await refreshSession();}catch{}
+  }
+  if(r.status===409&&data.code==='account_changed'){
+   try{
+    await refreshSession();
+    if(authenticated())void reload().catch(()=>{});
+   }catch{screen('locked');}
   }
   if(!r.ok){
    const error=Error(data.error||(r.status===401?'Your session has ended. Please sign in again.':'Couldn’t save. Try again.'));
@@ -555,7 +570,7 @@ function refreshDeadlines(){
   if(wasLate!==late){
    filterChanged=true;
    const task=time.closest('.task');
-   const label=task?.querySelector('.overdue-label');
+   const label=task?.querySelector('.task-copy > .overdue-label');
    if(late&&!label)task?.querySelector('.task-copy strong')?.insertAdjacentHTML('afterend','<span class="overdue-label">Overdue</span>');
    else if(!late)label?.remove();
   }
@@ -2002,7 +2017,8 @@ async function openEmailPreferences(){
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
-let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false,setupEmailLoaded=false;
+let pushPublicKey=null,setupPushPublicKey=null,setupEmailAvailable=false,setupEmailLoaded=false,setupHasEmail=false;
+let setupLoading=false,setupWriting=false;
 let deferredInstallPrompt=null,installHandled=false;
 const homeDisplayMode=window.matchMedia?.('(display-mode: standalone)');
 const installPreference='tmc-hide-install-suggestion';
@@ -2082,8 +2098,15 @@ function pushSubscriptionKey(value){
  return Uint8Array.from(binary,ch=>ch.charCodeAt(0));
 }
 async function currentPushSubscription(){
- const registration=await navigator.serviceWorker.ready;
- return {registration,subscription:await registration.pushManager.getSubscription()};
+ let timer;
+ try{
+  return await Promise.race([
+   navigator.serviceWorker.ready.then(async registration=>({registration,subscription:await registration.pushManager.getSubscription()})),
+   new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('This browser hasn’t finished preparing push alerts. Try again in Settings.')),8000);
+   })
+  ]);
+ }finally{clearTimeout(timer);}
 }
 async function loadPhoneNotifications(){
  if(!authenticated())return;
@@ -2120,19 +2143,23 @@ $('pushSettingsButton').addEventListener('click',()=>{
 });
 $('pushEnable').addEventListener('click',async()=>{
  if(!authenticated()||!pushSupported()||!pushPublicKey)return;
- const version=sessionVersion,button=$('pushEnable');button.disabled=true;
+ const version=sessionVersion,button=$('pushEnable'),publicKey=pushPublicKey;
+ const choices={tasksEnabled:$('pushTasks').checked,announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked};
+ button.disabled=true;
  try{
   // Invoke permission directly from the user's click (required on iOS).
   const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+  if(version!==sessionVersion)return;
   if(permission!=='granted')throw Error('Allow notifications in your browser settings to enable alerts.');
   pushStatus('Saving notification choices…');
   const {registration,subscription:existing}=await currentPushSubscription();
+  if(version!==sessionVersion)return;
   const subscription=existing||await registration.pushManager.subscribe({
-   userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(pushPublicKey)
+   userVisibleOnly:true,applicationServerKey:pushSubscriptionKey(publicKey)
   });
+  if(version!==sessionVersion)return;
   await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
-   endpoint:subscription.endpoint,tasksEnabled:$('pushTasks').checked,
-   announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked,
+   endpoint:subscription.endpoint,...choices,
    keys:subscription.toJSON?.().keys
   })});
   if(version!==sessionVersion)return;
@@ -2147,8 +2174,10 @@ $('pushDisable').addEventListener('click',async()=>{
  const version=sessionVersion,button=$('pushDisable');button.disabled=true;
  try{
   const {subscription}=await currentPushSubscription();
+  if(version!==sessionVersion)return;
   if(subscription){
    await api('/api/push/subscription',{method:'DELETE',body:JSON.stringify({endpoint:subscription.endpoint})});
+   if(version!==sessionVersion)return;
    await subscription.unsubscribe();
   }
   if(version!==sessionVersion)return;
@@ -2167,11 +2196,20 @@ function resetSetupEmail(email=''){
  $('setupExistingEmail').textContent=existing?'Email alerts will use '+email+'.':'';
  $('setupEmailConfirmation').classList.toggle('hidden',existing);
 }
+function syncSetupControls(){
+ $('notificationSetupSave').disabled=setupLoading||setupWriting;
+ $('notificationSetupSkip').disabled=setupWriting;
+ $('setupInstallHome').disabled=setupWriting;
+ for(const input of $('notificationSetupForm').querySelectorAll('input'))input.disabled=!setupEmailLoaded||setupWriting;
+}
+$('notificationSetupDialog').addEventListener('cancel',event=>{
+ if(setupWriting)event.preventDefault();
+});
 async function openNotificationSetup(){
  if(!authenticated()||document.querySelector('dialog[open]:not([data-active-page])'))return;
  emailPromptShownFor=state.personId;
- setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
- $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
+ setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=setupHasEmail=setupWriting=false;
+ $('notificationSetupForm').reset();resetSetupEmail();
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush','setupInactivityEmail'])$(id).checked=true;
  updateStartActions($('notificationSetupDialog'));
  $('notificationSetupDialog').showModal();
@@ -2179,19 +2217,20 @@ async function openNotificationSetup(){
 }
 async function loadNotificationSetupOptions(){
  const version=sessionVersion,button=$('notificationSetupSave');
- button.disabled=true;button.textContent='Save preferences';
+ setupLoading=true;syncSetupControls();button.textContent='Save preferences';
  $('notificationSetupMessage').textContent='Checking notification options…';
  const [email,push]=await Promise.all([
   refreshEmailStatus(),
   api('/api/push').catch(()=>null)
  ]);
  if(version!==sessionVersion||!$('notificationSetupDialog').open)return;
- setupEmailLoaded=Boolean(email);
+ setupLoading=false;setupEmailLoaded=Boolean(email);syncSetupControls();
  if(!setupEmailLoaded){
   $('notificationSetupMessage').textContent='Could not load email preferences. Retry, or skip setup for now.';
-  button.textContent='Retry';button.disabled=false;return;
+  button.textContent='Retry';return;
  }
  setupEmailAvailable=Boolean(email.configured);
+ setupHasEmail=Boolean(email.email||email.pending);
  setupPushPublicKey=push?.configured?push.publicKey:null;
  resetSetupEmail(email?.email&&!email.pending?email.email:'');
  if(email.pending)$('setupEmailAddress').value=email.pending;
@@ -2201,11 +2240,10 @@ async function loadNotificationSetupOptions(){
   $('setupInactivityEmail').checked=Boolean(email.pending?email.pendingInactivity:email.inactivityEnabled);
  }
  const warnings=[];
- if(!setupEmailAvailable)warnings.push('Email alerts have not been configured yet.');
+ if(!setupEmailAvailable)warnings.push('Email delivery is unavailable. You can enable email alerts later in Settings.');
  if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
  $('notificationSetupMessage').textContent=warnings.join(' ');
- button.disabled=false;
 }
 function maybePromptEmail(){
  if(!authenticated()||!state.needsEmailPrompt||emailPromptShownFor===state.personId)return;
@@ -2213,8 +2251,8 @@ function maybePromptEmail(){
  void openNotificationSetup();
 }
 $('notificationSetupSkip').addEventListener('click',async()=>{
- if(!authenticated()||$('notificationSetupSkip').disabled)return;
- const version=sessionVersion,button=$('notificationSetupSkip');button.disabled=true;
+ if(!authenticated()||!$('notificationSetupDialog').open||setupWriting)return;
+ const version=sessionVersion;setupWriting=true;syncSetupControls();
  try{
   await api('/api/email-preferences/skip',{method:'POST'});
   if(version!==sessionVersion)return;
@@ -2222,11 +2260,11 @@ $('notificationSetupSkip').addEventListener('click',async()=>{
   $('notificationSetupDialog').close();
  }catch(error){
   if(version===sessionVersion)$('notificationSetupMessage').textContent=error.message;
- }finally{if(version===sessionVersion)button.disabled=false;}
+ }finally{if(version===sessionVersion){setupWriting=false;syncSetupControls();}}
 });
 $('notificationSetupForm').addEventListener('submit',async event=>{
  event.preventDefault();
- if(!authenticated()||$('notificationSetupSave').disabled)return;
+ if(!authenticated()||!$('notificationSetupDialog').open||$('notificationSetupSave').disabled)return;
  if(!setupEmailLoaded){void loadNotificationSetupOptions();return;}
  const emailTasks=$('setupTasksEmail').checked,emailAnnouncements=$('setupAnnouncementsEmail').checked,emailInactivity=$('setupInactivityEmail').checked;
  const pushTasks=$('setupTasksPush').checked,pushAnnouncements=$('setupAnnouncementsPush').checked;
@@ -2236,8 +2274,8 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
   $('notificationSetupMessage').textContent='Enter a valid email address, or uncheck the Email options.';
   return;
  }
- const version=sessionVersion,button=$('notificationSetupSave');
- button.disabled=true;$('notificationSetupSkip').disabled=true;
+ const version=sessionVersion;
+ setupWriting=true;syncSetupControls();
  // Browser permission must be requested directly from this submit gesture.
  let permissionPromise=Promise.resolve(null);
  if(pushRequested&&setupPushPublicKey&&pushSupported()){
@@ -2249,7 +2287,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
  const warnings=[];
  let emailResult=null,emailFailed=false,pushSaved=false;
  try{
-  if(setupEmailAvailable&&(emailRequested||emailPendingState?.email||emailPendingState?.pending)){
+  if(emailRequested?setupEmailAvailable:setupHasEmail){
    emailResult=await api('/api/email-preferences',{method:'POST',body:JSON.stringify({
     email:address,enabled:emailTasks,announcementsEnabled:emailAnnouncements,inactivityEnabled:emailInactivity
    })});
@@ -2296,7 +2334,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    notice(warnings.join(' ')||(emailResult?.pending?
     'Notification choices saved. Check your email to verify alerts.':'Notification choices saved.'));
   }
-  button.disabled=false;$('notificationSetupSkip').disabled=false;
+  setupWriting=false;syncSetupControls();
  }
 });
 $('emailForm').addEventListener('submit',async event=>{
@@ -2696,6 +2734,7 @@ function renderPortalTour(){
  $('tourBack').disabled=tourIndex===0;
  $('tourNext').textContent=last?'Finish tour':'Next';
  syncTourTarget(true);
+ tourDialog.scrollTop=0;
  $('tourTitle').focus({preventScroll:true});
 }
 async function openPortalTour(first=false){
@@ -2816,7 +2855,8 @@ async function loadAdminContributionHistory(){
 }
 function openAdminMemberDashboard(id){
  if(!state.admin||!authenticated()||adminDashboard.open)return;
- const person=state.people.find(p=>same(p.id,id));if(!person)return;
+ const person=state.people.find(p=>same(p.id,id));
+ if(!person){notice('This person is unavailable in Assignments. Refresh the portal and try again.');return;}
  adminDashboardPerson=person.id;adminDashboardTrigger=document.activeElement;
  $('adminMemberHeading').textContent=person.name+' — dashboard';
  $('adminMemberContext').textContent='Administrator view · Signed in as '+(state.personName||'administrator');

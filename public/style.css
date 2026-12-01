@@ -652,7 +652,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .portal-panel:not([open]){display:none}
 #app .portal-panel .dialog-heading{position:static;display:flex;align-items:center;gap:12px;margin:0 0 20px;padding:0 0 15px;border-bottom:1px solid var(--portal-line);background:none}
 #app .portal-panel .dialog-heading h2{font-size:clamp(23px,3vw,31px);letter-spacing:-.035em;line-height:1.2}
-#app .portal-panel .dialog-heading .close{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:650;white-space:nowrap;min-height:36px;padding:8px 11px;border:1px solid var(--portal-line);border-radius:9px;color:var(--portal-accent)}
+#app .portal-panel .dialog-heading .close{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:650;white-space:nowrap;min-height:36px;padding:8px 11px;border:2px solid var(--control-edge);border-radius:9px;color:var(--portal-accent)}
 #app .portal-panel .hub-entry{border-radius:12px}
 #app .portal-panel .hub-form{max-width:720px}
 #app .portal-panel .announcements-list{max-height:none;overflow:visible}
