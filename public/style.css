@@ -661,7 +661,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  #app .portal-panel .hub-form input:not([type=checkbox]),#app .portal-panel .hub-form select,#app .portal-panel textarea{font-size:16px}
  #app .portal-panel .hub-tools button,#app .portal-panel .hub-tools a{min-height:42px}
  .portal-more-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,154px),1fr));gap:8px}
- .portal-more-group{margin-top:17px}
  .portal-more-grid .portal-nav-item{min-height:48px}
  #portalMore .mobile-nav-duplicate{display:none}
  #portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
@@ -923,7 +922,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  text-decoration:none;
 }
 :is(.small-btn,.settings-link,.activation-cta){border-color:var(--control-edge)}
-.hub-setup-list button.text-btn{text-decoration:none}
 .resources-path button.text-btn{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px;padding-inline:4px}
 #app button:is(.notification-button,.account-menu-button){width:44px;height:44px;border:2px solid var(--control-edge);border-radius:8px}
 #portalNotificationAnchor>.notifications-panel{top:calc(100% + 8px)}

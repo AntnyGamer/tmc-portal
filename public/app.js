@@ -58,8 +58,9 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  if(fullNotifications)toggleNotifications(true);
  if(changed){
   $('portalPageTitle').textContent=portalPages[page];
+  const moreLink=mobileLinks.has(page)?null:mobileLinks.get('more');
   for(const item of app.querySelectorAll('[data-page-link]')){
-   const active=item.dataset.pageLink===page||(item===mobileLinks.get('more')&&!mobileLinks.has(page));
+   const active=item.dataset.pageLink===page||item===moreLink;
    if(active){
     item.setAttribute('aria-current','page');
     const group=item.closest('.portal-nav-group');
@@ -2704,7 +2705,7 @@ const tourSteps=[
 let portalTourStep=null,tourSavePending=null,tourPreferenceRevision=0,tourIndex=0,activeTourSteps=[],tourTarget=null,tourGroup=null,tourFrame=null;
 let tourForActivation=false,tourReturnFocus=null;
 function activationLanding(){
- return location.pathname==='/'&&!location.hash&&!window.TMCHub?.hasEntryLink();
+ return location.pathname==='/'&&!location.hash;
 }
 function saveTourStep(step){
  if(portalTourStep==='complete'||portalTourStep===step)return;
@@ -2738,7 +2739,7 @@ function clearTourTarget(){
 function syncTourTarget(){
  const link=portalLinks.get(activeTourSteps[tourIndex]?.id);
  if(!link||!tourDialog.open)return;
- const mobile=getComputedStyle(mobileNavigation).display!=='none'&&mobileNavigation.getClientRects().length>0;
+ const mobile=mobileNavigation.getClientRects().length>0;
  const mobileLink=mobile?mobileLinks.get(link.dataset.pageLink):null;
  const target=mobile?(mobileLink??mobileLinks.get('more')):link;
  if(tourTarget===target)return;
