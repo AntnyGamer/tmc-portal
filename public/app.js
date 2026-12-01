@@ -362,7 +362,7 @@ function clearPrivateData(){
  $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
  $('notificationSetupDialog').close();$('notificationSetupForm').reset();
  resetSetupEmail();$('notificationSetupMessage').textContent='';setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
- $('installHomeDialog').close();$('installHomeInstructions').textContent='';
+ $('installHomeDialog').close();$('installHomeInstructions').textContent='';tourFirstActivation=false;$('portalTourDialog').close();$('adminMemberDashboard').close();$('adminMemberBody').replaceChildren();adminDashboardPerson=null;
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
@@ -828,7 +828,7 @@ function render(){
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="memberdashboard" data-id="${p.id}">Dashboard</button><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
  ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
@@ -1102,9 +1102,9 @@ $('activationForm').addEventListener('submit',async event=>{
    $('hubReferralEntry').classList.add('hidden');$('hubReferralCode').textContent='';
   }
   state.gateType=user.gateType||state.gateType;
-  screen(user.admin?'admin':'member');await reload();
+  screen(user.admin?'admin':'member');emailPromptShownFor=state.personId;await reload();
   notice('Account activated. Your personal password is now set.');
-  openNotificationSetup();
+  openPortalTour(true);
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;$('activationBack').disabled=false;}
 });
@@ -2007,6 +2007,7 @@ function isInstalledHome(){
 }
 function openInstallHome(){
  if(!authenticated())return;
+ $('iosInstallGuide').classList.add('hidden');
  if(isInstalledHome()){
   $('installHomeInstructions').textContent='TMC Portal is already running from its installed Home Screen app.';
   $('installHomeDialog').showModal();
@@ -2026,7 +2027,8 @@ function openInstallHome(){
  let message;
  if(/iPad|iPhone|iPod/.test(navigator.userAgent)||
   (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){
-  message='On iPhone or iPad: open this site in Safari, tap the Share button, choose Add to Home Screen, then tap Add. Open the new icon to enable push notifications.';
+  message='Install the portal on your iPhone or iPad for one-tap access and supported push notifications. Follow these steps in Safari.';
+  $('iosInstallGuide').classList.remove('hidden');
  }else if(/Android/i.test(navigator.userAgent)){
   message='On Android: open the browser menu (⋮) and choose Add to Home screen or Install app. Confirm, then open TMC Portal from your Home Screen.';
  }else{
@@ -2138,7 +2140,7 @@ async function openNotificationSetup(){
  emailPromptShownFor=state.personId;
  setupPushPublicKey=null;setupEmailAvailable=setupEmailLoaded=false;
  $('notificationSetupForm').reset();resetSetupEmail();$('notificationSetupSkip').disabled=false;
- for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])$(id).checked=true;
+ for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush','setupInactivityEmail'])$(id).checked=true;
  $('notificationSetupDialog').showModal();
  await loadNotificationSetupOptions();
 }
@@ -2310,7 +2312,7 @@ $('leaders').addEventListener('change',async event=>{
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='response-note'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
@@ -2337,7 +2339,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
 $('leaders').addEventListener('toggle',async e=>{
  const details=e.target;if(!details.matches('details.cycle-history')||!details.open||details.dataset.loaded)return;
  const list=details.querySelector('.cycle-history-list');list.textContent='Loading…';details.dataset.loaded='loading';
- try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span><time datetime="${escapeHtml(c.cycle_started_at)}">${dateString(c.cycle_started_at)}</time> &ndash; <time datetime="${escapeHtml(c.ended_at)}">${dateString(c.ended_at)}</time></span><strong>${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
+ try{const data=await api(`/api/tasks/${details.dataset.taskId}/history`);if(!authenticated()||!details.isConnected)return;list.innerHTML=data.cycles.length?data.cycles.map(c=>`<div class="cycle-record"><span><time datetime="${escapeHtml(c.cycle_started_at)}">${dateString(c.cycle_started_at)}</time> &ndash; <time datetime="${escapeHtml(c.ended_at)}">${dateString(c.ended_at)}</time></span><strong><span class="${Number(c.progress_count)>=Number(c.goal_count)?'cycle-complete':'overdue-label'}">${Number(c.progress_count)>=Number(c.goal_count)?'Complete':'Incomplete'}</span> ${formatNumber(c.progress_count)} of ${formatNumber(c.goal_count)}</strong><span>${escapeHtml(c.person_name)}</span></div>`).join(''):'No past cycles.';details.dataset.loaded='true';}
  catch(error){if(authenticated()&&details.isConnected){list.textContent=error.message;delete details.dataset.loaded;}}
 },true);
 $('archiveToggle').addEventListener('toggle',()=>{if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}else{clearTimeout(archiveUndoTimer);archiveUndoTimer=null;}});
@@ -2512,3 +2514,48 @@ async function restorePortal(){
  }
 }
 restorePortal();
+
+
+var tourIndex=0,tourFirstActivation=false,adminDashboardPerson=null;
+const portalTourSteps=[
+ {icon:'heart',title:'Welcome to TMC',description:'The Moral Coalition brings young people together to promote Christian moral values, serve their communities, and grow in faith. We are glad you are here.',tip:'You can participate in person or remotely. Start at a pace that works for you.'},
+ {icon:'users',title:'Meet your organization',description:'TMC leadership coordinates events, membership, outreach, communications and volunteer opportunities. If you have a question, reach out to leadership through Member support or our community channels.',tip:'Read Leadership Roles & Responsibilities to learn who handles each area.'},
+ {icon:'home',title:'Your overview',description:'Your dashboard brings together current assignments, upcoming deadlines, unread announcements, new resources and upcoming events.',tip:'Use Overview to return here from anywhere in the portal.'},
+ {icon:'calendar',title:'Take part',description:'Open Events to RSVP or view upcoming gatherings. Get Involved lists volunteer opportunities. Assignments tracks the work assigned to you, including deadlines and progress.',tip:'Check your announcements regularly so you do not miss updates.'},
+ {icon:'folder',title:'Your membership and resources',description:'Find shared files in Resources, review Member Rules, view your membership card if eligible, and invite others through Recruitment. Use Polls & feedback to share your ideas.',tip:'Connect with the community through Socials and review the Getting started checklist.'},
+ {icon:'phone',title:'Keep the portal close',description:'Add TMC Portal to your Home Screen for quick access. Enable email and push notifications to stay informed about your assignments and announcements.',tip:'On an iPhone, install the portal from Safari before enabling push alerts. You can do this during notification setup.'}
+];
+const tourPaths={heart:'M12 21S3 15 3 8a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 7-9 13-9 13Z',users:'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M20 21v-2a4 4 0 0 0-3-4M17 3a4 4 0 0 1 0 8',home:'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',calendar:'M4 5h16v16H4ZM4 10h16M8 3v4M16 3v4M8 14h3M13 14h3',folder:'M3 6h7l2 2h9v12H3Z',phone:'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM10 18h4'};
+function renderPortalTour(){
+ const step=portalTourSteps[tourIndex];
+ $('tourPosition').textContent='Step '+(tourIndex+1)+' of '+portalTourSteps.length;
+ $('tourProgress').value=tourIndex+1;
+ $('tourTitle').textContent=tourIndex===0?'Welcome, '+(state.personName?.trim().split(/\s+/)[0]||'member')+'!':step.title;
+ $('tourDescription').textContent=step.description;$('tourTip').textContent=step.tip;
+ $('tourIllustration').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+tourPaths[step.icon]+'"/></svg>';
+ $('tourBack').disabled=tourIndex===0;$('tourNext').textContent=tourIndex===portalTourSteps.length-1?'Finish tour':'Next';
+}
+function openPortalTour(first=false){
+ if(!authenticated()||$('portalTourDialog').open)return;
+ tourFirstActivation=first;tourIndex=0;renderPortalTour();$('portalTourDialog').showModal();
+}
+function closePortalTour(){if($('portalTourDialog').open)$('portalTourDialog').close();}
+$('tourClose').addEventListener('click',closePortalTour);
+$('tourSkip').addEventListener('click',closePortalTour);
+$('tourBack').addEventListener('click',()=>{if(tourIndex>0){tourIndex--;renderPortalTour();}});
+$('tourNext').addEventListener('click',()=>{if(tourIndex===portalTourSteps.length-1)closePortalTour();else{tourIndex++;renderPortalTour();}});
+$('portalTourDialog').addEventListener('close',()=>{const first=tourFirstActivation;tourFirstActivation=false;if(first&&authenticated())void openNotificationSetup();});
+document.addEventListener('click',e=>{if(e.target.closest('[data-portal-tour]'))openPortalTour();else if(e.target.closest('[data-portal-install]'))openInstallHome();});
+function openAdminMemberDashboard(id){
+ if(!state.admin||!authenticated())return;
+ const person=state.people.find(p=>same(p.id,id));if(!person)return;
+ adminDashboardPerson=person.id;
+ $('adminMemberHeading').textContent=person.name+' — dashboard';
+ const current=state.tasks.filter(t=>same(t.person_id,id)&&t.status==='current'),future=state.tasks.filter(t=>same(t.person_id,id)&&t.status==='future');
+ const overdue=current.filter(overdueAt(Date.now()));
+ const row=t=>'<li><strong>'+escapeHtml(t.title)+'</strong>'+(t.goal_count?'<span class="muted"> · '+formatNumber(t.progress_count)+' of '+formatNumber(t.goal_count)+'</span>':'')+(overdue.includes(t)?' <span class="overdue-label">Overdue</span>':'')+'</li>';
+ $('adminMemberBody').innerHTML='<div class="admin-member-metrics">'+[['Current tasks',current.length],['Future tasks',future.length],['Overdue',overdue.length]].map(([label,n])=>'<div><strong>'+n+'</strong><span>'+label+'</span></div>').join('')+'</div><p class="muted">'+escapeHtml(person.is_active===false?'Inactive':person.has_password===false?'Awaiting activation':'Active')+'</p><h3>Current assignments</h3>'+(current.length?'<ul>'+current.map(row).join('')+'</ul>':'<p class="muted">No current assignments.</p>')+'<h3>Future assignments</h3>'+(future.length?'<ul>'+future.map(row).join('')+'</ul>':'<p class="muted">No future assignments.</p>');
+ $('adminMemberDashboard').showModal();
+}
+$('adminMemberEdit').addEventListener('click',()=>{if(!state.admin)return;const person=state.people.find(p=>same(p.id,adminDashboardPerson));$('adminMemberDashboard').close();if(person)openPerson(person);});
+$('adminMemberTasks').addEventListener('click',()=>{if(!state.admin)return;const person=state.people.find(p=>same(p.id,adminDashboardPerson));$('adminMemberDashboard').close();if(!person)return;state.mineOnly=false;state.peopleFilter='all';state.overdueOnly=false;state.upcomingOnly=false;state.view='current';$('peopleSearch').value=person.name;navigatePortal('tasks');render();});

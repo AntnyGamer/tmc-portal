@@ -138,7 +138,7 @@ test('personal sign-in does not reopen dismissed notification setup',async t=>{
  assert.equal(p.$('notificationSetupDialog').open,false);
 });
 
-test('activating an account opens notification setup even without configured email services',async t=>{
+test('activating an account opens the welcome tour before notification setup even without configured email services',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/activate'&&options?.method==='POST')
    return json({ok:true,admin:false,personId:'2',personName:'New Member',gateType:'other'});
@@ -154,6 +154,12 @@ test('activating an account opens notification setup even without configured ema
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
  assert.equal(p.client.state.stage,'member');
+ assert.equal(p.$('portalTourDialog').open,true);
+ assert.equal(p.$('notificationSetupDialog').open,false);
+ assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
+ p.$('tourNext').click();assert.match(p.$('tourTitle').textContent,/Meet your organization/);
+ p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
+ p.$('tourSkip').click();await turn();await turn();
  assert.equal(p.$('notificationSetupDialog').open,true);
  assert.equal(p.$('setupTasksEmail').checked,true);
  assert.equal(p.$('setupAnnouncementsPush').checked,true);
@@ -187,7 +193,7 @@ test('notification setup saves email and device push choices after a user click'
  assert.equal(p.$('notificationSetupMessage').textContent,'','Do not display the extra default instructional message');
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
   assert.equal(p.$(id).checked,true);
- assert.equal(p.$('setupInactivityEmail').checked,false,'inactivity reminders require a separate opt-in');
+ assert.equal(p.$('setupInactivityEmail').checked,true,'inactivity reminders are preselected but can be declined');
  p.$('setupInactivityEmail').checked=true;
  p.$('setupEmailAddress').value='member@example.org';
  p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
@@ -207,7 +213,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
  assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-intro'),null);
  assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'Email alerts require confirmation. Push alerts require notification permission. On iPhone, the site must be added to your Home Screen first.');
- assert.equal(p.$('setupInstallHome').classList.contains('small-btn'),true);
+ assert.equal(p.$('setupInstallHome').classList.contains('primary'),true);
  assert.equal(p.$('setupInstallHome').classList.contains('text-btn'),false);
  p.$('installHomeDialog').close();
  let prompted=0;
@@ -1147,7 +1153,7 @@ test('a new cycle reloads expanded history rather than reusing the old cycle cac
  let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[{cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:18,goal_count:35,person_name:'Synthetic Admin'}]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:18,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
  const before=p.$('leaders').querySelector('.cycle-history');before.dataset.loaded='true';before.querySelector('.cycle-history-list').textContent='Old cached history';before.open=true;
  data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].cycle_started_at='2026-11-14T12:00:00Z';data.tasks[0].progress_count=0;await p.client.reload({background:true});const after=p.$('leaders').querySelector('.cycle-history');after.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
- assert.equal(after.open,true);assert.match(after.textContent,/18 of 35/);assert.doesNotMatch(after.textContent,/Old cached history/);
+ assert.equal(after.open,true);assert.match(after.textContent,/Incomplete/);assert.match(after.textContent,/18 of 35/);assert.doesNotMatch(after.textContent,/Old cached history/);
 });
 
 test('repeat Done clicks remain blocked through a render and can retry after a failed request',async t=>{
@@ -4555,4 +4561,25 @@ test('retrying an event edit retains the expanded editor',async t=>{
  p.$('hubDialogContent').querySelector('[data-hub=edit-event]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('[data-hub=retry-page]').click();await turn();await turn();
  assert.equal(requests,2);assert.equal(p.$('hubDialogContent').querySelector('.hub-edit-event').open,true);
+});
+
+test('admins can open another member dashboard without switching identity',async t=>{
+ const p=await portal(t);p.activate();
+ p.client.state.tasks=[{id:'101',person_id:'1',title:'Private admin task',status:'current'},{id:'102',person_id:'2',title:'Member current task',status:'current',goal_count:3,progress_count:1},{id:'103',person_id:'2',title:'Member future task',status:'future'}];
+ p.client.render();p.$('leaders').querySelector('[data-action="memberdashboard"][data-id="2"]').click();
+ assert.equal(p.$('adminMemberDashboard').open,true);
+ assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);
+ assert.match(p.$('adminMemberBody').textContent,/Member current task/);
+ assert.match(p.$('adminMemberBody').textContent,/Member future task/);
+ assert.doesNotMatch(p.$('adminMemberBody').textContent,/Private admin task/);
+ assert.equal(p.client.state.personId,'1');
+ p.$('adminMemberTasks').click();assert.equal(p.$('peopleSearch').value,'Synthetic Member');
+ assert.equal(p.client.state.personId,'1');assert.equal(p.$('app').dataset.page,'tasks');
+});
+test('iPhone installation instructions show the visual Safari guide',async t=>{
+ const p=await portal(t);p.activate();
+ Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:'iPhone'});
+ p.$('installHomeButton').click();assert.equal(p.$('iosInstallGuide').classList.contains('hidden'),false);
+ assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
+ assert.equal(p.$('iosInstallGuide').querySelectorAll('li').length,3);
 });

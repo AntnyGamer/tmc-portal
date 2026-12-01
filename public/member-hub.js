@@ -883,7 +883,8 @@
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul class="hub-setup-list">${checklist}</ul></div>
-   ${details('Participation preferences',preferences)}
+   <div class="install-promo"><strong>New to TMC?</strong><p>Learn about our mission, leadership and ways to participate.</p><button type="button" class="small-btn" data-portal-tour>Take portal tour</button><button type="button" class="small-btn" data-portal-install>Add TMC Portal to Home Screen</button></div>
+    ${details('Participation preferences',preferences)}
    <p class="hub-setup-reminder muted">The setup checklist reminder appears on your dashboard during your first 30 days, until you finish the checklist.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;

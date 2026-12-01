@@ -17,7 +17,7 @@ Confirming a volunteer signup may create an assignment. Registration and assignm
 
 Account settings are shared across devices. Appearance can follow the device theme. The time-zone preference affects displayed times and new event/poll scheduling, not existing schedules or date-only deadlines. Task deadline editing uses device time. Password changes sign out all devices and clear push subscriptions, but preserve email preferences and history.
 
-Members can reopen their getting-started checklist, access Resources, and manage participation and recognition preferences. Polls allow one vote per account; anonymous polls show aggregate results after closing. Feedback and event proposals are visible only to their author and authorized moderators.
+Newly activated accounts see a skippable six-step welcome tour before notification setup. Members can replay the tour from Getting started, access Resources, and manage participation and recognition preferences. Administrators can open a read-only member dashboard from each person in Assignments without changing identity. Past repeating assignment cycles show Complete or Incomplete based on recorded goal progress. Polls allow one vote per account; anonymous polls show aggregate results after closing. Feedback and event proposals are visible only to their author and authorized moderators.
 
 ## Membership and recruitment
 
@@ -79,7 +79,7 @@ Test administrator, organizer and ordinary member access in staging, including D
 
 ### Optional inactivity reminders
 
-Members can opt in to a personalized email after seven days away from the portal in Settings > Email alerts or the first-time notification setup. The seven-day period starts when they enable reminders (after address verification if required); existing accounts are never opted in automatically. Only authenticated sign-ins, foreground visits and interactions count, not background notification polling. Interactions are reported with one-minute throttling and a best-effort keepalive request when leaving the page. A reminder is sent once per absence, with bounded retries if email delivery fails. A new visit begins a new inactivity period. Deactivation and turning off reminders stop delivery. Free hosting sleep can delay scheduled delivery until the service wakes.
+Members can opt in to a personalized email after seven days away from the portal in Settings > Email alerts or the first-time notification setup. The seven-day period starts when they enable reminders (after address verification if required); the first-time setup preselects this reminder, but saving is required and existing preferences are unchanged. Only authenticated sign-ins, foreground visits and interactions count, not background notification polling. Interactions are reported with one-minute throttling and a best-effort keepalive request when leaving the page. A reminder is sent once per absence, with bounded retries if email delivery fails. A new visit begins a new inactivity period. Deactivation and turning off reminders stop delivery. Free hosting sleep can delay scheduled delivery until the service wakes.
 
 Administrators can view each account?s recorded visit count and latest activity under Edit Person. A new visit counts after 30 minutes without recorded activity. Tracking begins at rollout, does not infer historical visits, and is independent of the optional reminder preference.
 

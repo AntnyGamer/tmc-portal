@@ -10,10 +10,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.280c67d59602.css">
- <script defer src="/assets/app.bfd2d791acc7.js"></script>
+ <link rel="stylesheet" href="/assets/style.9d60122f02aa.css">
+ <script defer src="/assets/app.6801d9ea900a.js"></script>
  <script defer src="/content-features.js?v=974802611aa5"></script>
- <script defer src="/member-hub.js?v=2a71d4fa36fd"></script>
+ <script defer src="/member-hub.js?v=c36ba086c1bc"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -184,8 +184,8 @@
      </section>
     </div>
     <div id="hubGettingStarted" class="hub-onboarding-tip hidden">
-     <div><strong>Getting started</strong><span id="hubDashboardSetupCount"></span></div>
-     <button type="button" class="small-btn" data-hub="onboarding">Open checklist</button>
+     <div><strong>Getting started</strong><span id="hubDashboardSetupCount"></span><span>Learn about TMC and set up your membership.</span></div>
+     <div class="onboarding-actions"><button type="button" class="small-btn" data-hub="onboarding">Open checklist</button><button type="button" class="primary" data-portal-tour>Take portal tour</button></div>
     </div>
     <nav class="hub-utility" aria-labelledby="hubToolsHeading">
      <h2 id="hubToolsHeading">Member tools</h2>
@@ -478,10 +478,10 @@
    </fieldset>
    <fieldset class="notification-setup-group">
     <legend>Inactivity reminders</legend>
-    <label class="admin-checkbox"><input id="setupInactivityEmail" type="checkbox"> Email after seven days away from the TMC Portal</label>
+    <label class="admin-checkbox"><input id="setupInactivityEmail" type="checkbox" checked> Email after seven days away from the TMC Portal</label>
    </fieldset>
    <p class="muted notification-setup-note"><span id="setupEmailConfirmation">Email alerts require confirmation. </span>Push alerts require notification permission. On iPhone, the site must be added to your Home Screen first.</p>
-   <button id="setupInstallHome" type="button" class="small-btn">Add TMC Portal to Home Screen</button>
+   <div class="install-promo"><strong>Keep TMC one tap away</strong><p>Open the portal directly from your Home Screen and receive push alerts on supported devices.</p><button id="setupInstallHome" type="button" class="primary">Add TMC Portal to Home Screen</button></div>
    <p id="notificationSetupMessage" class="muted" role="status"></p>
    <div class="form-actions notification-setup-actions">
     <button id="notificationSetupSkip" type="button" class="text-btn">Skip for now</button>
@@ -491,7 +491,7 @@
  </dialog>
  <dialog id="installHomeDialog" class="modal" aria-labelledby="installHomeHeading">
   <div class="dialog-heading"><h2 id="installHomeHeading">Add TMC Portal to Home Screen</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
-  <p id="installHomeInstructions" class="muted install-home-instructions"></p>
+  <p id="installHomeInstructions" class="muted install-home-instructions"></p><ol id="iosInstallGuide" class="ios-install-guide hidden"><li><span class="ios-guide-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V2m-4 4 4-4 4 4M8 10H5v12h14V10h-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Open Safari and tap Share</strong><p>Look for the square with an upward arrow in the toolbar or menu.</p></div></li><li><span class="ios-guide-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v10M7 12h10" stroke="currentColor" stroke-width="1.7"/></svg></span><div><strong>Choose Add to Home Screen</strong><p>Scroll down in the share menu if needed. If you see Open as Web App, leave it enabled.</p></div></li><li><span class="ios-guide-icon">Add</span><div><strong>Tap Add</strong><p>Open the TMC Portal icon on your Home Screen, sign in and enable notifications.</p></div></li></ol>
  </dialog>
  <dialog id="pushDialog" class="modal" aria-labelledby="pushHeading">
   <div class="dialog-heading"><h2 id="pushHeading">Push notifications</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
@@ -555,6 +555,6 @@
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add task</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Task</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time task. Repeating tasks reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  
- <div id="notice" class="notice hidden" role="status"></div>
+ <dialog id="portalTourDialog" class="modal" aria-labelledby="portalTourHeading"><div class="dialog-heading"><h2 id="portalTourHeading">Welcome to The Moral Coalition</h2><button type="button" class="close" id="tourClose" aria-label="Close tour">×</button></div><div class="tour-progress"><span id="tourPosition"></span><progress id="tourProgress" max="6" value="1"></progress></div><div class="tour-body"><div id="tourIllustration" class="tour-illustration" aria-hidden="true"></div><h3 id="tourTitle"></h3><p id="tourDescription"></p><p id="tourTip" class="muted"></p></div><div class="form-actions tour-actions"><button type="button" class="text-btn" id="tourSkip">Skip tour</button><button type="button" class="small-btn" id="tourBack">Back</button><button type="button" class="primary" id="tourNext">Next</button></div></dialog><dialog id="adminMemberDashboard" class="modal" aria-labelledby="adminMemberHeading"><div class="dialog-heading"><h2 id="adminMemberHeading">Member dashboard</h2><button type="button" class="close" data-close aria-label="Close">×</button></div><p class="muted">Administrator view · read-only. You remain signed in as yourself.</p><div id="adminMemberBody"></div><div class="form-actions"><button id="adminMemberEdit" type="button" class="small-btn">Edit person</button><button id="adminMemberTasks" type="button" class="primary">View assignments</button></div></dialog><div id="notice" class="notice hidden" role="status"></div>
 </body>
 </html>

@@ -125,7 +125,7 @@ async function syncApproved(pool,{apiKey,from,key,request=fetch,deliver=sendEmai
    if(!pending)continue;
    const url=publicPortalOrigin();
    await deliver({to:applicant.email,subject:'Activate your TMC Portal account',
-    text:`Your membership application has been approved.\n\nOpen ${url}/\nChoose Members & volunteers, select ${pending.name}, then choose account activation.\nYour activation code is ${pending.code} (expires at ${pending.expires.toISOString().replace('T',' ').slice(0,16)} UTC).\nCreate your own portal password.\nIf you applied using a referral link, your referral will be applied automatically when eligible.\n\nIf your code expires, contact TMC leadership for a new one.`,
+    text:`Your membership application has been approved.\n\nOpen ${url}/\nChoose Members & volunteers, select ${pending.name}, then find and click "Activate your account".\nYour activation code is ${pending.code} (expires at ${pending.expires.toISOString().replace('T',' ').slice(0,16)} UTC).\nCreate your own portal password.\nIf you applied using a referral link, your referral will be applied automatically when eligible.\n\nIf your code expires, contact TMC leadership for a new one.`,
     idempotencyKey:'wix-activation-'+applicant.id+'-'+(+pending.expires)});
    await pool.query('UPDATE wix_member_provisioning SET sent_at=NOW() WHERE wix_id=$1 AND expires_at=$2 AND sent_at IS NULL',[applicant.id,pending.expires]);
   }catch(error){console.error('Wix member provisioning failed:',error.code||error.name);}
