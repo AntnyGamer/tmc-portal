@@ -367,6 +367,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(made.status,201);
   const id=made.body.item.id;
   const path='events/'+id+'/recap';
+  const previewPath=path+'-photo';
+  assert.equal((await hub(previewPath,'events')).status,404);
+  assert.equal((await hub(previewPath,'member')).status,403);
   assert.equal((await hub(path,'events','PATCH',{description:'Too early',revision:1})).status,409);
   await database.query(`UPDATE hub_activities SET starts_at=NOW()-INTERVAL '2 hours',ends_at=NOW()-INTERVAL '1 minute' WHERE id=$1`,[id]);
   assert.equal((await hub(path,'member','PATCH',{description:'Unauthorized',revision:1})).status,403);
@@ -385,6 +388,17 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(detail.recap_description,'A successful gathering.');
   assert.equal(detail.has_photo,true);
   assert.equal(detail.has_recap_photo,true);
+  const preview=await fetch(origin+'/api/hub/'+previewPath,{headers:{Cookie:credentials.events}});
+  assert.equal(preview.status,200);
+  assert.equal(preview.headers.get('content-type'),'image/jpeg');
+  assert.equal(preview.headers.get('cache-control'),'private, no-store');
+  assert.equal(Buffer.from(await preview.arrayBuffer()).toString('base64'),photoData);
+  assert.equal((await hub(previewPath,'member')).status,403);
+  assert.equal((await hub(previewPath)).status,401);
+  await database.query('UPDATE hub_activities SET published=FALSE WHERE id=$1',[id]);
+  assert.equal((await hub(previewPath,'events')).status,200);
+  assert.equal((await fetch(origin+'/tmc-event-recap-photo/'+id)).status,404);
+  await database.query('UPDATE hub_activities SET published=TRUE WHERE id=$1',[id]);
   assert.notEqual((await hub('dashboard','events')).body.recap?.id,id);
   const publicItem=(await call('/tmc-events.json')).body.items.find(x=>x.id===id);
   assert.equal(publicItem.recap_description,detail.recap_description);
@@ -394,6 +408,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await database.query('SELECT item_id FROM hub_event_recap_snoozes WHERE item_id=$1',[id])).rowCount,0);
   assert.equal((await hub(path,'events','PATCH',{description:'Updated recap',revision:2,photo_data:''})).status,200);
   assert.equal((await fetch(origin+publicItem.recap_photo_url)).status,404);
+  assert.equal((await hub(previewPath,'events')).status,404);
   assert.equal((await fetch(origin+publicItem.recap_photo_url.replace('tmc-event-recap-photo','TMC-EVENT-RECAP-PHOTO'))).status,404);
   assert.equal((await fetch(origin+publicItem.photo_url)).status,200);
   await hub('events/'+id,'events','DELETE');

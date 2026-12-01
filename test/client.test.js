@@ -3926,6 +3926,9 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(picker.querySelectorAll('.hub-photo-file').length,2);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
+ assert.equal(picker.querySelector('[data-photo-resource]').hasAttribute('aria-pressed'),false);
+ assert.equal(picker.querySelector('[data-photo-resource] img'),null);
+ assert.equal(form.querySelector('[data-photo-preview]'),null);
  const remove=form.querySelector('[data-photo-remove]');
  assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'\u00d7');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
@@ -3936,18 +3939,56 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(saved.photo_data,'abc=');
 });
 
-test('recap photo removal uses an X and saves an empty photo',async t=>{
+test('recap photo previews, selection, inline count and removal',async t=>{
  const item={id:'83',title:'Completed event',revision:1,recap_description:'A great event.',has_recap_photo:true,published:true};
  let saved;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(!saved?{recap:item}:{})});
   if(url==='/api/hub/events/83/recap'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'eventfolder123',name:'Event photos',mimeType:'application/vnd.google-apps.folder'},{id:'examplephoto123',name:'Photo.png',mimeType:'image/png'},{id:'anotherphoto123',name:'Second.png',mimeType:'image/png'}]});
+  if(url==='/api/resources?scope=member&folder=eventfolder123')return json({configured:true,files:[{id:'examplephoto123',name:'Photo.png',mimeType:'image/png'}]});
+  if(/^\/api\/resources\/(examplephoto123|anotherphoto123)\/file\?scope=member$/.test(url))return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
  },{withHub:true});
+ p.w.createImageBitmap=async()=>({width:1200,height:600,close(){}});
+ p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){},drawImage(){}});
+ p.w.HTMLCanvasElement.prototype.toDataURL=()=> 'data:image/jpeg;base64,abc=';
  p.activate();await turn();await turn();
  const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
  const remove=popup.querySelector('[data-photo-remove]');
+ const description=popup.querySelector('textarea[name=description]');
+ const counter=popup.querySelector('[data-recap-count]');
+ assert.equal(counter.parentElement,description.parentElement);
+ assert.equal(counter.textContent,'14 / 120 characters');
+ description.value='Updated recap';
+ description.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(counter.textContent,'13 / 120 characters');
+ const preview=popup.querySelector('[data-photo-preview]');
+ assert.equal(preview.getAttribute('src'),'/api/hub/events/83/recap-photo');
+ const picker=popup.querySelector('[data-photo-resources]');
+ const toggled=new Promise(resolve=>picker.addEventListener('toggle',resolve,{once:true}));
+ picker.open=true;await toggled;await turn();
+ const first=picker.querySelector('[data-photo-resource="examplephoto123"]');
+ const second=picker.querySelector('[data-photo-resource="anotherphoto123"]');
+ const thumbnail=first.querySelector('img');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/examplephoto123/thumbnail?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/examplephoto123/preview?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));
+ assert.equal(first.querySelector('img'),null);
+ first.click();await turn();await turn();await turn();
+ assert.equal(first.getAttribute('aria-pressed'),'true');
+ assert.equal(second.getAttribute('aria-pressed'),'false');
+ assert.equal(preview.getAttribute('src'),'data:image/jpeg;base64,abc=');
+ second.click();await turn();await turn();await turn();
+ assert.equal(first.getAttribute('aria-pressed'),'false');
+ assert.equal(second.getAttribute('aria-pressed'),'true');
+ first.click();await turn();await turn();await turn();
+ picker.querySelector('[data-photo-folder="eventfolder123"]').click();await turn();await turn();
+ assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'true');
  assert.equal(remove.tagName,'BUTTON');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
+ assert.equal(preview.hidden,true);
+ assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'false');
  popup.querySelector('[type=submit]').click();await turn();await turn();
  assert.equal(saved.photo_data,'');assert.equal(popup.open,false);
 });

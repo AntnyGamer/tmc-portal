@@ -233,6 +233,12 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
     ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
   });
+  if (kind==='event') app.get(base+'/:id/recap-photo',...manager,async(req,res)=>{
+   const id=requiredId(req.params.id,safeId);
+   const {rows:[item]}=await pool.query("SELECT recap_photo_data AS photo FROM hub_activities WHERE id=$1 AND kind='event'",[id]);
+   if(!item?.photo)throw problem('This photo is unavailable.',404);
+   res.type('image/jpeg').set('Cache-Control','private, no-store').send(Buffer.from(item.photo,'base64'));
+  });
   if (kind==='event') app.patch(base+'/:id/recap', ...manager, async (req,res)=>{
    const id=requiredId(req.params.id,safeId),body=req.body||{};
    await transaction(pool,req.user,async(db,actor)=>{
