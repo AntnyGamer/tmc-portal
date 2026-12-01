@@ -1082,12 +1082,19 @@ function openProgress(t){
  if(!$('progressDialog').open)$('progressDialog').showModal();$('progressCount').focus();$('progressCount').select();
 }
 function showError(id,e){$(id).textContent=e.message||String(e);}
-document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{
- const dialog=b.closest('dialog');
- if(dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)return;
- if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');else dialog.close();
+function dismissDialog(dialog){
+ if((dialog.id==='changePasswordDialog'&&$('changePasswordSave').disabled)||
+    (dialog.id==='notificationSetupDialog'&&setupWriting))return;
+ if(dialog.id==='portalTourDialog')closePortalTour();
+ else if(dialog.hasAttribute('data-portal-panel'))navigatePortal('home');
+ else dialog.close();
+}
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>dismissDialog(b.closest('dialog'))));
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
+ if(e.target!==d||d.hasAttribute('data-portal-panel'))return;
+ const bounds=d.getBoundingClientRect();
+ if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
-document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target!==d||d.hasAttribute('data-portal-panel')||(d.id==='changePasswordDialog'&&$('changePasswordSave').disabled))return;const bounds=d.getBoundingClientRect();if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)d.close();}));
  $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
@@ -2220,6 +2227,7 @@ function resetNotificationSetup(){
 function syncSetupControls(){
  $('notificationSetupSave').disabled=setupLoading||setupWriting;
  $('notificationSetupSkip').disabled=setupWriting;
+ $('notificationSetupDialog').querySelector('[data-close]').disabled=setupWriting;
  $('setupInstallHome').disabled=setupWriting;
  for(const input of $('notificationSetupForm').querySelectorAll('input'))input.disabled=!setupEmailOptions||setupWriting;
 }

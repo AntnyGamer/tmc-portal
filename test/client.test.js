@@ -159,7 +159,12 @@ test('activating an account opens the welcome tour before notification setup eve
  assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
  p.$('tourNext').click();assert.match(p.$('tourTitle').textContent,/Meet your organization/);
  p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
- p.$('tourSkip').click();await turn();await turn();
+ p.$('tourNext').click();p.$('tourNext').click();
+ assert.ok(p.w.document.querySelector('.tour-target'));
+ p.$('portalTourDialog').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:-1}));
+ await turn();await turn();
+ assert.equal(p.$('portalTourDialog').open,false);
+ assert.equal(p.w.document.querySelector('.tour-target'),null);
  assert.equal(p.$('notificationSetupDialog').open,true);
  assert.equal(p.$('setupTasksEmail').checked,true);
  assert.equal(p.$('setupAnnouncementsPush').checked,true);
@@ -4673,6 +4678,12 @@ test('saving cannot race a pending Skip in notification setup',async t=>{
  const cancel=new p.w.Event('cancel',{cancelable:true});
  p.$('notificationSetupDialog').dispatchEvent(cancel);
  assert.equal(cancel.defaultPrevented,true);
+ const dialog=p.$('notificationSetupDialog');
+ const close=dialog.querySelector('[data-close]');
+ assert.equal(close.disabled,true);
+ close.click();
+ dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:-1}));
+ assert.equal(dialog.open,true);
  await turn();assert.equal(posted,0);
  finishSkip(json({ok:true}));await turn();await turn();
  assert.equal(p.$('notificationSetupDialog').open,false);
