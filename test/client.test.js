@@ -260,7 +260,7 @@ test('person editor uses adjacent first and last name fields and recombines the 
 
 
 test('push notifications require an explicit click and save choices for this device',async t=>{
- let permissionRequests=0,saved=null,finishDisable,unsubscribed=0;
+ let permissionRequests=0,saved=null,finishDisable,unsubscribed=0,holdStatus=false,finishStatus;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>{unsubscribed++;return true;}};
  const registration={pushManager:{
@@ -273,8 +273,10 @@ test('push notifications require an explicit click and save choices for this dev
    saved=JSON.parse(options.body);return json({subscribed:true});
   }
   if(url==='/api/push/subscription'&&options?.method==='DELETE')return new Promise(resolve=>{finishDisable=resolve;});
-  if(url==='/api/push/status')return json({configured:true,subscribed:!!saved,
-   tasksEnabled:true,announcementsEnabled:false});
+  if(url==='/api/push/status'){
+   if(holdStatus)return new Promise(resolve=>{finishStatus=resolve;});
+   return json({configured:true,subscribed:!!saved,tasksEnabled:true,announcementsEnabled:false});
+  }
   if(url==='/api/hub/onboarding/notifications')return json({steps:['notifications']});
   return undefined;
  });
@@ -294,6 +296,15 @@ test('push notifications require an explicit click and save choices for this dev
  assert.match(p.$('pushMessage').textContent,/enabled/);
  assert.equal(p.$('pushEnable').textContent,'Save choices');
  assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
+ p.$('pushDialog').close();holdStatus=true;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(typeof finishStatus,'function');
+ p.$('pushDialog').close();holdStatus=false;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ p.$('pushAnnouncements').checked=true;
+ finishStatus(json({configured:true,subscribed:true,tasksEnabled:false,announcementsEnabled:false}));await turn();await turn();
+ assert.equal(p.$('pushTasks').checked,true);
+ assert.equal(p.$('pushAnnouncements').checked,true);
  p.$('pushDisable').click();await turn();
  assert.equal(p.$('pushEnable').disabled,true);
  assert.equal(p.$('pushDisable').disabled,true);

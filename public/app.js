@@ -2131,23 +2131,25 @@ async function currentPushSubscription(){
   ]);
  }finally{clearTimeout(timer);}
 }
+let pushLoadRevision=0;
 async function loadPhoneNotifications(){
  if(!authenticated())return;
- const version=sessionVersion;
+ const version=sessionVersion,revision=++pushLoadRevision;
+ const current=()=>version===sessionVersion&&revision===pushLoadRevision&&$('pushDialog').open;
  $('pushEnable').disabled=true;$('pushDisable').classList.add('hidden');
  pushStatus('Checking this device…');
  try{
   const config=await api('/api/push');
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   if(!config.configured){pushStatus('Push notifications are not configured on the server yet.');return;}
   pushPublicKey=config.publicKey;
   if(!pushSupported()){pushStatus('This browser does not support push notifications. On iPhone, open the portal from its Home Screen icon.');return;}
   const {subscription}=await currentPushSubscription();
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   if(Notification.permission==='denied'){pushStatus('Notifications are blocked. Allow them in your phone or browser settings.');return;}
   if(!subscription){pushStatus('Notifications are off on this device.');$('pushEnable').disabled=false;return;}
   const status=await api('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:subscription.endpoint})});
-  if(version!==sessionVersion||!$('pushDialog').open)return;
+  if(!current())return;
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
@@ -2155,7 +2157,7 @@ async function loadPhoneNotifications(){
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
   pushStatus(status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
- }catch(error){if(version===sessionVersion&&$('pushDialog').open)pushStatus(error.message);}
+ }catch(error){if(current())pushStatus(error.message);}
 }
 let pushWriting=false;
 function setPushWriting(writing){
