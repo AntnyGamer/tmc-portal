@@ -260,9 +260,9 @@ test('person editor uses adjacent first and last name fields and recombines the 
 
 
 test('push notifications require an explicit click and save choices for this device',async t=>{
- let permissionRequests=0,saved=null;
+ let permissionRequests=0,saved=null,finishDisable,unsubscribed=0;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
- const subscription={endpoint,unsubscribe:async()=>true};
+ const subscription={endpoint,unsubscribe:async()=>{unsubscribed++;return true;}};
  const registration={pushManager:{
   getSubscription:async()=>saved?subscription:null,
   subscribe:async()=>subscription
@@ -272,6 +272,7 @@ test('push notifications require an explicit click and save choices for this dev
   if(url==='/api/push/subscription'&&options?.method==='POST'){
    saved=JSON.parse(options.body);return json({subscribed:true});
   }
+  if(url==='/api/push/subscription'&&options?.method==='DELETE')return new Promise(resolve=>{finishDisable=resolve;});
   if(url==='/api/push/status')return json({configured:true,subscribed:!!saved,
    tasksEnabled:true,announcementsEnabled:false});
   if(url==='/api/hub/onboarding/notifications')return json({steps:['notifications']});
@@ -293,6 +294,17 @@ test('push notifications require an explicit click and save choices for this dev
  assert.match(p.$('pushMessage').textContent,/enabled/);
  assert.equal(p.$('pushEnable').textContent,'Save choices');
  assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
+ p.$('pushDisable').click();await turn();
+ assert.equal(p.$('pushEnable').disabled,true);
+ assert.equal(p.$('pushDisable').disabled,true);
+ assert.equal(typeof finishDisable,'function');
+ p.$('pushEnable').click();assert.equal(permissionRequests,1);
+ p.client.screen('locked');p.activate();
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushDisable').disabled,false);
+ finishDisable(json({ok:true}));await turn();
+ assert.equal(unsubscribed,0);
+ assert.equal(p.$('pushEnable').disabled,false);
 });
 
 test('the member and volunteer sign-in filters names by letter',async t=>{

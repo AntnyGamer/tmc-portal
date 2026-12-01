@@ -381,7 +381,7 @@ function clearPrivateData(){
  memberResourcesRequest=null;
  resetResourceListing();
  $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryList').replaceChildren();$('resourcesHistoryPanel').open=false;
- $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;
+ $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;setPushWriting(false);
  $('notificationSetupDialog').close();resetNotificationSetup();
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  resetPortalTour();clearAdminMemberDashboard();
@@ -2156,18 +2156,24 @@ async function loadPhoneNotifications(){
   pushStatus(status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
  }catch(error){if(version===sessionVersion&&$('pushDialog').open)pushStatus(error.message);}
 }
+let pushWriting=false;
+function setPushWriting(writing){
+ pushWriting=writing;
+ $('pushEnable').disabled=$('pushDisable').disabled=writing;
+}
 $('pushSettingsButton').addEventListener('click',()=>{
- if(!authenticated())return;
+ if(!authenticated()||$('pushDialog').open)return;
+ if(pushWriting){$('pushDialog').showModal();return;}
  pushPublicKey=null;
  $('pushEnable').textContent='Enable notifications';
  $('pushTasks').checked=true;$('pushAnnouncements').checked=false;$('pushHub').checked=false;
  $('pushDialog').showModal();void loadPhoneNotifications();
 });
 $('pushEnable').addEventListener('click',async()=>{
- if(!authenticated()||!pushSupported()||!pushPublicKey)return;
- const version=sessionVersion,button=$('pushEnable'),publicKey=pushPublicKey;
+ if(!authenticated()||!pushSupported()||!pushPublicKey||pushWriting||$('pushEnable').disabled)return;
+ const version=sessionVersion,publicKey=pushPublicKey;
  const choices={tasksEnabled:$('pushTasks').checked,announcementsEnabled:$('pushAnnouncements').checked,hubEnabled:$('pushHub').checked};
- button.disabled=true;
+ setPushWriting(true);
  try{
   // Invoke permission directly from the user's click (required on iOS).
   const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
@@ -2190,11 +2196,11 @@ $('pushEnable').addEventListener('click',async()=>{
   pushStatus('Push notifications are enabled. You can close the portal.');
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion)setPushWriting(false);}
 });
 $('pushDisable').addEventListener('click',async()=>{
- if(!authenticated()||!pushSupported())return;
- const version=sessionVersion,button=$('pushDisable');button.disabled=true;
+ if(!authenticated()||!pushSupported()||pushWriting||$('pushDisable').disabled)return;
+ const version=sessionVersion;setPushWriting(true);
  try{
   const {subscription}=await currentPushSubscription();
   if(version!==sessionVersion)return;
@@ -2208,7 +2214,7 @@ $('pushDisable').addEventListener('click',async()=>{
   pushStatus('Notifications are off on this device.');
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
- finally{if(version===sessionVersion)button.disabled=false;}
+ finally{if(version===sessionVersion)setPushWriting(false);}
 });
 function resetSetupEmail(email=''){
  const existing=Boolean(email);
