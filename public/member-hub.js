@@ -398,7 +398,9 @@
   if(recapDialog.open)return;
   recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2></div><p><strong>'+esc(item.title)+'</strong></p>'+
    '<p class="muted">Tell us what happened at this event. Use a photo taken at the event, rather than the promotional image. Recaps for public events appear on the website.</p>'+
-   form('recap',textarea('description','End description',item.recap_description,120,true)+'<output class="hub-character-count" data-recap-count></output>'+
+   form('recap','<label for="recapDescription">End description</label><div class="hub-recap-description">'+
+    '<textarea id="recapDescription" name="description" maxlength="120" rows="3" required aria-describedby="recapCount">'+esc(item.recap_description)+'</textarea>'+
+    '<output id="recapCount" for="recapDescription" class="hub-character-count" data-recap-count aria-live="off"></output></div>'+
     photoEditor({id:item.id,has_photo:item.has_recap_photo},true)+hidden('revision',item.revision)+
     '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id)+
    '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>';
@@ -446,11 +448,11 @@
  });
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {
-  const existing=item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/'+(recap?'recap-photo':'photo'):'';
+  const existing=recap&&item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/recap-photo':'';
   return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
    '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
    '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>&times;</button></div>'+
-   '<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>'+
+   (recap?'<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>':'')+
    '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
    '<details class="hub-details" data-photo-resources><summary>Choose from shared Resources</summary><div data-photo-list></div></details></div>';
  }
@@ -473,11 +475,13 @@
   }finally{image.close();}
  }
  function syncPhotoHighlight(form){
+  if(form.dataset.hubForm!=='recap')return;
   const selected=photoSelections.get(form)?.resourceId;
   for(const row of form.querySelectorAll('[data-photo-resource]'))row.setAttribute('aria-pressed',String(row.dataset.photoResource===selected));
  }
  function setPhotoPreview(form,src=''){
   const preview=form.querySelector('[data-photo-preview]');
+  if(!preview)return;
   preview.hidden=!src;
   if(src)preview.src=src;else preview.removeAttribute('src');
  }
@@ -524,11 +528,12 @@
      (index===path.length-1?'<span aria-current="location">'+name+'</span>':
       '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
    }).join('')+'</nav>';
-   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(isFolder?'':' aria-pressed="false"')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
-    (isFolder?'':'<span class="hub-photo-thumbnail">')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
+   const recap=panel.closest('form').dataset.hubForm==='recap';
+   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(recap&&!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
+    (recap&&!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
     (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
      '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
-    '</svg>'+(isFolder?'':'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"></span>')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
+    '</svg>'+(recap&&!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
    list.innerHTML=nav+
     (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
      '<p class="muted">No compatible photos here.</p>')+
@@ -537,11 +542,11 @@
    syncPhotoHighlight(panel.closest('form'));
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
- for(const root of [content,recapDialog]){
- root.addEventListener('error',event=>{
+ recapDialog.addEventListener('error',event=>{
   if(event.target.matches?.('.hub-photo-thumbnail img'))event.target.remove();
   else if(event.target.matches?.('[data-photo-preview]'))event.target.hidden=true;
  },true);
+ for(const root of [content,recapDialog]){
  root.addEventListener('toggle',event=>{
   const panel=event.target;
   if(!panel.matches('[data-photo-resources]')||!panel.open)return;
@@ -570,8 +575,9 @@
   if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
-  form.querySelector('[data-photo-upload]').value='';
-  const pending=beginPhotoSelection(form,'Loading shared photo...',target.dataset.photoResource);
+  const recap=form.dataset.hubForm==='recap';
+  if(recap)form.querySelector('[data-photo-upload]').value='';
+  const pending=beginPhotoSelection(form,'Loading shared photo...',recap?target.dataset.photoResource:undefined);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
