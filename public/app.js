@@ -2188,6 +2188,7 @@ $('pushEnable').addEventListener('click',async()=>{
   $('pushEnable').textContent='Save choices';
   $('pushDisable').classList.remove('hidden');
   pushStatus('Push notifications are enabled. You can close the portal.');
+  void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
@@ -2205,6 +2206,7 @@ $('pushDisable').addEventListener('click',async()=>{
   if(version!==sessionVersion)return;
   $('pushDisable').classList.add('hidden');$('pushEnable').textContent='Enable notifications';
   pushStatus('Notifications are off on this device.');
+  void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)button.disabled=false;}
 });
@@ -2357,7 +2359,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
    $('notificationSetupMessage').textContent=warnings.join(' ');
   }else{
    state.needsEmailPrompt=false;
-   if(emailResult||pushSaved)void recordNotificationsSetup();
+   if(emailResult||pushSaved||(!emailRequested&&!pushRequested))void recordNotificationsSetup();
    $('notificationSetupDialog').close();
    notice(warnings.join(' ')||(emailResult?.pending?
     'Notification choices saved. Check your email to verify alerts.':'Notification choices saved.'));
@@ -2824,8 +2826,9 @@ document.addEventListener('click',event=>{
  }
 });
 async function recordNotificationsSetup(){
+ const version=sessionVersion;
  try{await api('/api/hub/onboarding/notifications',{method:'PATCH',body:JSON.stringify({complete:true})});
-  window.TMCHub?.refreshChecklist();
+  if(version===sessionVersion)window.TMCHub?.refreshChecklist();
  }catch{}
 }
 const adminDashboard=$('adminMemberDashboard');

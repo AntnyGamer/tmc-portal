@@ -274,6 +274,7 @@ test('push notifications require an explicit click and save choices for this dev
   }
   if(url==='/api/push/status')return json({configured:true,subscribed:!!saved,
    tasksEnabled:true,announcementsEnabled:false});
+  if(url==='/api/hub/onboarding/notifications')return json({steps:['notifications']});
   return undefined;
  });
  p.w.PushManager=class{};
@@ -291,6 +292,7 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(saved.announcementsEnabled,true);
  assert.match(p.$('pushMessage').textContent,/enabled/);
  assert.equal(p.$('pushEnable').textContent,'Save choices');
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
 });
 
 test('the member and volunteer sign-in filters names by letter',async t=>{
