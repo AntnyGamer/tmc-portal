@@ -847,8 +847,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-onboarding-tip p{font-size:13px;color:var(--hub-muted);margin:0 0 4px}
 .hub-onboarding-tip progress,.tour-progress progress{width:100%;height:8px;accent-color:#754481}
 .hub-onboarding-tip progress{max-width:14rem}
-.onboarding-actions{display:flex!important;align-items:center;flex-wrap:wrap;gap:8px}
-.onboarding-actions button,.tour-actions button,.admin-member-actions button{min-height:44px}
 .install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:12px 0}
 .install-promo[hidden]{display:none}
 .install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}
@@ -893,7 +891,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .tour-sources{display:flex;gap:8px 14px;flex-wrap:wrap;font-size:13px;font-weight:600;margin:9px 0}
 .tour-sources[hidden]{display:none}
 .tour-sources a,#iosInstallHelp a{color:inherit;text-decoration:underline;text-underline-offset:3px}
-.tour-actions,.admin-member-actions{flex-wrap:wrap;gap:8px}
 .tour-target{outline:3px solid #9844b6!important;outline-offset:-3px}
 .portal-sidebar .tour-target{outline-color:#f8d8ff!important;background:#654477}
 .person h2 .person-dashboard-link{font:inherit;min-height:36px;text-align:left;overflow-wrap:anywhere}
@@ -924,7 +921,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  .safari-address{padding-inline:4px;font-size:10px}
  .safari-sheet strong{font-size:10px}
  .safari-confirm>span:last-child{font-size:9px}
- .admin-member-actions .primary{margin-left:0}
  .cycle-record{grid-template-columns:1fr}
  .cycle-record strong{justify-content:flex-start;text-align:left}
 }
@@ -980,7 +976,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-dashboard-link{padding:5px 9px}
 #tourVisit{min-height:44px}
 #tourVisit:not([hidden]){margin:2px 0 4px}
-#tourSkip{margin-inline-end:auto}
 :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{
  position:sticky;top:0;z-index:1;gap:10px;background:#fff;padding-bottom:8px;margin-bottom:6px;
 }
@@ -988,15 +983,48 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #installHomeDialog .close{min-width:38px;min-height:38px}
 @media(max-width:380px){
  .ios-install-guide li{grid-template-columns:minmax(81px,.65fr) minmax(0,1fr);padding:8px}
- .tour-actions{gap:6px}
- .tour-actions button{padding-inline:9px}
 }
 
 dialog button.close{border:2px solid var(--control-edge);border-radius:8px;background:var(--control-fill);color:var(--control-text)}
 dialog button.close:is(:hover,:focus-visible){border-color:var(--control-focus);background:var(--control-hover)}
 button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;min-height:36px}
+
+/* Related actions share tracks and can reflow as the available width changes. */
+:is(
+ .form-actions:has(>button:not([hidden],.hidden)~button:not([hidden],.hidden)),
+ .onboarding-actions,
+ .hub-tools:has(>:is(button,a)~:is(button,a)):not(:has(>:is(.icon-control,:not(button,a))))
+){
+ display:var(--action-display,grid);
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--action-width,7rem)),1fr));
+ align-items:stretch;
+ gap:8px;
+}
+:is(.form-actions,.onboarding-actions,.hub-tools)>:is(button,a):not(.icon-control){
+ min-width:0;
+ min-height:44px;
+ line-height:1.3;
+}
+:is(
+ .form-actions:has(>button:not([hidden],.hidden)~button:not([hidden],.hidden)),
+ .onboarding-actions,
+ .hub-tools:has(>:is(button,a)~:is(button,a)):not(:has(>:is(.icon-control,:not(button,a))))
+)>:is(button,a):not([hidden]){
+ display:flex;align-items:center;justify-content:center;text-align:center;
+ margin:0;padding:8px var(--action-padding-inline,9px);font-size:13px;
+ white-space:normal;overflow-wrap:anywhere;
+}
+:is(.form-actions,.onboarding-actions,.hub-tools)>:is(button,a)[hidden]{display:none}
+.tour-actions{--action-width:4.5rem}
+.admin-member-actions{--action-width:6rem}
+.onboarding-actions{width:min(100%,22rem)}
+.task-scope>.small-btn{flex:0 1 7rem;min-height:44px}
 @media(max-width:440px){
- .admin-member-actions{position:sticky;bottom:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 0 2px;background:#fff}
+ .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:#fff;flex-wrap:wrap}
+ .admin-member-actions>button{flex:1 1 auto}
  :root[data-theme=dark] .admin-member-actions{background:#24202b}
- .admin-member-actions .primary{grid-column:1/-1;width:100%}
+}
+@media(max-width:370px){
+ .admin-member-actions{--action-display:grid}
+ .admin-member-actions .primary{grid-column:1/-1}
 }
