@@ -64,7 +64,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .account-menu-area{position:relative;flex:none}
 .account-menu-button{display:flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:#5f3a69}
 .account-menu-button:hover,.account-menu-button[aria-expanded="true"]{background:#f2edf5;border-color:#e8ddea}
-.account-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:30;width:180px;padding:5px;background:#fff;border:1px solid #e7dfea;border-radius:9px;box-shadow:0 9px 25px #25132b24}
+.account-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:30;padding:5px;background:#fff;border:1px solid #e7dfea;border-radius:9px;box-shadow:0 9px 25px #25132b24}
 .account-menu-item{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;min-height:39px;padding:9px 11px;border:0;border-radius:6px;background:transparent;color:#432b4b;font-size:13px;font-weight:500;text-align:left;text-decoration:none;cursor:pointer}
 .account-menu-item:hover,.account-menu-item:focus-visible{background:#f5f0f7;text-decoration:none}
 .account-menu-lock{color:#6a4b6e}
@@ -79,7 +79,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 
 .header-actions{min-width:0}.signed-in{flex:0 1 auto;min-width:0}.account-menu{width:205px}
 
-.task-response select{width:auto;max-width:110px;min-height:30px;padding:4px 6px;font-size:11px;color:#65416f;border:1px solid #e1d8e7;border-radius:6px;background:#fff}.response-label{display:inline-block;margin-left:7px;color:#794775;font-size:11px;font-weight:650}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.task-response select{width:auto;max-width:110px;padding:4px 6px;font-size:11px;color:#65416f;border:1px solid #e1d8e7;border-radius:6px;background:#fff}.response-label{display:inline-block;margin-left:7px;color:#794775;font-size:11px;font-weight:650}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 .resources-toolbar{display:flex;gap:8px;margin-bottom:12px}
 .resource-info{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -937,6 +937,14 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:2px;border-color:var(--control-edge)}
 :is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
 .person-dashboard-link{padding:5px 9px}
+.person-actions{flex-wrap:wrap;justify-content:flex-end}
+.assignment-collapse{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.assignment-collapse[aria-expanded="true"] .ui-arrow{transform:rotate(90deg)}
+@media(pointer:coarse){.assignment-collapse{min-height:44px}}
+@media(max-width:520px){
+ .person-head{flex-wrap:wrap}
+ .person-actions{justify-content:flex-start;max-width:100%}
+}
 #tourVisit{min-height:44px}
 #tourVisit:not([hidden]){margin:2px 0 4px}
 :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{

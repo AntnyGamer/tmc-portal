@@ -36,7 +36,7 @@ test('creates, updates and cancels only portal-owned Google events',async()=>{
   if(method==='POST'){stored={...body,etag:'v1'};return stored;}
   assert.equal(id,stored.id);assert.equal(etag,stored.etag);
   if(method==='PATCH'){stored={...stored,...body,etag:'v2'};return stored;}
-  if(method==='DELETE'){stored=null;return;}
+  if(method==='DELETE')stored=null;
  };
  await syncEvent(request,calendar,row);
  assert.deepEqual(calls,['GET','POST']);
@@ -115,7 +115,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
    remote.set(data.id,{...data,etag:'1'});return remote.get(data.id);
   }
   if(method==='PATCH'){remote.set(id,{...remote.get(id),...data});return remote.get(id);}
-  if(method==='DELETE'){remote.delete(id);return;}
+  if(method==='DELETE')remote.delete(id);
  };
  const tick=()=>syncPending(pool,calendar,request,()=>{});
  await tick();

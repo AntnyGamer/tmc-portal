@@ -379,13 +379,33 @@ test('administrators can filter people by area and reset the filter on Lock',asy
  admin.people=[{id:'1',name:'A Leader',portal_type:'leadership',roles:['President']},{id:'2',name:'A Member',portal_type:'other',other_label:'member',roles:[]},{id:'3',name:'A Volunteer',portal_type:'other',other_label:'volunteer',roles:[]}];
  admin.tasks=[{id:'101',person_id:'1',title:'Leadership task',status:'current'},{id:'102',person_id:'2',title:'Member task',status:'current'},{id:'103',person_id:'3',title:'Volunteer task',status:'current'}];
  p.client.render();assert.equal(p.$('leaders').querySelectorAll('section.person').length,3);
+ const toggle=()=>p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="2"]');
+ assert.equal(toggle().getAttribute('aria-expanded'),'true');
+ assert.match(toggle().textContent,/1 assignment/);
+ toggle().focus();toggle().click();
+ assert.equal(toggle().getAttribute('aria-expanded'),'false');
+ assert.equal(p.$('person-assignments-2').classList.contains('hidden'),true);
+ assert.equal(p.$('person-assignments-1').classList.contains('hidden'),false);
+ p.client.render();
+ assert.equal(p.w.document.activeElement,toggle());
+ assert.equal(toggle().getAttribute('aria-expanded'),'false');
  assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),false);
  p.$('areaFilter').value='other';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Member','A Volunteer']);
  assert.ok(p.$('leaders').textContent.includes('Volunteer'));assert.ok(p.$('leaders').textContent.includes('Member'));
+ assert.equal(p.$('person-assignments-2').classList.contains('hidden'),true);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(toggle(),null);
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').textContent,'No future assignments');
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').classList.contains('portal-empty-state'),true);
+ p.w.document.querySelector('[data-view="current"]').click();
+ assert.equal(toggle().getAttribute('aria-expanded'),'false');
+ toggle().click();assert.equal(p.$('person-assignments-2').classList.contains('hidden'),false);toggle().click();
  p.$('areaFilter').value='leadership';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Leader You']);
  await p.client.lockPortal();assert.equal(admin.peopleFilter,'all');
+ p.activate();admin.tasks=[{id:'102',person_id:'2',title:'Member task',status:'current'}];p.client.render();
+ assert.equal(toggle().getAttribute('aria-expanded'),'true');
  p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
 });
 
@@ -1603,11 +1623,11 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
- assert.equal(manage.open,true);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
  const edit=card.querySelector('.hub-edit-event');
- assert.equal(edit.open,true);assert.equal(edit.parentElement,manage);
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
- assert.equal(manage.querySelectorAll('form[data-hub-form="activity"]').length,1);
+ assert.equal(card.querySelectorAll('form[data-hub-form="activity"]').length,1);
  p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
  assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);
@@ -1813,6 +1833,12 @@ test('a notification link after sign-in uses the in-flight overview and opens th
  assert.equal(p.client.state.view,'future');
  assert.equal(p.requests.filter(request=>request.url==='/api/overview?active=1').length,1);
  assert.equal(p.requests.some(request=>request.url.startsWith('/api/tasks/')),false);
+ p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="1"]').click();
+ assert.equal(p.$('person-assignments-1').classList.contains('hidden'),true);
+ p.w.location.hash='';await turn();
+ p.w.location.hash='#task-204';await turn();await turn();
+ assert.equal(p.$('person-assignments-1').classList.contains('hidden'),false);
+ assert.equal(p.w.document.activeElement,p.$('assignment-204'));
 });
 
 test('assignment notices open completed tasks in their archive and handle inaccessible targets',async t=>{
@@ -1870,7 +1896,7 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.match(p.$('hubDialogContent').textContent,/Member orientation/);
  p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="going"]').click();
  await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/Your response · Going/);
+ assert.match(p.$('hubDialogContent').textContent,/Your response: Going/);
  await p.client.lockPortal();
  assert.equal(p.$('hubDialogContent').textContent,'');
  assert.equal(p.$('hubEvents').textContent,'');
@@ -2801,8 +2827,7 @@ test('first-time member can activate account using a one-time code without an ad
 });
 
 test('admin can issue activation code and deactivate member without deleting profile',async t=>{
- const requests=[];
- const p=await portal(t,(url,opts)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/people/2/activation')return json({code:'A'.repeat(32),expiresAt:new Date().toISOString()});
   if(url==='/api/people/2/active')return json({ok:true,active:false});
   if(url==='/api/overview?active=1')return json({ranks:['President'],people:[
@@ -3860,7 +3885,7 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
   if(url==='/api/hub/events/42')return json({item,canManage:true});
  },{withHub:true});
  p.w.location.hash='#event-42';p.activate();await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/Organizer time zone · New York \(EST\)/);
+ assert.match(p.$('hubDialogContent').textContent,/Organizer time zone: New York \(EST\)/);
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  const picker=editor.elements.time_zone;
  assert.equal(picker.tagName,'SELECT');assert.equal(picker.value,'America/New_York');
@@ -4617,7 +4642,9 @@ test('retrying an event edit retains the expanded editor',async t=>{
 test('admins can open another member dashboard without switching identity',async t=>{
  const p=await portal(t);p.activate();
  p.client.state.tasks=[{id:'101',person_id:'1',title:'Private admin task',status:'current'},{id:'102',person_id:'2',title:'Member current task',status:'current',goal_count:3,progress_count:1},{id:'103',person_id:'2',title:'Member future task',status:'future'}];
- p.client.render();p.$('leaders').querySelector('[data-action="memberdashboard"][data-id="2"]').click();
+ p.client.render();p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="2"]').click();
+ assert.equal(p.$('person-assignments-2').classList.contains('hidden'),true);
+ p.$('leaders').querySelector('[data-action="memberdashboard"][data-id="2"]').click();
  assert.equal(p.$('adminMemberDashboard').open,true);
  assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);
  assert.match(p.$('adminMemberBody').textContent,/Member current task/);
@@ -4625,6 +4652,7 @@ test('admins can open another member dashboard without switching identity',async
  assert.doesNotMatch(p.$('adminMemberBody').textContent,/Private admin task/);
  assert.equal(p.client.state.personId,'1');
  p.$('adminMemberTasks').click();assert.equal(p.$('peopleSearch').value,'Synthetic Member');
+ assert.equal(p.$('person-assignments-2').classList.contains('hidden'),false);
  assert.equal(p.client.state.personId,'1');assert.equal(p.$('app').dataset.page,'tasks');
 });
 test('iPhone installation instructions show the visual Safari guide',async t=>{
