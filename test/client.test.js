@@ -1142,7 +1142,7 @@ test('account menu groups account actions and keeps tools in their portal sectio
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
 
- assert.deepEqual([...menu.querySelectorAll('a,button')].map(item=>item.textContent.trim()),['Account overview','Member rules','Settings','Sign out']);
+ assert.deepEqual([...menu.querySelectorAll('a,button')].map(item=>item.textContent.trim()),['Account overview','Member Rules','Settings','Sign out']);
  assert.equal(menu.querySelector('[data-page-link=account]').hidden,true);
  assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
  assert.ok(p.$('donationLog').closest('.portal-sidebar'));
@@ -3578,8 +3578,11 @@ test('portal navigation exposes account overview but not donations to ordinary m
  sidebar.querySelector('[data-page-link="account"]').click();
  assert.equal(p.$('app').dataset.page,'account');
  assert.equal(p.$('personalProfile').classList.contains('hidden'),false);
+ assert.equal(p.$('profilePortalLink').textContent,'Back to dashboard');
+ assert.equal(p.$('profilePortalLink').getAttribute('href'),'/');
  p.$('profilePortalLink').click();
  assert.equal(p.$('app').dataset.page,'home');
+ assert.equal(p.w.location.pathname,'/');
 });
 
 test('participation shortcut opens and focuses the preferences form',async t=>{
@@ -4227,6 +4230,13 @@ test('resource library favorites and recent files uses a visible button',async t
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.$('resourcesDialog').open,false);
  assert.match(p.$('hubDialogContent').textContent,/Recently viewed/);
+ assert.equal(p.$('portalPageTitle').textContent,'Favorites & recent files');
+ const browse=p.$('hubDialogContent').querySelector('[data-hub="library"]');
+ assert.equal(browse.textContent,'Browse shared resources');
+ browse.click();await turn();
+ assert.equal(p.$('app').dataset.page,'library');
+ assert.equal(p.$('resourcesDialog').open,true);
+ assert.equal(p.$('hubDialog').open,false);
 });
 
 test('event archive, calendar, and upcoming tabs remain mutually exclusive',async t=>{
