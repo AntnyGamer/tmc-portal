@@ -1164,11 +1164,20 @@ test('a form submission without a submitter still saves the task',async t=>{
 });
 
 test('changed background reads preserve open cycle history, keyboard focus, and older archive pages',async t=>{
- let data;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:4,repeat_days:7,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
- const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML='<p>Prior cycle: 35 of 35</p>';details.open=true;details.querySelector('summary').focus();
+ let data,finishHistory;const p=await portal(t,url=>url==='/api/overview?active=1'?json(data):url==='/api/tasks/101/history?before=older-cycle'?new Promise(resolve=>{finishHistory=resolve;}):url==='/api/tasks/101/history'?json({cycles:[]}):undefined);p.activate();Object.assign(p.client.state.tasks[0],{goal_count:35,progress_count:4,repeat_days:7,has_history:true,cycle_started_at:'2026-11-07T12:00:00Z'});p.client.render();
+ const details=p.$('leaders').querySelector('.cycle-history');details.dataset.loaded='true';details.querySelector('.cycle-history-list').innerHTML='<p>Prior cycle: 35 of 35</p><button data-cycle-more data-cursor="older-cycle">Show older cycles</button>';details.open=true;details.querySelector('summary').focus();
  Object.assign(p.client.archive,{loaded:true,nextCursor:'older-page',tasks:[{id:'201',person_id:'1',title:'Older archived assignment'}]});p.$('archiveToggle').open=true;await turn();
  data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));data.tasks[0].progress_count=18;const revision=p.client.archive.revision,archived=p.$('archivedTasks').firstElementChild;await p.client.reload({background:true});await turn();
  const restored=p.$('leaders').querySelector('.cycle-history');assert.equal(restored.open,true);assert.match(restored.textContent,/Prior cycle: 35 of 35/);assert.equal(p.w.document.activeElement,restored.querySelector('summary'));assert.equal(p.client.archive.nextCursor,'older-page');assert.equal(p.client.archive.revision,revision);assert.equal(p.client.archive.tasks.length,1);assert.equal(p.$('archivedTasks').firstElementChild,archived);assert.equal(p.$('leaders').querySelector('progress').value,18);
+ assert.equal(restored,details,'reuse the live history element');
+ restored.querySelector('[data-cycle-more]').click();await turn();
+ assert.equal(typeof finishHistory,'function');
+ data.tasks[0].progress_count=19;await p.client.reload({background:true});
+ assert.equal(p.$('leaders').querySelector('.cycle-history'),details);
+ finishHistory(json({cycles:[{cycle_started_at:'2026-10-31T12:00:00Z',ended_at:'2026-11-07T12:00:00Z',progress_count:2,goal_count:35,person_name:'Synthetic Admin'}]}));await turn();await turn();
+ assert.match(details.textContent,/Prior cycle: 35 of 35/);
+ assert.match(details.textContent,/2 of 35/);
+ assert.equal(p.requests.filter(request=>request.url==='/api/tasks/101/history?before=older-cycle').length,1);
 });
 
 test('a new cycle reloads expanded history rather than reusing the old cycle cache',async t=>{

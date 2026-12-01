@@ -773,9 +773,9 @@ function render(){
  if(profileOnly)state.mineOnly=true;
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
- const focusedHistory=leaders.contains(active)&&active.matches('.cycle-history summary')?active.parentElement.dataset.taskId:null;
+ const focusedHistory=leaders.contains(active)?active.closest('.cycle-history')?.dataset.taskId:null;
  const focusedAssignment=highlightedTaskId&&active?.id==='assignment-'+highlightedTaskId?active.id:null;
- const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,{cycle:details.dataset.cycle,loaded:details.dataset.loaded==='true',html:details.querySelector('.cycle-history-list').innerHTML}]));
+ const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,details]));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
@@ -867,14 +867,15 @@ function render(){
   for(const details of leaders.querySelectorAll('.cycle-history')){
    const saved=histories.get(details.dataset.taskId);
    if(!saved)continue;
-   if(saved.loaded&&saved.cycle===details.dataset.cycle){
-    details.dataset.loaded='true';
-    details.querySelector('.cycle-history-list').innerHTML=saved.html;
-   }
-   details.open=true;
+   if(saved.dataset.cycle===details.dataset.cycle)details.replaceWith(saved);
+   else details.open=true;
   }
  }
- if(focusedButton||focusedHistory){const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');(target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});}
+ if(focusedButton||focusedHistory){
+  const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):
+   leaders.contains(active)&&!active.disabled?active:[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');
+  (target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});
+ }
  if(focusedAssignment)$(focusedAssignment)?.focus({preventScroll:true});
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
  if(state.admin&&$('trashToggle').open&&!trash.loaded)loadTrash();
