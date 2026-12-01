@@ -243,6 +243,7 @@ let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity,lastTaskRend
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null,focusedId:null,focusedTask:null};
 let overviewRequest=null;
 let highlightedTaskId=null;
+const collapsedAssignments=new Set();
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
@@ -386,7 +387,7 @@ function clearPrivateData(){
  $('notificationSetupDialog').close();resetNotificationSetup();
  $('installHomeDialog').close();$('installHomeInstructions').textContent='';
  resetPortalTour();clearAdminMemberDashboard();
- memberAssignmentFilter=null;
+ memberAssignmentFilter=null;collapsedAssignments.clear();
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
@@ -763,6 +764,14 @@ function taskRow(t,p,isOverdue){
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
  return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${calendar}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
 }
+function setPersonAssignmentsCollapsed(id,collapsed){
+ id=String(id);
+ if(collapsed)collapsedAssignments.add(id);else collapsedAssignments.delete(id);
+ const list=$('person-assignments-'+id);
+ if(!list)return;
+ list.classList.toggle('hidden',collapsed);
+ list.closest('.person').querySelector('[data-action="toggleassignments"]')?.setAttribute('aria-expanded',String(!collapsed));
+}
 function render(){
  if(!authenticated())return;
  const profileOnly=state.gateType==='other'&&!state.admin;
@@ -861,8 +870,10 @@ function render(){
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${state.admin?'<button type="button" class="person-dashboard-link" data-action="memberdashboard" data-id="'+escapeHtml(p.id)+'" aria-label="View dashboard for '+escapeHtml(p.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+escapeHtml(p.name)+'</button>':escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin?`<div class="person-actions"><button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button></div>`:''}</div>
- ${tasks.length?`<ul class="task-list">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
+  const collapsed=!profileOnly&&collapsedAssignments.has(String(p.id));
+  const toggle=!profileOnly&&tasks.length?`<button type="button" class="inline-button assignment-collapse" data-action="toggleassignments" data-id="${p.id}" aria-controls="person-assignments-${p.id}" aria-expanded="${!collapsed}" aria-label="${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} for ${escapeHtml(p.name)}">${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} ${controlIcon('right')}</button>`:'';
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${state.admin?'<button type="button" class="person-dashboard-link" data-action="memberdashboard" data-id="'+escapeHtml(p.id)+'" aria-label="View dashboard for '+escapeHtml(p.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+escapeHtml(p.name)+'</button>':escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Task</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button>`:''}</div>`:''}</div>
+ ${tasks.length?`<ul id="person-assignments-${p.id}" class="task-list${collapsed?' hidden':''}">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} tasks</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
   for(const details of leaders.querySelectorAll('.cycle-history')){
@@ -2431,7 +2442,7 @@ $('leaders').addEventListener('change',async event=>{
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='toggleassignments'&&authenticated())return setPersonAssignmentsCollapsed(id,b.getAttribute('aria-expanded')==='true');if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='response-note'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
@@ -2594,6 +2605,7 @@ function openMyTasks(upcoming=false){
  const entering=$('app').dataset.page!=='tasks';
  navigatePortal('tasks');
  state.view='current';state.overdueOnly=false;
+ collapsedAssignments.delete(String(state.personId));
  showMyTasks(upcoming);
  if(entering)$('taskPageTitle').focus({preventScroll:true});
 }
@@ -2918,6 +2930,7 @@ for(const [id,action] of [
  ['adminMemberAddTask',person=>openTask(null,person.id)],
  ['adminMemberTasks',person=>{
   state.mineOnly=false;state.peopleFilter='all';state.overdueOnly=false;state.upcomingOnly=false;state.view='current';
+  collapsedAssignments.delete(String(person.id));
   memberAssignmentFilter=person.id;$('peopleSearch').value=person.name;navigatePortal('tasks');render();
   $('peopleSearch').focus();
  }]

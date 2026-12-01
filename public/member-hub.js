@@ -692,10 +692,10 @@
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3>'+heading+(event?eventBadges(item):'')+edit+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
-   (item.response?'<p class="hub-state">Your response · '+esc(labels[item.response])+'</p>':'')+
+   (item.response?'<p class="hub-state">Your response: '+esc(labels[item.response])+'</p>':'')+
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
-    '<p class="muted">Organizer time zone · '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
+    '<p class="muted">Organizer time zone: '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
    (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
@@ -781,6 +781,7 @@
    }
   }
   if (!row) throw Error('This assignment is unavailable.');
+  if (task.status!=='completed')setPersonAssignmentsCollapsed(task.person_id,false);
   if (highlightedAssignment!==row) highlightedAssignment?.classList.remove('hub-highlight');
   highlightedAssignment=row;
   row.classList.add('hub-highlight');
@@ -997,10 +998,10 @@
  const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
-   const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)} · ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
+   const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)}: ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
    const controls=poll.closed?'':poll.option_index===null?
     form('vote',select('option','Your choice',poll.options,''),'Vote',poll.id):
-    `<p class="muted">Your vote · ${esc(poll.options[poll.option_index])}</p>`;
+    `<p class="muted">Your vote: ${esc(poll.options[poll.option_index])}</p>`;
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${controls}${results}<div class="hub-tools">
@@ -1186,7 +1187,7 @@
   if (!authenticated()) return;
   const items=[
    ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
-   ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement · '+item.title}))
+   ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
@@ -1445,7 +1446,7 @@
    const {items}=await request('polls/'+id+'/responses');
    if (!fresh(token,version)) return;
    const poll=data.polls.find(p=>p.id===id);
-   $('hub-poll-'+id).innerHTML=items.map(item=>'<p>'+esc(item.name+' · '+poll.options[item.option_index])+'</p>').join('')||empty('No votes yet.');
+   $('hub-poll-'+id).innerHTML=items.map(item=>'<p>'+esc(item.name+': '+poll.options[item.option_index])+'</p>').join('')||empty('No votes yet.');
    return;
   }
   if (code==='archive' && !confirm(view==='events'?'Cancel this event?':'Archive this opportunity?')) return;

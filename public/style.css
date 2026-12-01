@@ -937,6 +937,13 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:2px;border-color:var(--control-edge)}
 :is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
 .person-dashboard-link{padding:5px 9px}
+.person-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.assignment-collapse{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.assignment-collapse[aria-expanded="true"] .ui-arrow{transform:rotate(90deg)}
+@media(max-width:520px){
+ .person-head{flex-wrap:wrap}
+ .person-actions{justify-content:flex-start;max-width:100%}
+}
 #tourVisit{min-height:44px}
 #tourVisit:not([hidden]){margin:2px 0 4px}
 :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{
