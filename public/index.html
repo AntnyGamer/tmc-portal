@@ -11,7 +11,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.47a7470003eb.css">
- <script defer src="/assets/app.87ac69f75f75.js"></script>
+ <script defer src="/assets/app.06f392f2f72c.js"></script>
  <script defer src="/content-features.js?v=2a9efbedaf08"></script>
  <script defer src="/member-hub.js?v=ce326045d9b6"></script>
 </head>
@@ -131,6 +131,7 @@
      <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="2.5"/><path d="M6.5 18a5.7 5.7 0 0 1 11 0"/></svg></button>
      <div id="accountMenu" class="account-menu hidden" aria-label="Account options">
       <a class="account-menu-item" href="/account" data-page-link="account" data-portal-action="account" data-personal-only hidden>Account overview</a>
+      <a class="account-menu-item" href="/member-rules" data-page-link="rules" data-hub="rules">Member rules</a>
       <button id="openSettings" class="account-menu-item" type="button">Settings</button>
       <button id="exitButton" type="button" class="account-menu-item account-menu-lock">Sign out</button>
      </div>
@@ -585,7 +586,6 @@
  </dialog>
  <dialog id="adminMemberDashboard" class="modal admin-member-dashboard" aria-labelledby="adminMemberHeading">
   <div class="dialog-heading"><h2 id="adminMemberHeading" tabindex="-1">Member dashboard</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
-  <p id="adminMemberContext" class="muted"></p>
   <div id="adminMemberBody"></div>
   <section aria-labelledby="adminContributionTitle"><h3 id="adminContributionTitle">Recent contributions</h3><div id="adminMemberHistory" aria-live="polite"></div></section>
   <div class="form-actions admin-member-actions">
