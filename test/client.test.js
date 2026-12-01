@@ -1142,7 +1142,7 @@ test('account menu groups account actions and keeps tools in their portal sectio
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
 
- assert.deepEqual([...menu.querySelectorAll('a,button')].map(item=>item.textContent.trim()),['Account overview','Settings','Sign out']);
+ assert.deepEqual([...menu.querySelectorAll('a,button')].map(item=>item.textContent.trim()),['Account overview','Member rules','Settings','Sign out']);
  assert.equal(menu.querySelector('[data-page-link=account]').hidden,true);
  assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
  assert.ok(p.$('donationLog').closest('.portal-sidebar'));
@@ -3430,6 +3430,7 @@ test('responsive portal routes major workspaces without modal navigation and pre
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/opportunities')return json({items:[],canManage:false});
+  if(url==='/api/hub/rules')return json({rules:{intro:'Welcome',heading:'Member rules',items:[{label:'Rule 1',text:'Be respectful.'}]},acknowledged:true});
   if(url.startsWith('/api/announcements'))return json({items:[]});
   if(url==='/api/rules')return json({acknowledged:true});
   if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,interests:'',skills:'',recognition_enabled:false},history:[],person:{name:'Synthetic Admin'},canManage:false});
@@ -3451,6 +3452,11 @@ test('responsive portal routes major workspaces without modal navigation and pre
  assert.equal(sidebar.querySelector('[data-page-link="account"]').hidden,true);
  assert.equal(sidebar.querySelector('[data-page-link="donations"]').hidden,false);
  const select=(root,key)=>root.querySelector('[data-page-link="'+key+'"]').click();
+ p.$('accountMenuButton').click();select(p.$('accountMenu'),'rules');await turn();await turn();
+ assert.equal(p.$('app').dataset.page,'rules');
+ assert.equal(p.w.location.pathname,'/member-rules');
+ assert.equal(p.$('accountMenu').classList.contains('hidden'),true);
+ assert.match(p.$('hubDialogContent').textContent,/Be respectful/);
  select(sidebar,'opportunities');await turn();await turn();
  assert.equal(p.$('app').dataset.page,'opportunities');
  assert.equal(p.$('portalPageTitle').textContent,'Get Involved');
