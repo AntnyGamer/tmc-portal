@@ -2827,8 +2827,7 @@ test('first-time member can activate account using a one-time code without an ad
 });
 
 test('admin can issue activation code and deactivate member without deleting profile',async t=>{
- const requests=[];
- const p=await portal(t,(url,opts)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/people/2/activation')return json({code:'A'.repeat(32),expiresAt:new Date().toISOString()});
   if(url==='/api/people/2/active')return json({ok:true,active:false});
   if(url==='/api/overview?active=1')return json({ranks:['President'],people:[

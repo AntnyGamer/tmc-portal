@@ -319,7 +319,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,openAnnouncements,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
+ window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});
