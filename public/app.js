@@ -24,10 +24,15 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Overview',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
 const portalPanelIds=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'];
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
-portalLinks.set('more',document.querySelector('.portal-mobile-nav a[data-page-link=more]'));
+const mobileNavigation=document.querySelector('.portal-mobile-nav');
+const mobileLinks=new Map([...mobileNavigation.querySelectorAll('a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+portalLinks.set('more',mobileLinks.get('more'));
+for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
+ if(mobileLinks.has(link.dataset.pageLink))link.classList.add('mobile-nav-duplicate');
+}
 let portalNavigationRevision=0;
 function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
@@ -53,7 +58,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  if(changed){
   $('portalPageTitle').textContent=portalPages[page];
   for(const item of app.querySelectorAll('[data-page-link]')){
-   const active=item.dataset.pageLink===page||(item.dataset.pageLink==='more'&&item.closest('.portal-mobile-nav')&&!['home','events','announcements','profile'].includes(page));
+   const active=item.dataset.pageLink===page||(item===mobileLinks.get('more')&&!mobileLinks.has(page));
    if(active){
     item.setAttribute('aria-current','page');
     const group=item.closest('.portal-nav-group');
@@ -69,15 +74,24 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   if(!fullNotifications)toggleNotifications(false);
   toggleAccountMenu(false);
   $('portalWorkspace').scrollIntoView?.({block:'start'});
-  if(page==='home')queueMicrotask(maybePromptEmail);
+  if(page==='home'){
+   if(state.personId!==null)$('hubWelcome').focus({preventScroll:true});
+   queueMicrotask(maybePromptEmail);
+  }
+  if(page==='more')$('portalMoreTitle').focus({preventScroll:true});
  }
 }
 function showPortalPage(panel,page,hash=''){
  if(!authenticated())return;
+ const entering=$('app').dataset.page!==page||!panel.open;
  navigatePortal(page,panel,hash);
  panel.dataset.activePage=page;
  if(!panel.open){
   if(typeof panel.show==='function')panel.show();else panel.open=true;
+ }
+ if(entering){
+  const heading=panel.querySelector('.dialog-heading h2');
+  if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
  }
 }
 function canAccessMembershipCard(){
@@ -131,10 +145,11 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-portal-action]');
  if(trigger&&authenticated()){
   const action=trigger.dataset.portalAction;
+  if(trigger.closest('#accountMenu'))toggleAccountMenu(false);
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
-  else if(action==='donations')$('donationLog').click();
+  else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
  const anchor=event.target.closest('#personalProfile a[href="#taskPageTitle"],#profilePortalLink');
@@ -797,7 +812,6 @@ function render(){
  state.admin=state.stage==='admin';$('adminTools').classList.toggle('hidden',!state.admin);
  $('activityToggle').classList.toggle('hidden',!state.admin);
  $('trashToggle').classList.toggle('hidden',!state.admin);
- $('donationLog').classList.toggle('hidden',profileOnly);
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
@@ -809,7 +823,7 @@ function render(){
  $('overdueFilter').classList.toggle('selected',state.overdueOnly);
  $('signedInName').textContent=state.personName||'';
  updatePortalIdentity();
- $('taskPageTitle').textContent=state.upcomingOnly?'Upcoming deadlines':profileOnly?'My assignments':'Tasks';
+ $('taskPageTitle').textContent=state.upcomingOnly?'Upcoming deadlines':profileOnly?'My assignments':'Assignments';
  if(profileOnly){
   const person=state.people.find(p=>same(p.id,state.personId));
   const name=state.personName||person?.name||'My profile';
@@ -1151,7 +1165,10 @@ for(const [button,target] of [
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
  ['profilePush','pushSettingsButton'],['profileInstall','installHomeButton']
 ])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
-$('donationLog').addEventListener('click',()=>{if(!authenticated())return;toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');loadDonations();});
+function openDonations(){
+ if(!authenticated()||(!state.admin&&state.gateType==='other'))return;
+ toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');void loadDonations();
+}
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
  if(!authenticated()||donations.saving)return;
@@ -1854,7 +1871,7 @@ function populateSettingsTimeZones(current){
  const fragment=document.createDocumentFragment();
  for(const id of ['auto',...ids]){
   const option=document.createElement('option');option.value=id;
-  option.textContent=id==='auto'?'Automatic (device time zone)':id.replaceAll('_',' ');
+  option.textContent=id==='auto'?'Use device time zone':id.replaceAll('_',' ');
   fragment.append(option);
  }
  select.replaceChildren(fragment);select.value=current;
@@ -2039,7 +2056,7 @@ function updateStartActions(root=document){
  const suggest=Boolean(authenticated()&&!isInstalledHome()&&!installRecommendationDismissed
   &&(deferredInstallPrompt||isAppleMobile()));
  for(const promo of root.querySelectorAll('[data-install-recommendation]'))promo.hidden=!suggest;
- const label=portalTourStep==='complete'?'Replay portal tour':portalTourStep?'Resume portal tour':'Take portal tour';
+ const label=portalTourStep==='complete'?'Replay tour':portalTourStep?'Resume tour':'Start tour';
  for(const button of root.querySelectorAll('[data-portal-tour]'))button.textContent=label;
 }
 window.addEventListener('beforeinstallprompt',event=>{
@@ -2551,9 +2568,11 @@ $('peopleSearch').addEventListener('input',()=>{
 });
 function openMyTasks(upcoming=false){
  if(!authenticated())return;
+ const entering=$('app').dataset.page!=='tasks';
  navigatePortal('tasks');
  state.view='current';state.overdueOnly=false;
- showMyTasks(upcoming);$('taskPageTitle').scrollIntoView?.({block:'start',behavior:'smooth'});
+ showMyTasks(upcoming);
+ if(entering)$('taskPageTitle').focus({preventScroll:true});
 }
 $('shortcutTasks').addEventListener('click',()=>openMyTasks());
 $('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
@@ -2647,7 +2666,7 @@ const tourDialog=$('portalTourDialog');
 const tourSteps=[
  {id:'welcome',title:'Welcome to The Moral Coalition',copy:'We’re glad you’re here. TMC is a youth-led coalition grounded in Christian faith, fidelity and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
  {id:'organization',title:'Meet your organization',copy:'The Board governs TMC. Officers lead their assigned teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
- {id:'home',title:'Your dashboard',copy:'Overview brings together your assignments, upcoming events, announcements and new resources.'},
+ {id:'home',title:'Your dashboard',copy:'Home brings together your assignments, upcoming events, announcements and new resources.'},
  {id:'tasks',title:'Assignments',copy:'See your current and upcoming work, track progress, and let your team know if you need help.'},
  {id:'events',title:'Events',copy:'Check dates and locations, RSVP and add events to your calendar.'},
  {id:'opportunities',title:'Get involved',copy:'Find ways to volunteer in person or remotely and keep track of the opportunities you sign up for.'},
@@ -2697,10 +2716,9 @@ function clearTourTarget(){
 function syncTourTarget(reveal=false){
  const link=portalLinks.get(activeTourSteps[tourIndex]?.id);
  if(!link||!tourDialog.open)return;
- const mobileLinks=document.querySelector('.portal-mobile-nav');
- const mobile=getComputedStyle(mobileLinks).display!=='none'&&mobileLinks.getClientRects().length>0;
- const mobileLink=mobile?mobileLinks.querySelector('[data-page-link="'+link.dataset.pageLink+'"]'):null;
- const target=mobile?(mobileLink??portalLinks.get('more')):link;
+ const mobile=getComputedStyle(mobileNavigation).display!=='none'&&mobileNavigation.getClientRects().length>0;
+ const mobileLink=mobile?mobileLinks.get(link.dataset.pageLink):null;
+ const target=mobile?(mobileLink??mobileLinks.get('more')):link;
  if(tourTarget!==target){clearTourTarget();tourTarget=target;reveal=true;}
  const group=target.closest('details');
  if(group&&!group.open){group.open=true;tourGroup=group;}
@@ -2730,7 +2748,7 @@ function renderPortalTour(){
  $('tourTip').hidden=!$('tourTip').textContent;
  $('tourSources').hidden=step.id!=='organization';
  $('tourVisit').hidden=!link||step.id==='onboarding';
- $('tourVisit').textContent=link?'Open '+link.textContent.trim():'';
+ $('tourVisit').textContent=step.id==='home'?'Go to Home':link?'Open '+link.textContent.trim():'';
  $('tourBack').disabled=tourIndex===0;
  $('tourNext').textContent=last?'Finish tour':'Next';
  syncTourTarget(true);

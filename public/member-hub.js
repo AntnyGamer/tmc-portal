@@ -885,7 +885,7 @@
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul class="hub-setup-list">${checklist}</ul></div>
    <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Meet The Moral Coalition and follow a guided tour of the tools available to you.</p>
-    <button type="button" class="small-btn" data-portal-tour>Take portal tour</button></section>
+    <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
     <div class="onboarding-actions"><button type="button" class="small-btn" data-portal-install>Add to Home Screen</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>

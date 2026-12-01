@@ -513,7 +513,7 @@ test('every signed-in user can open and save the private sheet without exposing 
  const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
  let finish;
  const p=await portal(t,(url,options)=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
- p.activate();p.client.screen('member');assert.equal(p.$('donationLog').classList.contains('hidden'),false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
+ p.activate();p.client.screen('member');assert.equal(p.$('donationLog').hidden,false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
  p.$('donationLog').click();await turn();await turn();assert.equal(p.$('donationDialog').open,true);assert.equal(p.$('donationGrid').querySelector('img'),null);
  p.$('donationGrid').querySelector('[data-cell]').click();p.$('donationValue').value='Edited donor';
  p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
@@ -1081,7 +1081,7 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.equal(row.querySelector('[data-action="unblock"]').textContent,'Unblock');
 });
 
-test('account menu contains Leadership Roles, donation log, and Sign out without extra header controls',async t=>{
+test('account menu groups account actions and keeps tools in their portal sections',async t=>{
  const p=await portal(t);p.activate();
  const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
  assert.equal(button.getAttribute('aria-label'),'Account menu');
@@ -1091,8 +1091,11 @@ test('account menu contains Leadership Roles, donation log, and Sign out without
  button.click();
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
- assert.equal(menu.querySelector('a[href="/roles"]').textContent,'Leadership Roles');
- assert.equal(p.$('donationLog').textContent,'Donation Log');
+
+ assert.deepEqual([...menu.querySelectorAll('a,button')].map(item=>item.textContent.trim()),['Account overview','Settings','Sign out']);
+ assert.equal(menu.querySelector('[data-page-link=account]').hidden,true);
+ assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
+ assert.ok(p.$('donationLog').closest('.portal-sidebar'));
  assert.equal(p.$('exitButton').textContent.trim(),'Sign out');
  p.w.document.body.click();
  assert.equal(menu.classList.contains('hidden'),true);
@@ -1416,7 +1419,7 @@ test('preferred time zone places events on the correct calendar day and defaults
   if(url.startsWith('/api/hub/events'))return json({items:[item],canManage:true});
  },{withHub:true});
  p.activate();p.$('openSettings').click();await turn();await turn();
- p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  assert.equal(p.$('hubDialogContent').querySelector('select[name="time_zone"]').value,'America/Los_Angeles');
  p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
  const day=p.$('hubDialogContent').querySelector('.hub-cal-event').closest('li').querySelector('time').textContent;
@@ -1473,7 +1476,7 @@ test('events opened during a time-zone preference save wait for the new preferen
  p.activate();p.$('openSettings').click();await turn();await turn();
  p.$('settingsTimeZone').value='America/Los_Angeles';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
- p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  assert.doesNotMatch(p.$('hubDialogContent').textContent,/Time zone change/);
  resolveSave();await turn();await turn();
  assert.match(p.$('hubDialogContent').textContent,/2026-11-29.*17:30/);
@@ -1551,7 +1554,7 @@ test('expanded hybrid events offer a join link and management controls',async t=
   if(url==='/api/hub/events')return json({items:[item],canManage:true,publicCalendar:'/tmc-events.ics'});
   if(url==='/api/hub/events/51')return json({item,canManage:true});
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  const shortcut=p.$('hubDialogContent').querySelector('[data-hub="edit-event"]');
  assert.ok(shortcut);
  assert.equal(shortcut.getAttribute('aria-label'),'Edit event: Hybrid event');
@@ -1728,10 +1731,10 @@ test('member hub initiates authenticated task navigation from one notification a
  const row=p.$('assignment-101');
  assert.match(p.$('hubWelcome').textContent,/Welcome, Synthetic/);
  assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
- assert.equal(p.w.document.querySelector('.hub-nav button:last-child').textContent,'Resources');
- assert.equal(p.w.document.querySelector('.hub-nav button:last-child').dataset.hub,'library');
- assert.equal(p.w.document.querySelector('.hub-nav button:last-child').getAttribute('aria-controls'),'resourcesDialog');
- assert.equal(p.w.document.querySelector('.portal-shortcuts button:last-child').textContent,'Getting started');
+
+ assert.equal(p.w.document.querySelector('.hub-nav,.portal-shortcuts'),null);
+ assert.equal(p.$('shortcutResources').getAttribute('aria-controls'),'resourcesDialog');
+ assert.ok(p.$('hubGettingStarted').querySelector('[data-hub=onboarding]'));
  assert.ok(p.$('shortcutResources').closest('.hub-utility'));
  p.$('notificationsList').querySelector('button[data-item="8"]').click();
  await turn();await turn();
@@ -1864,7 +1867,7 @@ test('top member Resources opens the library and a later-page resource deep link
   if(url==='/api/resources?scope=member&pageToken=next')return json({configured:true,files:[linked],path:rootPath,nextPageToken:null});
  },{withHub:true});
  p.activate();
- p.w.document.querySelector('.hub-nav [data-hub="library"]').click();await turn();await turn();
+ p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesDialog').open,true);
  assert.equal(p.$('hubDialog').open,false);
  p.$('resourcesDialog').close();
@@ -1923,7 +1926,7 @@ test('members can access and copy the public calendar URL directly from Events',
  let clipboard='';
  Object.defineProperty(p.w.navigator,'clipboard',{value:{async writeText(value){clipboard=value;}}});
  p.activate();
- p.w.document.querySelector('.hub-nav [data-hub="events"]').click();
+ p.$('hubEventsHeading').parentElement.querySelector('button').click();
  await turn();await turn();
  assert.equal(p.$('hubCalendarUrl').value,'https://portal.example/tmc-events.ics');
  p.$('hubCalendarUrl').closest('details').open=true;
@@ -2188,7 +2191,7 @@ test('email preferences can enable announcement-only delivery and default it off
  });
  p.activate();
  assert.equal(p.$('dashboardAnnouncements'),null,'duplicate dashboard button must be removed');
- assert.equal(p.$('shortcutUpdates').textContent,'Announcements','navigation shortcut remains');
+ assert.equal(p.$('shortcutUpdates').getAttribute('aria-label'),'View all announcements');
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('emailEnabled').checked,true);
  assert.equal(p.$('emailAnnouncementsEnabled').checked,false,'announcements are opted out by default');
@@ -2447,7 +2450,7 @@ test('dashboard cards navigate to their sections and upcoming deadlines show onl
  assert.equal(p.client.state.mineOnly,false);
  assert.match(p.$('leaders').textContent,/Other member deadline/);
  p.$('dashboardCurrentCard').click();
- assert.equal(p.$('taskPageTitle').textContent,'Tasks');
+ assert.equal(p.$('taskPageTitle').textContent,'Assignments');
  assert.match(p.$('leaders').textContent,/Past due|Due later/);
  assert.doesNotMatch(p.$('leaders').textContent,/Other member deadline/);
  p.$('dashboardUnreadCard').click();await turn();
@@ -3282,7 +3285,7 @@ test('members and volunteers share a private profile-only layout',async t=>{
   p.$('shortcutTasks').click();
   assert.equal(p.client.state.mineOnly,true);
   assert.doesNotMatch(p.$('leaders').textContent,/Private peer assignment|Overdue peer assignment/);
-  assert.equal(p.$('donationLog').classList.contains('hidden'),true);
+  assert.equal(p.$('donationLog').hidden,true);
   p.$('profileEditSettings').click();await turn();
   assert.equal(p.$('settingsDialog').open,true);
  }
@@ -3372,10 +3375,13 @@ test('responsive portal routes major workspaces without modal navigation and pre
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const mobile=p.w.document.querySelector('.portal-mobile-nav');
  assert.ok(sidebar);assert.equal(mobile.querySelectorAll('a[data-page-link]').length,5);
- assert.equal(mobile.querySelector('[data-page-link="announcements"]').textContent,'Announcements');
- for(const root of [sidebar,p.$('portalMore'),p.w.document.querySelector('.hub-nav')])assert.equal(root.querySelector('[data-hub="opportunities"]').textContent,'Get Involved');
+
+ assert.deepEqual([...mobile.querySelectorAll('a')].map(link=>link.textContent),['Home','Assignments','Events','Announcements','More']);
+ assert.equal(sidebar.querySelector('[data-page-link=home]').textContent,'Home');
+ assert.deepEqual([...p.$('portalMore').querySelectorAll('.mobile-nav-duplicate')].map(link=>link.dataset.pageLink),['tasks','events','announcements']);
+ for(const root of [sidebar,p.$('portalMore')])assert.equal(root.querySelector('[data-hub="opportunities"]').textContent,'Get Involved');
  assert.equal(p.$('hubVolunteerHeading').textContent,'Get Involved');
- assert.equal(p.$('hubUpdatesHeading').parentElement.querySelector('button').textContent,'All announcements');
+ assert.equal(p.$('hubUpdatesHeading').parentElement.querySelector('button').getAttribute('aria-label'),'View all announcements');
  assert.equal(sidebar.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
  assert.equal(mobile.querySelector('[data-page-link="home"]').getAttribute('aria-current'),'page');
  assert.equal(sidebar.querySelector('[data-page-link="account"]').hidden,true);
@@ -3389,13 +3395,19 @@ test('responsive portal routes major workspaces without modal navigation and pre
  assert.equal(p.$('app').dataset.page,'announcements');
  assert.equal(p.$('announcementsDialog').open,true);
  assert.equal(p.$('announcementsDialog').parentElement,p.$('portalPageHost'));
+ const home=p.$('announcementsDialog').querySelector('[data-close]');
+ assert.equal(home.getAttribute('aria-label'),'Home');assert.ok(home.querySelector('svg'));
  select(sidebar,'library');await turn();
  assert.equal(p.$('app').dataset.page,'library');
  assert.equal(p.$('announcementsDialog').open,false);
  assert.equal(p.$('resourcesDialog').open,true);
- select(sidebar,'tasks');await turn();
+
+ select(mobile,'tasks');await turn();
  assert.equal(p.$('app').dataset.page,'tasks');
  assert.equal(p.$('resourcesDialog').open,false);
+ assert.equal(mobile.querySelector('[data-page-link=tasks]').getAttribute('aria-current'),'page');
+ assert.equal(mobile.querySelector('[data-page-link=more]').hasAttribute('aria-current'),false);
+ assert.equal(p.w.document.activeElement,p.$('taskPageTitle'));
  assert.ok(p.$('assignmentsWorkspace').contains(p.$('leaders')));
  select(sidebar,'notifications');await turn();
  assert.equal(p.$('app').dataset.page,'notifications');
@@ -3618,7 +3630,7 @@ test('event creation works through the real form button and shows errors next to
   if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
   if(url==='/api/hub/events/42')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  editor.closest('details').open=true;
  const submit=editor.querySelector('[type=submit]'),error=editor.querySelector('.hub-form-error');
@@ -3863,7 +3875,7 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
   if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
   if(url==='/api/hub/events/43')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  editor.closest('details').open=true;
  editor.elements.title.value=item.title;editor.elements.description.value=item.description;
@@ -4059,7 +4071,7 @@ test('saving an event recap refreshes the event list and prevents duplicate requ
    return json({ok:true});
   }
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('[data-hub="event-recap"]').click();
  const popup=p.w.document.querySelector('dialog[aria-label="Event recap"]');
  const form=popup.querySelector('form');
@@ -4082,7 +4094,7 @@ test('event list cards keep actions in event details',async t=>{
   if(url==='/api/hub/events')return json({items:[item],canManage:false,publicCalendar:'/tmc-events.ics'});
   if(url==='/api/hub/events/51')return json({item,canManage:false});
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  const card=p.$('hubDialogContent').querySelector('.hub-entry');
  assert.equal(card.querySelector('[data-hub="edit-event"]'),null);
  assert.equal(card.querySelector('.hub-event-tag').textContent,'TMC Hosted');
@@ -4152,7 +4164,7 @@ test('event archive, calendar, and upcoming tabs remain mutually exclusive',asyn
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url.startsWith('/api/hub/events'))return json({items:[],canManage:true,publicCalendar:null});
  },{withHub:true});
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="events"]').click();await turn();await turn();
+ p.activate();p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  assert.equal(p.$('hubCalendarUrl'),null);
  const select=async action=>{
   p.$('hubDialogContent').querySelector('[data-hub="'+action+'"]').click();await turn();await turn();
@@ -4203,7 +4215,7 @@ test('volunteer opportunity location accepts typing without event autocomplete o
   if(url==='/api/hub/opportunities')return json({items:[],canManage:true});
  },{withHub:true});
  const errors=[];p.w.addEventListener('error',event=>errors.push(event.message));
- p.activate();p.w.document.querySelector('.hub-nav [data-hub="opportunities"]').click();await turn();await turn();
+ p.activate();p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  assert.ok(editor);
  editor.elements.location.value='Community hall';
@@ -4282,13 +4294,13 @@ test('rules and offers open from existing links and both navigation menus',async
  assert.ok(d.querySelector('.portal-sidebar [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="offers"]'));
  assert.ok(d.querySelector('#portalMore [data-page-link="rules"]'));
- d.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ d.querySelector('.portal-sidebar [data-page-link="rules"]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/member-rules');
  assert.equal(content.querySelectorAll('ol li').length,6);
  content.querySelector('[data-hub="rules-acknowledge"]').click();await turn();await turn();await turn();
  assert.equal(acknowledged,true);
  assert.match(content.textContent,/Acknowledged for current version/);
- d.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ d.querySelector('.portal-sidebar [data-page-link="offers"]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/offers');
  assert.deepEqual([...content.querySelectorAll('img')].map(x=>x.getAttribute('src')),['/api/hub/offers/recruitment/image','/api/hub/offers/donation/image']);
  p.client.screen('locked');assert.equal(content.textContent,'');
@@ -4302,7 +4314,7 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
   if(url==='/api/rules')return json({version:'1',acknowledged:false});
  },{withHub:true,withContent:true});
  p.activate();
- p.w.document.querySelector('#accountMenu [data-page-link="rules"]').click();await turn();await turn();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="rules"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
  const rows=form.querySelector('[data-rule-rows]');
  assert.deepEqual([...form.querySelectorAll('input,textarea')].slice(0,2).map(field=>field.name),['heading','intro']);
@@ -4338,7 +4350,7 @@ test('offer editor supports title updates, removal confirmation and admin-only e
   if(url==='/api/hub/offers')return json({items,revision});
  },{withHub:true});
  p.activate();
- p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="offers"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
  const form=content.querySelector('[data-hub-form="offer-edit"][data-item="recruitment"]');
  const panel=form.closest('details');
@@ -4358,7 +4370,7 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  p.client.screen('locked');
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
  p.client.screen('member');
- p.w.document.querySelector('.website-links [data-page-link="offers"]').click();await turn();await turn();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="offers"]').click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub-form="offer-edit"]'),null);
  assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
 });
