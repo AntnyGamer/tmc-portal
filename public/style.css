@@ -840,4 +840,163 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-diagnostics-list dd{margin:0;overflow-wrap:anywhere;font-size:13px}
 
 
-.install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:10px 0}.install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}.install-promo button{justify-self:start}.ios-install-guide{display:grid;gap:12px;padding:0;list-style:none;margin:16px 0}.ios-install-guide li{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--portal-line,#e6dce9);border-radius:10px}.ios-guide-icon{display:grid;place-items:center;flex:0 0 46px;height:46px;border-radius:10px;background:var(--portal-soft,#f4eafa);color:var(--portal-accent,#754481);font-weight:700}.ios-guide-icon svg{width:25px;height:25px}.tour-progress{display:grid;gap:6px;font-size:12px;color:var(--hub-muted,#75677c)}.tour-progress progress{width:100%;height:8px;accent-color:#754481}.tour-body{padding:12px 0 18px;line-height:1.6}.tour-body h3{font-size:20px;margin:12px 0 6px}.tour-body p{margin:0 0 10px}.tour-illustration{width:68px;height:68px;display:grid;place-items:center;border-radius:16px;background:var(--portal-soft,#f4eafa);color:var(--portal-accent,#754481)}.tour-illustration svg{width:36px;height:36px}.onboarding-actions{display:flex!important;flex-wrap:wrap;gap:8px}.tour-actions{flex-wrap:wrap}.admin-member-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.admin-member-metrics>div{display:grid;padding:12px;border:1px solid var(--portal-line,#e6dce9);border-radius:10px}.admin-member-metrics strong{font-size:22px}.admin-member-metrics span{font-size:12px}.cycle-record strong .overdue-label{display:inline-block;font-size:10px}.hidden.ios-install-guide{display:none}
+
+/* Member onboarding, guided navigation and account overview */
+#app .hub-onboarding-tip{margin:0 0 18px;padding:16px 18px;border-inline-start:4px solid var(--portal-accent)}
+.hub-onboarding-tip h2{font-size:18px;margin:0}
+.hub-onboarding-tip p{font-size:13px;color:var(--hub-muted);margin:0 0 4px}
+.hub-onboarding-tip progress,.tour-progress progress{width:100%;height:8px;accent-color:#754481}
+.hub-onboarding-tip progress{max-width:14rem}
+.onboarding-actions{display:flex!important;align-items:center;flex-wrap:wrap;gap:8px}
+.onboarding-actions button,.tour-actions button,.admin-member-actions button{min-height:44px}
+.install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:12px 0}
+.install-promo[hidden]{display:none}
+.install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}
+.install-promo>button{justify-self:start}
+
+#installHomeDialog{width:min(94vw,650px)}
+.install-home-instructions{font-size:14px}
+.ios-install-guide{list-style:none;padding:0;margin:16px 0;display:grid;gap:10px}
+.ios-install-guide.hidden{display:none}
+.ios-install-guide li{display:grid;grid-template-columns:minmax(0,158px) minmax(0,1fr);align-items:center;gap:14px;padding:10px;border:1px solid #e4dae8;border-radius:10px}
+.ios-install-guide li>div>strong{font-size:14px}
+.safari-preview{border:1px solid #d6d9e1;border-radius:9px;background:#f1f3f7;color:#232731;font:12px/1.4 system-ui,sans-serif;box-shadow:0 2px 5px #18274414;min-width:0}
+.safari-toolbar{display:flex;align-items:center;gap:6px;padding:7px}
+.safari-address{background:#fff;border-radius:12px;padding:5px 8px;flex:1;text-align:center}
+.safari-control{color:#184da0;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.safari-toolbar .safari-control{background:#dbeaff;border-radius:6px;min-width:28px;min-height:28px}
+.safari-control svg{width:15px;height:15px}
+.safari-sheet,.safari-confirm{display:grid;gap:5px;padding:6px}
+.safari-sheet>span{padding:2px 6px;color:#515964}
+.safari-sheet strong,.safari-confirm>span:last-child{background:#fff;border-radius:5px;padding:4px 6px}
+.safari-sheet strong{border:1px solid #92aee2;font-size:11px}
+.safari-confirm .safari-control{justify-self:end;padding-inline:4px}
+.safari-confirm div,.safari-confirm>span:last-child{display:flex;gap:5px;align-items:center}
+.safari-confirm>span:last-child{justify-content:space-between;font-size:10px}
+.safari-confirm i{width:23px;height:13px;border-radius:8px;background:#247744;display:flex;justify-content:flex-end;align-items:center;padding:2px}
+.safari-confirm i::after{content:"";border-radius:50%;background:#fff;height:9px;width:9px}
+
+.tour-dialog{width:min(94vw,490px);max-height:calc(100dvh - 24px);padding:clamp(16px,3vw,24px);line-height:1.5}
+.tour-dialog[data-placement]::backdrop{background:#17101d19}
+.tour-dialog[data-placement=side]{margin:auto clamp(16px,6vw,98px) auto auto}
+.tour-dialog[data-placement=top]{margin:max(8px,env(safe-area-inset-top)) auto auto;max-height:calc(100dvh - 78px - env(safe-area-inset-bottom))}
+.tour-dialog .dialog-heading{margin:0 0 12px;gap:8px}
+.tour-dialog .close,.admin-member-dashboard .close{min-width:44px;min-height:44px;border-radius:8px}
+.tour-brand{display:flex;gap:10px;align-items:center;font-weight:700;font-size:14px}
+.tour-brand img{object-fit:contain}
+.tour-progress{display:grid;gap:4px;font-size:12px;color:#65576c}
+.tour-body{padding:12px 0 0}
+.tour-body h2{font-size:clamp(21px,4.7vw,29px);line-height:1.2;margin:0 0 8px;overflow-wrap:anywhere}
+.tour-body h2:focus{outline:none}
+.tour-body p{margin:0 0 10px;font-size:14px}
+.tour-body p:empty{display:none}
+.tour-sources{display:flex;gap:8px 14px;flex-wrap:wrap;font-size:13px;font-weight:600;margin:9px 0}
+.tour-sources[hidden]{display:none}
+.tour-sources a,#iosInstallHelp a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.tour-actions,.admin-member-actions{flex-wrap:wrap;gap:8px}
+.tour-target{outline:3px solid #9844b6!important;outline-offset:-3px}
+.portal-sidebar .tour-target{outline-color:#f8d8ff!important;background:#654477}
+.person h2 .person-dashboard-link{font:inherit;min-height:36px;text-align:left;overflow-wrap:anywhere}
+.admin-member-dashboard{width:min(94vw,670px);max-height:calc(100dvh - 24px)}
+.admin-member-dashboard h2{overflow-wrap:anywhere}
+.admin-member-dashboard .dialog-heading{margin-bottom:8px}
+.admin-member-dashboard h3{margin:14px 0 8px;font-size:15px}
+.admin-member-dashboard h3 span{margin-inline-start:4px;font-weight:500}
+.admin-member-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px;margin:14px 0}
+.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li{border:1px solid #e4dae8;border-radius:9px;padding:9px 10px;overflow-wrap:anywhere}
+.admin-member-details dt{font-size:12px;color:#65576c}
+.admin-member-details dd{margin:3px 0 0;font-size:14px;font-weight:600}
+.admin-assignment-list,.admin-contribution-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.admin-assignment-list .task-progress{margin-bottom:2px}
+.admin-contribution-list li{display:grid;gap:2px}
+.cycle-record strong{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:4px 8px;text-align:right}
+.cycle-record strong .overdue-label{margin-left:0}
+.cycle-history-list>button{min-height:36px;margin-top:4px}
+:root[data-theme=dark] :is(.tour-progress,.admin-member-details dt){color:#cbb7d1}
+:root[data-theme=dark] :is(.ios-install-guide li,.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li){border-color:#4b3e54}
+:root[data-theme=dark] .install-promo{background:var(--portal-soft,#312639);border-color:var(--portal-line,#52445c)}
+:root[data-theme=dark] .tour-target{outline-color:#efafff!important}
+@media(max-width:690px){
+ .tour-dialog[data-placement=side]{margin:auto 10px auto auto;width:min(57vw,490px)}
+}
+@media(max-width:440px){
+ .ios-install-guide li{grid-template-columns:minmax(96px,.8fr) minmax(0,1fr);gap:9px}
+ .safari-address{padding-inline:4px;font-size:10px}
+ .safari-sheet strong{font-size:10px}
+ .safari-confirm>span:last-child{font-size:9px}
+ .admin-member-actions .primary{margin-left:0}
+ .cycle-record{grid-template-columns:1fr}
+ .cycle-record strong{justify-content:flex-start;text-align:left}
+}
+
+/* Give controls a visible edge without competing with the primary action. */
+:root{
+ --control-edge:#cdbed4;
+ --surface-edge:#ded2e3;
+ --control-fill:#f9f5fa;
+ --control-hover:#f1e8f4;
+ --control-text:#513159;
+ --control-focus:#713b87;
+}
+:root[data-theme=dark]{
+ --control-edge:#75607f;
+ --surface-edge:#584a60;
+ --control-fill:#33283c;
+ --control-hover:#44324f;
+ --control-text:#f0dcf6;
+ --control-focus:#e2a5f2;
+}
+:is(.primary,.small-btn,.settings-link,.portal-link,.activation-cta){border-width:2px}
+:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link,.person-dashboard-link){
+ border:2px solid var(--control-edge);
+ border-radius:8px;
+ background:var(--control-fill);
+ color:var(--control-text);
+ font-weight:650;
+ text-decoration:none;
+}
+:is(button.text-btn:not(.hub-tool-card),button.inline-button){padding-inline:9px;min-height:36px}
+:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link,.person-dashboard-link):is(:hover,:focus-visible){
+ border-color:var(--control-focus);
+ background:var(--control-hover);
+ color:var(--control-text);
+ text-decoration:none;
+}
+:is(.small-btn,.settings-link,.activation-cta){border-color:var(--control-edge)}
+.hub-setup-list button.text-btn{text-decoration:none}
+.resources-path button.text-btn{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px;padding-inline:4px}
+#app button:is(.notification-button,.account-menu-button){border:2px solid var(--control-edge);border-radius:8px}
+#app :is(.dashboard-metric,.hub-tool-card,.hub-nav button,.portal-more-grid .portal-nav-item),
+#app :is(.hub-panel,.hub-utility,.hub-onboarding-tip,.people-list,.profile-hero,.profile-panel,.profile-stat,.profile-action,.portal-empty-state,.hub-details,.resource-row,.donation-grid),
+#app .portal-panel[open],#app .portal-panel .announcement-row,#portalNotificationsHost .notifications-panel,
+:is(.modal,.install-promo,.ios-install-guide li,.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li,.authority-note,.role-index,.login-card){
+ border-width:2px;
+ border-color:var(--surface-edge);
+}
+#app .hub-onboarding-tip{border-inline-start:4px solid var(--portal-accent)}
+#app :is(.dashboard-metric,.hub-tool-card,.hub-nav button,.portal-more-grid .portal-nav-item):is(:hover,:focus-visible){border-color:var(--control-focus)}
+:is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:2px;border-color:var(--control-edge)}
+:is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
+.person-dashboard-link{padding:5px 9px}
+#tourVisit{min-height:44px}
+#tourVisit:not([hidden]){margin:2px 0 4px}
+#tourSkip{margin-inline-end:auto}
+:is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{
+ position:sticky;top:0;z-index:1;gap:10px;background:#fff;padding-bottom:8px;margin-bottom:6px;
+}
+:root[data-theme=dark] :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{background:#24202b}
+#installHomeDialog .close{min-width:38px;min-height:38px}
+@media(max-width:380px){
+ .ios-install-guide li{grid-template-columns:minmax(81px,.65fr) minmax(0,1fr);padding:8px}
+ .tour-actions{gap:6px}
+ .tour-actions button{padding-inline:9px}
+}
+
+dialog button.close{border:2px solid var(--control-edge);border-radius:8px;background:var(--control-fill);color:var(--control-text)}
+dialog button.close:is(:hover,:focus-visible){border-color:var(--control-focus);background:var(--control-hover)}
+button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;min-height:36px}
+@media(max-width:440px){
+ .admin-member-actions{position:sticky;bottom:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 0 2px;background:#fff}
+ :root[data-theme=dark] .admin-member-actions{background:#24202b}
+ .admin-member-actions .primary{grid-column:1/-1;width:100%}
+}

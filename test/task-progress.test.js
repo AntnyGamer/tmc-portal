@@ -63,10 +63,13 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    const history=await request(`/api/tasks/${id}/history`,'GET',undefined,member);assert.equal(history.status,200);assert.equal(history.body.cycles.length,1);assert.equal(history.body.cycles[0].progress_count,18);assert.equal(history.body.cycles[0].goal_count,35);assert.equal((await row(id)).progress_version,oldVersion+1);
    assert.equal((await request(`/api/tasks/${id}/history`)).status,401);
   });
-  await t.test('long idle periods move to the current cycle without inventing work',async()=>{
+  await t.test('long idle periods archive each elapsed cycle with the recorded goal',async()=>{
    await database.query("UPDATE tasks SET progress_count=12,cycle_started_at=NOW()-INTERVAL '29 days',repeat_at=NOW()-INTERVAL '22 days' WHERE id=$1",[id]);
    await request('/api/overview?active=1','GET',undefined,member);const task=await row(id);assert.equal(task.progress_count,0);assert.ok(new Date(task.repeat_at)>new Date());assert.ok(new Date(task.repeat_at)-Date.now()<7*86400000);
-   assert.equal((await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body.cycles.length,2);
+   const {cycles}=(await request(`/api/tasks/${id}/history`,'GET',undefined,member)).body;
+   assert.deepEqual(cycles.map(c=>c.progress_count),[18,0,0,0,12]);
+   assert.ok(cycles.every(c=>c.goal_count===35));
+   for(let i=1;i<4;i++)assert.equal(new Date(cycles[i].ended_at)-new Date(cycles[i].cycle_started_at),7*86400000);
   });
   await t.test('goal edits preserve the count; interval changes and reassignments reset it',async()=>{
    let current=await row(id);await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:18,progress_version:current.progress_version},member);const before=await row(id);
@@ -74,6 +77,19 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'2',title:'Post Reddit comments',status:'current',goal_count:40,repeat_days:14},admin)).status,200);current=await row(id);assert.equal(current.progress_count,0);assert.equal(new Date(current.repeat_at)-new Date(current.cycle_started_at),14*86400000);
    assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'1',title:'Post Reddit comments',status:'current'},admin)).status,200);current=await row(id);assert.equal(current.repeat_days,14);assert.equal(current.goal_count,40);
    assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:1,progress_version:current.progress_version},member)).status,403);
+  });
+  await t.test('older cycles are paginated and retain their recorded goal after configuration changes',async()=>{
+   const added=await request('/api/tasks','POST',{person_id:'2',title:'Old cycles',status:'current',goal_count:5,repeat_days:1},admin);
+   const taskId=added.body.id;
+   await database.query("UPDATE tasks SET progress_count=8,cycle_started_at=NOW()-INTERVAL '15 days',repeat_at=NOW()-INTERVAL '14 days 1 hour' WHERE id=$1",[taskId]);
+   const update=await request(`/api/tasks/${taskId}`,'PATCH',{person_id:'2',title:'Old cycles',status:'current',goal_count:10,repeat_days:7},admin);
+   assert.equal(update.status,200);
+   const first=(await request(`/api/tasks/${taskId}/history`,'GET',undefined,member)).body;
+   assert.equal(first.cycles.length,12);assert.ok(first.nextCursor);
+   const older=(await request(`/api/tasks/${taskId}/history?before=${first.nextCursor}`,'GET',undefined,member)).body;
+   assert.deepEqual(older.cycles.map(c=>c.progress_count),[0,0,8]);assert.equal(older.nextCursor,null);
+   assert.ok([...first.cycles,...older.cycles].every(cycle=>cycle.goal_count===5));
+   assert.equal((await row(taskId)).goal_count,10);
   });
   await t.test('future repeats start when current and default to one completion',async()=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Attend meeting',status:'future',repeat_days:7},admin);assert.equal(created.status,201);const nextId=created.body.id;let task=await row(nextId);assert.equal(task.goal_count,1);assert.equal(task.repeat_at,null);

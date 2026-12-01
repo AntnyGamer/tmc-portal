@@ -110,7 +110,7 @@ test('personal sign-in loads notification setup eligibility from the session',as
  assert.equal(p.client.state.stage,'member');
  assert.equal(p.client.state.needsEmailPrompt,true);
  assert.equal(p.$('notificationSetupDialog').open,true);
- assert.equal(p.$('setupInstallHome').textContent,'Add TMC Portal to Home Screen');
+ assert.equal(p.$('setupInstallHome').textContent,'Add to Home Screen');
  assert.equal(p.requests.filter(r=>r.url==='/api/session'&&signedIn).length>=1,true);
 });
 
@@ -1388,7 +1388,7 @@ test('system appearance follows OS changes and preferred zone converts instants,
    if(options?.method==='PATCH')saved=JSON.parse(options.body);
    return json({preferences:saved});
   }
- },{matchMedia:()=>media});
+ },{matchMedia:query=>query.includes('prefers-color-scheme')?media:{matches:false}});
  p.activate();p.$('openSettings').click();await turn();await turn();
  p.$('settingsAppearance').value='system';p.$('settingsTimeZone').value='America/Los_Angeles';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
@@ -1972,7 +1972,7 @@ test('Getting started saves checklist progress independently of participation pr
   if(url==='/api/hub/onboarding/resources'&&options.method==='PATCH')return json({error:'Try again.'},503);
  },{withHub:true});
  p.activate();await turn();
- p.$('hubGettingStarted').querySelector('button').click();
+ p.$('hubGettingStarted').querySelector('[data-hub=onboarding]').click();
  await turn();await turn();
  assert.equal(p.$('hubSetupCount').textContent,'0 of 5 complete');
  const rules=p.w.document.querySelector('[data-onboarding-step="rules"]');
@@ -2009,7 +2009,7 @@ test('setup reminder and participation preferences save in place without reopeni
    interests:'',skills:'',recognition_enabled:false}});
  },{withHub:true});
  p.activate();await turn();await turn();
- p.$('hubGettingStarted').querySelector('button').click();await turn();await turn();
+ p.$('hubGettingStarted').querySelector('[data-hub=onboarding]').click();await turn();await turn();
  const reminder=p.w.document.querySelector('[data-hub="dismiss"]');
  const form=p.w.document.querySelector('[data-hub-form="onboarding"]');
  const details=form.closest('details');
@@ -4584,11 +4584,17 @@ test('iPhone installation instructions show the visual Safari guide',async t=>{
  assert.equal(p.$('iosInstallGuide').querySelectorAll('li').length,3);
 });
 
-test('past cycles only mark incomplete goals, not completed ones',async t=>{
+test('past cycles mark zero and partial progress but leave reached goals unmarked',async t=>{
  const p=await portal(t,url=>url==='/api/tasks/101/history'?json({cycles:[
  {cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:3,goal_count:5,person_name:'Synthetic Admin'},
- {cycle_started_at:'2026-11-14T12:00:00Z',ended_at:'2026-11-21T12:00:00Z',progress_count:5,goal_count:5,person_name:'Synthetic Admin'}]}):undefined);
+ {cycle_started_at:'2026-11-14T12:00:00Z',ended_at:'2026-11-21T12:00:00Z',progress_count:5,goal_count:5,person_name:'Synthetic Admin'},
+ {cycle_started_at:'2026-11-21T12:00:00Z',ended_at:'2026-11-28T12:00:00Z',progress_count:0,goal_count:5,person_name:'Synthetic Admin'},
+ {cycle_started_at:'2026-11-28T12:00:00Z',ended_at:'2026-12-05T12:00:00Z',progress_count:7,goal_count:5,person_name:'Synthetic Admin'}]}):undefined);
  p.activate();Object.assign(p.client.state.tasks[0],{goal_count:5,progress_count:0,repeat_days:7,has_history:true,cycle_started_at:'2026-11-21T12:00:00Z'});p.client.render();
  const history=p.$('leaders').querySelector('.cycle-history');history.open=true;history.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
- const rows=history.querySelectorAll('.cycle-record');assert.equal(rows.length,2);assert.equal(rows[0].querySelector('.overdue-label').textContent,'Incomplete');assert.equal(rows[1].querySelector('strong').textContent,'5 of 5');assert.equal(rows[1].querySelector('.overdue-label'),null);
+ const rows=history.querySelectorAll('.cycle-record');
+ assert.equal(rows.length,4);
+ assert.deepEqual([...rows].map(row=>row.querySelector('.overdue-label')?.textContent),['Incomplete',undefined,'Incomplete',undefined]);
+ assert.equal(rows[1].querySelector('strong').textContent,'5 of 5');
+ assert.equal(rows[3].querySelector('strong').textContent,'7 of 5');
 });
