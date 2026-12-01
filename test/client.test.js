@@ -1835,6 +1835,7 @@ test('a notification link after sign-in uses the in-flight overview and opens th
  assert.equal(p.requests.some(request=>request.url.startsWith('/api/tasks/')),false);
  p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="1"]').click();
  assert.equal(p.$('person-assignments-1').classList.contains('hidden'),true);
+ p.w.location.hash='';await turn();
  p.w.location.hash='#task-204';await turn();await turn();
  assert.equal(p.$('person-assignments-1').classList.contains('hidden'),false);
  assert.equal(p.w.document.activeElement,p.$('assignment-204'));
