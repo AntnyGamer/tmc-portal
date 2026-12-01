@@ -4583,3 +4583,12 @@ test('iPhone installation instructions show the visual Safari guide',async t=>{
  assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
  assert.equal(p.$('iosInstallGuide').querySelectorAll('li').length,3);
 });
+
+test('past cycles only mark incomplete goals, not completed ones',async t=>{
+ const p=await portal(t,url=>url==='/api/tasks/101/history'?json({cycles:[
+ {cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:3,goal_count:5,person_name:'Synthetic Admin'},
+ {cycle_started_at:'2026-11-14T12:00:00Z',ended_at:'2026-11-21T12:00:00Z',progress_count:5,goal_count:5,person_name:'Synthetic Admin'}]}):undefined);
+ p.activate();Object.assign(p.client.state.tasks[0],{goal_count:5,progress_count:0,repeat_days:7,has_history:true,cycle_started_at:'2026-11-21T12:00:00Z'});p.client.render();
+ const history=p.$('leaders').querySelector('.cycle-history');history.open=true;history.dispatchEvent(new p.w.Event('toggle'));await turn();await turn();
+ const rows=history.querySelectorAll('.cycle-record');assert.equal(rows.length,2);assert.equal(rows[0].querySelector('.overdue-label').textContent,'Incomplete');assert.equal(rows[1].querySelector('strong').textContent,'5 of 5');assert.equal(rows[1].querySelector('.overdue-label'),null);
+});

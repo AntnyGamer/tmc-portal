@@ -17,7 +17,7 @@ Confirming a volunteer signup may create an assignment. Registration and assignm
 
 Account settings are shared across devices. Appearance can follow the device theme. The time-zone preference affects displayed times and new event/poll scheduling, not existing schedules or date-only deadlines. Task deadline editing uses device time. Password changes sign out all devices and clear push subscriptions, but preserve email preferences and history.
 
-Newly activated accounts see a skippable six-step welcome tour before notification setup. Members can replay the tour from Getting started, access Resources, and manage participation and recognition preferences. Administrators can open a read-only member dashboard from each person in Assignments without changing identity. Past repeating assignment cycles show Complete or Incomplete based on recorded goal progress. Polls allow one vote per account; anonymous polls show aggregate results after closing. Feedback and event proposals are visible only to their author and authorized moderators.
+Newly activated accounts see a skippable six-step welcome tour before notification setup. Members can replay the tour from Getting started, access Resources, and manage participation and recognition preferences. Administrators can open a read-only member dashboard from each person in Assignments without changing identity. Past repeating assignment cycles show an Incomplete label when the recorded goal was not reached; completed cycles display their progress without a status label. Polls allow one vote per account; anonymous polls show aggregate results after closing. Feedback and event proposals are visible only to their author and authorized moderators.
 
 ## Membership and recruitment
 
