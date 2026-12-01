@@ -403,7 +403,7 @@
     '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id)+
    '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>';
   updateRecapCount();
-   recapDialog.showModal();
+  recapDialog.showModal();
  }
  async function saveRecap(element,snooze=false) {
   if(!recapDialog.open||!element?.isConnected||element.dataset.saving)return;
