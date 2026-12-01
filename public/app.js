@@ -2859,7 +2859,7 @@ let memberAssignmentFilter=null;
 function clearAdminMemberDashboard(){
  adminDashboardRevision++;adminDashboardPerson=null;adminDashboardSummary='';adminDashboardTrigger=null;
  if(adminDashboard.open)adminDashboard.close();
- $('adminMemberHeading').textContent='Member dashboard';$('adminMemberContext').textContent='';
+ $('adminMemberHeading').textContent='Member dashboard';
  $('adminMemberBody').replaceChildren();$('adminMemberHistory').replaceChildren();
 }
 function renderAdminMemberSummary(){
@@ -2912,7 +2912,6 @@ function openAdminMemberDashboard(id){
  if(!person){notice('This person is unavailable in Assignments. Refresh the portal and try again.');return;}
  adminDashboardPerson=person.id;adminDashboardTrigger=document.activeElement;
  $('adminMemberHeading').textContent=person.name+' — dashboard';
- $('adminMemberContext').textContent='Administrator view · Signed in as '+(state.personName||'administrator');
  adminDashboard.showModal();renderAdminMemberSummary();$('adminMemberHeading').focus({preventScroll:true});
  void loadAdminContributionHistory();
 }
