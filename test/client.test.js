@@ -4390,7 +4390,7 @@ test('notification setup uses the existing account email without asking for inpu
  assert.equal(p.$('setupEmailConfirmation').classList.contains('hidden'),true);
  assert.match(p.$('setupExistingEmail').textContent,/wix@example.org/);
  p.$('notificationSetupForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
- assert.deepEqual(submitted,{email:'wix@example.org',enabled:true,announcementsEnabled:true,inactivityEnabled:false});
+ assert.deepEqual(submitted,{email:'wix@example.org',enabled:true,announcementsEnabled:true,inactivityEnabled:true});
  assert.equal(p.$('notificationSetupDialog').open,false);
  assert.equal(p.$('emailPendingNotice').classList.contains('hidden'),true);
  p.client.screen('locked');assert.equal(p.$('setupExistingEmail').textContent,'');
