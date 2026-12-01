@@ -394,10 +394,18 @@ test('administrators can filter people by area and reset the filter on Lock',asy
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Member','A Volunteer']);
  assert.ok(p.$('leaders').textContent.includes('Volunteer'));assert.ok(p.$('leaders').textContent.includes('Member'));
  assert.equal(p.$('person-assignments-2').classList.contains('hidden'),true);
+ p.w.document.querySelector('[data-view="future"]').click();
+ assert.equal(toggle(),null);
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').textContent,'No future assignments');
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').classList.contains('portal-empty-state'),false);
+ p.w.document.querySelector('[data-view="current"]').click();
+ assert.equal(toggle().getAttribute('aria-expanded'),'false');
  toggle().click();assert.equal(p.$('person-assignments-2').classList.contains('hidden'),false);toggle().click();
  p.$('areaFilter').value='leadership';p.$('areaFilter').dispatchEvent(new p.w.Event('change'));
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['A Leader You']);
  await p.client.lockPortal();assert.equal(admin.peopleFilter,'all');
+ p.activate();admin.tasks=[{id:'102',person_id:'2',title:'Member task',status:'current'}];p.client.render();
+ assert.equal(toggle().getAttribute('aria-expanded'),'true');
  p.client.screen('member');assert.equal(p.$('areaFilterGroup').classList.contains('hidden'),true);
 });
 
@@ -1825,6 +1833,11 @@ test('a notification link after sign-in uses the in-flight overview and opens th
  assert.equal(p.client.state.view,'future');
  assert.equal(p.requests.filter(request=>request.url==='/api/overview?active=1').length,1);
  assert.equal(p.requests.some(request=>request.url.startsWith('/api/tasks/')),false);
+ p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="1"]').click();
+ assert.equal(p.$('person-assignments-1').classList.contains('hidden'),true);
+ p.w.location.hash='#task-204';await turn();await turn();
+ assert.equal(p.$('person-assignments-1').classList.contains('hidden'),false);
+ assert.equal(p.w.document.activeElement,p.$('assignment-204'));
 });
 
 test('assignment notices open completed tasks in their archive and handle inaccessible targets',async t=>{
