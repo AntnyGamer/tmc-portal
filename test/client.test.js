@@ -3969,7 +3969,12 @@ test('recap photo previews, selection, inline count and removal',async t=>{
  picker.open=true;await toggled;await turn();
  const first=picker.querySelector('[data-photo-resource="examplephoto123"]');
  const second=picker.querySelector('[data-photo-resource="anotherphoto123"]');
- assert.equal(first.querySelector('img').getAttribute('src'),'/api/resources/examplephoto123/thumbnail?scope=member');
+ const thumbnail=first.querySelector('img');
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/examplephoto123/thumbnail?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));
+ assert.equal(thumbnail.getAttribute('src'),'/api/resources/examplephoto123/preview?scope=member');
+ thumbnail.dispatchEvent(new p.w.Event('error'));
+ assert.equal(first.querySelector('img'),null);
  first.click();await turn();await turn();await turn();
  assert.equal(first.getAttribute('aria-pressed'),'true');
  assert.equal(second.getAttribute('aria-pressed'),'false');
