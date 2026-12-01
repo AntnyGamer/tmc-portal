@@ -604,7 +604,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .hub-onboarding-tip{border:1px solid var(--portal-line);border-radius:13px;background:var(--portal-soft)}
 #app .page-heading h1{font-size:clamp(24px,3vw,34px)}
 #app .people-list{border-radius:14px;background:var(--portal-surface);border:1px solid var(--portal-line);padding:0 18px}
-#app #leaders .person>.empty{margin:8px 0 0;line-height:1.5;font-size:13px;color:var(--portal-muted)}
+#app #leaders .person:has(>.empty)>.empty{margin:0;padding:20px 8px;text-align:center;line-height:1.5;font-size:14px;color:var(--portal-muted)}
+#app #leaders .person:has(>.person-head)>.person-head+.empty{padding-top:12px}
 #app.personal-profile-mode #leaders .person>.person-head+.empty{padding:20px 8px}
 #app #leaders .person:last-child{border-bottom:0}
 #app #leaders>.no-people{border:0;background:transparent;color:var(--portal-muted);margin:0;padding:20px 8px;line-height:1.5}
@@ -936,7 +937,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:2px;border-color:var(--control-edge)}
 :is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
 .person-dashboard-link{padding:5px 9px}
-.person-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.person-actions{flex-wrap:wrap;justify-content:flex-end}
 .assignment-collapse{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .assignment-collapse[aria-expanded="true"] .ui-arrow{transform:rotate(90deg)}
 @media(pointer:coarse){.assignment-collapse{min-height:44px}}

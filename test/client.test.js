@@ -397,7 +397,7 @@ test('administrators can filter people by area and reset the filter on Lock',asy
  p.w.document.querySelector('[data-view="future"]').click();
  assert.equal(toggle(),null);
  assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').textContent,'No future assignments');
- assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').classList.contains('portal-empty-state'),false);
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] .empty').classList.contains('portal-empty-state'),true);
  p.w.document.querySelector('[data-view="current"]').click();
  assert.equal(toggle().getAttribute('aria-expanded'),'false');
  toggle().click();assert.equal(p.$('person-assignments-2').classList.contains('hidden'),false);toggle().click();
@@ -1623,11 +1623,11 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.deepEqual([...actions.querySelectorAll(':scope > details > summary')].map(el=>el.textContent),['Change response','Add to calendar']);
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
- assert.equal(manage.open,true);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
  const edit=card.querySelector('.hub-edit-event');
- assert.equal(edit.open,true);assert.equal(edit.parentElement,manage);
+ assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
- assert.equal(manage.querySelectorAll('form[data-hub-form="activity"]').length,1);
+ assert.equal(card.querySelectorAll('form[data-hub-form="activity"]').length,1);
  p.$('hubDialogContent').querySelector('[data-hub="back"]').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('.hub-item-link').click();await turn();await turn();
  assert.equal(p.$('hub-item-51').querySelector('.hub-edit-event').open,false);

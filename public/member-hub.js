@@ -281,7 +281,7 @@
    if (focused) {
     const row=$('hub-item-'+focused);
     const editor=section==='events'&&expandForm?row?.querySelector('.hub-edit-event'):null;
-    if(editor){editor.closest('.hub-manage-action').open=true;editor.open=true;}
+    if(editor)editor.open=true;
     const focusTarget=editor?.querySelector('summary')||row;
     focusTarget?.focus();focusTarget?.scrollIntoView?.({block:'nearest'});
    }
@@ -685,8 +685,8 @@
    details(event?'Manage event':'Manage opportunity',
     '<div class="hub-tools"><button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">'+(event?'Attendance &amp; RSVPs':'Manage signups')+'</button>'+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
-    '<div id="hubParticipants" class="hidden"></div>'+
-    (archived?'':details(event?'Edit event details':'Edit opportunity details',activityEditor(item),false,event?'hub-edit-event':'')),false,event?'hub-manage-action':''):'';
+    '<div id="hubParticipants" class="hidden"></div>',false,event?'hub-manage-action':'')+
+    (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item),false,event?'hub-edit-event':'')):'';
   const edit=event&&data.canManage&&!archived&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
