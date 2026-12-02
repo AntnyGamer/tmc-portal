@@ -763,6 +763,8 @@ test('donation cell editor selects cells past column Z',async t=>{
   columns:cells.map(c=>c.address.slice(0,-1)),rows:[{number:2,cells}]};
  const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):undefined);
  p.activate();p.$('donationLog').click();await turn();await turn();
+ p.$('donationGrid').querySelector('th').click();
+ assert.equal(p.$('donationEdit').classList.contains('hidden'),true);
  p.$('donationGrid').querySelector('[data-cell="AB2"]').click();
  assert.equal(p.$('donationCellLabel').textContent,'Cell AB2');
  assert.equal(p.$('donationValue').value,'AB donor');
@@ -2337,17 +2339,20 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.ok(qr);
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
+ assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h2v1h-2zM5 5h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z');
  const download=qr.nextElementSibling;
  assert.equal(download.dataset.hub,'download-qr');
  assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));
  let downloaded=null;
- p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){}});
+ const rectangles=[];
+ p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(...args){rectangles.push(args);}});
  p.w.HTMLCanvasElement.prototype.toDataURL=type=>{
   assert.equal(type,'image/png');return 'data:image/png;base64,AA==';
  };
  p.w.HTMLAnchorElement.prototype.click=function(){downloaded={href:this.href,name:this.download};};
  download.click();await turn();
  assert.deepEqual(downloaded,{href:'data:image/png;base64,AA==',name:'TMC-recruitment-QR.png'});
+ assert.deepEqual(rectangles,[[0,0,1034,1034],[376,376,188,94],[470,470,188,94],[376,564,94,94],[564,564,94,94]]);
  assert.equal(p.w.document.querySelector('a[download="TMC-recruitment-QR.png"]'),null);
  assert.equal(download.disabled,false);
  let copied='',fallback='';
@@ -4833,7 +4838,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials","library"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];

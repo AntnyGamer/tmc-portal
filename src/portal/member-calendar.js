@@ -55,9 +55,11 @@ function renderCalendar(entries) {
   const {allDay, start, end, revision, uid, title, updated, url, cancelled, reminder, location} = entry;
   const type = allDay ? ';VALUE=DATE' : '';
   lines.push('BEGIN:VEVENT','UID:' + uid,'DTSTAMP:' + updated,'LAST-MODIFIED:' + updated,
-   'SEQUENCE:' + revision,'DTSTART' + type + ':' + start,...(end ? ['DTEND' + type + ':' + end] : []),
-   'SUMMARY:' + calendarText(title),...(location ? ['LOCATION:' + calendarText(location)] : []),
-   'URL:' + url,'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'));
+   'SEQUENCE:' + revision,'DTSTART' + type + ':' + start);
+  if (end) lines.push('DTEND' + type + ':' + end);
+  lines.push('SUMMARY:' + calendarText(title));
+  if (location) lines.push('LOCATION:' + calendarText(location));
+  lines.push('URL:' + url,'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'));
   if (reminder) lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:-P1D','DESCRIPTION:TMC event tomorrow','END:VALARM');
   lines.push('END:VEVENT');
  }
