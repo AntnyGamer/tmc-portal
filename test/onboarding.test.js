@@ -15,6 +15,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,initializeDatabase}=require('../server');
+const {generateKeys}=require('../src/notifications/push-alerts');
 
 test('admins invite, members self-activate, and inactive accounts lose access without losing work',async()=>{
  database=await PGlite.create();const server=app.listen(0);
@@ -103,4 +104,65 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const limited=await activate('123456');
   assert.equal(limited.status,429,'The sixth activation guess is blocked after five attempts');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+});
+
+test('push enrollment keeps the five-device limit and rechecks revoked sessions',async t=>{
+ database=await PGlite.create();
+ const server=app.listen(0);
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await database.close();});
+ const originalQuery=pg.Pool.prototype.query,originalConnect=pg.Pool.prototype.connect;
+ const keys=generateKeys();
+ const previousKeys=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+ process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ t.after(()=>{
+  pg.Pool.prototype.query=originalQuery;pg.Pool.prototype.connect=originalConnect;
+  for(const [name,value] of [['VAPID_PUBLIC_KEY',previousKeys[0]],['VAPID_PRIVATE_KEY',previousKeys[1]]]){
+   if(value===undefined)delete process.env[name];
+   else process.env[name]=value;
+  }
+ });
+ await initializeDatabase();
+ await database.query("INSERT INTO people(name,rank,roles,password_hash) VALUES('Device Member','Secretary',ARRAY['Secretary'],$1)",
+  [hashPassword('DEVICE_MEMBER_PASSWORD')]);
+ const base='http://127.0.0.1:'+server.address().port;
+ const request=(url,body,cookie)=>fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+ const login=await request('/api/member',{entry_type:'leadership',person_id:'1',password:'DEVICE_MEMBER_PASSWORD'});
+ assert.equal(login.status,200);
+ const cookie=login.headers.get('set-cookie').split(';')[0];
+ const endpoint=id=>'https://fcm.googleapis.com/fcm/send/test-device-'+id;
+ const enroll=id=>request('/api/push/subscription',{endpoint:endpoint(id),tasksEnabled:true,announcementsEnabled:false},cookie);
+ for(let i=1;i<=4;i++)assert.equal((await enroll(i)).status,200);
+
+ // A read on the pool outside a transaction can observe the same count twice.
+ let unsafeReads=0,openGate;
+ const gate=new Promise(resolve=>{openGate=resolve;});
+ pg.Pool.prototype.query=async function(sql,params){
+  const result=await originalQuery.call(this,sql,params);
+  if(sql.includes('SELECT COUNT(*)::int AS count FROM web_push_subscriptions')){
+   if(++unsafeReads===2)openGate();
+   await gate;
+  }
+  return result;
+ };
+ // PGlite has one connection. Queue transaction clients while allowing pool
+ // queries to interleave so the old count-then-insert path can fail this test.
+ let pending=Promise.resolve(),revokeBeforeWrite=false;
+ pg.Pool.prototype.connect=async function(){
+  const previous=pending;
+  let release;
+  pending=new Promise(resolve=>{release=resolve;});
+  await previous;
+  if(revokeBeforeWrite)await database.query('DELETE FROM portal_sessions WHERE person_id=1');
+  return {query:originalQuery.bind(this),release};
+ };
+ const results=await Promise.all([enroll(5),enroll(6)]);
+ assert.deepEqual(results.map(result=>result.status).sort(),[200,400]);
+ assert.equal(unsafeReads,0);
+ const updated=await enroll(1);
+ assert.equal(updated.status,200);
+ revokeBeforeWrite=true;
+ assert.equal((await enroll(1)).status,401);
+ const {rows:[count]}=await database.query('SELECT COUNT(*)::int AS count FROM web_push_subscriptions');
+ assert.equal(count.count,5);
 });

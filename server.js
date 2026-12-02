@@ -14,6 +14,7 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
+const {problem,transaction}=require('./src/portal/member-hub-common');
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
@@ -1132,18 +1133,22 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
   (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
   return res.status(400).json({error:'Choose valid device notification settings.'});
- // New or transferred subscriptions start at the current events, never at
- // another account's historical task or announcement activity.
- const {rows:latest}=await pool.query(`SELECT
-  COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
-  COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id,
-  COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,
-  [req.user.personId]);
- const {rows:deviceCount}=await pool.query(
-  'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',
-  [req.user.personId,endpoint]);
- if(deviceCount[0].count>=5)return res.status(400).json({error:'You can enable notifications on up to five devices.'});
- await pool.query(`INSERT INTO web_push_subscriptions
+ await transaction(pool,req.user,async(db,{personId})=>{
+  // Serialize each account's device count and upsert. Recheck the session
+  // after waiting so an enrollment cannot start after that session was revoked.
+  await db.query('SELECT pg_advisory_xact_lock(217,hashtext($1))',[personId]);
+  const {rowCount:activeSession}=await db.query(`SELECT 1 FROM portal_sessions
+   WHERE id=$1 AND person_id=$2 AND expires_at>clock_timestamp() FOR KEY SHARE`,[req.user.sid,personId]);
+  if(!activeSession)throw problem('Please sign in again.',401);
+  const {rows:[devices]}=await db.query(
+   'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',[personId,endpoint]);
+  if(devices.count>=5)throw problem('You can enable notifications on up to five devices.');
+  // Start new and transferred subscriptions at the current event cursors.
+  const {rows:[latest]}=await db.query(`SELECT
+   COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
+   COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id,
+   COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,[personId]);
+  await db.query(`INSERT INTO web_push_subscriptions
   (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor,hub_enabled,hub_cursor,push_p256dh,push_auth)
   VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,FALSE),$8,$9,$10)
   ON CONFLICT(endpoint) DO UPDATE SET
@@ -1159,8 +1164,9 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
    push_p256dh=COALESCE(EXCLUDED.push_p256dh,web_push_subscriptions.push_p256dh),
    push_auth=COALESCE(EXCLUDED.push_auth,web_push_subscriptions.push_auth),
    retry_after=NULL,failure_count=0,claimed_at=NULL`,
-  [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id,
-   hubEnabled,latest[0].hub_id,keys?.p256dh??null,keys?.auth??null]);
+  [personId,endpoint,tasksEnabled,announcementsEnabled,latest.task_id,latest.announcement_id,
+   hubEnabled,latest.hub_id,keys?.p256dh??null,keys?.auth??null]);
+ });
  res.json({subscribed:true,tasksEnabled,announcementsEnabled});
 }catch(error){next(error);}});
 app.delete('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
