@@ -121,6 +121,7 @@
  }
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
+ let nextAssignment=null,requiredAnnouncement=null;
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
  let memberSearch=null,locationSearch=null;
@@ -172,6 +173,24 @@
   cardList($('hubUpdates'),html,'You’re caught up.');
  }
 
+ function assignmentCaption(task) {
+  if(task.due_at)return 'Due '+dateTimeString(task.due_at);
+  if(task.due_date)return 'Due '+dateString(task.due_date);
+  if(task.repeat_at)return 'Resets '+dateTimeString(task.repeat_at);
+  return task.status==='future'?'Future assignment':'Ready to work on';
+ }
+
+ function renderDashboardPriority(){
+  const event=dashboard?.events[0];
+  const upcoming=requiredAnnouncement
+   ? dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required')
+   : nextAssignment?dashboardRow('task',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
+   : event?dashboardRow('events',event.title,event.id,dateTimeString(event.starts_at)):'';
+  $('hubPriority').hidden=!upcoming;
+  $('hubPriorityTitle').textContent=requiredAnnouncement?'Needs attention':'Up next';
+  cardList($('hubPriorityAction'),upcoming);
+ }
+
  function renderDashboard() {
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
@@ -181,21 +200,22 @@
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
    : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
   const ranked=[];
+  let next=null;
   const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
   for (const task of assigned) {
    const deadline=Date.parse(task.due_at||task.due_date||task.repeat_at);
    const entry={task,deadline:Number.isFinite(deadline)?deadline:Infinity};
+   if(task.status==='current'&&!task.blocked_at&&(!next||entry.deadline<next.deadline))next=entry;
    let index=ranked.findIndex(other=>compare(entry,other)<0);
    if(index<0)index=ranked.length;
    if(index>=3)continue;
    ranked.splice(index,0,entry);
    if(ranked.length>3)ranked.pop();
   }
-  const html = ranked.map(({task}) => {
-   const caption = task.due_at ? dateTimeString(task.due_at) : task.due_date ? dateString(task.due_date) : task.repeat_at ? dateTimeString(task.repeat_at) : '';
-   return dashboardRow('task',task.title,task.id,caption ? (task.repeat_at?'Resets ':'Due ')+caption : task.status==='future'?'Future assignment':'Ready to work on');
-  }).join('');
+  const html = ranked.map(({task})=>dashboardRow('task',task.title,task.id,assignmentCaption(task))).join('');
   cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
+  nextAssignment=next?.task??null;
+  renderDashboardPriority();
   if (!dashboard) return;
   $('hubGettingStarted').classList.toggle('hidden',!dashboard.onboarding);
   const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
@@ -389,7 +409,7 @@
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
-    check('published','Publish on the public TMC website and calendar',item?.published??true)+
+    check('published','Publish on the public website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are not included in the public feed.</p>'+
     details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
@@ -619,8 +639,8 @@
   const items=data.items;
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
-  const subscription=feedPath?details('Subscribe to TMC events',`
-   <p class="muted hub-tools-description">Automatically receive public TMC events in your calendar.</p>
+  const subscription=feedPath?details('Subscribe to our public events',`
+   <p class="muted hub-tools-description">See public events from The Moral Coalition in your calendar.</p>
    <div class="hub-tools" role="group" aria-label="Calendar subscription options">
     <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="google" aria-controls="hubCalendarOptions" aria-expanded="false">Google Calendar</button>
     <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="other" aria-controls="hubCalendarOptions" aria-expanded="false">Other calendars</button>
@@ -673,9 +693,10 @@
   const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responses=closed?'':event?
-   details(item.response?'Change response':'Respond to event',
-    '<div class="hub-tools hub-response-tools">'+['going','maybe','declined'].map(response=>
-     button('rsvp',labels[response],item.id,response,item.response===response?'primary':'small-btn')).join('')+'</div>'):
+   '<fieldset class="hub-event-response"><legend>RSVP</legend><div class="hub-tools hub-response-tools">'+
+    ['going','maybe','declined'].map(response=>`<button type="button" class="${item.response===response?'primary':'small-btn'}"
+     data-hub="rsvp" data-item="${esc(item.id)}" data-value="${response}" aria-pressed="${item.response===response}">${labels[response]}</button>`).join('')+
+    '</div></fieldset>':
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
   const calendar=event&&expanded&&!archived?
@@ -842,7 +863,7 @@
   const today = new Date().toISOString().slice(0,10);
   const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
   const recognition = settings.recognition_enabled && anniversaries>0 ?
-   `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with TMC.</p>`:'';
+   `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with The Moral Coalition.</p>`:'';
   return `<div class="portal-member-summary">
    <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
    <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since '+esc(dateString(p.member_since)):''}</p>
@@ -986,9 +1007,10 @@
     ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     <div class="hub-tools">${actions}</div></article>`;
   }).join('');
-  return `<div class="hub-entry"><h3>Your referral code</h3><output class="hub-code">${esc(data.code)}</output>
-   <p class="muted">Share the application link or give the applicant your code to enter during activation.</p>
-   <div class="hub-tools">${iconButton('copy-referral','Copy code','copy')}${iconButton('copy-link','Copy referral link','link')}</div></div>
+  return `<div class="hub-entry"><h3>Invite someone to The Moral Coalition</h3>
+   <div class="hub-tools">${button('copy-link','Copy invite link','','','primary')}</div>
+   <div class="hub-referral-code"><div><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output></div>${iconButton('copy-referral','Copy code','copy')}</div>
+   <p class="muted">Someone can enter this code when they activate their portal account.</p></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
@@ -1028,8 +1050,7 @@
   const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
    dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
   const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
-  return '<div class="hub-tools">'+button('library','Browse shared resources')+'</div>'+
-   group('Favorites',data.favorites,'Save files from the resource library to find them here.')+more+
+  return group('Favorites',data.favorites,'Favorite a file while browsing to find it here.')+more+
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
@@ -1231,6 +1252,8 @@
  }
 
  function updateAnnouncements(items) {
+  requiredAnnouncement=items.find(item=>item.requires_ack&&!item.is_acknowledged)??null;
+  renderDashboardPriority();
   announcementNotices=firstUnread(items,8);
   announcements(announcementNotices);
   renderNotices();
@@ -1299,12 +1322,13 @@
   closeMemberSearch();closeLocationSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
+  nextAssignment=null;requiredAnnouncement=null;$('hubPriority').hidden=true;
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];
   recapDialog.close();recapDialog.replaceChildren();dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
   $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
-  for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates']) $(id).replaceChildren();
+  for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates','hubPriorityAction']) $(id).replaceChildren();
   extraNotices.replaceChildren();$('hubGettingStarted').classList.add('hidden');
   $('hubDashboardSetupCount').textContent='';
  }
@@ -1608,7 +1632,7 @@
   const popup=element.querySelector('.hub-location-suggestions');
   const list=popup.querySelector('[role=listbox]'),message=popup.querySelector('[role=status]');
   const search={element,field,popup,list,items:[],active:-1,timer:null};
-  locationSearch=search;list.replaceChildren();message.textContent='Searching saved TMC locations…';
+  locationSearch=search;list.replaceChildren();message.textContent='Searching saved locations…';
   popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
   const token=revision,version=sessionVersion;
   const current=()=>locationSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
@@ -1619,7 +1643,7 @@
     if(!current())return;
     search.items=items;
     list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubLocationOption-'+i+'" data-location-option="'+i+'">'+esc(item)+'</button>').join('');
-    message.textContent=items.length?'':'No saved TMC locations match.';
+    message.textContent=items.length?'':'No saved locations match.';
    }catch(error){if(current())message.textContent=error.message;}
   };
   search.timer=setTimeout(load,180);

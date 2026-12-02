@@ -24,13 +24,15 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Favorites & recent files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const mobileNavigation=document.querySelector('.portal-mobile-nav');
 const mobileLinks=new Map([...mobileNavigation.querySelectorAll('a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+const resourceViewLinks=$('resourceViewLinks');
 portalLinks.set('more',mobileLinks.get('more'));
+portalLinks.set('resources',resourceViewLinks.querySelector('[data-page-link="resources"]'));
 for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
  if(mobileLinks.has(link.dataset.pageLink))link.classList.add('mobile-nav-duplicate');
 }
@@ -56,14 +58,18 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const noticePanel=$('notificationsPanel'),fullNotifications=page==='notifications';
  const notificationParent=$(fullNotifications?'portalNotificationsHost':'portalNotificationAnchor');
  if(noticePanel.parentElement!==notificationParent)notificationParent.append(noticePanel);
+ $('closeNotifications').hidden=fullNotifications;
  if(fullNotifications)toggleNotifications(true);
+ const resourceViewHost=$(page==='resources'?'hubResourceViews':'libraryResourceViews');
+ if(resourceViewLinks.parentElement!==resourceViewHost)resourceViewHost.append(resourceViewLinks);
  if(changed){
   $('portalPageTitle').textContent=portalPages[page];
   const moreLink=mobileLinks.has(page)?null:mobileLinks.get('more');
   for(const item of app.querySelectorAll('[data-page-link]')){
-   const active=item.dataset.pageLink===page||item===moreLink;
+   const active=item.dataset.pageLink===page||item===moreLink||
+    (page==='resources'&&item.dataset.pageLink==='library'&&item.classList.contains('portal-nav-item'));
    if(active){
-    item.setAttribute('aria-current','page');
+    item.setAttribute('aria-current',item.dataset.pageLink===page||item===moreLink?'page':'location');
     const group=item.closest('.portal-nav-group');
     if(group)group.open=true;
    }else item.removeAttribute('aria-current');
@@ -270,7 +276,8 @@ function resetTaskHistory(){
 }
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
-const controlIcons=Object.freeze({"refresh":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7"});
+const controlIcons=Object.freeze({"refresh":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5","up":"M12 19V5 M5 12l7-7 7 7","down":"M12 5v14 M5 12l7 7 7-7","left":"M15 18l-6-6 6-6","right":"M9 18l6-6-6-6","edit":"M13.5 6.5l4 4 M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z","remove":"M6 6l12 12 M18 6L6 18","trash":"M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5","copy":"M9 8h10v12H9z M15 8V4H5v12h4","link":"M10 13l4-4 M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0 M13 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0","download":"M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4","star":"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z","external":"M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7",
+ calendar:"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4", more:"M5 12h.01 M12 12h.01 M19 12h.01"});
 const controlIcon=name=>`<svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${controlIcons[name]}"/></svg>`;
 const same=(a,b)=>String(a)===String(b);
 const personSearchText=name=>name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
@@ -749,23 +756,33 @@ function taskRow(t,p,isOverdue){
  const taskId=escapeHtml(t.id),taskTitle=escapeHtml(t.title);
  const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
  const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
- const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="inline-button" type="button" data-action="progress" data-id="${taskId}">Update progress</button>`:'';
- const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="inline-button" type="button" data-action="complete" data-id="${taskId}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
- const blockAction=owns?`<button class="inline-button" type="button" data-action="${t.blocked_at?'unblock':'block'}" data-id="${taskId}">${t.blocked_at?'Unblock':'Report blocked'}</button>`:'';
+ const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="primary" type="button" data-action="progress" data-id="${taskId}">Update progress</button>`:'';
+ const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="primary" type="button" data-action="complete" data-id="${taskId}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
+ const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}">Report a blocker</button>`:'';
+ const unblockAction=owns&&t.blocked_at?`<button class="primary" type="button" data-action="unblock" data-id="${taskId}">Unblock</button>`:'';
  const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
  const response=t.response_status||'accepted';
  const responseText=response==='need_help'?'Need Help':response==='cant_do'?'Can’t Do':null;
  const responseLabel=responseText?`<span class="response-label">${responseText}</span>`:'';
  const responseNote=t.response_note?`<p class="response-note">Response note: ${escapeHtml(t.response_note)}</p>`:'';
  const noteAction=owns&&response!=='accepted'?`<button class="inline-button" type="button" data-action="response-note" data-id="${taskId}">${t.response_note?'Edit note':'Add explanation'}</button>`:'';
- const responseSelect=owns?`<label class="task-response"><span class="sr-only">Response to ${taskTitle}</span><select data-response-for="${taskId}" aria-label="Response to ${taskTitle}"><option value="accepted"${response==='accepted'?' selected':''}>Accepted</option><option value="need_help"${response==='need_help'?' selected':''}>Need Help</option><option value="cant_do"${response==='cant_do'?' selected':''}>Can’t Do</option></select></label>`:'';
+ const help=owns?`<details class="task-help" data-task-id="${taskId}">
+  <summary>Help &amp; status</summary><div class="task-help-actions">
+   <label class="task-response">Response<select data-response-for="${taskId}" aria-label="Response to ${taskTitle}">
+    <option value="accepted"${response==='accepted'?' selected':''}>Accepted</option>
+    <option value="need_help"${response==='need_help'?' selected':''}>Ask for help</option>
+    <option value="cant_do"${response==='cant_do'?' selected':''}>Can’t complete</option>
+   </select></label>${noteAction}${blockAction}
+  </div></details>`:'';
  const edit=state.admin?`<button class="inline-button icon-control" type="button" data-action="edit" data-id="${taskId}" aria-label="Edit assignment" title="Edit assignment">${controlIcon('edit')}</button>`:'';
  const history=t.has_history?`<details class="cycle-history" data-task-id="${taskId}" data-cycle="${escapeHtml(t.cycle_started_at||t.repeat_at||'')}"><summary>Past cycles</summary><div class="cycle-history-list"></div></details>`:'';
  const late=isOverdue(t);
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
- const calendar=owns&&(t.due_at||t.due_date)?`<button class="inline-button" type="button" data-hub="task" data-item="${taskId}" aria-haspopup="dialog" aria-controls="hubAssignmentDialog" aria-label="Calendar options for ${taskTitle}">Calendar</button>`:'';
+ const calendar=owns&&(t.due_at||t.due_date)?`<button class="inline-button icon-control" type="button" data-hub="task" data-item="${taskId}" aria-haspopup="dialog" aria-controls="hubAssignmentDialog" aria-label="Calendar options for ${taskTitle}" title="Calendar options">${controlIcon('calendar')}</button>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${repeat}${deadline}${history}</div><div class="task-actions">${responseSelect}${noteAction}${calendar}${edit}${blockAction}${progressAction}${doneAction}</div></li>`;
+ const schedule=repeat||deadline;
+ const dueRow=schedule?`<div class="task-deadline">${schedule}${calendar}</div>`:'';
+ return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${dueRow}${history}${help}</div><div class="task-actions">${edit}${unblockAction}${progressAction}${doneAction}</div></li>`;
 }
 function setPersonAssignmentsCollapsed(id,collapsed){
  id=String(id);
@@ -787,8 +804,11 @@ function render(){
  const leaders=$('leaders'),active=document.activeElement;
  const focusedButton=leaders.contains(active)&&active.matches('button[data-action]')?{...active.dataset}:null;
  const focusedHistory=leaders.contains(active)?active.closest('.cycle-history')?.dataset.taskId:null;
+ const focusedHelp=leaders.contains(active)?active.closest('.task-help')?.dataset.taskId:null;
+ const focusedResponse=focusedHelp&&active.matches('select[data-response-for]');
  const focusedAssignment=highlightedTaskId&&active?.id==='assignment-'+highlightedTaskId?active.id:null;
  const histories=new Map([...leaders.querySelectorAll('.cycle-history[open]')].map(details=>[details.dataset.taskId,details]));
+ const openHelp=new Set([...leaders.querySelectorAll('.task-help[open]')].map(details=>details.dataset.taskId));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
  if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
@@ -891,10 +911,13 @@ function render(){
    else details.open=true;
   }
  }
- if(focusedButton||focusedHistory){
+ for(const details of leaders.querySelectorAll('.task-help'))details.open=openHelp.has(details.dataset.taskId);
+ if(focusedButton||focusedHistory||focusedHelp){
+  const help=focusedHelp&&$('assignment-'+focusedHelp)?.querySelector('.task-help');
+  const helpFallback=help?help.querySelector(focusedResponse?'select':'summary'):null;
   const target=focusedButton?[...leaders.querySelectorAll('button[data-action]')].find(button=>button.dataset.action===focusedButton.action&&button.dataset.id===focusedButton.id):
-   leaders.contains(active)&&!active.disabled?active:[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary');
-  (target&&!target.disabled?target:document.querySelector('.tab.selected')).focus({preventScroll:true});
+   focusedHistory?(leaders.contains(active)&&!active.disabled?active:[...leaders.querySelectorAll('.cycle-history')].find(details=>details.dataset.taskId===focusedHistory)?.querySelector('summary')):helpFallback;
+  (target&&!target.disabled?target:helpFallback??document.querySelector('.tab.selected')).focus({preventScroll:true});
  }
  if(focusedAssignment)$(focusedAssignment)?.focus({preventScroll:true});
  if($('archiveToggle').open){if(archive.loaded)renderArchive();else loadArchive();}
@@ -1295,8 +1318,12 @@ function resourceCardMarkup(file){
  const thumbnail=!folder&&(file.hasThumbnail||kind==='image'||kind==='video')?`<img class="resource-thumbnail" data-preview-kind="${kind}" src="${resourcePath('/'+id+'/thumbnail')}"
   alt="" loading="lazy" decoding="async">`:kind==='pdf'?`<iframe class="resource-thumbnail-frame" loading="lazy" tabindex="-1" aria-hidden="true"
   title="PDF page preview" src="${resourcePath('/'+id+'/preview')}#toolbar=0&amp;navpanes=0&amp;scrollbar=0&amp;page=1&amp;zoom=page-width"></iframe>`:'';
- const manage=state.admin?`<button class="inline-button icon-control" type="button" data-resource-action="rename" data-id="${id}" aria-label="Rename resource" title="Rename resource">${controlIcon('edit')}</button>
-  <button class="inline-button icon-control" type="button" data-resource-action="remove" data-id="${id}" aria-label="Move resource to trash" title="Move resource to trash">${controlIcon('trash')}</button>`:'';
+ const manage=state.admin?`<details class="resource-file-actions" name="resource-file-actions">
+  <summary class="small-btn icon-control" aria-label="Actions for ${name}" title="File actions">${controlIcon('more')}</summary>
+  <div class="resource-file-menu">
+   <button class="text-btn" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
+   <button class="text-btn" type="button" data-resource-action="remove" data-id="${id}">Move to trash</button>
+  </div></details>`:'';
  // Keep the existing 50 MB Render download route for small videos. Larger
  // videos use the separate Worker and never pass their bytes through Render.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
@@ -1305,14 +1332,16 @@ function resourceCardMarkup(file){
   `<a class="inline-button icon-control" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}</a>`;
  const favorite=!folder&&Boolean(resources.favoriteIds?.has(file.id));
  return `<article class="resource-row" id="resource-${id}" tabindex="-1">
-  <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
-   <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
-   ${thumbnail}
+  <div class="resource-open-area">
+   <div class="resource-thumbnail-area${kind==='image'&&RESOURCE_ALPHA_TYPES.has(file.mimeType)?' resource-alpha':''}">
+    <span class="resource-thumbnail-fallback" aria-hidden="true"><span class="resource-file-glyph">${visual.icon}</span><span>${visual.label}</span></span>
+    ${thumbnail}
+   </div>
+   <div class="resource-info">
+    <span class="resource-title">${name}</span>
+    <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
+   </div>
    <button class="resource-thumbnail-button" type="button" ${interaction}="${id}" aria-label="${folder?'Open':'Preview'} ${name}"></button>
-  </div>
-  <div class="resource-info">
-   <button class="resource-title" type="button" ${interaction}="${id}">${name}</button>
-   <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
   </div>
   ${folder&&!manage?'':`<div class="resource-actions">
    ${downloadAction}
@@ -1873,6 +1902,9 @@ $('resourcesList').addEventListener('click',async event=>{
  if(!record)return;
  const action=button.dataset.resourceAction;
  if(!state.admin)return;
+ const menu=button.closest('.resource-file-actions');
+ menu.open=false;
+ menu.querySelector('summary').focus({preventScroll:true});
  let name;
  if(action==='rename'){
   name=window.prompt(record.mimeType===RESOURCE_FOLDER_TYPE?'New folder name':'New file name',record.name);
@@ -1881,6 +1913,7 @@ $('resourcesList').addEventListener('click',async event=>{
   if(!window.confirm(record.mimeType===RESOURCE_FOLDER_TYPE?'Move folder "'+record.name+'" and all its contents to Google Drive trash?':'Move "'+record.name+'" to Google Drive trash?'))return;
  }
  const version=sessionVersion,refreshNestedCount=resources.scope==='member'&&Boolean(resources.folderId)&&action==='remove';
+ const scope=resources.scope,folder=resources.folderId;
  button.disabled=true;$('resourcesMessage').textContent='Saving…';
  try{
   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
@@ -1889,10 +1922,25 @@ $('resourcesList').addEventListener('click',async event=>{
   if(version===sessionVersion){
    if(refreshNestedCount)window.TMCContent?.onResources();
    await loadResources();
+   if(scope===resources.scope&&folder===resources.folderId&&$('resourcesDialog').open&&document.activeElement===document.body){
+    const replacement=$('resource-'+id)?.querySelector('.resource-file-actions summary');
+    (replacement??$('resourcesSearch')).focus({preventScroll:true});
+   }
   }
   if(state.admin&&resources.historyLoaded)loadResourceActivity(false,true);
  }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
+});
+$('resourcesList').addEventListener('keydown',event=>{
+ const menu=event.target.closest('.resource-file-actions[open]');
+ if(!menu||event.key!=='Escape')return;
+ event.preventDefault();
+ menu.open=false;
+ menu.querySelector('summary').focus();
+});
+document.addEventListener('click',event=>{
+ const menu=$('resourcesList').querySelector('.resource-file-actions[open]');
+ if(menu&&!menu.contains(event.target))menu.open=false;
 });
 function populateSettingsTimeZones(current){
  const select=$('settingsTimeZone');
@@ -2764,14 +2812,14 @@ async function restorePortal(){
 }
 const tourDialog=$('portalTourDialog');
 const tourSteps=[
- {id:'welcome',title:'Welcome to The Moral Coalition',copy:'We’re glad you’re here. TMC is a youth-led coalition grounded in Christian faith, fidelity and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
- {id:'organization',title:'Meet your organization',copy:'The Board governs TMC. Officers lead their assigned teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
+ {id:'welcome',title:'Welcome to The Moral Coalition',copy:'The Moral Coalition is a youth-led organization grounded in Christian faith, fidelity and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
+ {id:'organization',title:'Meet your organization',copy:'The Board governs The Moral Coalition. Officers lead their teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
  {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar to see the month at a glance. Open an event for its details and RSVP options.'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part.'},
- {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from TMC and acknowledge announcements when requested.'},
- {id:'library',target:'#resourcesSearch',fallback:'#resourcesHeading',title:'Resource library',copy:'Try searching for a file by name. Use Favorites & recent files to return to documents you’ve saved or opened.'},
+ {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and acknowledge announcements when requested.'},
+ {id:'library',target:'#resourcesSearch',fallback:'#resourcesHeading',title:'Resources',copy:'Try searching for a file by name. Open Saved files to return to favorites and recently viewed documents.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'This is your inbox for portal updates. You can choose which email and device alerts you receive in Settings.'},
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},
@@ -2967,7 +3015,6 @@ window.visualViewport?.addEventListener('resize',queueTourTargetUpdate);
 window.visualViewport?.addEventListener('scroll',queueTourTargetUpdate,{passive:true});
 tourDialog.addEventListener('cancel',event=>{event.preventDefault();closePortalTour();});
 $('tourClose').addEventListener('click',()=>closePortalTour());
-$('tourSkip').addEventListener('click',()=>closePortalTour());
 $('tourBack').addEventListener('click',()=>{
  if(!tourIndex)return;
  tourIndex--;renderPortalTour();saveTourStep(activeTourSteps[tourIndex].id);
