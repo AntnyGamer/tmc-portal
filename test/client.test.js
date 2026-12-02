@@ -1582,6 +1582,10 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.deepEqual([...p.$('settingsDialog').querySelectorAll('.settings-destinations .settings-group>h3')].map(h=>h.id),['notificationsSettingsTitle','helpSettingsTitle','securitySettingsTitle']);
+ assert.equal(p.$('downloadBackup').closest('.settings-group').getAttribute('aria-labelledby'),'securitySettingsTitle');
+ assert.ok(p.$('helpSettingsTitle').parentElement.querySelector('a[href="/roles"]'));
+ assert.equal(p.$('installHomeButton').textContent,'Add to home screen');
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();
  await turn();await turn();
@@ -4299,6 +4303,7 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(picker.querySelector('[data-photo-resource] img'),null);
  assert.equal(form.querySelector('[data-photo-preview]'),null);
  const remove=form.querySelector('[data-photo-remove]');
+ assert.ok(remove.querySelector('svg[aria-hidden="true"]'));
  assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'\u00d7');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
  assert.match(form.querySelector('[data-photo-status]').textContent,/No photo selected/);
