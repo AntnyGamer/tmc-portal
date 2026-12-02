@@ -90,7 +90,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resources-admin label{display:block;font-size:12px;font-weight:600;margin-bottom:8px}
 .resources-admin p{font-size:11px;line-height:1.55}
 .resources-upload{display:flex;align-items:center;gap:8px}
-.resources-upload input{flex:1;min-width:0;font-size:12px;padding:7px;max-width:100%}
+.resources-upload input{flex:1;min-width:0;font-size:12px;padding:10px 7px;max-width:100%}
 .resources-upload button{white-space:nowrap}
 @media(max-width:480px){.resources-upload{align-items:stretch;flex-direction:column}}
 
