@@ -2051,7 +2051,8 @@ test('assignment notices open completed tasks in their archive and handle inacce
 });
 
 test('member hub resolves a retained event deep link after sign-in and changes an RSVP',async t=>{
- let responded=false;
+ let responded=false,failFirst;
+ const attempts=[];
  const item={id:'42',kind:'event',title:'Member orientation',description:'TMC welcomes you.',mode:'remote',
   starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
   location:'',meeting_url:'https://meet.example/synthetic',time_zone:'UTC',capacity:2,taken:0};
@@ -2059,7 +2060,9 @@ test('member hub resolves a retained event deep link after sign-in and changes a
   if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
   if(url==='/api/hub/events/42')return json({item:{...item,response:responded?'going':null},canManage:false});
   if(url==='/api/hub/events/42/response'&&options.method==='POST'){
-   assert.equal(JSON.parse(options.body).response,'going');responded=true;return json({response:'going'});
+   attempts.push(JSON.parse(options.body).response);
+   if(attempts.length===1)return new Promise(resolve=>{failFirst=resolve;});
+   responded=true;return json({response:'going'});
   }
  },{withHub:true});
  p.w.location.hash='#event-42';
@@ -2069,9 +2072,25 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.w.document.activeElement,p.$('hub-item-42'));
  assert.match(p.$('hubDialogContent').textContent,/Member orientation/);
- const going=()=>p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="going"]');
+ const reply=value=>p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="'+value+'"]');
+ const going=()=>reply('going');
  going().focus();going().click();
+ reply('maybe').click();await turn();
+ assert.deepEqual(attempts,['going']);
+ assert.equal(reply('maybe').getAttribute('aria-disabled'),'true');
+ p.w.document.querySelector('.portal-sidebar [data-page-link="home"]').click();
+ p.$('hubEvents').querySelector('[data-item="42"]').click();await turn();await turn();
+ assert.equal(reply('maybe').getAttribute('aria-disabled'),'true');
+ reply('maybe').click();await turn();
+ assert.deepEqual(attempts,['going']);
+ going().focus();
+ failFirst(json({error:'Couldn’t save your RSVP. Try again.'},503));await turn();await turn();
+ assert.match(p.$('hubDialogContent').querySelector('.hub-rsvp-feedback').textContent,/Try again/);
+ assert.equal(reply('maybe').hasAttribute('aria-disabled'),false);
+ assert.equal(p.w.document.activeElement,going());
+ going().click();
  await turn();await turn();
+ assert.deepEqual(attempts,['going','going']);
  assert.match(p.$('hubDialogContent').textContent,/Your response: Going/);
  assert.equal(going().getAttribute('aria-pressed'),'true');
  assert.equal(p.w.document.activeElement,going());

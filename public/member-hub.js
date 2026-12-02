@@ -122,6 +122,7 @@
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let nextAssignment=null,requiredAnnouncement=null;
+ const pendingEventResponses=new Set();
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
  let memberSearch=null,locationSearch=null;
@@ -692,11 +693,12 @@
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
+  const responsePending=pendingEventResponses.has(item.id)?' aria-disabled="true"':'';
   const responses=closed?'':event?
    '<fieldset class="hub-event-response"><legend>RSVP</legend><div class="hub-tools hub-response-tools">'+
     ['going','maybe','declined'].map(response=>`<button type="button" class="${item.response===response?'primary':'small-btn'}"
-     data-hub="rsvp" data-item="${esc(item.id)}" data-value="${response}" aria-pressed="${item.response===response}">${labels[response]}</button>`).join('')+
-    '</div></fieldset>':
+     data-hub="rsvp" data-item="${esc(item.id)}" data-value="${response}" aria-pressed="${item.response===response}"${responsePending}>${labels[response]}</button>`).join('')+
+    '</div><p class="error hub-rsvp-feedback" role="status"></p></fieldset>':
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
   const calendar=event&&expanded&&!archived?
@@ -722,6 +724,37 @@
    (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
     '<div class="hub-tools">'+button('event-recap',item.recap_description?'Edit event recap':'Add event recap',item.id)+'</div>':'')+
    manage+'</article>';
+ }
+
+ async function saveEventResponse(id,response,trigger){
+  const group=trigger.closest('.hub-event-response');
+  if(!group||pendingEventResponses.has(id))return;
+  const version=sessionVersion;
+  const controls=()=>$('hub-item-'+id)?.querySelector('.hub-event-response');
+  const currentDetail=()=>version===sessionVersion&&dialog.open&&view==='events'&&focused===id;
+  pendingEventResponses.add(id);
+  for(const button of group.querySelectorAll('button'))button.setAttribute('aria-disabled','true');
+  group.querySelector('.hub-rsvp-feedback').textContent='';
+  try{
+   await request('events/'+id+'/response','POST',{response});
+   if(version!==sessionVersion)return;
+   void refreshDashboard(true);
+   if(!currentDetail())return;
+   const restoreFocus=document.activeElement===trigger||document.activeElement===document.body;
+   const opening=open('events',id,true);
+   const opened=revision;
+   await opening;
+   if(restoreFocus&&fresh(opened,version)&&document.activeElement===$('hub-item-'+id))
+    controls()?.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+  }catch(error){
+   const feedback=currentDetail()&&controls()?.querySelector('.hub-rsvp-feedback');
+   if(feedback)feedback.textContent=error.message;
+  }finally{
+   if(version===sessionVersion){
+    pendingEventResponses.delete(id);
+    for(const button of controls()?.querySelectorAll('button')??[])button.removeAttribute('aria-disabled');
+   }
+  }
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
@@ -1324,6 +1357,7 @@
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   nextAssignment=null;requiredAnnouncement=null;$('hubPriority').hidden=true;
+  pendingEventResponses.clear();
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];
@@ -1343,6 +1377,7 @@
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if(code==='retry-page')return open(view,focused,true,value==='expand');
+  if(code==='rsvp')return saveEventResponse(id,value,target);
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');
@@ -1479,7 +1514,7 @@
   if (code==='poll-close' && !confirm('End voting for this poll?')) return;
   if (code==='referral-review' && !confirm('Disqualify this referral?')) return;
   const token=revision,version=sessionVersion,section=view,focus=focused;
-  if (code==='rsvp'||code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
+  if (code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
   else if (code==='attendance'||code==='decision') {
    const [activity,person]=id.split('/');
@@ -1502,16 +1537,9 @@
   else if (code==='reward-referral') await request('recruitment/referrals/'+id+'/reward','POST');
   else return;
   if (!fresh(token,version)) return;
-  const restoreResponseFocus=code==='rsvp'&&(document.activeElement===target||document.activeElement===document.body);
   void refreshDashboard(true);
   if (code==='signup') void reload({background:true}).catch(()=>{});
-  const opening=open(section,code==='archive'?'':focus,true);
-  const opened=revision;
-  await opening;
-  if(restoreResponseFocus&&fresh(opened,version)){
-   const row=$('hub-item-'+id);
-   if(row&&document.activeElement===row)row.querySelector('.hub-event-response [aria-pressed=true]')?.focus({preventScroll:true});
-  }
+  await open(section,code==='archive'?'':focus,true);
  }
 
  function closeSearch(search) {
@@ -1713,7 +1741,7 @@
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion;
-  const disable=target.tagName==='BUTTON'&&target.dataset.hub!=='participants';
+  const disable=target.tagName==='BUTTON'&&!['participants','rsvp'].includes(target.dataset.hub);
   if(disable)target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {

@@ -1035,6 +1035,9 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .resource-file-menu button{display:block;width:100%;min-height:44px;text-align:start;white-space:nowrap}
 .hub-event-response{flex-basis:100%;min-width:0;margin:2px 0 0;padding:0;border:0}
 .hub-event-response legend{font-size:13px;font-weight:700}
+.hub-event-response button[aria-disabled=true]{opacity:.65;cursor:wait}
+.error.hub-rsvp-feedback{display:block}
+:root[data-theme="dark"] .hub-rsvp-feedback{color:#ffa9b5}
 .hub-referral-code{display:flex;align-items:center;gap:12px;margin-top:10px}
 .hub-referral-code .hub-code{margin:0}
 @media(max-width:440px){
