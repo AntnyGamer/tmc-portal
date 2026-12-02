@@ -562,7 +562,7 @@ test('person label saves with account type and displays consistently after refre
 test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
  const page={title:'Donator List Log',sheets:[{id:0,title:'Sheet1'}],sheetId:0,start:1,end:1,totalRows:1,columns:['A'],rows:[{number:1,cells:[{address:'A1',value:'Private donor',display:'<img src=x onerror=bad()>',revision:'a'.repeat(64)}]}]};
  let finish;
- const p=await portal(t,(url,options)=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.activate();p.client.screen('member');assert.equal(p.$('donationLog').hidden,false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
  p.$('donationLog').click();await turn();await turn();assert.equal(p.$('donationDialog').open,true);assert.equal(p.$('donationGrid').querySelector('img'),null);
  p.$('donationGrid').querySelector('[data-cell]').click();p.$('donationValue').value='Edited donor';
@@ -1240,7 +1240,7 @@ test('notifications show at most 15 and unchanged polls keep the existing feed n
 test('older notifications load in pages without duplicate cards and survive background refreshes',async t=>{
  const item=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Task '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
  let newest=31,read=false;
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   const list=items=>items.map(value=>({...value,read_at:read?'2026-11-16T13:00:00Z':value.read_at}));
   if(url==='/api/notifications')return json({notifications:list(Array.from({length:15},(_,i)=>item(newest-i))),next_cursor:String(newest-14),unread_count:31});
   if(url==='/api/notifications?before=17')return json({notifications:list(Array.from({length:15},(_,i)=>item(16-i))),next_cursor:'2'});
@@ -2447,7 +2447,7 @@ test('announcement submit button distinguishes new and edited announcements',asy
 test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
  const id='11';
  const state={read:false,ack:false};
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/announcements')return json({items:[{id,title:'Important update',body:'Attend the next meeting.',audience:'all',
    pinned:true,requires_ack:true,revision:1,is_read:state.read,is_acknowledged:state.ack,created_at:new Date().toISOString()}]});
   if(url==='/api/rules')return json({acknowledged:false,version:'1'});
@@ -3403,7 +3403,7 @@ test('delayed notification opening cannot override newer portal navigation',asyn
 test('new deep links invalidate delayed notification navigation before resources finish loading',async t=>{
  let finishNotice,finishResource;
  const resourceId='resource-file-12345';
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -3500,7 +3500,7 @@ test('direct workspace URLs, refresh and browser history preserve navigation aft
  const item={id:'42',kind:'event',title:'Linked event',description:'Details',audience:'all',mode:'in_person',starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'Hall',time_zone:'UTC',capacity:null,taken:0,revision:1};
  let signedIn=false;
  const people=[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}];
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/session'&&signedIn)return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
   if(url==='/api/overview?active=1')return json({people,tasks:[],ranks:['President']});
   if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
@@ -4491,7 +4491,7 @@ test('notification setup uses the existing account email without asking for inpu
 
 test('notification setup retries unavailable email preferences without dismissing setup',async t=>{
  let fail=true,skips=0;
- const p=await portal(t,(url,options)=>{
+ const p=await portal(t,url=>{
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
   if(url==='/api/email-preferences')return fail?json({error:'Temporary failure'},503):json({configured:true,email:'existing@example.org',pending:''});
   if(url==='/api/email-preferences/skip'){skips++;return json({ok:true});}

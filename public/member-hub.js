@@ -1028,7 +1028,7 @@
   const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
    dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
   const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
-  return '<div class="hub-tools">'+button('library','Browse shared resources','','','small-btn')+'</div>'+
+  return '<div class="hub-tools">'+button('library','Browse shared resources')+'</div>'+
    group('Favorites',data.favorites,'Save files from the resource library to find them here.')+more+
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
