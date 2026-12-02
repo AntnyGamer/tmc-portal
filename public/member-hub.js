@@ -999,7 +999,7 @@
     path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
    }
   }
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${iconButton('download-qr','Download QR code','download')}</div>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn hub-qr-download" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
  }
 
  function downloadReferralQR(rows) {
