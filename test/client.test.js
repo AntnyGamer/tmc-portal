@@ -4827,16 +4827,12 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials","library"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
  const links=group=>[...group.querySelectorAll('[data-page-link]')].map(link=>[link.dataset.pageLink,link.textContent,link.getAttribute('href'),link.hidden]);
- const mobileResources=mobileGroups.find(group=>group.querySelector('h2').textContent==='Resources');
- const desktopResources=sidebar.querySelector('nav > [data-page-link=library]');
- assert.ok(desktopResources);
- assert.deepEqual(links(mobileResources),[[desktopResources.dataset.pageLink,desktopResources.textContent,desktopResources.getAttribute('href'),desktopResources.hidden]]);
- assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.filter(group=>group!==mobileResources).map(group=>[group.querySelector('h2').textContent,links(group)]));
+ assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.map(group=>[group.querySelector('h2').textContent,links(group)]));
  assert.ok(desktopGroups.every(group=>group.open));
  assert.equal(sidebar.querySelectorAll('[data-page-link=signout]').length,1);
  const community=desktopGroups[1],summary=community.querySelector('summary');
@@ -4859,7 +4855,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
- assert.deepEqual(desktopGroups.map(links),mobileGroups.filter(group=>group!==mobileResources).map(links),'Role-specific visibility is consistent');
+ assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
