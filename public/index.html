@@ -7,13 +7,14 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
  <link rel="manifest" href="/manifest.webmanifest">
+ <link rel="apple-touch-icon" href="/assets/tmc-app-192.png">
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.47a7470003eb.css">
- <script defer src="/assets/app.5c86628d8159.js"></script>
+ <link rel="stylesheet" href="/assets/style.453b26738160.css">
+ <script defer src="/assets/app.77c3285f0cef.js"></script>
  <script defer src="/content-features.js?v=2a9efbedaf08"></script>
- <script defer src="/member-hub.js?v=b0fef4bad0f4"></script>
+ <script defer src="/member-hub.js?v=6b4c425a8424"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -150,6 +151,11 @@
      </div>
      <div class="onboarding-actions"><button type="button" class="primary" data-portal-tour>Start tour</button><button type="button" class="small-btn" data-hub="onboarding">Open checklist</button></div>
     </section>
+    <aside class="install-promo install-promo-dashboard" data-install-recommendation hidden aria-labelledby="dashboardInstallTitle">
+     <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="48" height="48" alt="">
+     <div><h2 id="dashboardInstallTitle">Keep TMC Portal one tap away</h2><p>Open assignments, events and updates straight from your Home Screen or app launcher.</p></div>
+     <div class="onboarding-actions"><button id="dashboardInstall" type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
+    </aside>
     <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
     <div class="dashboard-grid">
@@ -334,6 +340,7 @@
     <section class="settings-group" aria-labelledby="helpSettingsTitle">
      <h3 id="helpSettingsTitle">Device &amp; help</h3>
      <button id="installHomeButton" type="button" class="settings-link">Add to Home Screen</button>
+     <button type="button" class="settings-link" data-portal-tour>Start tour</button>
      <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
      <a class="settings-link" href="/roles">Leadership roles</a>
     </section>
@@ -562,7 +569,12 @@
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  
- <dialog id="portalTourDialog" class="modal tour-dialog" aria-labelledby="tourTitle" aria-describedby="tourDescription">
+ <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
+ <aside id="tourResume" class="tour-resume" aria-label="Portal tour" hidden>
+  <button id="tourResumeButton" type="button" class="primary">Continue tour</button>
+  <button id="tourEndExploring" type="button" class="close" aria-label="End tour">×</button>
+ </aside>
+ <dialog id="portalTourDialog" class="modal tour-dialog" aria-labelledby="tourTitle" aria-describedby="tourDescription tourTip">
   <div class="dialog-heading">
    <div class="tour-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="38" height="38" alt=""><span>The Moral Coalition</span></div>
    <button type="button" class="close" id="tourClose" aria-label="Close tour">×</button>
@@ -575,11 +587,12 @@
     <a href="/roles" target="_blank" rel="noopener noreferrer">Leadership roles</a>
     <a href="mailto:themoralcoalition@gmail.com">Email member support</a>
    </div>
-   <button type="button" class="small-btn" id="tourVisit" aria-description="Closes the tour. You can resume from Getting started." hidden></button>
+   <button type="button" class="small-btn" id="tourVisit" hidden>Try it on this page</button>
+   <button type="button" class="small-btn" id="tourInstall" data-portal-install hidden>Install TMC Portal</button>
    <p id="tourSaveStatus" class="muted" role="status"></p>
   </div>
   <div class="form-actions tour-actions">
-   <button type="button" class="text-btn" id="tourSkip">Skip tour</button>
+   <button type="button" class="text-btn" id="tourSkip">Close tour</button>
    <button type="button" class="small-btn" id="tourBack">Back</button>
    <button type="button" class="primary" id="tourNext">Next</button>
   </div>

@@ -562,7 +562,7 @@ app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
-const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','complete']);
+const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','install','complete']);
 app.patch('/api/settings/tour',session,requireMember,async(req,res,next)=>{try{
  const step=req.body?.step;
  if(!portalTourSteps.has(step))return res.status(400).json({error:'Invalid tour step.'});

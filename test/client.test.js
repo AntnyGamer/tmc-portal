@@ -171,6 +171,105 @@ test('activating an account opens the welcome tour before notification setup eve
  assert.match(p.$('notificationSetupMessage').textContent,/not been configured/);
 });
 
+test('guided tour opens real pages, tracks controls after loading, and resumes after practice',async t=>{
+ let loadEvents,failSave=true;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{},portalTour:'tasks'});
+  if(url==='/api/settings/tour'){
+   const {step}=JSON.parse(options.body);
+   if(failSave){failSave=false;return json({error:'Offline'},503);}
+   return json({step});
+  }
+  if(url==='/api/hub/events')return new Promise(resolve=>{loadEvents=()=>resolve(json({items:[]}));});
+ },{withHub:true});
+ p.activate();
+ p.w.document.querySelector('[data-portal-tour]').click();
+ await turn();await turn();
+ assert.equal(p.w.location.pathname,'/assignments');
+ assert.equal(p.w.document.querySelector('.tour-target').dataset.view,'future');
+ const historyLength=p.w.history.length;
+ p.$('tourVisit').click();
+ assert.equal(p.$('portalTourDialog').open,false);
+ assert.equal(p.$('tourResume').hidden,false);
+ assert.equal(p.w.document.querySelector('.tour-target'),null);
+ assert.equal(p.w.document.activeElement.dataset.view,'future');
+ p.w.document.activeElement.click();
+ assert.equal(p.client.state.view,'future');
+ p.$('tourResumeButton').click();
+ p.$('tourNext').click();
+ assert.equal(p.w.location.pathname,'/events');
+ assert.equal(p.w.history.length,historyLength);
+ assert.equal(p.$('portalTourDialog').open,true);
+ assert.equal(p.w.document.querySelector('.tour-target'),p.$('hubDialogTitle'));
+ loadEvents();
+ await new Promise(resolve=>setTimeout(resolve,35));
+ assert.equal(p.w.document.querySelector('.tour-target').dataset.hub,'activity-calendar');
+ assert.match(p.$('tourSaveStatus').textContent,/couldn’t sync/);
+ p.$('tourClose').click();
+ p.w.document.querySelector('[data-portal-tour]').click();
+ await turn();await turn();
+ assert.equal(p.$('tourTitle').textContent,'Events','reopening retains the latest step after a save failure');
+ p.$('tourBack').click();
+ assert.equal(p.w.location.pathname,'/assignments');
+ p.w.document.querySelector('[data-portal-action="home"]').click();
+ assert.equal(p.$('portalTourDialog').open,false);
+ assert.equal(p.w.document.querySelector('.tour-target'),null);
+});
+
+test('dashboard install recommendation works before a native prompt and after a dismissal',async t=>{
+ const p=await portal(t);
+ Object.defineProperty(p.w.navigator,'userAgent',{value:'Android Chrome/140.0'});
+ p.activate();
+ const button=p.$('dashboardInstall'),promo=button.closest('[data-install-recommendation]');
+ assert.equal(promo.hidden,false);
+ button.click();
+ assert.match(p.$('installHomeInstructions').textContent,/Install app or Add to Home screen/);
+ p.$('installHomeDialog').close();
+ let nativePromptCount=0,finish;
+ const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
+ event.prompt=()=>{nativePromptCount++;};
+ event.userChoice=new Promise(resolve=>{finish=resolve;});
+ p.w.dispatchEvent(event);
+ button.click();button.click();
+ assert.equal(nativePromptCount,1);
+ assert.equal(button.disabled,true);
+ finish({outcome:'dismissed'});
+ await turn();
+ assert.equal(button.disabled,false);
+ assert.equal(promo.hidden,false);
+ promo.querySelector('[data-dismiss-install]').click();
+ assert.equal(promo.hidden,true);
+ p.$('installHomeButton').click();
+ assert.equal(p.$('installHomeDialog').open,true);
+});
+
+test('the final tour step offers installation and can still finish after opening the guide',async t=>{
+ const saved=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{},portalTour:'install'});
+  if(url==='/api/settings/tour'){
+   const {step}=JSON.parse(options.body);saved.push(step);return json({step});
+  }
+ });
+ p.activate();
+ p.w.document.querySelector('[data-portal-tour]').click();
+ await turn();await turn();
+ assert.equal(p.$('tourNext').textContent,'Finish tour');
+ assert.equal(p.$('tourInstall').hidden,false);
+ p.$('tourInstall').click();
+ assert.equal(p.$('installHomeDialog').open,true);
+ assert.equal(p.$('portalTourDialog').open,true);
+ p.$('installHomeDialog').close();
+ p.w.dispatchEvent(new p.w.Event('appinstalled'));
+ assert.equal(p.$('tourInstall').hidden,true);
+ assert.match(p.$('tourDescription').textContent,/is ready/);
+ p.$('tourNext').click();
+ await turn();
+ assert.deepEqual(saved,['complete']);
+ assert.equal(p.$('portalTourDialog').open,false);
+ assert.equal(p.w.document.querySelector('[data-portal-tour]').textContent,'Replay tour');
+});
+
 test('notification setup saves email and device push choices after a user click',async t=>{
  let requestsForPermission=0,postEmail=null,postPush=null;
  const endpoint='https://fcm.googleapis.com/fcm/send/onboarding-device';

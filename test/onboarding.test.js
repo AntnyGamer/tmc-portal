@@ -64,6 +64,8 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/settings/tour','PATCH',{step:'events'},activated.cookie)).body.step,'events');
   const secondDevice=await volunteerSignIn();
   assert.equal((await request('/api/settings','GET',undefined,secondDevice.cookie)).body.portalTour,'events');
+  assert.equal((await request('/api/settings/tour','PATCH',{step:'install'},activated.cookie)).body.step,'install');
+  assert.equal((await request('/api/settings','GET',undefined,secondDevice.cookie)).body.portalTour,'install');
   assert.equal((await request('/api/settings','PATCH',{appearance:'dark',timeFormat:'24h',dateFormat:'short'},secondDevice.cookie)).status,200);
   assert.equal((await request('/api/settings/tour','PATCH',{step:'complete'},activated.cookie)).body.step,'complete');
   assert.equal((await request('/api/settings/tour','PATCH',{step:'tasks'},secondDevice.cookie)).body.step,'complete');

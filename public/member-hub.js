@@ -853,7 +853,7 @@
     ${button('participation-preferences','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
     ${state.gateType==='other'&&!state.admin?'<button class="small-btn" type="button" data-portal-action="account">Account overview</button>':''}
    </div>
-   <h3>Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
+   <h3 id="hubContributionHeading">Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
     <p class="muted">${names[item.kind]} · ${esc(dateString(item.at))}${item.minutes!==null?' · '+esc(formatNumber(item.minutes/60))+' hours':''}</p></article>`).join('') || empty('Verified contributions will appear here.')}
    ${manage}`;
  }
@@ -884,12 +884,12 @@
    <div class="hub-setup-progress"><label for="hubSetupProgress">Your progress</label>
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
-   <ul class="hub-setup-list">${checklist}</ul></div>
-   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Meet The Moral Coalition and follow a guided tour of the tools available to you.</p>
+   <ul id="hubSetupChecklist" class="hub-setup-list">${checklist}</ul></div>
+   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Follow a guided walkthrough and try the tools directly on each page.</p>
     <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
-    <div class="onboarding-actions"><button type="button" class="small-btn" data-portal-install>Add to Home Screen</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
+    <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
    </aside>
     ${details('Participation preferences',preferences)}
    <p class="hub-setup-reminder muted">The setup checklist reminder appears on your dashboard during your first 30 days, until you finish the checklist.</p>

@@ -815,6 +815,14 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .install-promo[hidden]{display:none}
 .install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}
 .install-promo>button{justify-self:start}
+.install-promo-dashboard{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:0 0 18px;padding:14px 16px}
+.install-promo-dashboard img{border-radius:11px}
+.install-promo-dashboard h2{font-size:16px;margin:0 0 3px}
+.install-promo-dashboard .onboarding-actions{width:auto}
+@media(max-width:760px){
+ .install-promo-dashboard{grid-template-columns:auto minmax(0,1fr)}
+ .install-promo-dashboard .onboarding-actions{grid-column:1/-1}
+}
 
 #installHomeDialog{width:min(94vw,650px)}
 .install-home-instructions{font-size:14px}
@@ -838,10 +846,14 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .safari-confirm i{width:23px;height:13px;border-radius:8px;background:#247744;display:flex;justify-content:flex-end;align-items:center;padding:2px}
 .safari-confirm i::after{content:"";border-radius:50%;background:#fff;height:9px;width:9px}
 
-.tour-dialog{width:min(94vw,490px);max-height:calc(100dvh - 24px);padding:clamp(16px,3vw,24px);line-height:1.5}
-.tour-dialog[data-placement]::backdrop{background:#17101d19}
-.tour-dialog[data-placement=side]{margin:auto clamp(16px,6vw,98px) auto auto}
-.tour-dialog[data-placement=top]{margin:max(8px,env(safe-area-inset-top)) auto auto;max-height:calc(100dvh - 78px - env(safe-area-inset-bottom))}
+.tour-dialog{position:fixed;width:min(94vw,450px);max-height:calc(100dvh - 24px);padding:clamp(14px,3vw,22px);line-height:1.45}
+.tour-dialog[data-placement]::backdrop{background:transparent}
+.tour-dialog:is([data-placement=left],[data-placement=right]){width:380px}
+.tour-dialog[data-placement=left]{right:var(--tour-offset);left:auto;margin:auto 0}
+.tour-dialog[data-placement=right]{left:var(--tour-offset);right:auto;margin:auto 0}
+.tour-dialog:is([data-placement=top],[data-placement=bottom]){max-height:min(var(--tour-room,50dvh),calc(100dvh - 24px))}
+.tour-dialog[data-placement=top]{top:auto;bottom:var(--tour-offset);margin:0 auto}
+.tour-dialog[data-placement=bottom]{top:var(--tour-offset);bottom:auto;margin:0 auto}
 .tour-dialog .dialog-heading{margin:0 0 12px;gap:8px}
 .tour-dialog .close,.admin-member-dashboard .close{min-width:44px;min-height:44px;border-radius:8px}
 .tour-brand{display:flex;gap:10px;align-items:center;font-weight:700;font-size:14px}
@@ -855,8 +867,18 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .tour-sources{display:flex;gap:8px 14px;flex-wrap:wrap;font-size:13px;font-weight:600;margin:9px 0}
 .tour-sources[hidden]{display:none}
 .tour-sources a,#iosInstallHelp a{color:inherit;text-decoration:underline;text-underline-offset:3px}
-.tour-target{outline:3px solid #9844b6!important;outline-offset:-3px}
-.portal-sidebar .tour-target{outline-color:#f8d8ff!important;background:#654477}
+.tour-body>button:not([hidden]){min-height:44px}
+.tour-target{outline:2px solid #9844b6!important;outline-offset:2px}
+.tour-spotlight{position:fixed;pointer-events:none;z-index:70;border:2px solid #edc1ff;border-radius:10px;
+ box-shadow:0 0 0 150vmax #130b1eb8,0 0 0 1px #60347d}
+.tour-resume{position:fixed;z-index:45;inset-inline-end:max(12px,env(safe-area-inset-right));bottom:14px;display:flex;gap:6px;align-items:center;
+ padding:6px;border:1px solid var(--surface-edge);border-radius:12px;background:var(--control-fill);box-shadow:0 4px 24px #20142944}
+.tour-resume[hidden]{display:none}
+.tour-resume button{min-height:44px}
+.tour-resume .close{min-width:44px;color:var(--control-text)}
+@media(max-width:690px){
+ .tour-resume{bottom:calc(77px + env(safe-area-inset-bottom,0px))}
+}
 .person h2 .person-dashboard-link{font:inherit;min-height:36px;text-align:left;overflow-wrap:anywhere}
 .admin-member-dashboard{width:min(94vw,670px);max-height:calc(100dvh - 24px)}
 .admin-member-dashboard h2{overflow-wrap:anywhere}
@@ -876,9 +898,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme=dark] :is(.ios-install-guide li,.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li){border-color:#4b3e54}
 :root[data-theme=dark] .install-promo{background:var(--portal-soft,#312639);border-color:var(--portal-line,#52445c)}
 :root[data-theme=dark] .tour-target{outline-color:#efafff!important}
-@media(max-width:690px){
- .tour-dialog[data-placement=side]{margin:auto 10px auto auto;width:min(57vw,490px)}
-}
 @media(max-width:440px){
  .ios-install-guide li{grid-template-columns:minmax(96px,.8fr) minmax(0,1fr);gap:9px}
  .safari-address{padding-inline:4px;font-size:10px}
