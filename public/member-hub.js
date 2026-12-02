@@ -181,10 +181,10 @@
  }
 
  function renderDashboardPriority(){
-  const event=dashboard?.events[0];
+  const event=dashboard?.events?.[0];
   const upcoming=requiredAnnouncement
    ? dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required')
-   : nextAssignment?dashboardRow('task',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
+   : nextAssignment?dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
    : event?dashboardRow('events',event.title,event.id,dateTimeString(event.starts_at)):'';
   $('hubPriority').hidden=!upcoming;
   $('hubPriorityTitle').textContent=requiredAnnouncement?'Needs attention':'Up next';
@@ -205,7 +205,7 @@
   for (const task of assigned) {
    const deadline=Date.parse(task.due_at||task.due_date||task.repeat_at);
    const entry={task,deadline:Number.isFinite(deadline)?deadline:Infinity};
-   if(task.status==='current'&&!task.blocked_at&&(!next||entry.deadline<next.deadline))next=entry;
+   if(task.status==='current'&&!task.blocked_at&&task.response_status!=='cant_do'&&(!next||entry.deadline<next.deadline))next=entry;
    let index=ranked.findIndex(other=>compare(entry,other)<0);
    if(index<0)index=ranked.length;
    if(index>=3)continue;
@@ -1050,7 +1050,8 @@
   const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
    dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
   const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
-  return group('Favorites',data.favorites,'Favorite a file while browsing to find it here.')+more+
+  const scope=resources.scope==='admin'?'<p class="muted">Admin-only resources</p>':'';
+  return scope+group('Favorites',data.favorites,'Favorite a file while browsing to find it here.')+more+
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 
@@ -1501,9 +1502,16 @@
   else if (code==='reward-referral') await request('recruitment/referrals/'+id+'/reward','POST');
   else return;
   if (!fresh(token,version)) return;
+  const restoreResponseFocus=code==='rsvp'&&(document.activeElement===target||document.activeElement===document.body);
   void refreshDashboard(true);
   if (code==='signup') void reload({background:true}).catch(()=>{});
-  await open(section,code==='archive'?'':focus,true);
+  const opening=open(section,code==='archive'?'':focus,true);
+  const opened=revision;
+  await opening;
+  if(restoreResponseFocus&&fresh(opened,version)){
+   const row=$('hub-item-'+id);
+   if(row&&document.activeElement===row)row.querySelector('.hub-event-response [aria-pressed=true]')?.focus({preventScroll:true});
+  }
  }
 
  function closeSearch(search) {
@@ -1703,6 +1711,7 @@
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
+  if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion;
   const disable=target.tagName==='BUTTON'&&target.dataset.hub!=='participants';
   if(disable)target.disabled=true;

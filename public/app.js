@@ -1740,7 +1740,10 @@ function updateResourceScopeControl(){
 $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
- resources.scope='member';resources.folderId=null;resources.path=[];$('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
+ if($('app').dataset.page!=='resources'){
+  resources.scope='member';resources.folderId=null;resources.path=[];
+  $('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
+ }
  updateResourceScopeControl();
  showPortalPage($('resourcesDialog'),'library');
  loadResources();

@@ -2069,9 +2069,12 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.w.document.activeElement,p.$('hub-item-42'));
  assert.match(p.$('hubDialogContent').textContent,/Member orientation/);
- p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="going"]').click();
+ const going=()=>p.$('hubDialogContent').querySelector('[data-hub="rsvp"][data-value="going"]');
+ going().focus();going().click();
  await turn();await turn();
  assert.match(p.$('hubDialogContent').textContent,/Your response: Going/);
+ assert.equal(going().getAttribute('aria-pressed'),'true');
+ assert.equal(p.w.document.activeElement,going());
  await p.client.lockPortal();
  assert.equal(p.$('hubDialogContent').textContent,'');
  assert.equal(p.$('hubEvents').textContent,'');
@@ -2662,6 +2665,12 @@ test('Home keeps a read bulletin in Needs attention until it is acknowledged',as
   if(url==='/api/announcements/'+id+'/acknowledge'){acknowledged=true;return json({ok:true});}
  },{withContent:true,withHub:true});
  p.activate();
+ p.client.state.tasks=[
+  {id:'903',person_id:'1',title:'Blocked assignment',status:'current',due_date:'2026-12-01',blocked_at:'2026-11-30T12:00:00Z'},
+  {id:'904',person_id:'1',title:'Declined assignment',status:'current',due_date:'2026-12-01',response_status:'cant_do'},
+  ...p.client.state.tasks
+ ];
+ p.client.screen('admin');
  await p.w.TMCContent.refreshAnnouncementList(true);
  const priority=p.$('hubPriority'),action=p.$('hubPriorityAction');
  assert.equal(priority.hidden,false);
@@ -2675,7 +2684,13 @@ test('Home keeps a read bulletin in Needs attention until it is acknowledged',as
  await turn();await turn();await turn();
  assert.equal(acknowledged,true);
  assert.equal(p.$('hubPriorityTitle').textContent,'Up next');
- assert.equal(action.querySelector('[data-hub=task]').dataset.item,'101');
+ const next=action.querySelector('[data-hub=task-workspace]');
+ assert.equal(next.dataset.item,'101');
+ next.click();await turn();
+ assert.equal(p.w.location.pathname,'/assignments');
+ assert.equal(p.w.location.hash,'#task-101');
+ assert.equal(p.w.document.activeElement,p.$('assignment-101'));
+ assert.equal(p.$('hubAssignmentDialog').open,false);
 });
 
 test('dashboard cards navigate to their sections and upcoming deadlines show only tasks due within a week',async t=>{
@@ -4443,19 +4458,29 @@ test('the later repeated DST time remains selectable only when the clock repeats
  assert.equal(saved.occurrence,'later');
 });
 
-test('Resources switches between Browse and Saved files while preserving its routes',async t=>{
+test('Resources preserves Browse folder, search and scope when switching to Saved files',async t=>{
+ const folder={id:'testing_folder_1234',name:'Review files',mimeType:'application/vnd.google-apps.folder'};
+ const file={id:'testing_file_1234',name:'Checklist',mimeType:'text/plain',size:12};
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url.startsWith('/api/hub/resources?'))return json({favorites:[],recent:[]});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[]});
+  if(url==='/api/resources?scope=admin')return json({configured:true,files:[folder]});
+  if(url==='/api/resources?scope=admin&folder='+folder.id)return json({configured:true,path:[{id:'root'},folder],files:[file]});
+  if(url==='/api/hub/resources?scope=admin')return json({favorites:[file],recent:[]});
  },{withHub:true});
  const button=p.$('resourceViewLinks').querySelector('[data-hub="resources"]');
  assert.ok(button);
  assert.equal(button.textContent,'Saved files');
  p.activate();await turn();p.$('shortcutResources').click();await turn();
+ const scope=p.$('resourcesScope'),search=p.$('resourcesSearch');
+ scope.value='admin';scope.dispatchEvent(new p.w.Event('change'));await turn();
+ p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();
+ search.value='Check';search.dispatchEvent(new p.w.Event('input'));
  button.click();await turn();await turn();
  assert.equal(p.$('hubDialogTitle').textContent,'Resources');
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.$('resourcesDialog').open,false);
+ assert.match(p.$('hubDialogContent').textContent,/Admin-only resources/);
  assert.match(p.$('hubDialogContent').textContent,/Recently viewed/);
  assert.equal(p.w.location.pathname,'/saved-files');
  assert.equal(button.getAttribute('aria-current'),'page');
@@ -4468,6 +4493,13 @@ test('Resources switches between Browse and Saved files while preserving its rou
  assert.equal(browse.getAttribute('aria-current'),'page');
  assert.equal(p.$('resourcesDialog').open,true);
  assert.equal(p.$('hubDialog').open,false);
+ assert.equal(scope.value,'admin');
+ assert.equal(search.value,'Check');
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current="location"]').textContent,folder.name);
+ assert.equal(p.$('resource-'+file.id).hidden,false);
+ const requests=p.requests.length;
+ browse.click();await turn();
+ assert.equal(p.requests.length,requests);
 });
 
 test('event archive, calendar, and upcoming tabs remain mutually exclusive',async t=>{
