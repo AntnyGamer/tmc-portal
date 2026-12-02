@@ -473,7 +473,7 @@
   const existing=recap&&item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/recap-photo':'';
   return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
    '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
-   '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>&times;</button></div>'+
+   '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>'+controlIcon('remove')+'</button></div>'+
    (recap?'<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>':'')+
    '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
    '<details class="hub-details" data-photo-resources><summary>Choose from shared Resources</summary><div data-photo-list></div></details></div>';
@@ -999,7 +999,7 @@
     path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
    }
   }
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg>${iconButton('download-qr','Download QR code','download')}</div>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn hub-qr-download" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
  }
 
  function downloadReferralQR(rows) {

@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -31,7 +31,7 @@ jobs:
           fi
       - run: npm test
       - name: Verify Cloudflare Worker bundle
-        run: npx --yes wrangler@4.169.0 deploy --dry-run --config video-worker/wrangler.toml
+        run: npx --yes wrangler@4.170.0 deploy --dry-run --config video-worker/wrangler.toml
       - name: Verify Render production installation
         run: npm ci --omit=dev --no-audit --no-fund
         env:

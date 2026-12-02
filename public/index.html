@@ -11,10 +11,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.86a47727497b.css">
+ <link rel="stylesheet" href="/assets/style.b3cc13c9b2b6.css">
  <script defer src="/assets/app.cbd7786e79a1.js"></script>
  <script defer src="/content-features.js?v=026f2d4d7d85"></script>
- <script defer src="/member-hub.js?v=6dc37337c0d1"></script>
+ <script defer src="/member-hub.js?v=f3d5fee2e492"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -92,8 +92,8 @@
 <a href="/polls-feedback" class="portal-nav-item" data-page-link="engagement" data-hub="engagement"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg><span>Polls & feedback</span></a>
 <a href="/recruitment" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></a>
 <a href="/socials" class="portal-nav-item" data-page-link="socials" data-hub="socials"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 11l6-4 M9 13l6 4"/></svg><span>Socials</span></a>
- </details>
 <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
+ </details>
  <details class="portal-nav-group" open><summary>Membership <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
 <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Member rules</span></a>
@@ -123,7 +123,7 @@
     <span id="signedInName" class="signed-in"></span>
     <div class="notifications-area" id="portalNotificationAnchor">
      <button id="notificationsButton" class="notification-button" type="button" aria-label="Notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button>
-     <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications">×</button></div><button id="portalAllNotifications" class="text-btn" type="button" data-portal-action="notifications">View all notifications</button><div id="notificationsList" class="notifications-list"></div><div id="notificationsFooter" class="notifications-footer hidden"><p id="notificationsHistoryError" class="error hidden" role="status"></p><button id="loadNotificationsMore" type="button" class="small-btn hidden">Show older notifications</button></div></section>
+     <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><button id="portalAllNotifications" class="text-btn" type="button" data-portal-action="notifications">View all notifications</button><div id="notificationsList" class="notifications-list"></div><div id="notificationsFooter" class="notifications-footer hidden"><p id="notificationsHistoryError" class="error hidden" role="status"></p><button id="loadNotificationsMore" type="button" class="small-btn hidden">Show older notifications</button></div></section>
     </div>
     <div class="account-menu-area">
      <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="2.5"/><path d="M6.5 18a5.7 5.7 0 0 1 11 0"/></svg></button>
@@ -155,7 +155,7 @@
     <aside class="install-promo install-promo-dashboard" data-install-recommendation hidden aria-labelledby="dashboardInstallTitle">
      <div><h2 id="dashboardInstallTitle">One tap from your Home Screen</h2><p>Quick access to assignments and events.</p></div>
      <button id="dashboardInstall" type="button" class="primary" data-portal-install>Install TMC Portal</button>
-     <button type="button" class="close icon-control install-promo-dismiss" data-dismiss-install aria-label="Hide install suggestion" title="Hide install suggestion">×</button>
+     <button type="button" class="close icon-control install-promo-dismiss" data-dismiss-install aria-label="Hide install suggestion" title="Hide install suggestion"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
     </aside>
     <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
@@ -284,11 +284,6 @@
       <a href="/polls-feedback" class="portal-nav-item" data-page-link="engagement" data-hub="engagement"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg><span>Polls & feedback</span></a>
       <a href="/recruitment" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></a>
       <a href="/socials" class="portal-nav-item" data-page-link="socials" data-hub="socials"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 11l6-4 M9 13l6 4"/></svg><span>Socials</span></a>
-     </div>
-    </section>
-    <section class="portal-more-group">
-     <h2 class="sr-only">Resources</h2>
-     <div class="portal-more-grid">
       <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
      </div>
     </section>
@@ -334,18 +329,18 @@
      <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
      <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
     </section>
+    <section class="settings-group" aria-labelledby="helpSettingsTitle">
+     <h3 id="helpSettingsTitle">Device &amp; help</h3>
+     <button id="installHomeButton" type="button" class="settings-link">Add to home screen</button>
+     <button type="button" class="settings-link" data-portal-tour>Start tour</button>
+     <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
+     <a class="settings-link" href="/roles">Leadership roles</a>
+    </section>
     <section class="settings-group" aria-labelledby="securitySettingsTitle">
      <h3 id="securitySettingsTitle">Account &amp; security</h3>
      <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
      <a id="downloadBackup" href="/api/admin/export" class="settings-link hidden">Download data backup</a>
      <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
-    </section>
-    <section class="settings-group" aria-labelledby="helpSettingsTitle">
-     <h3 id="helpSettingsTitle">Device &amp; help</h3>
-     <button id="installHomeButton" type="button" class="settings-link">Add to Home Screen</button>
-     <button type="button" class="settings-link" data-portal-tour>Start tour</button>
-     <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
-     <a class="settings-link" href="/roles">Leadership roles</a>
     </section>
    </div>
   <form id="settingsForm" class="form-fields settings-group" aria-labelledby="displayPreferencesTitle">
@@ -435,18 +430,18 @@
  
  
  <dialog id="hubAssignmentDialog" class="modal hub-dialog" aria-labelledby="hubAssignmentTitle">
-  <div class="dialog-heading"><h2 id="hubAssignmentTitle">Assignment</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
+  <div class="dialog-heading"><h2 id="hubAssignmentTitle">Assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <div id="hubAssignmentContent"></div>
  </dialog>
  <dialog id="resourcePreviewDialog" class="modal resource-preview-dialog" aria-labelledby="resourcePreviewHeading">
-  <div class="dialog-heading"><h2 id="resourcePreviewHeading">Resource preview</h2><button class="close" type="button" data-close aria-label="Close preview">×</button></div>
+  <div class="dialog-heading"><h2 id="resourcePreviewHeading">Resource preview</h2><button class="close" type="button" data-close aria-label="Close preview"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <div id="resourcePreviewStage" class="resource-preview-stage" aria-live="polite"></div>
   <p id="resourcePreviewMessage" class="muted resource-preview-message"></p>
   <a id="resourcePreviewDownload" class="small-btn icon-control" href="#" download aria-label="Download file" title="Download file"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4"/></svg></a>
  </dialog>
  
  <dialog id="changePasswordDialog" class="modal" aria-labelledby="changePasswordHeading">
-  <div class="dialog-heading"><h2 id="changePasswordHeading">Change password</h2><button type="button" class="close" aria-label="Close password change" data-close>&times;</button></div>
+  <div class="dialog-heading"><h2 id="changePasswordHeading">Change password</h2><button type="button" class="close" aria-label="Close password change" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="changePasswordForm" class="form-fields">
    <p class="muted">Choose a new password of 8 to 128 characters. All devices will be signed out and push notifications must be enabled again.</p>
    <label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
@@ -458,7 +453,7 @@
  </dialog>
 
  <dialog id="deactivateDialog" class="modal" aria-labelledby="deactivateHeading">
-  <div class="dialog-heading"><h2 id="deactivateHeading">Deactivate your account?</h2><button type="button" class="close" aria-label="Close deactivation" data-close>×</button></div>
+  <div class="dialog-heading"><h2 id="deactivateHeading">Deactivate your account?</h2><button type="button" class="close" aria-label="Close deactivation" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="deactivateForm" class="form-fields">
    <p class="muted">This signs you out and turns off your alerts. Your assignments and history stay in the portal. Ask an administrator to reactivate your account.</p>
    <label for="deactivatePassword">Your personal password</label><input id="deactivatePassword" type="password" autocomplete="current-password" required>
@@ -467,9 +462,9 @@
    <div class="form-actions"><button id="deactivateCancel" class="text-btn" type="button">Cancel</button><button id="deactivateSubmit" class="small-btn settings-danger" type="submit">Deactivate account</button></div>
   </form>
  </dialog>
- <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Send me email alerts for tasks and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Send me email alerts for announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Send me a reminder after seven days away from the TMC Portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
+ <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Send me email alerts for tasks and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Send me email alerts for announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Send me a reminder after seven days away from the TMC Portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
  <dialog id="notificationSetupDialog" class="modal" aria-labelledby="notificationSetupHeading">
-  <div class="dialog-heading"><h2 id="notificationSetupHeading">Set up notifications</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+  <div class="dialog-heading"><h2 id="notificationSetupHeading">Set up notifications</h2><button type="button" class="close" data-close aria-label="Close"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="notificationSetupForm" class="form-fields">
    <label id="setupEmailLabel" for="setupEmailAddress">Email address for email alerts</label>
    <input id="setupEmailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com">
@@ -502,7 +497,7 @@
   </form>
  </dialog>
  <dialog id="installHomeDialog" class="modal" aria-labelledby="installHomeHeading">
-  <div class="dialog-heading"><h2 id="installHomeHeading">Add TMC Portal to Home Screen</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+  <div class="dialog-heading"><h2 id="installHomeHeading">Add TMC Portal to Home Screen</h2><button type="button" class="close" data-close aria-label="Close"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <p id="installHomeInstructions" class="install-home-instructions"></p>
   <ol id="iosInstallGuide" class="ios-install-guide hidden">
    <li><div class="safari-preview safari-toolbar" aria-hidden="true"><span class="safari-address">TMC Portal</span><span class="safari-control"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V2m-4 4 4-4 4 4M8 10H5v12h14V10h-3"/></svg></span></div>
@@ -515,7 +510,7 @@
   <p id="iosInstallHelp" class="muted hidden"><a href="https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26" target="_blank" rel="noopener noreferrer">Apple’s iPhone instructions</a> · <a href="https://support.apple.com/en-ca/guide/ipad/ipad8f1f7a29/ipados" target="_blank" rel="noopener noreferrer">iPad instructions</a></p>
  </dialog>
  <dialog id="pushDialog" class="modal" aria-labelledby="pushHeading">
-  <div class="dialog-heading"><h2 id="pushHeading">Push notifications</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
+  <div class="dialog-heading"><h2 id="pushHeading">Push notifications</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <p class="muted">Receive free notifications on this device even when the portal is closed. On iPhone, add the portal to your Home Screen first.</p>
   <label class="admin-checkbox"><input id="pushTasks" type="checkbox" checked> Task assignments, updates and deadline reminders</label>
   <label class="admin-checkbox"><input id="pushAnnouncements" type="checkbox"> New announcements</label>
@@ -527,7 +522,7 @@
   </div>
  </dialog>
  <dialog id="personDialog" class="modal" aria-labelledby="personHeading">
-  <div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div>
+  <div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="personForm" class="form-fields">
    <input id="personId" type="hidden">
    <div class="person-name-fields">
@@ -573,18 +568,18 @@
    <div class="form-actions"><button type="submit" class="primary">Save</button></div>
   </form>
  </dialog>
- <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
- <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
+ <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
+ <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  
  <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
  <aside id="tourResume" class="tour-resume" aria-label="Portal tour" hidden>
   <button id="tourResumeButton" type="button" class="primary">Continue tour</button>
-  <button id="tourEndExploring" type="button" class="close" aria-label="End tour">×</button>
+  <button id="tourEndExploring" type="button" class="close" aria-label="End tour"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
  </aside>
  <dialog id="portalTourDialog" class="modal tour-dialog" aria-labelledby="tourTitle" aria-describedby="tourDescription tourTip">
   <div class="dialog-heading">
    <div class="tour-progress"><span id="tourPosition" role="status"></span><progress id="tourProgress" value="1" aria-label="Tour progress"></progress></div>
-   <button type="button" class="close" id="tourClose" aria-label="Close tour">×</button>
+   <button type="button" class="close" id="tourClose" aria-label="Close tour"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
   </div>
   <div class="tour-body">
    <h2 id="tourTitle" tabindex="-1"></h2><p id="tourDescription"></p><p id="tourTip" class="muted" hidden></p>
@@ -604,7 +599,7 @@
   </div>
  </dialog>
  <dialog id="adminMemberDashboard" class="modal admin-member-dashboard" aria-labelledby="adminMemberHeading">
-  <div class="dialog-heading"><h2 id="adminMemberHeading" tabindex="-1">Member dashboard</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+  <div class="dialog-heading"><h2 id="adminMemberHeading" tabindex="-1">Member dashboard</h2><button type="button" class="close" data-close aria-label="Close"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <div id="adminMemberBody"></div>
   <section aria-labelledby="adminContributionTitle"><h3 id="adminContributionTitle">Recent contributions</h3><div id="adminMemberHistory" aria-live="polite"></div></section>
   <div class="form-actions admin-member-actions">

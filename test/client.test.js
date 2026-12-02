@@ -1582,6 +1582,10 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.deepEqual([...p.$('settingsDialog').querySelectorAll('.settings-destinations .settings-group>h3')].map(h=>h.id),['notificationsSettingsTitle','helpSettingsTitle','securitySettingsTitle']);
+ assert.equal(p.$('downloadBackup').closest('.settings-group').getAttribute('aria-labelledby'),'securitySettingsTitle');
+ assert.ok(p.$('helpSettingsTitle').parentElement.querySelector('a[href="/roles"]'));
+ assert.equal(p.$('installHomeButton').textContent,'Add to home screen');
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();
  await turn();await turn();
@@ -2335,6 +2339,7 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
  const download=qr.nextElementSibling;
  assert.equal(download.dataset.hub,'download-qr');
+ assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));
  let downloaded=null;
  p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){}});
  p.w.HTMLCanvasElement.prototype.toDataURL=type=>{
@@ -4298,7 +4303,8 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(picker.querySelector('[data-photo-resource] img'),null);
  assert.equal(form.querySelector('[data-photo-preview]'),null);
  const remove=form.querySelector('[data-photo-remove]');
- assert.equal(remove.tagName,'BUTTON');assert.equal(remove.textContent,'\u00d7');assert.equal(remove.hidden,false);
+ assert.ok(remove.querySelector('svg[aria-hidden="true"]'));
+ assert.equal(remove.tagName,'BUTTON');assert.equal(remove.getAttribute('aria-label'),'Remove photo');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
  assert.match(form.querySelector('[data-photo-status]').textContent,/No photo selected/);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
@@ -4827,16 +4833,12 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials"]],["Resources",["library"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","engagement","recruitment","socials","library"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
  const links=group=>[...group.querySelectorAll('[data-page-link]')].map(link=>[link.dataset.pageLink,link.textContent,link.getAttribute('href'),link.hidden]);
- const mobileResources=mobileGroups.find(group=>group.querySelector('h2').textContent==='Resources');
- const desktopResources=sidebar.querySelector('nav > [data-page-link=library]');
- assert.ok(desktopResources);
- assert.deepEqual(links(mobileResources),[[desktopResources.dataset.pageLink,desktopResources.textContent,desktopResources.getAttribute('href'),desktopResources.hidden]]);
- assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.filter(group=>group!==mobileResources).map(group=>[group.querySelector('h2').textContent,links(group)]));
+ assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.map(group=>[group.querySelector('h2').textContent,links(group)]));
  assert.ok(desktopGroups.every(group=>group.open));
  assert.equal(sidebar.querySelectorAll('[data-page-link=signout]').length,1);
  const community=desktopGroups[1],summary=community.querySelector('summary');
@@ -4859,7 +4861,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
- assert.deepEqual(desktopGroups.map(links),mobileGroups.filter(group=>group!==mobileResources).map(links),'Role-specific visibility is consistent');
+ assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations/);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
