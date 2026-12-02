@@ -2193,10 +2193,9 @@ function openInstallHome(source){
    updateStartActions();
    void Promise.resolve(result).then(choice=>prompt.userChoice??choice).then(choice=>{
     if(choice?.outcome==='accepted'){
-     installHandled=true;rememberInstallConfirmation(true);
      if(version===sessionVersion){
       if(source===$('tourInstall')&&originDialog.open)$('tourNext').focus();
-      notice('TMC Portal was added to your device.');
+      notice(isInstalledHome()?'TMC Portal was added to your device.':'Installation requested. Follow any remaining browser instructions.');
      }
     }
    }).catch(()=>{

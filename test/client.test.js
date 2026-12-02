@@ -334,7 +334,16 @@ test('the final tour step offers installation and can still finish after opening
  assert.equal(p.$('installHomeDialog').open,true);
  assert.equal(p.$('portalTourDialog').open,true);
  p.$('installHomeDialog').close();
+ const prompt=new p.w.Event('beforeinstallprompt',{cancelable:true});
+ prompt.prompt=()=>Promise.resolve({outcome:'accepted'});
+ prompt.userChoice=Promise.resolve({outcome:'accepted'});
+ p.w.dispatchEvent(prompt);
+ p.$('tourInstall').click();await turn();
+ assert.equal(p.$('tourInstall').hidden,false,'accepting a prompt does not confirm installation');
+ assert.equal(p.w.localStorage.getItem('tmc-install-confirmed'),null);
+ assert.match(p.$('notice').textContent,/Installation requested/);
  p.w.dispatchEvent(new p.w.Event('appinstalled'));
+ assert.equal(p.w.localStorage.getItem('tmc-install-confirmed'),'1');
  assert.equal(p.$('tourInstall').hidden,true);
  assert.match(p.$('tourDescription').textContent,/is ready/);
  p.$('tourNext').click();
