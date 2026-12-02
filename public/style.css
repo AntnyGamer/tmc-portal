@@ -436,7 +436,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-photo-file span{flex:1;min-width:0;overflow-wrap:anywhere}
 .hub-photo-status-row{display:flex;align-items:center;gap:8px}
 .hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
-.hub-photo-remove{font-size:24px;line-height:1;min-width:32px;min-height:32px;padding:4px}
+.hub-photo-remove{line-height:1;min-width:32px;min-height:32px;padding:4px}
+.hub-photo-remove:not([hidden]){display:inline-flex;align-items:center;justify-content:center}
+.hub-photo-remove .ui-arrow{display:block;width:20px;height:20px;pointer-events:none}
 .hub-event-photo-editor input[type=file]{max-width:100%}
 .hub-form [hidden]{display:none!important}
 .hub-entry>.hub-details {margin:8px 0}
