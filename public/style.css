@@ -847,19 +847,24 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .safari-confirm i::after{content:"";border-radius:50%;background:#fff;height:9px;width:9px}
 
 .tour-dialog{position:fixed;width:min(94vw,450px);max-height:calc(100dvh - 24px);padding:clamp(14px,3vw,22px);line-height:1.45}
+.tour-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
 .tour-dialog[data-placement]::backdrop{background:transparent}
-.tour-dialog:is([data-placement=left],[data-placement=right]){width:380px}
+.tour-dialog:is([data-placement=left],[data-placement=right]){width:min(380px,var(--tour-room))}
 .tour-dialog[data-placement=left]{right:var(--tour-offset);left:auto;margin:auto 0}
 .tour-dialog[data-placement=right]{left:var(--tour-offset);right:auto;margin:auto 0}
-.tour-dialog:is([data-placement=top],[data-placement=bottom]){max-height:min(var(--tour-room,50dvh),calc(100dvh - 24px))}
+.tour-dialog:is([data-placement=top],[data-placement=bottom]){max-height:min(var(--tour-room),calc(100dvh - 24px))}
 .tour-dialog[data-placement=top]{top:auto;bottom:var(--tour-offset);margin:0 auto}
 .tour-dialog[data-placement=bottom]{top:var(--tour-offset);bottom:auto;margin:0 auto}
 .tour-dialog .dialog-heading{margin:0 0 12px;gap:8px}
+.tour-dialog :is(.dialog-heading,.tour-progress,.tour-actions){flex:none}
+.tour-dialog[data-compact]{padding:10px 12px}
+.tour-dialog[data-compact] :is(.dialog-heading,.tour-progress progress){display:none}
 .tour-dialog .close,.admin-member-dashboard .close{min-width:44px;min-height:44px;border-radius:8px}
 .tour-brand{display:flex;gap:10px;align-items:center;font-weight:700;font-size:14px}
 .tour-brand img{object-fit:contain}
 .tour-progress{display:grid;gap:4px;font-size:12px;color:#65576c}
-.tour-body{padding:12px 0 0}
+.tour-body{padding:12px 3px 3px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.tour-dialog[data-compact] .tour-body{padding-top:6px}
 .tour-body h2{font-size:clamp(21px,4.7vw,29px);line-height:1.2;margin:0 0 8px;overflow-wrap:anywhere}
 .tour-body h2:focus{outline:none}
 .tour-body p{margin:0 0 10px;font-size:14px}

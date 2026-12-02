@@ -653,7 +653,13 @@ app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
+  pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,
+   goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,
+   CASE WHEN response_status<>'accepted' THEN response_note END AS response_note,response_updated_at,
+   EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id
+    AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
+   FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))
+   ${activeOnly?"AND status IN ('current','future')":''} AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC`,[group,self])
  ]);
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 }catch(err){next(err);}});
@@ -857,12 +863,15 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
   const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
   await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
      response_status=CASE WHEN person_id<>$1::bigint THEN 'accepted' ELSE response_status END,
+     response_note=CASE WHEN person_id<>$1::bigint OR response_status='accepted' THEN NULL ELSE response_note END,
      response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '24 hours' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,
-     progress_before_completion=NULL,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
+     progress_before_completion=CASE WHEN status='completed' AND $4='completed' AND person_id=$1::bigint
+      AND goal_count IS NOT DISTINCT FROM $6::integer THEN progress_before_completion END,
+     updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
   const reassigned=!sameId(old.person_id,p.personId);
   const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);

@@ -4,9 +4,11 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const path=require('node:path');
+const {PGlite}=require('@electric-sql/pglite');
 const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
+const CLAIM='2026-12-02 12:00:00.123456+00';
 function restoreVapidKeys(previous){
  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
  else process.env.VAPID_PUBLIC_KEY=previous[0];
@@ -122,14 +124,11 @@ test('push queue advances both event cursors only after accepted delivery',async
  const queries=[];
  const pool={query:async(sql,params=[])=>{
   queries.push({sql,params});
-  if(sql.includes('SELECT s.id::text,s.person_id::text'))return {rows:[{
-   id:'1',person_id:'7',endpoint:ENDPOINT,tasks_enabled:true,announcements_enabled:true,
-   task_cursor:taskCursor,announcement_cursor:announcementCursor,portal_type:'other',is_admin:false
-  }]};
-  if(sql.includes('claimed_at=NOW()')&&sql.includes('RETURNING id'))return {rowCount:1,rows:[{id:'1'}]};
-  if(sql.includes('END AS task_id'))return {rows:[{task_id:'5',announcement_id:'3'}]};
+  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
+  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null}]};
   if(sql.includes('task_cursor=GREATEST(')){
-   taskCursor=params[1];announcementCursor=params[2];return {rowCount:1,rows:[]};
+   taskCursor=params[2];announcementCursor=params[3];return {rowCount:1,rows:[]};
   }
   return {rowCount:1,rows:[]};
  }};
@@ -141,7 +140,7 @@ test('push queue advances both event cursors only after accepted delivery',async
   assert.equal(announcementCursor,'3');
   const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
   assert.equal(lookups.length,1);
-  assert.deepEqual(lookups[0].params,['7','4','2',false,'other',true,true,false,'0']);
+  assert.deepEqual(lookups[0].params,['1',CLAIM]);
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
  }finally{
   global.fetch=oldFetch;
@@ -195,16 +194,13 @@ test('push worker advances enabled cursors and prefers a membership notice',asyn
  const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
  let cursor;
  const pool={query:async(sql,params=[])=>{
-  if(sql.includes('SELECT s.id::text,s.person_id::text'))return {rows:[{
-   id:'1',person_id:'7',endpoint:ENDPOINT,portal_type:'other',is_admin:false,
-   tasks_enabled:true,announcements_enabled:true,hub_enabled:true,
-   task_cursor:'4',announcement_cursor:'2',hub_cursor:'8',
-   push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')
-  }]};
+  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
+  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
   if(sql.includes('END AS task_id')){
    assert.match(sql,/read_at IS NULL/i);
-   assert.deepEqual(params,['7','4','2',false,'other',true,true,true,'8']);
-   return {rows:[{task_id:'5',announcement_id:'3',hub_id:'9'}]};
+   assert.deepEqual(params,['1',CLAIM]);
+   return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9',
+    push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')}]};
   }
   if(sql.includes('FROM hub_notices'))throw Error('Unexpected second notice lookup');
   if(sql.includes('task_cursor=GREATEST('))cursor=params;
@@ -224,5 +220,51 @@ test('push worker advances enabled cursors and prefers a membership notice',asyn
  });
  await sendPendingPushes(pool);
  assert.equal(mock.mock.callCount(),1);
- assert.deepEqual(cursor,['1','5','3','9']);
+ assert.deepEqual(cursor,['1',CLAIM,'5','3','9']);
+});
+
+test('changing a push subscription during a sweep cancels stale delivery and cleanup',async t=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ const keys=generateKeys();
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+ process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ const db=await PGlite.create();
+ t.after(()=>db.close());
+ await db.exec(`
+  CREATE TABLE people (id bigint PRIMARY KEY, is_active boolean, password_hash text, portal_type text, is_admin boolean);
+  CREATE TABLE web_push_subscriptions (id bigint PRIMARY KEY, person_id bigint, endpoint text,
+   tasks_enabled boolean DEFAULT false, announcements_enabled boolean DEFAULT false, hub_enabled boolean DEFAULT false,
+   task_cursor bigint DEFAULT 0, announcement_cursor bigint DEFAULT 0, hub_cursor bigint DEFAULT 0,
+   push_p256dh text, push_auth text, retry_after timestamptz, claimed_at timestamptz, last_checked_at timestamptz, failure_count int DEFAULT 0);
+  CREATE TABLE notification_recipients (person_id bigint, notification_id bigint);
+  CREATE TABLE task_notifications (id bigint, task_id bigint, kind text);
+  CREATE TABLE tasks (id bigint, person_id bigint);
+  CREATE TABLE portal_announcements (id bigint, archived boolean, audience text);
+  CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz);
+  INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);
+  INSERT INTO portal_announcements VALUES (1,false,'other');
+ `);
+ const seed=async()=>db.query(`INSERT INTO web_push_subscriptions (id,person_id,endpoint,announcements_enabled)
+  VALUES(1,7,$1,true) ON CONFLICT(id) DO UPDATE SET person_id=7,announcements_enabled=true,claimed_at=NULL,announcement_cursor=0`,[ENDPOINT]);
+ const changed=async()=>db.exec(`UPDATE web_push_subscriptions SET person_id=8,claimed_at=NULL,announcement_cursor=25`);
+ await seed();
+ const sends=t.mock.method(global,'fetch',async()=>({ok:true,status:201}));
+ await sendPendingPushes({query:async(sql,params)=>{
+  const result=await db.query(sql,params);
+  if(sql.includes('SET claimed_at=clock_timestamp()'))await changed();
+  return result;
+ }});
+ assert.equal(sends.mock.callCount(),0);
+ await seed();
+ sends.mock.mockImplementation(async()=>{
+  await changed();
+  return {ok:false,status:410};
+ });
+ await sendPendingPushes(db);
+ assert.equal(sends.mock.callCount(),1);
+ const {rows:[device]}=await db.query('SELECT person_id,announcement_cursor,claimed_at FROM web_push_subscriptions');
+ assert.equal(Number(device.person_id),8);
+ assert.equal(Number(device.announcement_cursor),25);
+ assert.equal(device.claimed_at,null);
 });

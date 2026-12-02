@@ -161,6 +161,12 @@ test('activating an account opens the welcome tour before notification setup eve
  p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
  p.$('tourNext').click();p.$('tourNext').click();
  assert.ok(p.w.document.querySelector('.tour-target'));
+ p.$('tourVisit').click();
+ p.$('shortcutTasks').click();
+ p.w.document.querySelector('.portal-sidebar [data-page-link="home"]').click();
+ await turn();
+ assert.equal(p.$('notificationSetupDialog').open,false,'returning Home during practice must not interrupt the tour');
+ p.$('tourResumeButton').click();
  p.$('portalTourDialog').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:-1}));
  await turn();await turn();
  assert.equal(p.$('portalTourDialog').open,false);
@@ -216,6 +222,52 @@ test('guided tour opens real pages, tracks controls after loading, and resumes a
  assert.equal(p.w.document.querySelector('.tour-target'),null);
 });
 
+test('the tour sends the newest progress after a slow save and restores an unsynced step',async t=>{
+ let release,failLatest=true;
+ const requested=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/settings')return json({preferences:{},portalTour:'welcome'});
+  if(url==='/api/settings/tour'){
+   const {step}=JSON.parse(options.body);
+   requested.push(step);
+   if(requested.length===1)return new Promise(resolve=>{release=()=>resolve(json({step}));});
+   if(failLatest){failLatest=false;return json({error:'Offline'},503);}
+   return json({step});
+  }
+ },{withHub:true});
+ p.w.sessionStorage.setItem('tmc-unsaved-tour:1','home');
+ p.activate();
+ p.w.document.querySelector('[data-portal-tour]').click();
+ await turn();await turn();
+ assert.equal(p.$('tourTitle').textContent,'Your dashboard');
+ p.$('tourNext').click();p.$('tourNext').click();p.$('tourNext').click();
+ assert.deepEqual(requested,['home']);
+ release();
+ await turn();await turn();
+ assert.deepEqual(requested,['home','opportunities']);
+ assert.equal(p.w.sessionStorage.getItem('tmc-unsaved-tour:1'),'opportunities');
+ p.w.dispatchEvent(new p.w.Event('online'));
+ await turn();await turn();
+ assert.deepEqual(requested,['home','opportunities','opportunities']);
+ assert.equal(p.w.sessionStorage.getItem('tmc-unsaved-tour:1'),null);
+});
+
+test('assignment tabs support arrow keys and keep one keyboard stop',async t=>{
+ const p=await portal(t);p.activate();
+ p.$('shortcutTasks').click();
+ const current=p.$('currentAssignmentsTab'),future=p.$('futureAssignmentsTab');
+ current.focus();
+ current.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+ assert.equal(p.w.document.activeElement,future);
+ assert.equal(p.client.state.view,'future');
+ assert.equal(current.tabIndex,-1);
+ assert.equal(future.tabIndex,0);
+ assert.equal(p.$('leaders').getAttribute('aria-labelledby'),future.id);
+ future.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
+ assert.equal(p.w.document.activeElement,current);
+ assert.equal(p.client.state.view,'current');
+});
+
 test('dashboard install recommendation works before a native prompt and after a dismissal',async t=>{
  const p=await portal(t);
  Object.defineProperty(p.w.navigator,'userAgent',{value:'Android Chrome/140.0'});
@@ -241,6 +293,19 @@ test('dashboard install recommendation works before a native prompt and after a 
  assert.equal(promo.hidden,true);
  p.$('installHomeButton').click();
  assert.equal(p.$('installHomeDialog').open,true);
+});
+
+test('confirmed installation suppresses dashboard prompts on a later browser visit',async t=>{
+ const p=await portal(t);
+ Object.defineProperty(p.w.navigator,'userAgent',{value:'Android Chrome/140.0'});
+ p.activate();
+ p.w.dispatchEvent(new p.w.StorageEvent('storage',{key:'tmc-install-confirmed',newValue:'1'}));
+ assert.equal(p.$('dashboardInstall').closest('aside').hidden,true);
+ p.$('installHomeButton').click();
+ assert.equal(p.$('installHomeDialog').open,true);
+ p.$('installHomeDialog').close();
+ p.w.dispatchEvent(new p.w.Event('beforeinstallprompt',{cancelable:true}));
+ assert.equal(p.$('dashboardInstall').closest('aside').hidden,false);
 });
 
 test('the final tour step offers installation and can still finish after opening the guide',async t=>{
@@ -3340,6 +3405,31 @@ test('a pending resource page cannot appear in a different folder or after logou
  assert.equal(p.$('resourcesList').textContent.includes('Old scope file'),false);
  p.client.screen('locked');
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),true);
+});
+
+test('resource pagination rejects a loop across separate Show more clicks',async t=>{
+ let retry=false;
+ const file=(id,name)=>({id,name,mimeType:'application/pdf'});
+ const p=await portal(t,url=>{
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[file('initial_resource','First')],nextPageToken:'a'});
+  if(url==='/api/resources?scope=member&pageToken=a')return json({configured:true,files:[file('second_resource','Second')],nextPageToken:'b'});
+  if(url==='/api/resources?scope=member&pageToken=b')return json({
+   configured:true,files:[file('final_resource','Final')],nextPageToken:retry?null:'a'
+  });
+ });
+ p.activate();p.$('shortcutResources').click();await turn();
+ const search=p.$('resourcesSearch');
+ search.value='final';
+ search.dispatchEvent(new p.w.Event('input'));
+ assert.match(p.$('resourcesList').textContent,/No matches in loaded files/);
+ p.$('resourcesMore').click();await turn();
+ p.$('resourcesMore').click();await turn();
+ assert.match(p.$('resourcesMessage').textContent,/incomplete page/);
+ assert.equal(p.$('resource-final_resource'),null);
+ retry=true;
+ p.$('resourcesMore').click();await turn();
+ assert.equal(p.$('resource-final_resource').hidden,false);
+ assert.ok(p.$('resourcesMore').classList.contains('hidden'));
 });
 
 test('expired video previews renew seeks and download buttons request fresh links',async t=>{

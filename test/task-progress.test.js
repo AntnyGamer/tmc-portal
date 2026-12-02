@@ -267,6 +267,8 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:7,progress_version:(await row(goalId)).progress_version},member)).status,200);
    assert.equal((await request(`/api/tasks/${goalId}/progress`,'PATCH',{progress_count:10,progress_version:(await row(goalId)).progress_version},member)).status,200);
    assert.equal((await row(goalId)).status,'completed');
+   assert.equal((await request(`/api/tasks/${goalId}`,'PATCH',
+    {person_id:'2',title:'Edited title after completion',status:'completed',goal_count:10},admin)).status,200);
    assert.equal((await row(goalId)).progress_before_completion,7);
    assert.equal((await request(`/api/tasks/${goalId}/undo`,'POST',undefined,member)).status,200);
    assert.equal((await row(goalId)).status,'current');assert.equal((await row(goalId)).progress_count,7);
@@ -274,6 +276,21 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    await request(`/api/tasks/${id}/complete`,'POST',undefined,member);
    await database.query("UPDATE tasks SET completed_at=NOW()-INTERVAL '6 minutes' WHERE id=$1",[id]);
    assert.equal((await request(`/api/tasks/${id}/undo`,'POST',undefined,member)).status,409);
+  });
+  await t.test('reassigning an assignment clears the former assignee response note',async()=>{
+   const created=await request('/api/tasks','POST',{person_id:'2',title:'Handoff',status:'current'},admin);
+   const id=created.body.id;
+   assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'Former response'},member)).status,200);
+   assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'2',title:'Edited handoff',status:'current'},admin)).status,200);
+   assert.equal((await row(id)).response_note,'Former response');
+   assert.equal((await request(`/api/tasks/${id}`,'PATCH',{person_id:'1',title:'Edited handoff',status:'current'},admin)).status,200);
+   const updated=await row(id);
+   assert.equal(updated.response_status,'accepted');
+   assert.equal(updated.response_note,null);
+   assert.equal(updated.response_updated_at,null);
+   await database.query('UPDATE tasks SET response_note=$2 WHERE id=$1',[id,'Stale note from an older handoff']);
+   const {tasks}=(await request('/api/overview?active=1','GET',undefined,admin)).body;
+   assert.equal(tasks.find(task=>task.id===id).response_note,null);
   });
   await t.test('deleted tasks are hidden, admin-only recoverable, and purged after 30 days',async()=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Recoverable trash test',status:'current'},admin);assert.equal(created.status,201);

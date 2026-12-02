@@ -6,6 +6,10 @@ const ALLOWED_HOSTS=new Set([
 ]);
 const CONTACT='mailto:themoralcoalition@gmail.com';
 const VAPID_HEADER=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
+const ELIGIBLE_DEVICE=`p.is_active AND p.password_hash IS NOT NULL
+ AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled)`;
+const CLAIMABLE_DEVICE=`(s.retry_after IS NULL OR s.retry_after<=NOW())
+ AND (s.claimed_at IS NULL OR s.claimed_at<NOW()-INTERVAL '2 minutes')`;
 let processing=false;
 let cachedVapid=null;
 
@@ -93,64 +97,60 @@ async function sendPendingPushes(pool){
  if(processing||!available())return;
  processing=true;
  try{
-  const {rows}=await pool.query(`SELECT s.id::text,s.person_id::text,s.endpoint,
-   s.tasks_enabled,s.announcements_enabled,s.task_cursor::text,s.announcement_cursor::text,
-   s.hub_enabled,s.hub_cursor::text,s.push_p256dh,s.push_auth,
-   p.portal_type,p.is_admin
+  const {rows}=await pool.query(`SELECT s.id::text
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
-    AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled)
-    AND (s.retry_after IS NULL OR s.retry_after<=NOW())
-    AND (s.claimed_at IS NULL OR s.claimed_at<NOW()-INTERVAL '2 minutes')
+   WHERE ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
    ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100`);
-  for(const subscription of rows){
-   const claimed=await pool.query(`UPDATE web_push_subscriptions SET claimed_at=NOW()
-    WHERE id=$1 AND (claimed_at IS NULL OR claimed_at<NOW()-INTERVAL '2 minutes')
-      AND (retry_after IS NULL OR retry_after<=NOW()) RETURNING id`,[subscription.id]);
-   if(!claimed.rowCount)continue;
+  for(const {id} of rows){
+   // Device settings may change while earlier deliveries are in flight.
+   const {rows:[claimed]}=await pool.query(`UPDATE web_push_subscriptions s SET claimed_at=clock_timestamp()
+    FROM people p WHERE s.id=$1 AND p.id=s.person_id AND ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
+    RETURNING s.claimed_at::text AS claimed_at`,[id]);
+   if(!claimed)continue;
+   const claim=[id,claimed.claimed_at];
    try{
-    const latestTask=subscription.is_admin?`
+    const {rows:[device]}=await pool.query(`SELECT s.endpoint,s.push_p256dh,s.push_auth,
+     CASE WHEN s.tasks_enabled THEN (
       SELECT r.notification_id::text FROM notification_recipients r
-      WHERE r.person_id=$1 AND r.notification_id>$2::bigint
-      ORDER BY r.notification_id DESC LIMIT 1`:`
-      SELECT n.id::text FROM notification_recipients r
       JOIN task_notifications n ON n.id=r.notification_id
       JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
-      WHERE r.person_id=$1 AND n.id>$2::bigint AND (owner.portal_type=$5::text OR n.kind='unassigned')
-      ORDER BY n.id DESC LIMIT 1`;
-    const {rows:[{task_id:taskId,announcement_id:announcementId,hub_id:hubId}]}=await pool.query(`SELECT
-     CASE WHEN $6::boolean THEN (${latestTask}) END AS task_id,
-     CASE WHEN $7::boolean THEN (
-      SELECT id::text FROM portal_announcements WHERE id>$3::bigint AND archived=FALSE
-       AND ($4::boolean OR audience='all' OR audience=$5::text)
+      WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
+       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
+      ORDER BY r.notification_id DESC LIMIT 1
+     ) END AS task_id,
+     CASE WHEN s.announcements_enabled THEN (
+      SELECT id::text FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
+       AND (p.is_admin OR audience='all' OR audience=p.portal_type)
       ORDER BY id DESC LIMIT 1
      ) END AS announcement_id,
-     CASE WHEN $8::boolean THEN (
-      SELECT id::text FROM hub_notices WHERE person_id=$1 AND id>$9::bigint AND read_at IS NULL
+     CASE WHEN s.hub_enabled THEN (
+      SELECT id::text FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
       ORDER BY id DESC LIMIT 1
-     ) END AS hub_id`,[subscription.person_id,subscription.task_cursor,subscription.announcement_cursor,
-     subscription.is_admin,subscription.portal_type,subscription.tasks_enabled,subscription.announcements_enabled,
-     Boolean(subscription.hub_enabled),subscription.hub_cursor||'0']);
+     ) END AS hub_id
+     FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+     WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
+    if(!device)continue;
+    const {task_id:taskId,announcement_id:announcementId,hub_id:hubId}=device;
     if(taskId||announcementId||hubId){
      const link=hubId?'/#hub-notice-'+hubId:taskId?'/#notice-'+taskId:'/#announcement-'+announcementId;
-     await sendPush(subscription.endpoint,link,{p256dh:subscription.push_p256dh,auth:subscription.push_auth});
+     await sendPush(device.endpoint,link,{p256dh:device.push_p256dh,auth:device.push_auth});
      await pool.query(`UPDATE web_push_subscriptions SET
-      task_cursor=GREATEST(task_cursor,$2::bigint),
-      announcement_cursor=GREATEST(announcement_cursor,$3::bigint),
-      hub_cursor=GREATEST(hub_cursor,$4::bigint),failure_count=0,retry_after=NULL
-      WHERE id=$1`,[subscription.id,taskId||subscription.task_cursor,announcementId||subscription.announcement_cursor,hubId||subscription.hub_cursor||'0']);
+      task_cursor=GREATEST(task_cursor,$3::bigint),
+      announcement_cursor=GREATEST(announcement_cursor,$4::bigint),
+      hub_cursor=GREATEST(hub_cursor,$5::bigint),failure_count=0,retry_after=NULL
+      WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,taskId,announcementId,hubId]);
     }
    }catch(error){
     if(error.status===404||error.status===410){
-     await pool.query('DELETE FROM web_push_subscriptions WHERE id=$1',[subscription.id]);
+     await pool.query('DELETE FROM web_push_subscriptions WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
      continue;
     }
     console.error('Push delivery failed:',error.code||error.name||'Error');
     await pool.query(`UPDATE web_push_subscriptions SET failure_count=failure_count+1,
      retry_after=NOW()+LEAST(3600,POWER(2,LEAST(failure_count,7))*30)*INTERVAL '1 second'
-     WHERE id=$1`,[subscription.id]);
+     WHERE id=$1 AND claimed_at=$2::timestamptz`,claim);
    }finally{
-    await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1',[subscription.id]);
+    await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
    }
   }
  }catch(error){console.error('Push queue processing failed:',error.code||error.name||'Error');}

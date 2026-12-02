@@ -123,6 +123,8 @@ function activityInput(body, kind) {
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
  if (ends && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
+ if (isEvent && body.published !== undefined && typeof body.published !== 'boolean')
+  throw problem('Choose whether to publish this event.');
  if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
  const published = isEvent && audience === 'all' && body.published !== false;
  const tag = isEvent && body.event_tag != null && body.event_tag !== '' ? choice(body.event_tag,['tmc_hosted','outside_event','member_hosted'],'event type') : null;

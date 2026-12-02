@@ -11,8 +11,8 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.453b26738160.css">
- <script defer src="/assets/app.77c3285f0cef.js"></script>
+ <link rel="stylesheet" href="/assets/style.3020e5116fff.css">
+ <script defer src="/assets/app.beffbfd8e576.js"></script>
  <script defer src="/content-features.js?v=2a9efbedaf08"></script>
  <script defer src="/member-hub.js?v=6b4c425a8424"></script>
 </head>
@@ -252,7 +252,10 @@
     <button id="mineFilter" class="small-btn" type="button" aria-pressed="true" aria-controls="leaders">Mine</button>
     <button id="teamFilter" class="small-btn" type="button" aria-pressed="false" aria-controls="leaders">Whole team</button>
    </div>
-   <div class="tabs" role="tablist" aria-label="Assignment status"><button type="button" class="tab selected" data-view="current" role="tab" aria-selected="true">Current</button><button type="button" class="tab" data-view="future" role="tab" aria-selected="false">Future</button></div>
+   <div id="assignmentTabs" class="tabs" role="tablist" aria-label="Assignment status">
+    <button id="currentAssignmentsTab" type="button" class="tab selected" data-view="current" role="tab" aria-controls="leaders" aria-selected="true">Current</button>
+    <button id="futureAssignmentsTab" type="button" class="tab" data-view="future" role="tab" aria-controls="leaders" aria-selected="false" tabindex="-1">Future</button>
+   </div>
    <div class="compact-filters">
     <label class="sr-only" for="peopleSearch">Search people by name</label>
     <input id="peopleSearch" class="people-search" type="search" placeholder="Search people by name" aria-controls="leaders" autocomplete="off">
@@ -260,7 +263,7 @@
     <label id="areaFilterGroup" class="area-filter hidden" for="areaFilter">Group <select id="areaFilter" aria-label="Filter people by login type"><option value="all">All</option><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select></label>
    </div>
    <div id="overviewError" class="overview-error hidden" role="alert"><span>Couldn’t load tasks. Check your connection and try again.</span><button id="retryOverview" class="small-btn" type="button">Retry</button></div>
-   <div id="leaders" class="people-list" aria-live="polite"></div>
+   <div id="leaders" class="people-list" role="tabpanel" aria-labelledby="currentAssignmentsTab" aria-live="polite"></div>
    <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed assignments <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
    </div></div>
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle">
@@ -589,6 +592,7 @@
    </div>
    <button type="button" class="small-btn" id="tourVisit" hidden>Try it on this page</button>
    <button type="button" class="small-btn" id="tourInstall" data-portal-install hidden>Install TMC Portal</button>
+   <p id="tourPageStatus" class="muted" role="status"></p>
    <p id="tourSaveStatus" class="muted" role="status"></p>
   </div>
   <div class="form-actions tour-actions">
