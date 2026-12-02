@@ -106,7 +106,7 @@ function canAccessMembershipCard(){
  const person=state.people.find(p=>same(p.id,state.personId));
  return (person?.other_label??state.otherLabel)!=='volunteer';
 }
-const nameInitials=name=>name.trim().split(/\s+/).slice(0,2).map(part=>part[0]||'').join('').toUpperCase();
+const nameInitials=name=>name.trim().split(/\s+/,2).map(part=>part[0]||'').join('').toUpperCase();
 function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
@@ -946,18 +946,18 @@ function renderArchive(){
  const includesFocused=archive.focusedTask&&archive.tasks.some(task=>same(task.id,archive.focusedId));
  const completed=archive.focusedTask&&!includesFocused?[archive.focusedTask,...archive.tasks]:archive.tasks;
  const now=Date.now(),undoWindow=5*60_000;
- const undoDeadlines=new Map();
+ const undoableTasks=new Set();
  let nextExpiry=Infinity;
  for(const task of completed){
   if(!same(task.person_id,state.personId))continue;
   const completedAt=Date.parse(task.completed_at);
   const expires=completedAt+undoWindow;
   if(Number.isFinite(expires)&&completedAt<=now&&expires>=now){
-   undoDeadlines.set(String(task.id),expires);
+   undoableTasks.add(String(task.id));
    nextExpiry=Math.min(nextExpiry,expires);
   }
  }
- const content=JSON.stringify([state.admin,state.personId,completed,archive.focusedId,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoDeadlines.keys()]]);
+ const content=JSON.stringify([state.admin,state.personId,completed,archive.focusedId,state.people.map(p=>[p.id,p.name]),completed.map(t=>taskActions.has(String(t.id))),[...undoableTasks]]);
  if(content!==archive.rendered){
   const focusedRow=archive.focusedId?'completed-assignment-'+archive.focusedId:null;
   const restoreFocus=focusedRow&&document.activeElement.id===focusedRow;
@@ -965,7 +965,7 @@ function renderArchive(){
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
    const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
-   const undo=undoDeadlines.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+   const undo=undoableTasks.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
    const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
    return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty portal-empty-state">No completed tasks.</p>';
