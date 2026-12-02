@@ -217,7 +217,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resource-row[hidden],.resource-search-empty[hidden]{display:none!important}
 .resource-search-empty{grid-column:1/-1;padding:14px 5px;color:#76697d;font-size:13px}
 .resource-row{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:9px;min-width:0;padding:0 0 12px;border:1px solid #e7e0e9;border-radius:10px;overflow:hidden}
-.resource-thumbnail-area{position:relative;display:block;width:100%;height:145px;border-bottom:1px solid #eee8f0;border-radius:9px 9px 0 0;background:#f6f2f8;overflow:hidden}
+.resource-thumbnail-area{position:relative;display:block;width:100%;height:145px;border-bottom:1px solid #eee8f0;border-radius:8px 8px 0 0;background:#f6f2f8;overflow:hidden}
 .resource-thumbnail-button{position:absolute;inset:0;z-index:1;display:block;width:100%;height:100%;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}
 .resource-thumbnail-fallback{display:flex;height:100%;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#6a5674;font-size:11px}
 .resource-file-glyph{font-size:37px;line-height:1}
@@ -230,7 +230,9 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resource-thumbnail-area.resource-alpha .resource-thumbnail{background:transparent}
 .resource-thumbnail-area.resource-alpha .resource-thumbnail-fallback{visibility:hidden}
 .resource-thumbnail-frame{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:#fff;pointer-events:none}
-.resource-thumbnail-button:hover,.resource-thumbnail-button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px #9364a3}.resource-thumbnail-button:focus-visible{box-shadow:inset 0 0 0 3px #754481}
+.resource-thumbnail-button:focus-visible{outline:none}
+.resource-open-area:has(.resource-thumbnail-button:is(:hover,:focus-visible)) .resource-thumbnail-area::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px #9364a3;pointer-events:none}
+.resource-open-area:has(.resource-thumbnail-button:focus-visible) .resource-thumbnail-area::after{box-shadow:inset 0 0 0 3px #754481}
 .resource-open-area{position:relative;border-radius:inherit}
 .resource-info{padding:8px 11px 0;gap:5px}
 .resource-title{display:block;border:0;background:transparent;text-align:left;padding:0;color:#603469;font:inherit;font-size:13px;font-weight:650;cursor:pointer;overflow-wrap:anywhere}
