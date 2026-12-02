@@ -1031,9 +1031,10 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .resource-view-links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
 .resource-view-links [aria-current="page"]{background:var(--portal-soft);border-color:var(--portal-accent);font-weight:700}
 .resource-file-actions{margin-inline-start:auto}
-.resource-file-actions summary{list-style:none;cursor:pointer}
+.resource-file-actions summary{display:flex;align-items:center;justify-content:center;padding:0;list-style:none;cursor:pointer}
+.resource-file-actions summary .ui-arrow{display:block;width:22px;height:22px;stroke-width:4}
 .resource-file-actions summary::-webkit-details-marker{display:none}
-.resource-file-menu{position:absolute;inset-inline-end:8px;bottom:calc(100% + 6px);z-index:3;width:126px;max-width:calc(100% - 16px);padding:4px;background:var(--portal-surface);border:1px solid var(--portal-line);border-radius:8px;box-shadow:0 6px 20px #23152b22}
+.resource-file-menu{display:grid;gap:5px;position:absolute;inset-inline-end:8px;bottom:calc(100% + 6px);z-index:3;width:126px;max-width:calc(100% - 16px);padding:4px;background:var(--portal-surface);border:1px solid var(--portal-line);border-radius:8px;box-shadow:0 6px 20px #23152b22}
 .resource-file-menu button{display:block;width:100%;min-height:44px;text-align:start;white-space:normal;overflow-wrap:anywhere}
 .hub-event-response{flex-basis:100%;min-width:0;margin:2px 0 0;padding:0;border:0}
 .hub-event-response legend{font-size:13px;font-weight:700}
