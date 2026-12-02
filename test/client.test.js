@@ -763,6 +763,8 @@ test('donation cell editor selects cells past column Z',async t=>{
   columns:cells.map(c=>c.address.slice(0,-1)),rows:[{number:2,cells}]};
  const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):undefined);
  p.activate();p.$('donationLog').click();await turn();await turn();
+ p.$('donationGrid').querySelector('th').click();
+ assert.equal(p.$('donationEdit').classList.contains('hidden'),true);
  p.$('donationGrid').querySelector('[data-cell="AB2"]').click();
  assert.equal(p.$('donationCellLabel').textContent,'Cell AB2');
  assert.equal(p.$('donationValue').value,'AB donor');
@@ -2337,17 +2339,20 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.ok(qr);
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
+ assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h2v1h-2zM5 5h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z');
  const download=qr.nextElementSibling;
  assert.equal(download.dataset.hub,'download-qr');
  assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));
  let downloaded=null;
- p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){}});
+ const rectangles=[];
+ p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(...args){rectangles.push(args);}});
  p.w.HTMLCanvasElement.prototype.toDataURL=type=>{
   assert.equal(type,'image/png');return 'data:image/png;base64,AA==';
  };
  p.w.HTMLAnchorElement.prototype.click=function(){downloaded={href:this.href,name:this.download};};
  download.click();await turn();
  assert.deepEqual(downloaded,{href:'data:image/png;base64,AA==',name:'TMC-recruitment-QR.png'});
+ assert.deepEqual(rectangles,[[0,0,1034,1034],[376,376,188,94],[470,470,188,94],[376,564,94,94],[564,564,94,94]]);
  assert.equal(p.w.document.querySelector('a[download="TMC-recruitment-QR.png"]'),null);
  assert.equal(download.disabled,false);
  let copied='',fallback='';

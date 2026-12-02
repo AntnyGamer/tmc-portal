@@ -1218,6 +1218,10 @@ function openDonations(){
  toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');void loadDonations();
 }
 $('donationOriginal').addEventListener('click',async()=>{if(!state.admin)return;try{const {url}=await api('/api/donation-log');if(typeof url!=='string'||!url.startsWith('https://docs.google.com/spreadsheets/'))throw Error('Donation log link is unavailable.');window.location.assign(url);}catch(err){notice(err.message);}});
+function donationCellMarkup(cell){
+ const address=escapeHtml(cell.address);
+ return `<td><button type="button" class="sheet-cell" data-cell="${address}" aria-label="Edit ${address}">${escapeHtml(cell.display)||'&nbsp;'}</button></td>`;
+}
 async function loadDonations(start=1,sheetId=donations.page?.sheetId){
  if(!authenticated()||donations.saving)return;
  const version=sessionVersion,revision=++donations.revision;
@@ -1228,7 +1232,7 @@ async function loadDonations(start=1,sheetId=donations.page?.sheetId){
   if(version!==sessionVersion||revision!==donations.revision)return;
   if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
   donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
-  $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(cell=>`<td><button type="button" class="sheet-cell" data-cell="${escapeHtml(cell.address)}" aria-label="Edit ${escapeHtml(cell.address)}">${escapeHtml(cell.display)||'&nbsp;'}</button></td>`).join('')}</tr>`).join('')+'</tbody></table>';
+  $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
   $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
   $('donationPrevious').disabled=page.start<=1;$('donationNext').disabled=page.end>=page.totalRows;
  }catch(error){if(version===sessionVersion&&revision===donations.revision){donations.page=null;$('donationMessage').textContent=error.message;}}
@@ -1241,6 +1245,7 @@ $('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').
 $('donationGrid').addEventListener('click',event=>{
  if(donations.loading||donations.saving)return;
  const address=event.target.closest('[data-cell]')?.dataset.cell;
+ if(!address)return;
  let cell;
  for(const row of donations.page?.rows||[]){
   cell=row.cells.find(c=>c.address===address);

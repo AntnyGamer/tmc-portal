@@ -986,19 +986,21 @@
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
 
- function referralQR(rows) {
-  if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
-  const size=rows.length+8,path=[];
+ function forEachQRRun(rows,draw) {
   for(let y=0;y<rows.length;y++){
    const row=rows[y];
    for(let x=0;x<rows.length;){
     if(row[x]!=='1'){x++;continue;}
     const start=x;
     do{x++;}while(x<rows.length&&row[x]==='1');
-    const width=x-start;
-    path.push(`M${start+4} ${y+4}h${width}v1h-${width}z`);
+    draw(start+4,y+4,x-start);
    }
   }
+ }
+ function referralQR(rows) {
+  if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
+  const size=rows.length+8,path=[];
+  forEachQRRun(rows,(x,y,width)=>path.push(`M${x} ${y}h${width}v1h-${width}z`));
   return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn hub-qr-download" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
  }
 
@@ -1012,11 +1014,7 @@
   ctx.fillStyle='white';
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.fillStyle='black';
-  for(let y=0;y<rows.length;y++){
-   for(let x=0;x<rows.length;x++){
-    if(rows[y][x]==='1')ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);
-   }
-  }
+  forEachQRRun(rows,(x,y,width)=>ctx.fillRect(x*scale,y*scale,width*scale,scale));
   const link=document.createElement('a');
   link.href=canvas.toDataURL('image/png');
   link.download='TMC-recruitment-QR.png';
