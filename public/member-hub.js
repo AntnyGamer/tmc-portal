@@ -250,7 +250,7 @@
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
   toggleAccountMenu(false);
-  content.replaceChildren();$('hubDialogTitle').textContent=section==='resources'?'Favorites & recent files':portalPages[section];
+  content.replaceChildren();$('hubDialogTitle').textContent=portalPages[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
@@ -1028,7 +1028,8 @@
   const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
    dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
   const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
-  return group('Favorites',data.favorites,'Save files from the resource library to find them here.')+more+
+  return '<div class="hub-tools">'+button('library','Browse shared resources')+'</div>'+
+   group('Favorites',data.favorites,'Save files from the resource library to find them here.')+more+
    group('Recently viewed',data.recent,'Files you open will appear here.');
  }
 

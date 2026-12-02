@@ -24,7 +24,7 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Saved files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Favorites & recent files',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
@@ -152,11 +152,10 @@ document.addEventListener('click',event=>{
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
- const anchor=event.target.closest('#personalProfile a[href="#taskPageTitle"],#profilePortalLink');
+ const anchor=event.target.closest('#personalProfile a[href="#taskPageTitle"]');
  if(anchor&&authenticated()){
   event.preventDefault();
-  if(anchor.id==='profilePortalLink')navigatePortal('home');
-  else openMyTasks();
+  openMyTasks();
  }
 });
 
@@ -2706,7 +2705,7 @@ const tourSteps=[
  {id:'events',title:'Events',copy:'Check dates and locations, RSVP and add events to your calendar.'},
  {id:'opportunities',title:'Get involved',copy:'Find ways to volunteer in person or remotely and keep track of the opportunities you sign up for.'},
  {id:'announcements',title:'Announcements',copy:'Read updates from TMC and acknowledge announcements when requested.'},
- {id:'library',title:'Resource library',copy:'Browse shared documents and return to favorites and recently viewed files from Saved & recent files.'},
+ {id:'library',title:'Resource library',copy:'Browse shared documents and return to favorites and recently viewed files from Favorites & recent files.'},
  {id:'notifications',title:'Notifications',copy:'See what needs your attention. In Settings, choose email and device alerts, including an optional reminder after seven days away.'},
  {id:'recruitment',title:'Recruitment',copy:'Find your referral link and see how eligible referrals are tracked.'},
  {id:'profile',title:'Membership history',copy:'See your completed assignments and recorded contributions, including event attendance or volunteer work.'},
