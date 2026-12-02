@@ -2335,6 +2335,7 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.equal(qr.querySelector('rect').getAttribute('fill'),'white');
  const download=qr.nextElementSibling;
  assert.equal(download.dataset.hub,'download-qr');
+ assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));
  let downloaded=null;
  p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(){}});
  p.w.HTMLCanvasElement.prototype.toDataURL=type=>{
