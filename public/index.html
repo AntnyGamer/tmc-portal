@@ -7,13 +7,14 @@
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
  <link rel="manifest" href="/manifest.webmanifest">
+ <link rel="apple-touch-icon" href="/assets/tmc-app-192.png">
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.47a7470003eb.css">
- <script defer src="/assets/app.5c86628d8159.js"></script>
- <script defer src="/content-features.js?v=2a9efbedaf08"></script>
- <script defer src="/member-hub.js?v=b0fef4bad0f4"></script>
+ <link rel="stylesheet" href="/assets/style.86a47727497b.css">
+ <script defer src="/assets/app.cbd7786e79a1.js"></script>
+ <script defer src="/content-features.js?v=026f2d4d7d85"></script>
+ <script defer src="/member-hub.js?v=6dc37337c0d1"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -21,16 +22,16 @@
   <div class="login-card">
    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
    <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
-    <p>You have a TMC referral. Save this code to enter when you activate your portal account.</p>
+    <p>Save this referral code for The Moral Coalition. You can enter it when you activate your portal account.</p>
     <output id="hubReferralCode" class="hub-code"></output>
-    <p><a href="https://www.themoralcoalition.org/?popup=ekd4k" rel="noreferrer">Apply for TMC membership</a></p>
+    <p><a href="https://www.themoralcoalition.org/?popup=ekd4k" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
    <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
    <p id="loginError" class="error" role="alert"></p>
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
-   <p class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
+   <p class="muted name-help">If your name is missing, ask a leader at The Moral Coalition to add it.</p>
    <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
    <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
   </div>
@@ -49,14 +50,14 @@
     </select></label>
    </div>
    <p id="memberError" class="error" role="alert"></p>
-   <p class="muted name-help">If you cannot find your name on here, contact TMC leadership and request that your name be added.</p>
+   <p class="muted name-help">If your name is missing, ask a leader at The Moral Coalition to add it.</p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
    <div class="activation-prompt">
     <strong>First time signing in?</strong>
-    <p>Get your six-digit activation code from TMC leadership and create your personal password.</p>
+    <p>Use the six-digit activation code from The Moral Coalition to create your password.</p>
     <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
    </div>
    <button class="text-btn" type="button" id="identityBack">Back</button>
@@ -92,10 +93,7 @@
 <a href="/recruitment" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></a>
 <a href="/socials" class="portal-nav-item" data-page-link="socials" data-hub="socials"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 11l6-4 M9 13l6 4"/></svg><span>Socials</span></a>
  </details>
- <details class="portal-nav-group" open><summary>Resources <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
-<a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resource library</span></a>
-<a href="/saved-files" class="portal-nav-item" data-page-link="resources" data-hub="resources"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span>Favorites & recent files</span></a>
- </details>
+<a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
  <details class="portal-nav-group" open><summary>Membership <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
 <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Member rules</span></a>
@@ -144,12 +142,21 @@
      <h1 id="hubWelcome" tabindex="-1">My dashboard</h1>
      <button type="button" class="small-btn hub-card-button" data-hub="card">Membership card</button>
     </div>
+    <section id="hubPriority" class="hub-panel hub-priority" aria-labelledby="hubPriorityTitle" hidden>
+     <h2 id="hubPriorityTitle">Up next</h2>
+     <div id="hubPriorityAction"></div>
+    </section>
     <section id="hubGettingStarted" class="hub-onboarding-tip hidden" aria-labelledby="gettingStartedTitle">
-     <div><h2 id="gettingStartedTitle">Getting started</h2><p>Get to know TMC and set up your portal.</p>
+     <div><h2 id="gettingStartedTitle">Getting started</h2>
       <span id="hubDashboardSetupCount"></span><progress id="hubDashboardSetupProgress" tabindex="-1" value="0" max="5" aria-label="Checklist progress"></progress>
      </div>
      <div class="onboarding-actions"><button type="button" class="primary" data-portal-tour>Start tour</button><button type="button" class="small-btn" data-hub="onboarding">Open checklist</button></div>
     </section>
+    <aside class="install-promo install-promo-dashboard" data-install-recommendation hidden aria-labelledby="dashboardInstallTitle">
+     <div><h2 id="dashboardInstallTitle">One tap from your Home Screen</h2><p>Quick access to assignments and events.</p></div>
+     <button id="dashboardInstall" type="button" class="primary" data-portal-install>Install TMC Portal</button>
+     <button type="button" class="close icon-control install-promo-dismiss" data-dismiss-install aria-label="Hide install suggestion" title="Hide install suggestion">×</button>
+    </aside>
     <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
     <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
     <div class="dashboard-grid">
@@ -183,7 +190,7 @@
      <div class="hub-tool-grid">
       <button type="button" class="text-btn hub-tool-card" id="shortcutResources" aria-haspopup="dialog" aria-controls="resourcesDialog"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span class="hub-tool-copy"><strong>Resources</strong><small>Browse shared files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="profile"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span><span class="hub-tool-copy"><strong>Membership history</strong><small>View your contributions</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-      <button type="button" class="text-btn hub-tool-card" data-hub="resources"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg></span><span class="hub-tool-copy"><strong>Favorites &amp; recent files</strong><small>Return to your files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+      <button type="button" class="text-btn hub-tool-card" data-hub="resources"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg></span><span class="hub-tool-copy"><strong>Saved files</strong><small>Return to your files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="engagement"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg></span><span class="hub-tool-copy"><strong>Polls &amp; feedback</strong><small>Share your voice</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="recruitment"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg></span><span class="hub-tool-copy"><strong>Recruitment</strong><small>Invite new members</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
      </div>
@@ -194,7 +201,7 @@
     <div class="profile-hero">
      <div id="profileAvatar" class="profile-avatar" aria-hidden="true"></div>
      <div class="profile-identity">
-      <p class="profile-eyebrow">My TMC profile</p>
+      <p class="profile-eyebrow">The Moral Coalition</p>
       <div class="profile-name-row">
        <h1 id="profileHeading"><span id="profileName"></span></h1>
        <span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span>
@@ -215,7 +222,7 @@
      <div class="profile-panel-heading"><h2 id="profileLinksHeading">Your portal</h2><p>Everything you need, in one place.</p></div>
      <div class="profile-action-grid">
       <a class="profile-action" href="#taskPageTitle"><strong>My assignments</strong><span>Check tasks, deadlines, and progress</span></a>
-      <button id="profileAnnouncements" class="profile-action" type="button"><strong>Announcements</strong><span>Read the latest TMC updates</span></button>
+      <button id="profileAnnouncements" class="profile-action" type="button"><strong>Announcements</strong><span>Read updates from The Moral Coalition</span></button>
       <button id="profileResources" class="profile-action" type="button"><strong>Resources</strong><span>View shared files and materials</span></button>
       <button id="profileEmail" class="profile-action" type="button"><strong>Email alerts</strong><span>Manage email notifications</span></button>
       <button id="profilePush" class="profile-action" type="button"><strong>Push notifications</strong><span>Choose device alerts</span></button>
@@ -246,7 +253,10 @@
     <button id="mineFilter" class="small-btn" type="button" aria-pressed="true" aria-controls="leaders">Mine</button>
     <button id="teamFilter" class="small-btn" type="button" aria-pressed="false" aria-controls="leaders">Whole team</button>
    </div>
-   <div class="tabs" role="tablist" aria-label="Assignment status"><button type="button" class="tab selected" data-view="current" role="tab" aria-selected="true">Current</button><button type="button" class="tab" data-view="future" role="tab" aria-selected="false">Future</button></div>
+   <div id="assignmentTabs" class="tabs" role="tablist" aria-label="Assignment status">
+    <button id="currentAssignmentsTab" type="button" class="tab selected" data-view="current" role="tab" aria-controls="leaders" aria-selected="true">Current</button>
+    <button id="futureAssignmentsTab" type="button" class="tab" data-view="future" role="tab" aria-controls="leaders" aria-selected="false" tabindex="-1">Future</button>
+   </div>
    <div class="compact-filters">
     <label class="sr-only" for="peopleSearch">Search people by name</label>
     <input id="peopleSearch" class="people-search" type="search" placeholder="Search people by name" aria-controls="leaders" autocomplete="off">
@@ -254,7 +264,7 @@
     <label id="areaFilterGroup" class="area-filter hidden" for="areaFilter">Group <select id="areaFilter" aria-label="Filter people by login type"><option value="all">All</option><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select></label>
    </div>
    <div id="overviewError" class="overview-error hidden" role="alert"><span>Couldn’t load tasks. Check your connection and try again.</span><button id="retryOverview" class="small-btn" type="button">Retry</button></div>
-   <div id="leaders" class="people-list" aria-live="polite"></div>
+   <div id="leaders" class="people-list" role="tabpanel" aria-labelledby="currentAssignmentsTab" aria-live="polite"></div>
    <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed assignments <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
    </div></div>
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle">
@@ -277,10 +287,9 @@
      </div>
     </section>
     <section class="portal-more-group">
-     <h2>Resources</h2>
+     <h2 class="sr-only">Resources</h2>
      <div class="portal-more-grid">
-      <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resource library</span></a>
-      <a href="/saved-files" class="portal-nav-item" data-page-link="resources" data-hub="resources"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span>Favorites & recent files</span></a>
+      <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
      </div>
     </section>
     <section class="portal-more-group">
@@ -314,10 +323,10 @@
    </section>
    <section id="portalNotificationsHost" aria-label="Notification center"></section>
    <div id="portalPageHost">
- <dialog id="donationDialog" data-portal-panel class="modal portal-panel donation-modal" aria-labelledby="donationHeading"><div class="dialog-heading"><h2 id="donationHeading">Donation Log</h2><button type="button" class="close" data-close aria-label="Home" title="Home"><svg class="ui-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg></button></div><div class="donation-toolbar"><label for="donationTab">Tab</label><select id="donationTab"></select><button id="donationRefresh" type="button" class="small-btn icon-control" aria-label="Refresh donation log" title="Refresh donation log"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button><button id="donationOriginal" type="button" class="text-btn hidden">Open original</button></div><p id="donationMessage" class="muted" role="status"></p><div id="donationGrid" class="donation-grid"></div><div class="donation-toolbar"><button id="donationPrevious" type="button" class="text-btn icon-control" disabled aria-label="Previous rows" title="Previous rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button><button id="donationNext" type="button" class="text-btn icon-control" disabled aria-label="Next rows" title="Next rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg></button></div><form id="donationEdit" class="form-fields hidden"><label id="donationCellLabel" for="donationValue">Cell value</label><textarea id="donationValue" maxlength="5000" rows="2"></textarea><button id="donationSave" type="submit" class="primary">Save cell</button></form></dialog>
+ <dialog id="donationDialog" data-portal-panel class="modal portal-panel donation-modal" aria-labelledby="donationHeading"><div class="dialog-heading"><h2 id="donationHeading">Donation Log</h2></div><div class="donation-toolbar"><label for="donationTab">Tab</label><select id="donationTab"></select><button id="donationRefresh" type="button" class="small-btn icon-control" aria-label="Refresh donation log" title="Refresh donation log"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button><button id="donationOriginal" type="button" class="text-btn hidden">Open original</button></div><p id="donationMessage" class="muted" role="status"></p><div id="donationGrid" class="donation-grid"></div><div class="donation-toolbar"><button id="donationPrevious" type="button" class="text-btn icon-control" disabled aria-label="Previous rows" title="Previous rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button><button id="donationNext" type="button" class="text-btn icon-control" disabled aria-label="Next rows" title="Next rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg></button></div><form id="donationEdit" class="form-fields hidden"><label id="donationCellLabel" for="donationValue">Cell value</label><textarea id="donationValue" maxlength="5000" rows="2"></textarea><button id="donationSave" type="submit" class="primary">Save cell</button></form></dialog>
 
  <dialog id="settingsDialog" data-portal-panel class="modal portal-panel settings-modal" aria-labelledby="settingsHeading">
-  <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2><button type="button" class="close" data-close aria-label="Home" title="Home"><svg class="ui-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg></button></div>
+  <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2></div>
   <div class="settings-layout">
    <div class="settings-destinations">
     <section class="settings-group" aria-labelledby="notificationsSettingsTitle">
@@ -334,6 +343,7 @@
     <section class="settings-group" aria-labelledby="helpSettingsTitle">
      <h3 id="helpSettingsTitle">Device &amp; help</h3>
      <button id="installHomeButton" type="button" class="settings-link">Add to Home Screen</button>
+     <button type="button" class="settings-link" data-portal-tour>Start tour</button>
      <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
      <a class="settings-link" href="/roles">Leadership roles</a>
     </section>
@@ -360,19 +370,23 @@
  </dialog>
 
  <dialog id="hubDialog" data-portal-panel class="modal portal-panel hub-dialog" aria-labelledby="hubDialogTitle">
-  <div class="dialog-heading"><h2 id="hubDialogTitle">Member hub</h2><button type="button" class="close" data-close aria-label="Home" title="Home"><svg class="ui-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg></button></div>
+  <div class="dialog-heading"><h2 id="hubDialogTitle">Member hub</h2></div>
+  <div id="hubResourceViews"></div>
   <p id="hubStatus" class="muted" role="status"></p>
   <div id="hubDialogContent"></div>
  </dialog>
 
  <dialog id="resourcesDialog" data-portal-panel class="modal portal-panel resources-modal" aria-labelledby="resourcesHeading">
-  <div class="dialog-heading"><h2 id="resourcesHeading">Member resources</h2><button class="close" type="button" data-close aria-label="Home" title="Home"><svg class="ui-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg></button></div>
+  <div class="dialog-heading"><h2 id="resourcesHeading">Resources</h2></div>
+  <div id="libraryResourceViews"><nav id="resourceViewLinks" class="resource-view-links" aria-label="Resources">
+   <a href="/resources" class="small-btn" data-page-link="library" data-hub="library">Browse</a>
+   <a href="/saved-files" class="small-btn" data-page-link="resources" data-hub="resources">Saved files</a>
+  </nav></div>
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off">
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" class="hidden" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn icon-control" aria-label="Refresh resources" title="Refresh resources"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
-  <div class="hub-tools"><button type="button" class="small-btn" data-hub="resources">Favorites &amp; recent files</button></div>
   <div id="resourcesUploadPanel" class="resources-admin hidden"><label id="resourcesUploadLabel" for="resourcesFile">Upload a file</label>
    <div class="resources-upload"><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p id="resourcesUploadTypes" class="muted"></p>
@@ -386,7 +400,7 @@
  </dialog>
 
  <dialog id="announcementsDialog" data-portal-panel class="modal portal-panel content-modal" aria-labelledby="announcementsHeading">
-  <div class="dialog-heading"><h2 id="announcementsHeading">Announcements</h2><button class="close" type="button" data-close aria-label="Home" title="Home"><svg class="ui-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg></button></div>
+  <div class="dialog-heading"><h2 id="announcementsHeading">Announcements</h2></div>
   <p class="muted content-intro">Updates from The Moral Coalition. Some announcements ask you to confirm you've read them.</p>
   <div class="resources-toolbar"><button id="announcementsRefresh" class="small-btn icon-control" type="button" aria-label="Refresh announcements" title="Refresh announcements"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button><button id="announcementsNew" class="small-btn hidden" type="button">+ Announcement</button></div>
   <section id="announcementsEditor" class="announcements-editor hidden" aria-labelledby="announcementsEditorHeading">
@@ -562,12 +576,16 @@
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close>×</button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  
- <dialog id="portalTourDialog" class="modal tour-dialog" aria-labelledby="tourTitle" aria-describedby="tourDescription">
+ <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
+ <aside id="tourResume" class="tour-resume" aria-label="Portal tour" hidden>
+  <button id="tourResumeButton" type="button" class="primary">Continue tour</button>
+  <button id="tourEndExploring" type="button" class="close" aria-label="End tour">×</button>
+ </aside>
+ <dialog id="portalTourDialog" class="modal tour-dialog" aria-labelledby="tourTitle" aria-describedby="tourDescription tourTip">
   <div class="dialog-heading">
-   <div class="tour-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="38" height="38" alt=""><span>The Moral Coalition</span></div>
+   <div class="tour-progress"><span id="tourPosition" role="status"></span><progress id="tourProgress" value="1" aria-label="Tour progress"></progress></div>
    <button type="button" class="close" id="tourClose" aria-label="Close tour">×</button>
   </div>
-  <div class="tour-progress"><span id="tourPosition" role="status"></span><progress id="tourProgress" value="1" aria-label="Tour progress"></progress></div>
   <div class="tour-body">
    <h2 id="tourTitle" tabindex="-1"></h2><p id="tourDescription"></p><p id="tourTip" class="muted" hidden></p>
    <div id="tourSources" class="tour-sources" hidden>
@@ -575,11 +593,12 @@
     <a href="/roles" target="_blank" rel="noopener noreferrer">Leadership roles</a>
     <a href="mailto:themoralcoalition@gmail.com">Email member support</a>
    </div>
-   <button type="button" class="small-btn" id="tourVisit" aria-description="Closes the tour. You can resume from Getting started." hidden></button>
+   <button type="button" class="small-btn" id="tourVisit" hidden>Try it on this page</button>
+   <button type="button" class="small-btn" id="tourInstall" data-portal-install hidden>Install TMC Portal</button>
+   <p id="tourPageStatus" class="muted" role="status"></p>
    <p id="tourSaveStatus" class="muted" role="status"></p>
   </div>
   <div class="form-actions tour-actions">
-   <button type="button" class="text-btn" id="tourSkip">Skip tour</button>
    <button type="button" class="small-btn" id="tourBack">Back</button>
    <button type="button" class="primary" id="tourNext">Next</button>
   </div>

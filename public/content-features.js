@@ -160,9 +160,10 @@
   const action=restoreFocus?active.dataset.annAction:null;
   list.innerHTML=f.items.map(a=>{
    const id=encodeURIComponent(a.id);
-   const mark=a.is_read?'':`<button class="small-btn" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
+   const needsAck=a.requires_ack&&!a.is_acknowledged;
+   const mark=a.is_read?'':`<button class="${needsAck?'text-btn':'small-btn'}" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
    const ack=a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
-    `<button class="small-btn" type="button" data-ann-action="ack" data-id="${id}">I have read this</button>`):'';
+    `<button class="primary" type="button" data-ann-action="ack" data-id="${id}">Acknowledge</button>`):'';
    const admin=state.admin?`<button class="inline-button icon-control" type="button" data-ann-action="edit" data-id="${id}" aria-label="Edit announcement" title="Edit announcement">${controlIcon('edit')}</button>
     <button class="inline-button" type="button" data-ann-action="archive" data-id="${id}">Archive</button>
     ${a.requires_ack?`<button class="inline-button" type="button" data-ann-action="report" data-id="${id}">Responses</button>`:''}`:'';
@@ -172,7 +173,7 @@
     <h3 class="announcement-title">${escapeHtml(a.title)} ${badges}</h3>
     <p class="announcement-meta">${escapeHtml(scopeLabel(a))} · ${escapeHtml(dateTimeString(a.created_at))}</p>
     <p class="announcement-body">${escapeHtml(a.body)}</p>
-    <div class="announcement-actions">${mark}${ack}${admin}</div>
+    <div class="announcement-actions">${ack}${mark}${admin}</div>
    </article>`;
   }).join('');
   f.renderedAnnouncements=signature;

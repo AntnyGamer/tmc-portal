@@ -19,12 +19,13 @@ self.addEventListener('push',event=>{
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
  event.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(async clients=>{
-  const existing=clients.find(client=>new URL(client.url).origin===self.location.origin);
   const destination=pushDestination(event.notification.data?.url);
   const url=self.location.origin+destination;
-  if(existing){
+  const sameOrigin=clients.filter(client=>new URL(client.url).origin===self.location.origin);
+  if(destination!=='/')sameOrigin.sort((a,b)=>Number(b.url===url)-Number(a.url===url));
+  for(const existing of sameOrigin){
    try{
-    const client=destination==='/'?existing:await existing.navigate(url);
+    const client=destination==='/'||existing.url===url?existing:await existing.navigate(url);
     if(client){await client.focus();return;}
    }catch{ /* A closed or replaced client cannot be focused. */ }
   }

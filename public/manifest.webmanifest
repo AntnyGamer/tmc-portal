@@ -9,15 +9,15 @@
   "theme_color": "#59346c",
   "icons": [
     {
-      "src": "/app-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/assets/tmc-app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/tmc-logo-222.e0b7ce65176a.webp",
-      "sizes": "222x222",
-      "type": "image/webp",
+      "src": "/assets/tmc-app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

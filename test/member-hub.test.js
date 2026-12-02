@@ -342,6 +342,10 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(hiddenPhoto.status,404);
   assert.equal(hiddenPhoto.headers.get('cache-control'),'no-store');
   assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
+  for(const published of ['false','true',null,0]){
+   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Keep this private',published,revision:3})).status,400);
+  }
+  assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
   assert.equal((await hub('events/'+id,'events','PATCH',{...edit,title:'Public again',published:true,revision:3})).status,200);
   const republished=(await call('/tmc-events.ics')).body;
   assert.match(republished,/SUMMARY:Public again/);

@@ -14,6 +14,7 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
+const {problem,transaction}=require('./src/portal/member-hub-common');
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
@@ -562,7 +563,7 @@ app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
 }catch(error){next(error);}});
-const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','complete']);
+const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','install','complete']);
 app.patch('/api/settings/tour',session,requireMember,async(req,res,next)=>{try{
  const step=req.body?.step;
  if(!portalTourSteps.has(step))return res.status(400).json({error:'Invalid tour step.'});
@@ -653,7 +654,13 @@ app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
-  pool.query("SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,response_note,response_updated_at,EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))"+(activeOnly?" AND status IN ('current','future')":'')+" AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC",[group,self])
+  pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,
+   goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,
+   CASE WHEN response_status<>'accepted' THEN response_note END AS response_note,response_updated_at,
+   EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id
+    AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
+   FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))
+   ${activeOnly?"AND status IN ('current','future')":''} AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC`,[group,self])
  ]);
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 }catch(err){next(err);}});
@@ -857,12 +864,15 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
   const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
   await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
      response_status=CASE WHEN person_id<>$1::bigint THEN 'accepted' ELSE response_status END,
+     response_note=CASE WHEN person_id<>$1::bigint OR response_status='accepted' THEN NULL ELSE response_note END,
      response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
      progress_count=$8,progress_version=progress_version+1,completion_notified=CASE WHEN $11::boolean THEN FALSE ELSE completion_notified END,due_at=$12,
      cycle_started_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW() ELSE cycle_started_at END,
      repeat_at=CASE WHEN $7::int IS NULL OR $4<>'current' THEN NULL WHEN $9 THEN NOW()+$7::int*INTERVAL '24 hours' ELSE repeat_at END,
      completed_at=CASE WHEN $4='completed' THEN COALESCE(completed_at,NOW()) ELSE NULL END,
-     progress_before_completion=NULL,updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
+     progress_before_completion=CASE WHEN status='completed' AND $4='completed' AND person_id=$1::bigint
+      AND goal_count IS NOT DISTINCT FROM $6::integer THEN progress_before_completion END,
+     updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
      [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
   const reassigned=!sameId(old.person_id,p.personId);
   const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
@@ -1123,18 +1133,22 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
   (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
   return res.status(400).json({error:'Choose valid device notification settings.'});
- // New or transferred subscriptions start at the current events, never at
- // another account's historical task or announcement activity.
- const {rows:latest}=await pool.query(`SELECT
-  COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
-  COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id,
-  COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,
-  [req.user.personId]);
- const {rows:deviceCount}=await pool.query(
-  'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',
-  [req.user.personId,endpoint]);
- if(deviceCount[0].count>=5)return res.status(400).json({error:'You can enable notifications on up to five devices.'});
- await pool.query(`INSERT INTO web_push_subscriptions
+ await transaction(pool,req.user,async(db,{personId})=>{
+  // Serialize each account's device count and upsert. Recheck the session
+  // after waiting so an enrollment cannot start after that session was revoked.
+  await db.query('SELECT pg_advisory_xact_lock(217,hashtext($1))',[personId]);
+  const {rowCount:activeSession}=await db.query(`SELECT 1 FROM portal_sessions
+   WHERE id=$1 AND person_id=$2 AND expires_at>clock_timestamp() FOR KEY SHARE`,[req.user.sid,personId]);
+  if(!activeSession)throw problem('Please sign in again.',401);
+  const {rows:[devices]}=await db.query(
+   'SELECT COUNT(*)::int AS count FROM web_push_subscriptions WHERE person_id=$1 AND endpoint<>$2',[personId,endpoint]);
+  if(devices.count>=5)throw problem('You can enable notifications on up to five devices.');
+  // Start new and transferred subscriptions at the current event cursors.
+  const {rows:[latest]}=await db.query(`SELECT
+   COALESCE((SELECT MAX(notification_id) FROM notification_recipients WHERE person_id=$1),0)::text AS task_id,
+   COALESCE((SELECT MAX(id) FROM portal_announcements),0)::text AS announcement_id,
+   COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,[personId]);
+  await db.query(`INSERT INTO web_push_subscriptions
   (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor,hub_enabled,hub_cursor,push_p256dh,push_auth)
   VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,FALSE),$8,$9,$10)
   ON CONFLICT(endpoint) DO UPDATE SET
@@ -1150,8 +1164,9 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
    push_p256dh=COALESCE(EXCLUDED.push_p256dh,web_push_subscriptions.push_p256dh),
    push_auth=COALESCE(EXCLUDED.push_auth,web_push_subscriptions.push_auth),
    retry_after=NULL,failure_count=0,claimed_at=NULL`,
-  [req.user.personId,endpoint,tasksEnabled,announcementsEnabled,latest[0].task_id,latest[0].announcement_id,
-   hubEnabled,latest[0].hub_id,keys?.p256dh??null,keys?.auth??null]);
+  [personId,endpoint,tasksEnabled,announcementsEnabled,latest.task_id,latest.announcement_id,
+   hubEnabled,latest.hub_id,keys?.p256dh??null,keys?.auth??null]);
+ });
  res.json({subscribed:true,tasksEnabled,announcementsEnabled});
 }catch(error){next(error);}});
 app.delete('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
