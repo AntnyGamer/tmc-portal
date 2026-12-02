@@ -758,7 +758,7 @@ function taskRow(t,p,isOverdue){
  const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
  const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="primary" type="button" data-action="progress" data-id="${taskId}">Update progress</button>`:'';
  const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="primary" type="button" data-action="complete" data-id="${taskId}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
- const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}">Report a blocker</button>`:'';
+ const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}">Report an issue</button>`:'';
  const unblockAction=owns&&t.blocked_at?`<button class="primary" type="button" data-action="unblock" data-id="${taskId}">Unblock</button>`:'';
  const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
  const response=t.response_status||'accepted';
@@ -2562,7 +2562,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
  if(action==='block'||action==='unblock'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
   const blocked=action==='block';
-  const reason=blocked?window.prompt('What is blocking this task? (optional)',''):'';
+  const reason=blocked?window.prompt('Describe the issue blocking this assignment (optional).',''):'';
   if(blocked&&reason===null)return;
   if(blocked&&reason.length>500){notice('Use a reason under 500 characters.');return;}
   const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;

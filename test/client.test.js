@@ -1293,6 +1293,13 @@ test('My tasks and Team tasks change the scope while keeping the active tab',asy
 
 test('blocked assignments show the reason safely and withhold completion and progress actions',async t=>{
  const p=await portal(t);p.activate();
+ const report=p.$('leaders').querySelector('.task-help [data-action="block"]');
+ assert.equal(report.textContent,'Report an issue');
+ let promptText;
+ p.w.prompt=message=>{promptText=message;return null;};
+ report.closest('details').open=true;
+ report.click();
+ assert.match(promptText,/issue blocking this assignment/);
  p.client.state.tasks[0].blocked_at='2026-11-14T10:00:00Z';
  p.client.state.tasks[0].blocked_reason='<img src=x onerror=alert(1)>';
  p.client.render();
