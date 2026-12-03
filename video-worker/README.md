@@ -78,23 +78,32 @@ the browser cannot decode an original's video. It stops the original stream duri
 preparation and loads the playable copy directly through the signed-in portal.
 The first play may take time, especially for large recordings. Playback no
 longer waits for the optional poster once the compatible MP4 is published.
-Backend logs report download, encoding, and upload durations without file identifiers.
+Backend logs report download, encoding, and local publication durations without file identifiers.
 Install FFmpeg on the Oracle backend. The portal runs one conversion at a time,
 using up to two encoder threads, and caps
 automatic conversion at a 2 GiB source and 20 minutes of processing. The original
 can be downloaded separately.
 
-The portal writes the playback copy and poster to the original's private Drive
-folder and hides both from the Resources list. They exist only while a signed-in
-viewer has the preview open: closing the final preview permanently deletes both
-copies through Drive's DELETE API, rather than moving them to Trash. Multiple
-viewers share one prepared copy and deletion waits until encoding has finished.
-Heartbeat leases expire after five minutes of inactivity, and a periodic orphan
-cleanup deletes stale copies after two hours in case the portal restarts or
-the browser crashes. The original remains untouched. Missing posters are
-regenerated from the existing playable MP4. The conversion queue permits at
-most one request per account, three pending jobs globally, and six new jobs per
-account per hour. The converter still needs sufficient disk and CPU; on CPU-constrained hosts, especially large videos may not finish.
+Converted MP4s and posters are published by an atomic move into a private
+process-owned temporary directory on the Oracle backend, outside the public
+site. No new preview files are uploaded to Google Drive. The original remains
+untouched. Each local media request validates the live portal session, current
+Drive folder ancestry and original checksum, and the viewer's temporary lease.
+Local playback supports full and single-range responses; originals still stream
+through the Worker, and downloads always save the original.
+
+Multiple viewers share a temporary conversion within the same portal scope.
+Files are deleted when the last preview closes, or after five minutes without
+a viewer heartbeat; active conversions finish before cleanup. Startup and
+periodic cleanup remove abandoned process directories after crashes. The store
+caps published previews at 4 GiB in total and checks available space before
+starting a conversion. The system temporary directory must reside on a volume
+with sufficient space; set TMPDIR to a private local-disk location if necessary.
+Existing legacy Drive preview files are still handled by the old orphan cleanup.
+
+The conversion queue permits at most one request per account, three pending
+jobs globally, and six new jobs per account per hour. The converter still needs
+sufficient disk and CPU; on CPU-constrained hosts large videos may not finish.
 
 ## Credentials and least privilege
 
@@ -174,8 +183,8 @@ MP4 in each resource scope:
    move/trash the file, then confirm *new* requests are denied as appropriate.
 5. Throttle bandwidth and go offline/reconnect. Confirm seeking/retry works and
    closing the player cancels the request. Reopen for a fresh ticket after expiry.
-6. Confirm network media responses come from the Worker, not the portal backend. The backend
-   should transfer only metadata and broker JSON for these video flows. Inspect
+6. Confirm original media responses come from the Worker, with compatible
+   previews streamed only from the authenticated portal backend. Inspect
    responses and sanitized diagnostics for absence of OAuth credentials.
 7. Compare Worker request/CPU counts, Google quota/egress and portal traffic
    before/after testing. Verify account alerts and absence of unexpected charges.
