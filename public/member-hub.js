@@ -121,7 +121,6 @@
   $('hubReferralEntry').classList.remove('hidden');
  }
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
- let applicationSource='applications';
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let nextAssignment=null,requiredAnnouncement=null;
  const pendingEventResponses=new Set();
@@ -268,6 +267,7 @@
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='card'&&!canAccessMembershipCard())return;
   if(section==='applications'&&!state.admin)return;
+  if(section==='roster'&&!canAccessRoster())return;
   closeMemberSearch();closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
@@ -278,7 +278,7 @@
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
-   const target = section==='onboarding'?'profile':section==='applications'?applicationSource:section;
+   const target = section==='onboarding'?'profile':section==='applications'?'portal-applications':section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
    const path = target==='resources' ? 'resources?scope='+resources.scope :
@@ -1133,7 +1133,7 @@
    (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
    (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">This host does not support the reservation.</p>'):'');
  }
- const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
   return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
    textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+iconButton('rule-move','Move up','up','','up')+
@@ -1190,11 +1190,13 @@
    reader.readAsDataURL(file);
   });
  }
- function applicationControls(){
-  return '<div class="hub-tools" role="group" aria-label="Application source">'+
-   viewButton('show-portal-applications','Portal applications',applicationSource==='portal-applications')+
-   viewButton('show-wix-applications','Legacy Wix applications',applicationSource==='applications')+
-   iconButton('applications','Refresh applications','refresh')+'</div>';
+ function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
+ function roster(){
+  const rows=data.items||[];
+  return '<div class="hub-tools"><label>Search members<input type="search" name="rosterSearch" placeholder="Search by name or role" autocomplete="off"></label></div><p class="muted" data-roster-count>'+rows.length+' active member'+(rows.length===1?'':'s')+'</p>'+
+   (rows.length?rows.map(item=>'<article class="hub-panel" data-roster-member><strong>'+esc(item.name)+'</strong><p class="muted">'+
+    esc(item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':'Member')+
+    (item.member_since?' · Member since '+esc(dateString(item.member_since)):'')+'</p></article>').join(''):empty('No active members.'));
  }
  function applications() {
   if(!state.admin)return '';
@@ -1449,15 +1451,9 @@
    if(fresh(token,version))await open('rules');
    return;
   }
-  if(['show-portal-applications','show-wix-applications'].includes(code)&&state.admin&&view==='applications'){
-   applicationSource=code==='show-portal-applications'?'portal-applications':'applications';
-   await open('applications');
-   if(state.admin&&view==='applications')content.querySelector('[aria-pressed="true"]')?.focus();
-   return;
-  }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const page=await request(applicationSource+'?offset='+encodeURIComponent(value));
+   const page=await request('portal-applications?offset='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }
@@ -1468,7 +1464,7 @@
    if(value==='approve'&&item.minor&&!parentalPermission){status('Confirm permission from a parent or guardian before approving.');return;}
    if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
    const token=revision,version=sessionVersion;
-   await request(applicationSource+'/'+id,'POST',{decision:value,...(item.minor&&value==='approve'?{parentalPermission}:{})});
+   await request('portal-applications/'+id,'POST',{decision:value,...(item.minor&&value==='approve'?{parentalPermission}:{})});
    if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.');}
    return;
   }
@@ -1639,6 +1635,13 @@
  }
 
  content.addEventListener('input',event=>{
+  if(view==='roster'&&event.target.name==='rosterSearch'){
+   const query=event.target.value.trim().toLowerCase();
+   const rows=[...content.querySelectorAll('[data-roster-member]')];
+   for(const row of rows)row.hidden=!row.textContent.toLowerCase().includes(query);
+   const count=rows.filter(row=>!row.hidden).length;
+   content.querySelector('[data-roster-count]').textContent=query?count+' of '+rows.length+' active members':rows.length+' active member'+(rows.length===1?'':'s');
+  }
   const element=event.target.form;
   if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
   if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);

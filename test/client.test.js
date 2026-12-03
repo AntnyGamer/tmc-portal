@@ -4674,8 +4674,8 @@ test('application review is admin-only, escapes application text and clears it o
  const id='11111111-1111-4111-8111-111111111111';
  let pending=true;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/applications')return json({configured:true,canDecide:true,items:pending?[{id,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
-  if(url==='/api/hub/applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
  p.activate();
  const nav=p.w.document.querySelector('[data-page-link="applications"]');
@@ -4699,9 +4699,36 @@ test('application review is admin-only, escapes application text and clears it o
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
  p.client.screen('member');
  assert.equal(nav.hidden,true);
- const previous=p.requests.filter(r=>r.url==='/api/hub/applications').length;
+ const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
  nav.click();await turn();
- assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/portal-applications').length,previous);
+});
+
+test('member roster is accessible to membership managers and search filters visible names',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[
+  {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
+  {id:'2',name:'Example Member',roles:[],portal_type:'other',member_since:'2026-01-01'}
+ ]}):undefined,{withHub:true});
+ p.activate();
+ const nav=p.w.document.querySelector('[data-page-link="roster"]');
+ const shortcut=p.w.document.querySelector('.hub-tool-grid [data-hub="roster"]');
+ assert.equal(nav.hidden,false);
+ assert.equal(shortcut.hidden,false);
+ shortcut.click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.equal(p.w.location.pathname,'/member-roster');
+ assert.equal(content.querySelectorAll('[data-roster-member]').length,2);
+ const search=content.querySelector('[name="rosterSearch"]');
+ search.value='President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
+ assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ p.client.screen('locked');
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Example Member',gateType:'other'});
+ p.client.screen('member');
+ assert.equal(nav.hidden,true);assert.equal(shortcut.hidden,true);
+ const prior=p.requests.filter(r=>r.url==='/api/hub/roster').length;
+ nav.click();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/hub/roster').length,prior);
 });
 
 test('the picker distinguishes identical names and accepts a typed name and number for activation',async t=>{
@@ -4892,7 +4919,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'},databaseBackup:{status:'Verified',lastSuccess:'2026-11-30T04:00:00Z'},memoryReservation:{state:'Disabled',reservedBytes:0,residentBytes:0,targetPercent:20,supported:true,enabled:false}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Membership",["applications","roster","onboarding","rules","card","profile","offers"]],["Management",["donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];

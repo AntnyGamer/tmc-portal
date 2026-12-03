@@ -27,19 +27,9 @@ Membership cards can be printed or saved as PDFs. IDs have eight characters. Ver
 
 Accounts can share a referral code, link or locally generated QR code. Referrals can be recorded only during first activation, one per account. Self-referrals, matching emails and applicants who joined more than 90 days ago are ineligible. Eligible referrals are approved automatically on activation. Administrators can disqualify referrals; staff check campaign reward criteria before recording delivery. Disqualification preserves any recorded delivery. A single active campaign is assigned automatically; otherwise staff can choose a campaign covering the referral date. Campaigns can require elapsed days after activation, separate UTC visit days, or both (0 disables a requirement). Activation counts as the first visit; later dashboard visits count once per day. Existing referrals have no retroactively inferred visit counts. Rewards require an active eligible recruit and sponsor, and changes to campaign requirements apply to undelivered rewards.
 
-### Wix onboarding
+### Membership onboarding
 
-The [Wix application](https://www.themoralcoalition.org/apply-to-join) saves referral codes in a dedicated contact field. With automatic onboarding enabled, the portal checks approved Wix applicants every five minutes while awake. Only applications created on or after the cutoff qualify. Existing names and emails are skipped. New members receive a 24-hour portal activation code by email; Wix passwords are not transferred.
-
-Captured referrals apply only at successful activation. An invalid captured code does not block activation, and a manually entered code takes precedence. Eligible captured referrals are approved automatically.
-
-To enable onboarding:
-
-- Require manual Wix approval and publish the updated application.
-- Configure `WIX_MEMBERSHIP_API_KEY` (member/contact read access), `WIX_MEMBERSHIP_SYNC_FROM` (ISO cutoff) and Resend on the production portal host with TMC_DEPLOYMENT_BRANCH=main.
-- Deploy to main; preview deployments cannot create accounts or send activation emails.
-
-Existing Wix members are not backfilled. Duplicate accounts or changed recipient emails require manual handling. Administrators can regenerate expired activation codes.
+New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal retains historical Wix associations for account matching and referral recovery; automatic Wix member provisioning has been retired.
 
 ## Calendars
 
@@ -85,7 +75,7 @@ Administrators can view each account?s recorded visit count and latest activity 
 
 ### Membership application review
 
-Administrators can open Membership applications to read pending Wix members and their CRM contact fields, including the original application reason and consent record. The data is fetched on demand and is not copied into the portal database. Production can reuse WIX_MEMBERSHIP_API_KEY (Read Members and Read Contacts) for read-only review. Set a separate WIX_APPLICATION_REVIEW_API_KEY with Read Members, Read Contacts and Manage Members to enable approval and blocking. Preview environments never read or mutate real applications. Reject & block uses Wix member blocking (not deletion); applicants cannot reapply with that email until unblocked. Approval leaves account provisioning to the existing scheduled sync and its configured cutoff.
+Administrators can open Membership applications from the dashboard or Membership navigation to review verified portal applications. Member roster is available from the same locations to administrators and users with existing membership management roles. It lists active members and leadership, not volunteers, with names, roles and membership dates.
 
 ### Member rules and offers
 

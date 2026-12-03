@@ -24,7 +24,7 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',card:'Membership card',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
@@ -106,6 +106,10 @@ function canAccessMembershipCard(){
  const person=state.people.find(p=>same(p.id,state.personId));
  return (person?.other_label??state.otherLabel)!=='volunteer';
 }
+function canAccessRoster(){
+ return state.admin||state.gateType==='leadership'&&state.people.find(p=>same(p.id,state.personId))?.roles?.some(role=>
+  ['President','Vice President','Executive Director','Chief Membership Officer','Membership Director'].includes(role));
+}
 const nameInitials=name=>name.trim().split(/\s+/,2).map(part=>part[0]||'').join('').toUpperCase();
 function updatePortalIdentity(){
  const name=state.personName||'Member';
@@ -116,6 +120,10 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
  for(const item of $('app').querySelectorAll('[data-admin-only]'))item.hidden=!state.admin;
+ const rosterAllowed=Boolean(canAccessRoster());
+ for(const item of $('app').querySelectorAll('[data-roster-only]'))item.hidden=!rosterAllowed;
+ $('membershipManagementShortcuts').hidden=!(rosterAllowed||state.admin);
+ if(!rosterAllowed&&$('app').dataset.page==='roster')navigatePortal('home',null,'',true);
  const cardAllowed=canAccessMembershipCard();
  for(const item of $('app').querySelectorAll('[data-hub="card"]'))item.hidden=!cardAllowed;
  if((!cardAllowed&&$('app').dataset.page==='card')||(!state.admin&&$('app').dataset.page==='applications'))navigatePortal('home',null,'',true);
@@ -2881,7 +2889,7 @@ const tourSteps=[
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},
  {id:'card',target:'#hubDialogContent .hub-print-actions button',fallback:'#hubDialogTitle',title:'Membership card',copy:'Keep your digital membership card handy. You can also print it or save a PDF.'},
- {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review portal and legacy Wix applications here.'},
+ {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review membership applications here.'},
  {id:'onboarding',target:'#hubSetupChecklist [data-hub="rules"]',fallback:'#hubDialogTitle',title:'Your setup checklist',copy:'Use Getting started to review the member rules, connect with the community and set your preferences. You can reopen this tour here or in Settings.'},
  {id:'install',title:'Take TMC Portal with you',copy:'Add TMC Portal to your Home Screen or app launcher so assignments, events and updates are one tap away.'}
 ];

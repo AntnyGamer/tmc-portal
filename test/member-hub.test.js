@@ -159,6 +159,22 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(Object.hasOwn(result.body,'canManageOpportunities'),false);
  });
 
+ await t.test('member roster is restricted to membership managers and contains no private contact data',async()=>{
+  assert.equal((await hub('roster')).status,401);
+  for(const account of ['member','peer','events','volunteer','engagement'])
+   assert.equal((await hub('roster',account)).status,403);
+  for(const account of ['admin','membership']){
+   const result=await hub('roster',account);
+   assert.equal(result.status,200);
+   assert.deepEqual(result.body.items.map(row=>row.name),['Administrator','Communications Organiser','Events Organiser','Member A','Membership Organiser','Volunteer Organiser']);
+   for(const row of result.body.items)assert.deepEqual(Object.keys(row).sort(),['id','member_since','name','other_label','portal_type','roles']);
+  }
+  await database.query("UPDATE people SET is_active=false WHERE id=4");
+  try{assert.ok(!(await hub('roster','membership')).body.items.some(row=>row.id==='4'));}
+  finally{await database.query("UPDATE people SET is_active=true WHERE id=4");}
+  assert.equal((await hub('applications','admin')).status,404);
+ });
+
  await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
   const previousId=process.env.GOOGLE_CALENDAR_ID,previousCredentials=process.env.GOOGLE_CALENDAR_CREDENTIALS;
   process.env.GOOGLE_CALENDAR_ID='test@group.calendar.google.com';
@@ -688,83 +704,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const paid=(await hub('recruitment','admin')).body.referrals.find(r=>r.referred_id===id);
   assert.equal(paid.status,'rejected');
   assert.equal(paid.rewarded_at,delivered.rewarded_at);
- });
-
- await t.test('Wix approval provisions one ordinary member and preserves the referral through activation',async()=>{
-  const {approvedApplicant,syncApproved}=require('../src/portal/wix-membership-sync');
-  const now=new Date(),from=new Date(+now-60000).toISOString();
-  const sponsor=(await hub('recruitment','member')).body.code;
-  const id='11111111-1111-4111-8111-111111111111';
-  const approved={id,status:'APPROVED',createdDate:now.toISOString(),loginEmail:'wix-new@example.org',
-   contactId:'33333333-3333-4333-8333-333333333333',contact:{firstName:'Wix',lastName:'Applicant',customFields:{}}};
-  assert.equal(approvedApplicant({...approved,status:'PENDING'},from),null);
-  assert.equal(approvedApplicant({...approved,createdDate:'2020-01-01'},from),null);
-  assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix',lastName:''}},from),null);
-  assert.equal(approvedApplicant({...approved,contact:{firstName:'Wix\nFake',lastName:'Applicant'}},from),null);
-  const deliveries=[];
-  const request=async(url,opts)=>{
-   if(url.includes('/contacts/v4/contacts/')){
-    assert.equal(url,'https://www.wixapis.com/contacts/v4/contacts/'+approved.contactId+'?fields=info.extendedFields');
-    return {ok:true,json:async()=>({contact:{id:approved.contactId,info:{extendedFields:{items:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':sponsor}}}}})};
-   }
-   assert.equal(url,'https://www.wixapis.com/members/v1/members/query');
-   assert.equal(opts.headers['wix-site-id'],'68de9035-aaf3-48d0-93b5-844476b75552');
-   return {ok:true,json:async()=>({members:[approved,{...approved,id:'22222222-2222-4222-8222-222222222222',status:'PENDING'}],metadata:{total:2}})};
-  };
-  let fail=true;
-  const deliver=async message=>{deliveries.push(message);if(fail)throw Error('simulated delivery failure');};
-  const opts={apiKey:'synthetic',from,key:process.env.SESSION_KEY,request,deliver};
-  const syncPool=new pg.Pool();
-  await syncApproved(syncPool,opts);
-  fail=false;
-  await syncApproved(syncPool,opts);
-  await syncApproved(syncPool,opts);
-  assert.equal(deliveries.length,2);
-  assert.equal(deliveries[0].idempotencyKey,deliveries[1].idempotencyKey);
-  assert.equal(deliveries[0].text,deliveries[1].text);
-  assert.doesNotMatch(deliveries[1].text,/\?ref=/);
-  assert.match(deliveries[1].text,/Choose Members & volunteers, select Wix Applicant, then find and click "Activate your account"\./);
-  assert.match(deliveries[1].text,/valid for 24 hours.*UTC/);
-  assert.match(deliveries[1].text,/we’ll apply an eligible referral when you activate/);
-  const {rows:[person]}=await database.query("SELECT p.id::text,p.is_admin,p.portal_type,p.other_label,p.email_enabled,p.password_hash,w.sent_at FROM people p JOIN wix_member_provisioning w ON w.person_id=p.id WHERE w.wix_id=$1",[id]);
-  assert.ok(person.sent_at);
-  assert.equal(person.is_admin,false);
-  assert.equal(person.portal_type,'other');
-  assert.equal(person.other_label,'member');
-  assert.equal(person.email_enabled,false);
-  assert.equal(person.password_hash,null);
-  const code=deliveries[1].text.match(/one-time code (\d{6})/)[1];
-  const activated=await call('/api/activate',null,'POST',{entry_type:'other',person_id:person.id,code,password:'New Wix member password'});
-  assert.equal(activated.status,200);
-  credentials.wix=activated.cookie;
-  assert.equal((await call('/api/session','wix')).body.emailPrompt,true);
-  const prefs=(await call('/api/email-preferences','wix')).body;
-  assert.equal(prefs.email,approved.loginEmail);
-  assert.equal(prefs.prompt,true);
-  assert.equal(prefs.enabled,false);
-  const envKeys=['RESEND_API_KEY','EMAIL_FROM'],previous=envKeys.map(k=>process.env[k]);
-  try{
-   process.env.RESEND_API_KEY='synthetic-only';process.env.EMAIL_FROM='test@example.invalid';
-   const result=await call('/api/email-preferences','wix','POST',{email:prefs.email,enabled:true,announcementsEnabled:true,inactivityEnabled:false});
-   assert.equal(result.status,200);assert.equal(result.body.verified,true);assert.equal(result.body.pending,undefined);
-   assert.equal((await call('/api/session','wix')).body.emailPrompt,false);
-   const saved=(await call('/api/email-preferences','wix')).body;
-   assert.equal(saved.enabled,true);assert.equal(saved.announcementsEnabled,true);assert.equal(saved.pending,'');assert.equal(saved.prompt,false);
-  }finally{envKeys.forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];});}
-  const {rows:[referral]}=await database.query('SELECT status FROM hub_referrals WHERE referred_id=$1',[person.id]);
-  assert.equal(referral.status,'approved');
-  assert.equal((await database.query("SELECT count(*)::int AS count FROM people WHERE name='Wix Applicant'")).rows[0].count,1);
-  const duplicateEmail={...approved,id:'44444444-4444-4444-8444-444444444444',loginEmail:approved.loginEmail.toUpperCase(),contact:{firstName:'Other',lastName:'Applicant'}};
-  const duplicateName={...approved,id:'55555555-5555-4555-8555-555555555555',loginEmail:'different@example.org'};
-  const invalid={...approved,id:'66666666-6666-4666-8666-666666666666',contactId:null,loginEmail:'invalid-referral@example.org',
-   contact:{firstName:'Invalid',lastName:'Referral',customFields:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':{value:'ZZZZZZZZ'}}}};
-  await syncApproved(syncPool,{...opts,request:async()=>({ok:true,json:async()=>({members:[duplicateEmail,duplicateName,invalid],metadata:{total:3}})})});
-  assert.equal(deliveries.length,3);
-  const {rows:[invalidPerson]}=await database.query('SELECT person_id::text AS id FROM wix_member_provisioning WHERE wix_id=$1',[invalid.id]);
-  const invalidCode=deliveries[2].text.match(/one-time code (\d{6})/)[1];
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:invalidPerson.id,code:invalidCode,password:'New Wix member password',referral_code:''})).status,200);
-  assert.equal((await database.query('SELECT referred_id FROM hub_referrals WHERE referred_id=$1',[invalidPerson.id])).rows.length,0);
-  assert.equal((await database.query('SELECT wix_id FROM wix_member_provisioning WHERE wix_id IN ($1,$2)',[duplicateEmail.id,duplicateName.id])).rows.length,0);
  });
 
  await t.test('polls keep anonymous votes private and moderate private feedback',async()=>{

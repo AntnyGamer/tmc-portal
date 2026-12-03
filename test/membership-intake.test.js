@@ -137,12 +137,12 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
 test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{
  const app=express();
  app.use(express.json());
- let captures=0;
+ let captures=0,enabled=true;
  const next=(req,res,callback)=>callback();
  const denied=(req,res)=>res.sendStatus(401);
  intake.registerMembershipIntake(app,{pool:null,key:KEY,ensureDatabase:next,throttle:()=>next,session:denied,
   requireMember:next,requireAdmin:next,urlencoded:express.urlencoded({extended:false}),
-  config:()=>({enabled:true,secret:'test-secret',siteKey:'public-key'}),
+  config:()=>({enabled,secret:'test-secret',siteKey:'public-key'}),
   request:async(url,options)=>{
    captures++;
    assert.equal(JSON.parse(options.body).response,candidate.captcha);
@@ -159,6 +159,10 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal(options.headers.get('access-control-allow-origin'),SITE);
  assert.equal(options.headers.get('access-control-allow-credentials'),null);
  assert.equal((await fetch(endpoint,{headers:{Origin:'https://example.invalid'}})).status,403);
+ assert.deepEqual(await (await fetch(endpoint,{headers:{Origin:SITE}})).json(),{enabled:true,siteKey:'public-key'});
+ enabled=false;
+ assert.equal((await fetch(endpoint,{headers:{Origin:SITE}})).status,503);
+ enabled=true;
  const invalid=await fetch(endpoint,{method:'POST',headers:{Origin:SITE,'Content-Type':'application/json'},body:JSON.stringify(candidate)});
  assert.equal(invalid.status,400);
  assert.equal(captures,1);
@@ -180,6 +184,27 @@ test('contact sync adopts the existing Wix ID and changes only membership labels
  assert.deepEqual(calls[2][2],{labelKeys:['custom.tmc-member-mM2sS']});
  assert.match(calls[3][1],/labels\?labelKeys=custom\.tmc-membership-application-jCMMp$/);
  assert.equal(contact.info.extendedFields.items['emailSubscriptions.subscriptionStatus'],'UNSUBSCRIBED');
+});
+
+test('contact enrichment fills only missing CRM fields and never writes subscription status',async()=>{
+ const email='example@example.invalid';
+ const contact={id:CONTACT,revision:3,info:{name:{first:'Existing'},emails:{items:[{email}]},phones:{items:[{phone:'+12025550123'}]},
+  extendedFields:{items:{'emailSubscriptions.subscriptionStatus':'SUBSCRIBED','custom.other':'preserve'}}}};
+ const item={id:crypto.randomUUID(),email,status:'pending',details:{first:'Application',last:'Person',phone:'+12025550124',
+  birthdate:'2000-01-01',address:'Example address',reason:'Help the community',referral:'ABCDEFGH',newsletter:true}};
+ const calls=[];
+ await syncContact({query:async()=>{}},item,'test',async(url,options)=>{
+  const body=options.body&&JSON.parse(options.body);
+  calls.push([options.method,body]);
+  if(url.endsWith('/query'))return ok({contacts:[contact],pagingMetadata:{total:1}});
+  if(options.method==='GET')return ok({contact});
+  if(options.method==='PATCH')return ok({contact:{...contact,info:{...contact.info,...body.info}}});
+  return ok({});
+ });
+ assert.deepEqual(calls.map(([method])=>method),['POST','POST','GET','PATCH']);
+ assert.deepEqual(calls[3][1],{info:{name:{first:'Existing',last:'Person'},birthdate:'2000-01-01',
+  addresses:{items:[{tag:'UNTAGGED',address:{addressLine:'Example address'}}]},extendedFields:{items:{'custom.other':'preserve',
+  'custom.membership-application-reaso-qaxmne':'Help the community','custom.tmc-referral-code-ycwpgzebelmbqrizy':'ABCDEFGH'}}},revision:3,allowDuplicates:false});
 });
 
 test('newsletter delivers only explicit fresh verified opt-in and never replays an uncertain request',async()=>{
