@@ -55,7 +55,9 @@ BACKUP_REMOTE=r2:private-bucket/postgresql
 Install scripts/ops/backup-postgres.sh as root-owned
 /opt/tmc-backup/backup-postgres.sh. Install the two unit files from ops/systemd
 under /etc/systemd/system. Run systemctl daemon-reload and start the service
-manually before enabling its timer. A successful service exit means a dump was
+manually before enabling its timer. The service uses a private systemd runtime directory for dump scratch files,
+which is removed when the service stops (including after a crash). Check that
+its filesystem has room for a complete compressed dump before starting. A successful service exit means a dump was
 encrypted, uploaded and the exact encrypted bytes were downloaded and compared.
 It does not establish that the recovery key or full restoration works. Verify
 an actual restore before enabling automatic backups. Check the timer and service
