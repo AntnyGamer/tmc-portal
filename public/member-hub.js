@@ -1040,7 +1040,7 @@
   }).join('');
   return `<div class="hub-entry"><h3>Invite someone to The Moral Coalition</h3>
    <div class="hub-tools">${button('copy-link','Copy invite link','','','primary')}</div>
-   <div class="hub-referral-code"><div><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output></div>${iconButton('copy-referral','Copy code','copy')}</div>
+   <div class="hub-referral-code"><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
    <p class="muted">Someone can enter this code when they activate their portal account.</p></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
