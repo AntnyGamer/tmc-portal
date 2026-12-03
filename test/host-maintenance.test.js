@@ -40,6 +40,19 @@ test('reservation defaults off, kills child on disable, and backs off after fail
  time=5*60_000;mode.tick();assert.equal(spawned,3);
  mode.stop();assert.equal(signal,'SIGTERM');child.emit('exit');mode.tick();assert.equal(spawned,3);
 });
+test('stale worker reports cause release even when the owner preference stays enabled',()=>{
+ let time=0,signal;
+ const child=new EventEmitter();child.kill=value=>{signal=value;};
+ const mode=createMemoryReservation({supported:()=>true,now:()=>time,spawnWorker:()=>child});
+ mode.setEnabled(true);
+ child.emit('message',{reserved:CHUNK,residentBytes:CHUNK});
+ time=15_000;mode.tick();assert.equal(signal,undefined);
+ time=15_001;mode.tick();assert.equal(signal,'SIGTERM');
+ assert.equal(mode.snapshot().state,'Releasing memory');
+ child.emit('exit');assert.equal(mode.snapshot().reservedBytes,0);
+ assert.equal(mode.snapshot().enabled,true);
+ mode.stop();
+});
 test('backup freshness does not confuse missing, invalid, future, stale or current markers',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'tmc-backup-status-test-')),file=join(dir,'last-success');
  try{
