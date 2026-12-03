@@ -50,7 +50,7 @@ as_deploy git -C "$repo" show refs/heads/oracle-release:release.sha.sig > "$proo
 [[ $(wc -c < "$proof/release.sha.sig") -le 8192 ]]
 ssh-keygen -Y verify -f /etc/tmc-deploy/allowed-signers -I tmc-oracle-ci -n tmc-oracle-release -s "$proof/release.sha.sig" < "$proof/release.sha"
 [[ ! -e "$dest" ]] || { echo 'Existing inactive release needs review' >&2; exit 1; }
-stage=$(mktemp -d "$base/.stage.XXXXXXXX")
+stage=$(mktemp -d "$base/stage.XXXXXXXX")
 rollback=$(mktemp /run/tmc-release-rollback.XXXXXXXX)
 cp -p "$drop" "$rollback"
 chown tmc_deploy:tmc_deploy "$stage"
