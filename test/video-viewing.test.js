@@ -152,9 +152,9 @@ test('local storage isolates scope and version and removes actual preview bytes'
 test('local video startup cleanup removes only abandoned process directories',async()=>{
  const {createLocalVideoStore}=require('../src/video/local-video-store');
  const {stat}=require('node:fs/promises');
- const active=await mkdtemp(join(tmpdir(),'tmc-local-video-'+process.pid+'-'));
+ const active=await mkdtemp(join(tmpdir(),'.tmc-local-video-'+process.pid+'-'));
  const abandoned=execFileSync(process.execPath,['-e',
-  "const fs=require('node:fs');const path=require('node:path');console.log(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'tmc-local-video-'+process.pid+'-')))"],
+  "const fs=require('node:fs');const path=require('node:path');console.log(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'.tmc-local-video-'+process.pid+'-')))"],
   {encoding:'utf8'}).trim();
  try{
   await createLocalVideoStore().reapAbandoned();
