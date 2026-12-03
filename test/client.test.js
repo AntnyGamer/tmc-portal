@@ -1922,6 +1922,37 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.$('deactivatePassword').value,'');
 });
 
+test('announcements collapse older notices and keep expansion and focused rows on refresh',async t=>{
+ let items=Array.from({length:12},(_,i)=>({id:String(12-i),title:'Notice '+(12-i),body:'Body',audience:'all',requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}));
+ const p=await portal(t,url=>url.startsWith('/api/announcements')?json({items}):url==='/api/rules'?json({acknowledged:true}):undefined,{withContent:true});
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const list=p.$('announcementsList'),older=()=>p.$('olderAnnouncements');
+ assert.equal(list.querySelectorAll(':scope > .announcement-row').length,5);
+ assert.equal(older().open,false);
+ assert.equal(older().querySelectorAll('.announcement-row').length,7);
+ assert.match(older().querySelector('summary').textContent,/Older announcements \(7\)/);
+ assert.equal(list.querySelectorAll('.announcement-row').length,12);
+ older().open=true;const button=p.$('announcement-2').querySelector('[data-ann-action="read"]');button.focus();
+ items=[{...items[0],id:'13',title:'New notice'},...items];
+ await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(older().open,true);
+ assert.equal(p.w.document.activeElement.closest('.announcement-row').id,'announcement-2');
+ assert.equal(older().querySelectorAll('.announcement-row').length,8);
+ older().open=false;
+ p.w.TMCContent.focusAnnouncement('1',true);await turn();await turn();
+ assert.equal(older().open,true);
+ assert.equal(p.w.document.activeElement.id,'announcement-1');
+ p.$('announcementsDialog').close();
+ items=items.slice(0,5);p.$('shortcutUpdates').click();await turn();await turn();
+ assert.equal(older(),null);assert.equal(list.querySelectorAll('.announcement-row').length,5);
+ items=items.slice(0,4);await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(older(),null);assert.equal(list.querySelectorAll('.announcement-row').length,4);
+ items=[];await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(older(),null);assert.equal(list.querySelectorAll('.announcement-row').length,0);
+ assert.match(p.$('announcementsMessage').textContent,/no announcements/i);
+ await p.client.lockPortal();assert.equal(older(),null);
+});
+
 test('announcement email deep link opens its exact notice after member sign-in',async t=>{
  const p=await portal(t,url=>{
   if(url.startsWith('/api/announcements'))return json({items:url.endsWith('focus=42')?[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
@@ -2942,21 +2973,27 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.client.resources.folderId,folder);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
- assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
- assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').tagName,'SPAN');
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
+ const current=p.$('resourcesPath').querySelector('[aria-current=location]');
+ assert.equal(current.tagName,'BUTTON');assert.equal(current.className,'text-btn');assert.equal(current.disabled,true);
+ assert.equal(current.hasAttribute('data-resource-folder'),false);
+ const requestCount=p.requests.length;current.click();await turn();assert.equal(p.requests.length,requestCount);
+ assert.equal(p.$('resourcesPath').querySelector('button[data-resource-folder]').disabled,false);
  const uploaded=p.$('resourcesList').querySelector('a[download]');
  assert.match(uploaded.href,/scope=member/);assert.equal(uploaded.textContent,'Download');
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
  assert.match(p.$('resourcesList').textContent,/Handbook.pdf/);
- assert.equal(p.$('resourcesPath').querySelectorAll('button').length,0);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Shared resources');
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').disabled,true);
  p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
  p.$('resourcesScope').value='admin';p.$('resourcesScope').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
- assert.equal(p.$('resourcesPath').querySelectorAll('button').length,0);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Admin-only resources');
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').disabled,true);
  assert.ok(!p.requests.some(request=>request.url==='/api/resources?scope=admin&folder='+folder));
 });
 
@@ -3080,8 +3117,18 @@ test('admin name search combines with the selected people group and My tasks sti
   {id:'2',name:'Sam Member',portal_type:'other'},{id:'3',name:'Third Member',portal_type:'other'}];
  p.client.render();
  const names=()=>[...p.$('leaders').querySelectorAll('.person h2')].map(h=>h.textContent.trim());
- const search=p.$('peopleSearch');search.value='sam';search.dispatchEvent(new p.w.Event('input'));
+ const search=p.$('peopleSearch'),clear=p.$('clearPeopleSearch');
+ assert.equal(clear.classList.contains('hidden'),true);
+ search.value='sam';search.dispatchEvent(new p.w.Event('input'));
  assert.deepEqual(names(),['Sam Leader You','Sam Member']);
+ assert.equal(clear.classList.contains('hidden'),false);
+ assert.ok(clear.querySelector('svg'));
+ clear.click();
+ assert.equal(search.value,'');
+ assert.equal(p.w.document.activeElement,search);
+ assert.equal(clear.classList.contains('hidden'),true);
+ assert.deepEqual(names(),['Sam Leader You','Sam Member','Third Member']);
+ search.value='sam';search.dispatchEvent(new p.w.Event('input'));
  const group=p.$('areaFilter');group.value='other';group.dispatchEvent(new p.w.Event('change'));
  assert.deepEqual(names(),['Sam Member']);
  p.$('mineFilter').click();assert.deepEqual(names(),['Sam Leader You']);
@@ -3245,33 +3292,33 @@ test('switching acknowledgment reports cannot display a stale response',async t=
  const responses=[];
  const p=await portal(t,url=>{
   if(url.includes('/acknowledgments'))return new Promise(resolve=>responses.push({url,resolve}));
-  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/announcements')return json({items:['10','11','12'].map(id=>({id,title:'Announcement '+id,body:'Text',audience:'all',requires_ack:true,pinned:false,is_read:true,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'}))});
   if(url==='/api/rules')return json({acknowledged:true});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
  },{withContent:true});
- p.activate();
- const first=p.w.TMCContent.openReport('announcement','10');
- const second=p.w.TMCContent.openReport('announcement','11');
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const report=id=>p.$('announcement-'+id).querySelector('[data-ann-action=report]').click();
+ report('10');report('11');
  assert.equal(responses.length,2);
  responses[1].resolve(json({title:'Current report',people:[{name:'Current member',portal_type:'leadership',acknowledged_at:null}]}));
- await second;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
  responses[0].resolve(json({title:'Outdated report',people:[{name:'Old member',portal_type:'leadership',acknowledged_at:null}]}));
- await first;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
  assert.ok(p.$('acknowledgmentsReportContent').textContent.includes('Current member'));
  assert.ok(!p.$('acknowledgmentsReportContent').textContent.includes('Old member'));
 
- const third=p.w.TMCContent.openReport('rules');
+ p.$('rulesReview').click();
  p.$('acknowledgmentsClose').click();
  responses[2].resolve(json({title:'Closed report',people:[{name:'Hidden member',portal_type:'other',acknowledged_at:null}]}));
- await third;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReport').classList.contains('hidden'),true);
  assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
- const fourth=p.w.TMCContent.openReport('announcement','12');
+ report('12');
  p.$('announcementsDialog').close();
  responses[3].resolve(json({title:'Dialog closed',people:[{name:'Another member',portal_type:'other',acknowledged_at:null}]}));
- await fourth;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
 });
 
@@ -3812,6 +3859,8 @@ test('responsive portal routes major workspaces without modal navigation and pre
  select(sidebar,'notifications');await turn();
  assert.equal(p.$('app').dataset.page,'notifications');
  assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationsHost'));
+ assert.equal(p.$('notificationsPanel').lastElementChild,p.$('portalAllNotifications'));
+ assert.ok(p.$('notificationsList').parentElement.contains(p.$('notificationsFooter')));
  assert.equal(p.$('notificationsPanel').classList.contains('hidden'),false);
  p.$('notificationsButton').click();
  assert.equal(p.$('app').dataset.page,'home');
@@ -4100,71 +4149,59 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]').elements.ends.value,'');
 });
 
-test('member lookup suggests matching names while typing and opens the selected member editor',async t=>{
- const items=[{id:'21',name:'Alex <Member>',member_since:'2026-04-27',recognition_note:'Private note'},{id:'22',name:'Alex Other',member_since:'2026-05-03',recognition_note:''}];
+test('membership management moves from profile to the roster editor and saves restricted fields',async t=>{
+ const item={id:'2',name:'Synthetic Member',portal_type:'other',other_label:'member',member_since:'2026-04-27',recognition_note:'Private note'};
+ const writes=[];
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
-  if(url==='/api/hub/members?q=Alex')return json({items});
-  if(url==='/api/hub/members/22'&&options.method==='PATCH')return json({ok:true});
+  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Director'},profile:{},history:[],canManage:true});
+  if(url==='/api/hub/roster')return json({items:[item]});
+  if(url==='/api/hub/members/2'){
+   if(options.method==='PATCH'){writes.push(JSON.parse(options.body));Object.assign(item,writes.at(-1));return json({ok:true});}
+   return json(item);
+  }
  },{withHub:true});
- p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
- const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
- form.closest('details').open=true;
- const search=form.elements.name;
- search.focus();
- for(const value of ['A','Al','Alex']){search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));}
- await new Promise(resolve=>setTimeout(resolve,250));await turn();
- assert.deepEqual(p.requests.filter(r=>r.url.startsWith('/api/hub/members?')).map(r=>r.url),['/api/hub/members?q=Alex']);
- const options=p.$('hubMemberSuggestions').querySelectorAll('[role=option]');
- assert.equal(options.length,2);
- assert.equal(options[0].textContent,'Alex <Member>');
- assert.equal(options[0].querySelector('member'),null);
- assert.equal(search.getAttribute('aria-expanded'),'true');
- for(let i=0;i<2;i++)search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
- assert.equal(options[1].getAttribute('aria-selected'),'true');
- assert.equal(options[0].getAttribute('aria-selected'),'false');
- assert.equal(search.getAttribute('aria-activedescendant'),options[1].id);
- search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
- assert.equal(search.value,'Alex Other');
- assert.equal(search.getAttribute('aria-expanded'),'false');
- const editor=p.$('hubMemberResults').querySelector('form');
- assert.equal(editor.dataset.item,'22');
- assert.equal(editor.elements.member_since.value,'2026-05-03');
- editor.querySelector('[type=submit]').click();await turn();await turn();
- assert.equal(p.requests.filter(r=>r.url==='/api/hub/members/22').length,1);
- assert.equal(p.$('hubStatus').textContent,'Membership details saved.');
- search.value='Alex';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
- await new Promise(resolve=>setTimeout(resolve,250));await turn();
- p.$('hubMemberSuggestions').firstElementChild.click();
- assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'21');
- assert.equal(p.$('hubMemberResults').querySelector('textarea').value,'Private note');
+ p.activate();Object.assign(p.client.state,{stage:'member',admin:false,gateType:'leadership',personId:'1',people:[{id:'1',name:'Synthetic Director',roles:['Membership Director']}]});
+ p.client.screen('member');
+ p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
+ assert.doesNotMatch(p.$('hubDialogContent').textContent,/Manage membership dates and recognition/);
+ p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub="roster-edit"]').click();await turn();await turn();
+ assert.equal(p.$('personDialog').open,true);
+ assert.equal(p.$('personAccountFields').disabled,true);
+ assert.equal(p.$('personAccountFields').classList.contains('hidden'),true);
+ assert.equal(p.$('personMembershipFields').open,true);
+ assert.equal(p.$('personMemberSince').value,'2026-04-27');
+ assert.equal(p.$('personRecognition').value,'Private note');
+ p.$('personRecognition').value='Updated note';p.$('personMemberSince').value='2026-01-01';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ for(let i=0;i<6;i++)await turn();
+ assert.deepEqual(writes,[{member_since:'2026-01-01',recognition_note:'Updated note'}]);
+ assert.equal(p.$('personDialog').open,false);
+ assert.match(p.$('hubDialogContent').querySelector('time').getAttribute('datetime'),/2026-01-01/);
+ assert.equal(p.requests.some(r=>r.url==='/api/people/2'),false);
+ p.$('hubDialogContent').querySelector('[data-hub=roster-edit]').click();await turn();await turn();
+ assert.equal(p.$('personRecognition').value,'Updated note');
+ p.client.state.people[0].roles=['Secretary'];p.client.render();
+ assert.equal(p.$('personDialog').open,false);assert.equal(p.$('personRecognition').value,'');
+ assert.equal(p.$('personMemberSince').value,'');
 });
-test('member lookup ignores stale requests and clears suggestions on lock',async t=>{
- let finishOld,finishLocked;
- const p=await portal(t,url=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
-  if(url==='/api/hub/members?q=A')return new Promise(resolve=>{finishOld=resolve;});
-  if(url==='/api/hub/members?q=Ab')return json({items:[{id:'2',name:'Abigail'}]});
-  if(url==='/api/hub/members?q=Z')return new Promise(resolve=>{finishLocked=resolve;});
+test('roster member details ignore stale lookups and clear private notes on lock',async t=>{
+ let finishOld,finishLocked,holdLocked=false;
+ const rows=[{id:'1',name:'Synthetic Admin',portal_type:'leadership'},{id:'2',name:'Synthetic Member',portal_type:'other'}];
+ const p=await portal(t,(url)=>{
+  if(url==='/api/hub/roster')return json({items:rows});
+  if(url==='/api/hub/members/1')return new Promise(resolve=>{finishOld=resolve;});
+  if(url==='/api/hub/members/2')return holdLocked?new Promise(resolve=>{finishLocked=resolve;}):json({id:'2',name:'Synthetic Member',recognition_note:'Current note'});
  },{withHub:true});
- p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
- const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
- form.closest('details').open=true;
- const search=form.elements.name;
- const type=async value=>{search.value=value;search.dispatchEvent(new p.w.Event('input',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,250));await turn();};
- await type('A');assert.equal(typeof finishOld,'function');
- await type('Ab');
- finishOld(json({items:[{id:'1',name:'Old result'}]}));await turn();await turn();
- assert.equal(p.$('hubMemberSuggestions').textContent,'Abigail');
- search.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
- assert.equal(search.getAttribute('aria-expanded'),'false');
- await type('Z');assert.equal(typeof finishLocked,'function');
- await p.client.lockPortal();
- finishLocked(json({items:[{id:'9',name:'Private name'}]}));await turn();await turn();
- assert.equal(p.$('hubMemberSuggestions'),null);
- assert.doesNotMatch(p.$('hubDialogContent').textContent,/Private name/);
+ p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const click=id=>p.$('hubDialogContent').querySelector('[data-hub="roster-edit"][data-item="'+id+'"]').click();
+ click('1');await turn();click('2');await turn();await turn();
+ assert.equal(p.$('personId').value,'2');assert.equal(p.$('personRecognition').value,'Current note');
+ finishOld(json({id:'1',recognition_note:'Old note'}));await turn();await turn();
+ assert.equal(p.$('personId').value,'2');assert.equal(p.$('personRecognition').value,'Current note');
+ p.$('personDialog').close();holdLocked=true;click('2');await turn();assert.equal(typeof finishLocked,'function');
+ await p.client.lockPortal();finishLocked(json({id:'2',recognition_note:'Late private note'}));await turn();await turn();
+ assert.equal(p.$('personRecognition').value,'');assert.equal(p.$('personDialog').open,false);
 });
 
 test('membership notification refresh does not miss a new count during an in-flight list',async t=>{
@@ -4188,30 +4225,18 @@ test('membership notification refresh does not miss a new count during an in-fli
  assert.equal(p.w.document.querySelectorAll('.hub-extra-notices .unread').length,2);
  assert.equal(p.$('notificationBadge').textContent,'2');
 });
-test('member search cannot display a previous member save confirmation on a different editor',async t=>{
+test('a stale membership save cannot close a different person editor',async t=>{
  let finishSave;
- const item=name=>({id:name==='Alex'?'21':'22',name,member_since:'2026-04-27',recognition_note:''});
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{},history:[],canManage:true});
-  if(url==='/api/hub/members?q=Alex')return json({items:[item('Alex')]});
-  if(url==='/api/hub/members?q=Ben')return json({items:[item('Ben')]});
-  if(url==='/api/hub/members/21'&&options.method==='PATCH')return new Promise(resolve=>{finishSave=resolve;});
+  if(url==='/api/people/2'&&options.method==='PATCH')return new Promise(resolve=>{finishSave=resolve;});
  },{withHub:true});
- p.activate();p.w.document.querySelector('[data-hub="profile"]').click();await turn();await turn();
- const form=p.$('hubDialogContent').querySelector('[data-hub-form="find-member"]');
- form.closest('details').open=true;
- const choose=async name=>{
-  form.elements.name.value=name;
-  form.querySelector('[type=submit]').click();await turn();await turn();
- };
- await choose('Alex');
- p.$('hubMemberResults').querySelector('[type=submit]').click();await turn();
+ p.activate();p.client.openPerson(p.client.state.people[1],{member_since:'2026-04-27',recognition_note:'Old note'});
+ p.$('personRecognition').value='New note';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  assert.equal(typeof finishSave,'function');
- await choose('Ben');
- assert.equal(p.$('hubMemberResults').querySelector('form').dataset.item,'22');
+ p.$('personDialog').close();p.client.openPerson(p.client.state.people[0],{member_since:'2026-01-01',recognition_note:'Other note'});
  finishSave(json({ok:true}));await turn();await turn();
- assert.notEqual(p.$('hubStatus').textContent,'Membership details saved.');
+ assert.equal(p.$('personDialog').open,true);assert.equal(p.$('personId').value,'1');assert.equal(p.$('personRecognition').value,'Other note');
 });
 
 test('event time zone selector shows readable abbreviations, UTC and date-sensitive labels',async t=>{
@@ -4714,7 +4739,7 @@ test('application review is admin-only, escapes application text and clears it o
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
- const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[
+ const p=await portal(t,url=>url==='/api/hub/members/2'?json({id:'2',member_since:'2026-01-01',recognition_note:''}):url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
   {id:'2',name:'Example Member',roles:[],portal_type:'other',member_since:'2026-01-01',participation_mode:'remote',has_password:false}
  ]}):undefined,{withHub:true});
@@ -4731,7 +4756,7 @@ test('member roster is accessible to membership managers and search filters visi
  assert.equal(p.$('addPerson'),null);
  assert.equal(nav.closest('[data-management-group]').nextElementSibling.hasAttribute('data-membership-group'),true);
  content.querySelector('[data-hub=roster-add]').click();assert.equal(p.$('personDialog').open,true);p.$('personDialog').close();
- content.querySelector('[data-hub=roster-edit][data-item="2"]').click();assert.equal(p.$('personId').value,'2');p.$('personDialog').close();
+ content.querySelector('[data-hub=roster-edit][data-item="2"]').click();await turn();await turn();assert.equal(p.$('personId').value,'2');p.$('personDialog').close();
  content.querySelector('[data-hub=roster-dashboard][data-item="2"]').click();assert.equal(p.$('adminMemberDashboard').open,true);assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);p.$('adminMemberDashboard').close();
  assert.equal(content.querySelector('.hub-roster-date time').getAttribute('datetime'),'2026-01-01');
  assert.match(content.querySelector('.hub-roster-date').textContent,/Not recorded/);
@@ -4740,6 +4765,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ search.value='REMOTE';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
+ assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
  search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,0);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,false);
@@ -4759,7 +4787,7 @@ test('member roster is accessible to membership managers and search filters visi
  assert.equal(nav.closest('[data-management-group]').nextElementSibling.hasAttribute('data-membership-group'),true);
  nav.click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub=roster-add]'),null);
- assert.equal(content.querySelector('[data-hub=roster-edit]'),null);
+ assert.ok(content.querySelector('[data-hub=roster-edit]'));
  assert.equal(content.querySelector('[data-hub=roster-dashboard]'),null);
 });
 

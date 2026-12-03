@@ -102,7 +102,7 @@
   `<option value="${esc(value)}"${value===String(current)?' selected':''}>${esc(label)}</option>`).join('');
  const select = (name,label,values,current) => `<label>${label}<select name="${name}">${optionList(values,current)}</select></label>`;
  const input = (name,label,value='',attrs='') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
- const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hub-member-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
+ const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
  const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
  const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
@@ -130,7 +130,7 @@
  const pendingEventResponses=new Set();
  let unreadHub = null, hubNotices = [], hubCursor = null, noticeRequest = null, hubNeedsRefresh = true;
  let taskJumpRevision=0, resourceJumpRevision=0, highlightedAssignment=null;
- let memberSearch=null,locationSearch=null;
+ let rosterEditRevision=0,locationSearch=null;
  const renderedLists = new Map();
 
  function cardList(target,html,label) {
@@ -272,7 +272,7 @@
   if(section==='card'&&!canAccessMembershipCard())return;
   if(section==='applications'&&!state.admin)return;
   if(section==='roster'&&!canAccessRoster())return;
-  closeMemberSearch();closeLocationSearch();
+  closeLocationSearch();
   if (!preserve) { month=null; past=false; }
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
@@ -892,10 +892,6 @@
  function profile() {
   const p=data.person, settings=data.profile;
   const names={assignment:'Assignment completed',event:'Event attended',opportunity:'Volunteer time verified',referral:'Referral approved'};
-  const manage=data.canManage?details('Manage membership dates and recognition',
-   form('find-member',input('name','Search by name','','maxlength="100" required autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="hubMemberSuggestions" aria-expanded="false"')+
-    '<div class="hub-member-suggestions hidden"><div id="hubMemberSuggestions" role="listbox" aria-label="Matching members"></div><p class="hub-member-search-status muted" role="status"></p></div>','Search')+
-   '<div id="hubMemberResults"></div>'):'';
   const year = +String(p.member_since || '').slice(0,4);
   const today = new Date().toISOString().slice(0,10);
   const anniversaries = year ? +today.slice(0,4)-year-Number(today.slice(5)<p.member_since.slice(5)) : 0;
@@ -913,7 +909,7 @@
    </div>
    <h3 id="hubContributionHeading">Contribution history</h3>${data.history.map(item=>`<article class="hub-entry"><strong>${esc(item.title)}</strong>
     <p class="muted">${names[item.kind]} · ${esc(dateString(item.at))}${item.minutes!==null?' · '+esc(formatNumber(item.minutes/60))+' hours':''}</p></article>`).join('') || empty('Verified contributions will appear here.')}
-   ${manage}`;
+   `;
  }
 
  const setupSteps = [
@@ -1206,7 +1202,7 @@
   const row=item=>{
    const role=item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':item.other_label==='volunteer'?'Volunteer':'Member';
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
-   const edit=state.admin?iconButton('roster-edit','Edit '+item.name,'edit',item.id):'';
+   const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
    return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+'<span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
@@ -1398,7 +1394,7 @@
  }
 
  function clear() {
-  closeMemberSearch();closeLocationSearch();
+  closeLocationSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
   nextAssignment=null;requiredAnnouncement=null;$('hubPriority').hidden=true;
@@ -1414,14 +1410,25 @@
  }
 
  async function action({hub:code,item:id,value},target) {
-  if(view==='roster'&&state.admin&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
-   if(code==='roster-add')return openPerson();
-   if(![...(data?.items||[]),...(data?.otherAccounts||[])].some(p=>same(p.id,id)))return;
-   const version=sessionVersion,token=revision;
-   let person=state.people.find(p=>same(p.id,id));
-   if(!person){await reload();if(!state.admin||!fresh(token,version)||view!=='roster')return;person=state.people.find(p=>same(p.id,id));}
-   if(!person)throw Error('This account is unavailable. Refresh the roster.');
-   return code==='roster-dashboard'?openAdminMemberDashboard(person.id):openPerson(person);
+  if(view==='roster'&&canAccessRoster()&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
+   if(code==='roster-add'){if(state.admin)openPerson();return;}
+   const item=[...(data?.items||[]),...(state.admin?data?.otherAccounts||[]:[])].find(p=>same(p.id,id));
+   if(!item)return;
+   const version=sessionVersion,token=revision,editRevision=++rosterEditRevision,editorRevision=personEditorRevision;
+   const current=()=>fresh(token,version)&&view==='roster'&&canAccessRoster()&&editRevision===rosterEditRevision&&editorRevision===personEditorRevision;
+   let person=item;
+   if(state.admin){
+    person=state.people.find(p=>same(p.id,id));
+    if(!person){await reload();if(!current()||!state.admin)return;person=state.people.find(p=>same(p.id,id));}
+    if(!person)throw Error('This account is unavailable. Refresh the roster.');
+   }
+   if(code==='roster-dashboard'){if(state.admin)openAdminMemberDashboard(person.id);return;}
+   if(person.is_active===false){if(state.admin)openPerson(person);return;}
+   try{
+    const membership=await request('members/'+id);
+    if(current())openPerson(person,membership);
+   }catch(error){if(current())throw error;}
+   return;
   }
   if (code==='participation-preferences') return open('onboarding','',false,true);
   if(code==='event-recap'&&validId(id)&&view==='events'&&data?.canManage){
@@ -1599,22 +1606,6 @@
   search.field.setAttribute('aria-expanded','false');
   search.field.removeAttribute('aria-activedescendant');
  }
- function closeMemberSearch() {
-  closeSearch(memberSearch);
-  memberSearch=null;
- }
-
- function chooseMember(search,index) {
-  const item=search.items[index];
-  if(!item||memberSearch!==search||!search.element.isConnected)return;
-  search.field.value=item.name;
-  closeMemberSearch();
-  $('hubMemberResults').innerHTML='<h4>'+esc(item.name)+'</h4>'+(state.admin?'<button type="button" class="small-btn" data-member-overview="'+esc(item.id)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">View member dashboard</button>':'')+form('member-since',
-   input('member_since','Membership start date',item.member_since,'type="date"')+
-   textarea('recognition_note','Private contribution recognition',item.recognition_note,400),'Save',item.id);
-  $('hubMemberResults').querySelector('input').focus();
- }
-
  function highlightSearch(search,index) {
   search.list.children[search.active]?.setAttribute('aria-selected','false');
   search.active=index;
@@ -1626,65 +1617,42 @@
   }else search.field.removeAttribute('aria-activedescendant');
  }
 
- function lookupMembers(element,immediate=false) {
-  closeMemberSearch();
-  const field=element.elements.namedItem('name'),query=field.value.trim();
-  status('');
-  $('hubMemberResults').replaceChildren();
-  if(!query)return;
-  const popup=element.querySelector('.hub-member-suggestions');
-  const list=element.querySelector('#hubMemberSuggestions'),message=popup.querySelector('[role=status]');
-  const search={element,field,popup,list,items:[],active:-1,timer:null};
-  memberSearch=search;
-  list.replaceChildren();message.textContent='Searching...';
-  popup.classList.remove('hidden');field.setAttribute('aria-expanded','true');
-  const token=revision,version=sessionVersion;
-  const current=()=>memberSearch===search&&fresh(token,version)&&element.isConnected&&field.value.trim()===query;
-  const load=async()=>{
-   if(!current())return;
-   try{
-    const {items}=await request('members?q='+encodeURIComponent(query));
-    if(!current())return;
-    search.items=items;
-    if(immediate&&items.length===1){chooseMember(search,0);return;}
-    const duplicateNames=new Set(),seenNames=new Set();
-    for(const item of items){if(seenNames.has(item.name))duplicateNames.add(item.name);seenNames.add(item.name);}
-    list.innerHTML=items.map((item,i)=>'<button type="button" tabindex="-1" role="option" aria-selected="false" id="hubMemberOption-'+i+'" data-member-option="'+i+'">'+esc(item.name)+(duplicateNames.has(item.name)?' <small>Member #'+esc(item.id)+'</small>':'')+'</button>').join('');
-    message.textContent=items.length?'':'No matching active members.';
-   }catch(error){if(current())message.textContent=error.message;}
-  };
-  if(immediate)void load();else search.timer=setTimeout(load,200);
- }
-
  content.addEventListener('input',event=>{
   if(view==='roster'&&event.target.name==='rosterSearch'){
    const query=event.target.value.trim().toLowerCase();
-   const rows=[...content.querySelectorAll('[data-roster-member]')];
-   for(const row of rows)row.hidden=![...row.querySelector('.hub-roster-name').children].map(node=>node.textContent).join(' ').toLowerCase().includes(query);
-   const count=rows.filter(row=>!row.hidden).length;
-   for(const group of content.querySelectorAll('[data-roster-group]'))group.hidden=!group.querySelector('[data-roster-member]:not([hidden])');
+   let count=0,total=0;
+   for(const group of content.querySelectorAll('[data-roster-group]')){
+    let visible=0;
+    for(const row of group.querySelectorAll('[data-roster-member]')){
+     let hidden=false;
+     if(query){
+      const [name,description]=row.querySelector('.hub-roster-name').children;
+      hidden=!(name.textContent+' '+description.textContent).toLowerCase().includes(query);
+     }
+     if(row.hidden!==hidden)row.hidden=hidden;
+     total++;
+     if(!hidden)visible++;
+    }
+    group.hidden=visible===0;count+=visible;
+   }
    const noMatches=content.querySelector('[data-roster-empty]');
    if(noMatches)noMatches.hidden=count!==0;
    const label=state.admin?'account':'active member';
-   content.querySelector('[data-roster-count]').textContent=query?count+' of '+rows.length+' '+label+'s':rows.length+' '+label+(rows.length===1?'':'s');
+   content.querySelector('[data-roster-count]').textContent=query?count+' of '+total+' '+label+'s':total+' '+label+(total===1?'':'s');
   }
   const element=event.target.form;
-  if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
   if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
  });
  content.addEventListener('focusout',event=>{
-  const search=memberSearch;
-  if(search&&search.element.contains(event.target)&&event.relatedTarget&&!search.element.contains(event.relatedTarget))closeMemberSearch();
   const locations=locationSearch;
   if(locations&&locations.element.contains(event.target)&&event.relatedTarget&&!locations.element.contains(event.relatedTarget))closeLocationSearch();
  });
  content.addEventListener('keydown',event=>{
-  const isMember=event.target===memberSearch?.field;
-  const search=isMember?memberSearch:locationSearch;
+  const search=locationSearch;
   if(!search||event.target!==search.field)return;
   if(event.key==='Escape'){
    event.preventDefault();event.stopPropagation();
-   if(isMember)closeMemberSearch();else closeLocationSearch();
+   closeLocationSearch();
    return;
   }
   if(!search.items.length)return;
@@ -1694,16 +1662,10 @@
    highlightSearch(search,event.key==='ArrowDown'?(search.active+1)%(last+1):search.active<=0?last:search.active-1);
   }else if(event.key==='Enter'&&search.active>=0){
    event.preventDefault();
-   if(isMember)chooseMember(search,search.active);else chooseLocation(search,search.active);
+   chooseLocation(search,search.active);
   }
  });
  document.addEventListener('click',event=>{
-  const search=memberSearch;
-  if(search){
-   const option=event.target.closest('[data-member-option]');
-   if(option&&search.list.contains(option))chooseMember(search,Number(option.dataset.memberOption));
-   else if(!search.element.contains(event.target))closeMemberSearch();
-  }
   const locations=locationSearch;
   if(locations){
    const option=event.target.closest('[data-location-option]');
@@ -1879,12 +1841,6 @@
     if (fresh(token,version)) await participants(activity);
     return;
    }
-   if (mode==='find-member') {lookupMembers(element,true);return;}
-   if (mode==='member-since') {
-    await request('members/'+id,'PATCH',body);
-    if (fresh(token,version)&&element.isConnected) status('Membership details saved.');
-    return;
-   }
    if (mode==='onboarding') {
     const preferences={interests:body.interests.trim(),skills:body.skills.trim(),participation:body.participation||null,
      recognition_enabled:checked('recognition_enabled')};
@@ -1921,9 +1877,9 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeMemberSearch();revision++;data=null;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeLocationSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!state.admin)return;const query=content.querySelector('[name=rosterSearch]')?.value||'',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]');if(search&&query){search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}));}},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]');if(search&&query){search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}));}},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

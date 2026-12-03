@@ -72,7 +72,7 @@ function registerMemberContent(app,{pool,member,admin,changes}){
   res.json({people:rows,version});
  });
  app.get(['/api/rules','/api/hub/rules'],...member,async(req,res)=>{
-  const current=req.path.startsWith('/api/hub/')?await getContent(pool,scope,'rules'):null;
+  const current=/^\/api\/hub\//i.test(req.path)?await getContent(pool,scope,'rules'):null;
   const version=rulesVersion(current?current.ack_token:await getRulesToken(pool,scope));
   const {rows}=await pool.query("SELECT acknowledged_at FROM portal_acknowledgments WHERE person_id=$1 AND kind='rules' AND item_id=$3 AND revision=$2",[req.user.personId,version,ackId]);
   res.json({url:'/member-rules',version,acknowledged:!!rows.length,acknowledgedAt:rows[0]?.acknowledged_at||null,

@@ -14,8 +14,8 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
-const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
-const {recordActivationReferral}=require('./src/portal/member-profile');
+const {problem,transaction,canManage,withTransaction}=require('./src/portal/member-hub-common');
+const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA}=require('./src/portal/wix-membership-sync');
 const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
@@ -50,6 +50,7 @@ const validParticipationMode=value=>value===null||value==='in_person'||value==='
 const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
 const workerSecret=process.env.VIDEO_WORKER_SHARED_SECRET||'';
 const VIDEO_WORKER_AUTH_KEY=videoReady(VIDEO_WORKER_ORIGIN,workerSecret)?Buffer.from(workerSecret):null;
+const apiPath=/^\/api(?:\/|$)/i;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -60,7 +61,7 @@ app.use((req,res,next)=>{
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; media-src 'self'"+(VIDEO_WORKER_ORIGIN?' '+VIDEO_WORKER_ORIGIN:'')+"; frame-ancestors 'none'");
  if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
- if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
+ if(apiPath.test(req.path))res.setHeader('Cache-Control','no-store');
  next();
 });
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
@@ -77,23 +78,23 @@ app.use((req,res,next)=>{
 });
 app.use('/api',(req,res,next)=>req.baseUrl+req.path===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
- if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&req.path==='/resources'&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
+ if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
-const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/;
+const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path===APPLY&&req.method==='POST'?applicationJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
- eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/.test(req.path)?next():standardJson(req,res,next));
+ eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
 }});
 app.use((req,res,next)=>{
  const pathname=req.path;
- if(pathname==='/api'||pathname.startsWith('/api/'))return next();
+ if(apiPath.test(pathname))return next();
  servePublic(req,res,next);
 });
 const PORT=Number(process.env.PORT)||3000;
@@ -481,17 +482,13 @@ async function sendAssignmentNotice(client,user,taskId,recipientId,title,kind){
  ) INSERT INTO notification_recipients(notification_id,person_id)
  SELECT id,$5::bigint FROM event`,[taskId,user.personId,title,kind,recipientId]);
 }
-async function adminWrite(user,work){
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
+function adminWrite(user,work){
+ return withTransaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const actor=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[user.personId]);
-  let result;
-  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
-  else result=await work(client);
-  await client.query('COMMIT');return result;
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)return {status:403,body:{error:'Administrator access required.'}};
+  return work(client);
+ });
 }
 const releaseInfo=(()=>{
  const commit=releaseCommit();
@@ -678,56 +675,43 @@ app.post('/api/account/password',session,requireMember,throttle('password-change
  if(!account||account.credential_version!==req.user.version)return res.status(401).json({error:'Session expired.'});
  if(!await verifyPassword(currentPassword,account.password_hash))return res.status(403).json({error:'Incorrect personal password.'});
  const hash=await encodePassword(newPassword);
- const client=await pool.connect();
- let updated=false;
- try{
-  await client.query('BEGIN');
+ const updated=await withTransaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const result=await client.query(`UPDATE people SET password_hash=$2,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND is_active=TRUE AND credential_version=$3
    AND password_hash=$4 AND EXISTS(SELECT 1 FROM portal_sessions WHERE id=$5 AND person_id=$1 AND expires_at>NOW())
    RETURNING name`,[req.user.personId,hash,req.user.version,account.password_hash,req.user.sid]);
-  if(result.rowCount){
-   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
-   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
-   await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
-   updated=true;
-  }
-  await client.query('COMMIT');
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  if(!result.rowCount)return false;
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+  await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
+  return true;
+ });
  if(!updated)return res.status(401).json({error:'Session expired. Sign in again.'});
  correctLogin(req);clearSession(res);res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res,next)=>{try{
  if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
- const client=await pool.connect();
- let response;
- try{
-  await client.query('BEGIN');
+ const response=await withTransaction(pool,async client=>{
   // Match administrator changes, preventing two admins from retiring together.
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const {rows}=await client.query('SELECT name,is_admin,is_active,password_hash FROM people WHERE id=$1 FOR UPDATE',[req.user.personId]);
   const account=rows[0];
-  if(!account?.is_active)response={status:401,error:'Account is no longer active.'};
-  else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
-  else{
-   if(account.is_admin){
-    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
-    if(!other.rowCount)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
-   }
-   if(!response){
-    await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
-      email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
-      activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
-      WHERE id=$1`,[req.user.personId]);
-    await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
-    await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
-    await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
-   }
+  if(!account?.is_active)return {status:401,error:'Account is no longer active.'};
+  if(!await verifyPassword(req.body.password,account.password_hash))return {status:403,error:'Incorrect personal password.'};
+  if(account.is_admin){
+   const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
+   if(!other.rowCount)return {status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
   }
-  await client.query('COMMIT');
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
+    email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+    activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
+    WHERE id=$1`,[req.user.personId]);
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+  await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
+ });
  if(response)return res.status(response.status).json({error:response.error});
  correctLogin(req);
  clearSession(res);
@@ -809,6 +793,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
  if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
+ const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -840,6 +825,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
   if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
+  if(membership)await saveMembershipDetails(client,id,membership,req.user,recordActivity);
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
@@ -907,14 +893,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
   }
   return rows[0];
  };
- let person;
- const db=await pool.connect();
- try{
-  await db.query('BEGIN');
-  person=await activate(db);
-  await db.query('COMMIT');
- }catch(error){await db.query('ROLLBACK');throw error;}
- finally{db.release();}
+ const person=await withTransaction(pool,activate);
  if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also select your account from the name list.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
@@ -1010,6 +989,11 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+const taskAdminDelivery=`delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
+ )`;
 app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
  if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
@@ -1023,11 +1007,7 @@ app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{t
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
   SELECT c.id,p.id,p.name,c.title,$3::text FROM changed c JOIN people p ON p.id=$2::bigint
   WHERE $3<>'accepted' RETURNING id
- ), delivered AS (
-  INSERT INTO notification_recipients(notification_id,person_id)
-  SELECT e.id,p.id FROM event e CROSS JOIN people p
-  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
- ), logged AS (
+ ), ${taskAdminDelivery}, logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,'task_response',c.title,
     LEFT((CASE c.response_status WHEN 'need_help' THEN 'Need Help' WHEN 'cant_do' THEN 'Can’t Do' ELSE 'Accepted' END)
@@ -1052,11 +1032,7 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{tr
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
   SELECT c.id,p.id,p.name,c.title,CASE WHEN $3::boolean THEN 'blocked' ELSE 'unblocked' END
   FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
- ), delivered AS (
-  INSERT INTO notification_recipients(notification_id,person_id)
-  SELECT e.id,p.id FROM event e CROSS JOIN people p
-  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
- ), logged AS (
+ ), ${taskAdminDelivery}, logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,CASE WHEN $3::boolean THEN 'task_blocked' ELSE 'task_unblocked' END,
     c.title,CASE WHEN $3::boolean THEN COALESCE(c.blocked_reason,'No reason provided') ELSE 'Block resolved' END

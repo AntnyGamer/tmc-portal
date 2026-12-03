@@ -281,14 +281,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   throw failure('Google Drive preview listing exceeds the safe scan limit.');
  }
- async function findVideoAsset(source,extension){
-  const [asset]=await findVideoAssets(source,[extension]);
-  return asset;
- }
- async function findVideoPreviewAssets(source){
-  const [playback,poster]=await findVideoAssets(source,['mp4','jpg']);
-  return {playback,poster};
- }
  async function videoSourceInfo(id){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
   const duration=Number(source.videoMediaMetadata?.durationMillis);
@@ -296,12 +288,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const preferCompatible=video&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
   return {source,preferCompatible};
- }
- async function videoPreviewInfo(id,forceCompatible=false){
-  const {source,preferCompatible}=await videoSourceInfo(id);
-  const playable=isVideo(source)&&(forceCompatible||preferCompatible);
-  const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
-  return {source,preferCompatible,playback,poster:playback?poster:null};
  }
  async function uploadResumable(metadata,size,readChunk,signal){
   const type=metadata.mimeType;
@@ -344,10 +330,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    offset=next;
   }
  }
- async function readFileChunk(input,chunk,offset){
-  const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
-  if(bytesRead!==chunk.length)throw failure('The file could not be read.');
- }
  async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes}){
   async function currentSource(){
    const source=await checkedMetadata(original.id,',md5Checksum');
@@ -376,8 +358,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function deletePreparedVideoAssets(source){
   // One Drive lookup locates both temporary assets. Delete a poster even if
   // its MP4 was already removed by a prior partial cleanup attempt.
-  const {playback,poster}=await findVideoPreviewAssets(source);
-  for(const prepared of [playback,poster]){
+  const assets=await findVideoAssets(source,['mp4','jpg']);
+  for(const prepared of assets){
    if(!prepared)continue;
    await request({method:'DELETE',url:API+'/'+encodeURIComponent(prepared.id),
     params:{supportsAllDrives:true}});
@@ -433,7 +415,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const video=isVideo(meta),size=Number(meta.size);
   const original=async()=>{
    if(video){
-    const poster=await findVideoAsset(meta,'jpg');
+    const [poster]=await findVideoAssets(meta,['jpg']);
     if(!poster||poster.size>MAX_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
     const response=await request({method:'GET',url:API+'/'+encodeURIComponent(poster.id),
      params:{alt:'media'},responseType:'stream'});
@@ -531,7 +513,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   try{
    const {size}=await input.stat();
    checkUploadSize(size,maxBytes);
-   const readChunk=(chunk,offset)=>readFileChunk(input,chunk,offset);
+   const readChunk=async(chunk,offset)=>{
+    const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
+    if(bytesRead!==chunk.length)throw failure('The file could not be read.');
+   };
    if(metadata.mimeType.startsWith('video/')){
     const header=Buffer.alloc(Math.min(size,4096));
     await readChunk(header,0);
@@ -587,6 +572,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoSourceInfo,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoSourceInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata,safeName};

@@ -43,7 +43,7 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
      (p.closed_at IS NOT NULL OR COALESCE(p.closes_at<=NOW(),FALSE)) AS closed,v.option_index
     FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$1
     WHERE $2 OR p.audience='all' OR p.audience=$3 ORDER BY p.id DESC LIMIT 50
-   ) SELECT v.*,v.id::text AS id, CASE WHEN ($2 AND NOT v.anonymous) OR v.closed THEN
+   ) SELECT v.id::text AS id,v.question,v.options,v.anonymous,v.audience,v.closes_at,v.closed,v.option_index, CASE WHEN ($2 AND NOT v.anonymous) OR v.closed THEN
     (SELECT json_object_agg(x.option_index,x.count) FROM (
      SELECT option_index,count(*)::int AS count FROM hub_poll_votes WHERE poll_id=v.id GROUP BY option_index
     ) x) END AS results FROM visible v ORDER BY v.id DESC`,[id,manages,req.user.gateType]),

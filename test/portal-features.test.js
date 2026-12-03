@@ -248,6 +248,9 @@ test('migrated rules and offer images require a signed-in portal account',async 
  assert.equal(r.body.rules.items.length,6);
  assert.equal(r.body.rules.items[0].label,'Respect and Civility:');
  assert.equal(r.body.acknowledged,false);
+ assert.deepEqual(await req('/API/HUB/Rules/','volunteer'),r);
+ const summary=await req('/API/Rules/','volunteer');
+ assert.equal(summary.status,200);assert.equal(summary.body.rules,undefined);
  await req('/api/rules/acknowledge','volunteer','POST');
  assert.equal((await req('/api/hub/rules','volunteer')).body.acknowledged,true);
  const offers=await req('/api/hub/offers','volunteer');

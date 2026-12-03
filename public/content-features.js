@@ -78,6 +78,7 @@
      const id=f.targetAnnouncementId;f.targetAnnouncementId=null;
      const row=document.getElementById('announcement-'+id);
      if(row){
+      const older=row.closest('#olderAnnouncements');if(older)older.open=true;
       row.classList.add('hub-highlight');row.focus({preventScroll:true});
       $('announcementsList').scrollTop=0;
       row.scrollIntoView?.({block:'nearest'});
@@ -157,9 +158,11 @@
   if(!force&&signature===f.renderedAnnouncements)return;
   const list=$('announcementsList'),scroll=list.scrollTop;
   const active=document.activeElement,focusedRow=active?.closest('.announcement-row');
+  const older=list.querySelector('#olderAnnouncements');
+  const restoreOlderFocus=active===older?.firstElementChild;
   const restoreFocus=alertDialog.open&&focusedRow&&list.contains(focusedRow);
   const action=restoreFocus?active.dataset.annAction:null;
-  list.innerHTML=f.items.map(a=>{
+  const rows=f.items.map(a=>{
    const id=encodeURIComponent(a.id);
    const needsAck=a.requires_ack&&!a.is_acknowledged;
    const mark=a.is_read?'':`<button class="${needsAck?'text-btn':'small-btn'}" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
@@ -176,13 +179,19 @@
     <p class="announcement-body">${escapeHtml(a.body)}</p>
     <div class="announcement-actions">${ack}${mark}${admin}</div>
    </article>`;
-  }).join('');
+  });
+  const visibleCount=5,recent=rows.slice(0,visibleCount).join(''),olderRows=rows.slice(visibleCount);
+  const expandOlder=older?.open||f.items.slice(visibleCount).some(a=>a.id===f.focusedAnnouncementId||(restoreFocus&&focusedRow.id==='announcement-'+encodeURIComponent(a.id)));
+  list.innerHTML=recent+(olderRows.length?
+   `<details id="olderAnnouncements" class="hub-details"${expandOlder?' open':''}><summary>Older announcements (${olderRows.length})</summary><div class="older-announcement-list">${olderRows.join('')}</div></details>`:'');
   f.renderedAnnouncements=signature;
   list.scrollTop=scroll;
   if(restoreFocus){
    const row=document.getElementById(focusedRow.id);
    const control=action&&row?[...row.querySelectorAll('[data-ann-action]')].find(button=>button.dataset.annAction===action):null;
    (control||row)?.focus({preventScroll:true});
+  }else if(restoreOlderFocus){
+   list.querySelector('#olderAnnouncements>summary')?.focus({preventScroll:true});
   }
  }
  function resetEditor(){
@@ -231,13 +240,17 @@
      <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(dateTimeString(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
   }catch(error){if(version===sessionVersion&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
+ function closeReport(){
+  f.reportRevision++;
+  $('acknowledgmentsReport').classList.add('hidden');
+  $('acknowledgmentsReportContent').replaceChildren();
+ }
  function onLock(){
   f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesRequest=null;f.pending=0;
-  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
+  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsList').hidden=false;$('announcementsMessage').textContent='';
-  $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
-  $('acknowledgmentsReport').classList.add('hidden');resetEditor();
+  $('rulesStatus').textContent='';closeReport();resetEditor();
   alertDialog.close();
  }
  function openLinkedAnnouncement(){
@@ -270,7 +283,7 @@
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
- $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
+ $('acknowledgmentsClose').addEventListener('click',closeReport);
  function clearAnnouncementFocus(){
   if(f.focusedAnnouncementId){
    f.announcementRevision++;f.announcementRequest=null;
@@ -282,7 +295,8 @@
  alertDialog.addEventListener('close',()=>{
   if(alertDialog.open)return;
   clearAnnouncementFocus();
-  f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();
+  const older=$('olderAnnouncements');if(older)older.open=false;
+  closeReport();
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
 
@@ -321,7 +335,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
+ window.TMCContent={onRender,onLock,onResources,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

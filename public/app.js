@@ -121,6 +121,7 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
  for(const item of $('app').querySelectorAll('[data-admin-only]'))item.hidden=!state.admin;
  const rosterAllowed=Boolean(canAccessRoster());
+ if(!rosterAllowed&&$('personDialog').open){clearPersonMembership();$('personDialog').close();}
  for(const group of $('app').querySelectorAll('[data-management-group]')){
   const membership=group.parentElement.querySelector('[data-membership-group]');
   if(rosterAllowed||state.admin){if(group.nextElementSibling!==membership)membership.before(group);}
@@ -426,7 +427,7 @@ function clearPrivateData(){
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
- $('peopleSearch').value='';
+ $('peopleSearch').value='';$('clearPeopleSearch').classList.add('hidden');
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
  resetTaskHistory();
@@ -442,7 +443,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -916,6 +917,7 @@ function render(){
   if(selected)leaders.setAttribute('aria-labelledby',tab.id);
  }
  const query=personSearchText($('peopleSearch').value);
+ $('clearPeopleSearch').classList.toggle('hidden',!$('peopleSearch').value);
  let matchedPeople=false;
  const people=state.people.filter(person=>{
   if((state.mineOnly||profileOnly)&&!same(person.id,state.personId))return false;
@@ -1070,14 +1072,22 @@ function updatePersonVisitStats(p){
  const text=visible?'Portal visits: '+(p.portal_visit_count??0)+' | Last visit: '+(p.portal_activity_at?dateTimeString(p.portal_activity_at):'Not recorded'):'';
  if(stats.textContent!==text)stats.textContent=text;
 }
-let personEditorRevision=0;
+let personEditorRevision=0,personMembershipOriginal=null;
+function clearPersonMembership(){personMembershipOriginal=null;$('personMemberSince').value='';$('personRecognition').value='';}
 function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
 }
-function openPerson(p=null){
- if(!state.admin||!authenticated())return;
+function openPerson(p=null,membership=null){
+ if(!authenticated()||(!state.admin&&(!membership||!canAccessRoster())))return;
  personEditorRevision++;
  $('personForm').reset();
+ const account=$('personAccountFields'),details=$('personMembershipFields');
+ account.disabled=!state.admin;account.classList.toggle('hidden',!state.admin);
+ personMembershipOriginal=membership;
+ $('personForm').querySelector('button[type=submit]').disabled=false;
+ details.classList.toggle('hidden',!membership);details.open=Boolean(membership&&!state.admin);
+ $('personMemberSince').required=Boolean(membership?.member_since);$('personMemberSince').value=membership?.member_since||'';$('personMemberSince').max=new Date().toISOString().slice(0,10);
+ $('personRecognition').value=membership?.recognition_note||'';
  clearActivationCode();
  $('personAccountControls').classList.toggle('hidden',!p);
  $('issueActivation').classList.toggle('hidden',!p||p.has_password!==false||p.is_active===false);
@@ -1090,7 +1100,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  $('personFirstName').value=lastSpace<0?personName:personName.slice(0,lastSpace);
  $('personLastName').value=lastSpace<0?'':personName.slice(lastSpace+1);
  $('personLastName').required=!p||lastSpace>=0;
- $('personError').textContent='';$('personHeading').textContent=p?'Edit person · #'+p.id:'Add person';
+ $('personError').textContent='';$('personHeading').textContent=!state.admin?'Edit membership - '+p.name:p?'Edit person · #'+p.id:'Add person';
  $('passwordOptional').textContent='(optional)';$('personPassword').required=false;
  $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Changing it signs the person out.':'Leave blank to activate the account with a one-time code later.';
  $('personAdmin').checked=Boolean(p?.is_admin);
@@ -1110,13 +1120,14 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
- personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();$('personFirstName').focus();
+ personAreaFields();$('deletePerson').classList.toggle('hidden',!p);$('personDialog').showModal();(state.admin?$('personFirstName'):$('personMemberSince')).focus();
 }
 function personAreaFields(){const other=$('personPortalType').value==='other';$('leadershipRoleFields').classList.toggle('hidden',other);$('otherLabelFields').classList.toggle('hidden',!other);}
 function updatePersonRolesSummary(){
  const count=$('personRoles').querySelectorAll('input:checked').length;
  $('personRolesSummary').textContent=count?count+' selected':'Optional';
 }
+$('personMembershipFields').addEventListener('invalid',()=>$('personMembershipFields').open=true,true);
 $('personPortalType').addEventListener('change',personAreaFields);
 $('personRoles').addEventListener('change',updatePersonRolesSummary);
 $('issueActivation').addEventListener('click',async()=>{
@@ -1177,7 +1188,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
  const bounds=d.getBoundingClientRect();
  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
- $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearActivationCode();$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
@@ -1350,11 +1361,11 @@ function renderResourcePath(){
    const separator=document.createElement('span');separator.className='separator';
    separator.innerHTML='<svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>';separator.setAttribute('aria-hidden','true');nav.append(separator);
   }
-  const current=index===path.length-1;
-  const item=document.createElement(current?'span':'button');
+  const item=document.createElement('button');
+  item.type='button';item.className='text-btn';
   item.textContent=index?folder.name:resources.scope==='admin'?'Admin-only resources':'Shared resources';
-  if(current)item.setAttribute('aria-current','location');
-  else{item.type='button';item.className='text-btn';item.dataset.resourceFolder=index?folder.id:'';}
+  if(index===path.length-1){item.disabled=true;item.setAttribute('aria-current','location');}
+  else item.dataset.resourceFolder=index?folder.id:'';
   nav.append(item);
  });
 }
@@ -2586,9 +2597,38 @@ $('accountMenuButton').addEventListener('click',()=>{
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
 $('addTask').addEventListener('click',()=>openTask());
-$('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const name=[$('personFirstName').value.trim(),$('personLastName').value.trim()].join(' ');
- if(name.length>100||!$('personFirstName').value.trim()||(!$('personLastName').value.trim()&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
- const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated()){await reload();window.TMCHub?.refreshRoster();}notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('personForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('personId').value;
+ if(b.disabled||!authenticated()||(!state.admin&&(!personMembershipOriginal||!canAccessRoster())))return;
+ const version=sessionVersion,revision=personEditorRevision,admin=state.admin;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&$('personDialog').open&&$('personId').value===id;
+ const changesOwnPassword=admin&&!!id&&same(id,state.personId)&&!!$('personPassword').value;
+ b.disabled=true;$('personError').textContent='';
+ try{
+  const membership={};
+  if(personMembershipOriginal){
+   const date=$('personMemberSince').value,recognition=$('personRecognition').value.trim();
+   if(!date&&personMembershipOriginal.member_since)throw Error('Enter a membership start date.');
+   if(date&&date!==(personMembershipOriginal.member_since||''))membership.member_since=date;
+   if(recognition!==(personMembershipOriginal.recognition_note||''))membership.recognition_note=recognition;
+  }
+  if(admin){
+   const name=[$('personFirstName').value.trim(),$('personLastName').value.trim()].join(' ');
+   if(name.length>100||!$('personFirstName').value.trim()||(!$('personLastName').value.trim()&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
+   const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
+   const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
+   if($('personPassword').value)body.password=$('personPassword').value;
+   if(Object.keys(membership).length)body.membership=membership;
+   await api(id?'/api/people/'+id:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});
+  }else if(Object.keys(membership).length)await api('/api/hub/members/'+id,{method:'PATCH',body:JSON.stringify(membership)});
+  if(!current())return;
+  $('personPassword').value='';$('personDialog').close();
+  if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}
+  else if(admin){await refreshSession();if(authenticated()){await reload();window.TMCHub?.refreshRoster();}notice(id?'Person updated.':'Person added.');}
+  else {await window.TMCHub?.refreshRoster();if(version===sessionVersion)notice('Membership details saved.');}
+ }catch(err){if(current())showError('personError',err);}finally{if(current()||!$('personDialog').open)b.disabled=false;}
+});
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();window.TMCHub?.refreshRoster();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
@@ -2767,6 +2807,10 @@ function showMyTasks(upcoming=false){
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
 $('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
+$('clearPeopleSearch').addEventListener('click',()=>{
+ if(!authenticated())return;
+ const search=$('peopleSearch');search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();
+});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  memberAssignmentFilter=null;
@@ -3121,7 +3165,6 @@ document.addEventListener('click',event=>{
   else $('tourResumeButton').click();
  }
  else if(install)openInstallHome(install);
- else if(event.target.closest('[data-member-overview]'))openAdminMemberDashboard(event.target.closest('[data-member-overview]').dataset.memberOverview);
  else if(event.target.closest('[data-dismiss-install]')){
   const promo=event.target.closest('[data-install-recommendation]');
   hideInstallRecommendation();

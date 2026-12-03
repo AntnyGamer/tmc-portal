@@ -94,11 +94,12 @@ function createServerMetrics(){
    const info=await statfs(os.tmpdir());
    disk={totalBytes:info.blocks*info.bsize,availableBytes:info.bavail*info.bsize};
   }catch{}
-  const now=Date.now(),recent=samples.filter(item=>item.at>now-WEEK*MINUTE);
+  const now=Date.now(),cutoff=now-WEEK*MINUTE,recent=[];
+  for(const item of samples)if(item.at>cutoff)recent.push(item.value);
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
    processRssBytes:process.memoryUsage.rss(),disk,network,
-   cpuPercent:lastSample,cpuP95:percentile(recent.map(item=>item.value),0.95),
+   cpuPercent:lastSample,cpuP95:percentile(recent,0.95),
    cpuSampleCount:recent.length,observedMinutes:Math.min(WEEK,Math.floor((now-started)/MINUTE)),
    eventLoopP95Ms:delay&&delay.count?Math.round(delay.percentile(95)/1e5)/10:null,
    uptimeSeconds:Math.floor(process.uptime())

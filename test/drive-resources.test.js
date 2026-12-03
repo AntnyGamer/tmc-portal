@@ -464,7 +464,7 @@ test('orphan cleanup removes old matching media only within the authorized resou
  assert.ok(!deleted.includes(outOfScope.id));
 });
 
-test('compatible video and poster ignore mismatched files',async()=>{
+test('video preview cleanup ignores mismatched files',async()=>{
  const checksum='b'.repeat(32),source={
   id:FILE,name:'Recording.mp4',mimeType:'video/mp4',parents:[FOLDER],size:'30000000',
   md5Checksum:checksum,videoMediaMetadata:{durationMillis:'3000'}
@@ -475,7 +475,9 @@ test('compatible video and poster ignore mismatched files',async()=>{
   mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
  const wrongParent={...poster,id:'bad_parent_123456',parents:['outside_folder_12345']};
  const wrongType={...poster,id:'bad_type_1234567',mimeType:'application/pdf'};
+ const deleted=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
+  if(opts.method==='DELETE'){deleted.push(opts.url.split('/').at(-1));return {data:null};}
   if(opts.url.endsWith('/'+FILE)){
    return {data:source};
   }
@@ -489,10 +491,10 @@ test('compatible video and poster ignore mismatched files',async()=>{
   }
   throw Error('Unexpected Drive request');
  }});
- const result=await drive.videoPreviewInfo(FILE);
+ const result=await drive.videoSourceInfo(FILE);
  assert.equal(result.preferCompatible,true);
- assert.equal(result.playback.id,OTHER);
- assert.equal(result.poster.id,poster.id);
+ await drive.deletePreparedVideoAssets(result.source);
+ assert.deepEqual(deleted,[OTHER,poster.id]);
 });
 
 test('cleanup also deletes a standalone poster after its MP4 was already removed',async()=>{
@@ -523,8 +525,9 @@ test('video asset lookup follows partial Drive pages and ignores mismatched meta
  const poster={id:'poster_preview_12346',name:previewAssetName(FILE,checksum,'jpg'),
   mimeType:'image/jpeg',parents:[FOLDER],size:'12000'};
  let pages=0;
+ const deleted=[];
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
-  if(opts.url.endsWith('/'+FILE))return {data:source};
+  if(opts.method==='DELETE'){deleted.push(opts.url.split('/').at(-1));return {data:null};}
   if(opts.url==='https://www.googleapis.com/drive/v3/files'&&opts.params?.q){
    assert.ok(opts.params.fields.includes('nextPageToken'));
    if(!opts.params.pageToken){
@@ -537,9 +540,8 @@ test('video asset lookup follows partial Drive pages and ignores mismatched meta
   }
   throw Error('Unexpected Drive request');
  }});
- const result=await drive.videoPreviewInfo(FILE);
- assert.equal(result.playback.id,mp4.id);
- assert.equal(result.poster.id,poster.id);
+ await drive.deletePreparedVideoAssets(source);
+ assert.deepEqual(deleted,[mp4.id,poster.id]);
  assert.equal(pages,2,'the first partial page must not hide the valid poster');
 });
 

@@ -57,17 +57,11 @@ function requireManager(area) {
  return (req, res, next) => canManage(req.user, area) ? next() : next(problem('You do not have permission to manage this section.', 403));
 }
 
-async function transaction(pool, user, work, area) {
+async function withTransaction(pool, work) {
  const db = await pool.connect();
  try {
   await db.query('BEGIN');
-  const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, roles,
-   portal_type AS "gateType" FROM people WHERE id=$1 AND credential_version=$2
-   AND is_active AND password_hash IS NOT NULL FOR SHARE`, [user.personId, user.version]);
-  if (!actor) throw problem('Please sign in again.', 401);
-  actor.level = actor.is_admin ? 'admin' : 'member';
-  if (area && !canManage(actor, area)) throw problem('You do not have permission to manage this section.', 403);
-  const result = await work(db, actor);
+  const result = await work(db);
   await db.query('COMMIT');
   return result;
  } catch (error) {
@@ -76,6 +70,18 @@ async function transaction(pool, user, work, area) {
  } finally {
   db.release();
  }
+}
+
+function transaction(pool, user, work, area) {
+ return withTransaction(pool, async db => {
+  const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, roles,
+   portal_type AS "gateType" FROM people WHERE id=$1 AND credential_version=$2
+   AND is_active AND password_hash IS NOT NULL FOR SHARE`, [user.personId, user.version]);
+  if (!actor) throw problem('Please sign in again.', 401);
+  actor.level = actor.is_admin ? 'admin' : 'member';
+  if (area && !canManage(actor, area)) throw problem('You do not have permission to manage this section.', 403);
+  return work(db, actor);
+ });
 }
 
 function isoDate(value, label) {
@@ -111,5 +117,5 @@ function zonedInstant(value, zone, occurrence = 'earlier') {
  return new Date(occurrence === 'later' ? matches.at(-1) : matches[0]);
 }
 
-module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
+module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, withTransaction, transaction, isoDate, zonedInstant,
  publicCalendarFeed, PUBLIC_CALENDAR_PATH};

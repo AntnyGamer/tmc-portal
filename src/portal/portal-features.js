@@ -3,6 +3,7 @@
 // The database is authoritative: announcement visibility and acknowledgments
 // are never inferred from client-side controls, Drive links, or the sign-in directory.
 const {schema:memberContentSchema,registerMemberContent}=require('./member-content');
+const {problem:bad}=require('./member-hub-common');
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_announcements (
   id BIGSERIAL PRIMARY KEY,
@@ -50,7 +51,6 @@ const schema=`
 
 `;
 
-function bad(message,status=400){return Object.assign(Error(message),{status});}
 function validateAnnouncement(body){
  const title=typeof body?.title==='string'?body.title.trim():'';
  const text=typeof body?.body==='string'?body.body.trim():'';
@@ -79,7 +79,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
  }
  async function findVisibleAnnouncement(user,id){
-  const {rows}=await pool.query(`SELECT id::text,requires_ack,revision
+  const {rows}=await pool.query(`SELECT requires_ack,revision
    FROM portal_announcements WHERE id=$1 AND archived=FALSE
    AND ($2::boolean OR audience='all' OR audience=$3::text)`,[id,user.level==='admin',user.gateType]);
   if(!rows.length)throw bad('Announcement not found.',404);
