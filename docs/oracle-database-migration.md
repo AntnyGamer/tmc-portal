@@ -1,4 +1,4 @@
-# Oracle PostgreSQL migration and encrypted R2 backups
+# Oracle PostgreSQL migration and encrypted Drive backups
 
 This is an operator runbook, not an assertion that production has been migrated.
 Do not change the live database connection until the restore and backup gates below
@@ -17,52 +17,52 @@ Leave PostgreSQL resource settings conservative initially; tune after real
 measurements rather than allocating memory solely to avoid idle reclamation.
 
 ## Independent backup storage
-Use a private Cloudflare R2 Standard bucket, with public access disabled, a
-bucket-scoped Object Read & Write token, and a lifecycle rule expiring objects
-under the backup prefix after 30 days. Check account-wide storage and request
-usage against the free-tier allowance before activating. OCI Object Storage is
-also off-instance, but R2 avoids coupling both primary storage and backups to
-one provider. Do not use Google Drive.
+Use a dedicated private folder in The Moral Coalition's Google Drive, separate
+from portal resource folders. The uploader checks that the TMC Google account
+is the sole owner and the folder is unshared before each upload. It uses the
+existing authorized-user Drive OAuth connection, stored in a root-only
+credential file and passed to the service using systemd LoadCredential.
+Do not commit credentials, dump files, or recovery keys to Git.
 
-On a separate trusted machine, generate a GPG recovery key with encryption
-capability. Export only the public key to Oracle. Keep the secret key and
-passphrase securely off the VM, with a tested secondary recovery copy. Never put
-them in GitHub, logs, or chat. Separately preserve the portal's deployment
-configuration and secrets in an encrypted off-instance recovery copy; a
-PostgreSQL dump alone does not restore the application or its session key.
+The GPG private recovery key and passphrase remain on the trusted recovery
+computer, with a separately secured secondary copy recommended. Import only
+the public key on Oracle. Store the encryption key fingerprint in
+/etc/tmc-backup/recipient. Separately preserve the portal deployment settings
+and secrets off-instance in an encrypted recovery copy; a database archive
+alone cannot restore the application or its session key.
 
-Create an unprivileged system account tmc-backup. Install the PostgreSQL 18
-client, GnuPG, rclone and util-linux. Set up /var/lib/tmc-backup/gnupg (0700)
-owned by that account and import the public recovery key there. Configure a
-named rclone S3 remote for Cloudflare R2 using its account endpoint and scoped
-credentials. Store the rclone config and PostgreSQL service configuration under
-/etc/tmc-backup with access limited to root and the backup service account.
-Use a dedicated database backup role with CONNECT and read permissions on all
-portal tables and sequences; verify a complete dump works, including any
-future schema changes. Keep the database password in a service-owned 0600
-PGPASSFILE, not in an argument or repository.
+The backup service runs as tmc_backup, a dedicated unprivileged OS and
+PostgreSQL role. Use local peer authentication, CONNECT and read-only access
+to the target database, USAGE on the schema and SELECT on all tables and
+sequences, including future tables via default privileges. No password is
+needed for the backup role. The database selector in /etc/tmc-backup/database
+must be either tmc_portal_rehearsal or tmc_portal. Do not leave any SSH
+authorized key for this account.
 
-Example /etc/tmc-backup/backup.env (replace placeholders locally):
-```ini
-PGSERVICE=tmc-backup
-PGSERVICEFILE=/etc/tmc-backup/pg_service.conf
-PGPASSFILE=/etc/tmc-backup/pgpass
-BACKUP_RECIPIENT_FINGERPRINT=FULL_RECOVERY_PUBLIC_KEY_FINGERPRINT
-BACKUP_RCLONE_CONFIG=/etc/tmc-backup/rclone.conf
-BACKUP_REMOTE=r2:private-bucket/postgresql
-```
+Install scripts/ops/backup-postgres.sh and scripts/ops/backup-drive.cjs
+under /opt/tmc-backup, root-owned, and the systemd service and timer under
+/etc/systemd/system. Configure BACKUP_DRIVE_FOLDER in
+/etc/tmc-backup/backup.env and securely provision /etc/tmc-backup/drive-auth.json
+from the portal's existing owner OAuth credentials. Do not expose credentials
+in output or shell history. Configure the public GPG keyring in
+/var/lib/tmc-backup/gnupg, owned by tmc_backup.
 
-Install scripts/ops/backup-postgres.sh as root-owned
-/opt/tmc-backup/backup-postgres.sh. Install the two unit files from ops/systemd
-under /etc/systemd/system. Run systemctl daemon-reload and start the service
-manually before enabling its timer. The service uses a private systemd runtime directory for dump scratch files,
-which is removed when the service stops (including after a crash). Check that
-its filesystem has room for a complete compressed dump before starting. A successful service exit means a dump was
-encrypted, uploaded and the exact encrypted bytes were downloaded and compared.
-It does not establish that the recovery key or full restoration works. Verify
-an actual restore before enabling automatic backups. Check the timer and service
-journal for failures; monitor backup freshness externally. Set the timer only
-after the manual backup succeeds and verify it runs on schedule.
+The service streams a consistent compressed pg_dump directly into GPG,
+without writing a plaintext dump to disk. It uploads only the ciphertext,
+downloads it and verifies the exact bytes, then permanently deletes backups
+older than 15 days. Deletion is restricted to verified owned, unshared,
+tagged archive files in the dedicated folder; metadata is rechecked
+immediately before each delete. A rehearsal backup cannot expire production
+backups. Unrelated files are never selected. Failed upload or readback
+prevents rotation. The uploader caps each archive at 16 MiB and fails
+closed if the limit is reached; monitor size and adjust after review.
+
+Run systemctl daemon-reload and manually start tmc-db-backup.service before
+enabling tmc-db-backup.timer. A successful service exit verifies the encrypted
+upload, not decryptability; rehearse recovery separately. The timer runs every
+six hours with 15-day retention (roughly 30 MB at the observed archive size).
+Monitor timer failures and backup freshness externally. Keep the existing
+Neon source intact until the independent recovery and migration gates pass.
 
 ## Restore rehearsal and cutover
 1. Confirm actual instance identity, SSH host key, operating system, free disk,
@@ -103,6 +103,4 @@ after the manual backup succeeds and verify it runs on schedule.
 - https://www.postgresql.org/download/linux/ubuntu/
 - https://www.postgresql.org/docs/18/app-pgdump.html
 - https://www.postgresql.org/docs/18/app-pgrestore.html
-- https://developers.cloudflare.com/r2/pricing/
-- https://developers.cloudflare.com/r2/buckets/object-lifecycles/
-- https://rclone.org/s3/#cloudflare-r2
+- https://developers.google.com/drive/api/reference/rest/v3/files/delete
