@@ -17,6 +17,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword}=require('../server');
 const {queueDeadlineReminders}=require('../src/portal/task-notifications');
+const {advanceTaskCycles}=require('../src/portal/task-cycles');
 
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
@@ -57,6 +58,9 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
   await t.test('the scheduled reset archives the total exactly once and rejects old counts',async()=>{
    const oldVersion=(await row(id)).progress_version;
    await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '7 days 1 second',repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);
+   await advanceTaskCycles(database);
+   const background=await row(id);assert.equal(background.progress_count,0);assert.equal(background.progress_version,oldVersion+1);
+   assert.ok(new Date(background.repeat_at)>new Date(),'maintenance advances the cycle without a page request');
    const reset=await request('/api/overview?active=1','GET',undefined,member);assert.equal(reset.status,200);const task=reset.body.tasks.find(task=>task.id===id);assert.equal(task.progress_count,0);assert.equal(task.progress_version,oldVersion+1);assert.ok(new Date(task.repeat_at)>new Date());assert.equal(task.has_history,true);
    assert.equal((await request(`/api/tasks/${id}/progress`,'PATCH',{progress_count:20,progress_version:oldVersion},member)).status,409);
    await Promise.all(Array.from({length:3},()=>request('/api/overview?active=1','GET',undefined,member)));

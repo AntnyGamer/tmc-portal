@@ -1105,9 +1105,29 @@
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
+  const host=data.serverMetrics;
+  const gb=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':null;
+  const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':null;
+  const hostRows=host?[
+   ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
+   ['CPU 95th percentile (up to 7 days)',percent(host.cpuP95)],['CPU samples',host.cpuSampleCount],
+   ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
+   ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
+   ['Estimated system RAM used',host.memoryTotalBytes>0&&Number.isFinite(host.memoryAvailableBytes)?percent(100*(1-host.memoryAvailableBytes/host.memoryTotalBytes)):null],
+   ['Network receive (last sample)',Number.isFinite(host.network?.receiveMbps)?host.network.receiveMbps+' Mbps':null],
+   ['Network send (last sample)',Number.isFinite(host.network?.sendMbps)?host.network.sendMbps+' Mbps':null],
+   ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
+   ['Temporary volume capacity',gb(host.disk?.totalBytes)],
+   ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
+   ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
+  ]:[];
+  const backup=data.databaseBackup,reservation=data.memoryReservation;
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
    '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
+   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate; network throughput is summed across non-loopback interfaces, and CPU history is held in memory since the last process restart. Oracle Cloud metrics are authoritative for reclamation decisions.</p>':'')+
+   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours. Overdue means no verified backup for more than four hours.</p>':'')+
+   (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+'<p class="muted">Optional artificial allocation, not a performance improvement. It may not prevent cloud reclamation. Memory is released under pressure; the portal takes priority.</p>'+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">This host does not support the reservation.</p>'):'')+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
@@ -1376,6 +1396,14 @@
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
   if(code==='retry-page')return open(view,focused,true,value==='expand');
   if(code==='rsvp')return saveEventResponse(id,value,target);
+  if(code==='memory-reservation'&&state.admin&&view==='diagnostics'&&data?.memoryReservation){
+   const token=revision,version=sessionVersion;
+   if(!['on','off'].includes(value))return;
+   if(value==='on'&&!window.confirm('Enable artificial RAM reservation? This consumes resources without improving portal performance and may not prevent Oracle reclamation.'))return;
+   await request('diagnostics/memory-reservation','PATCH',{enabled:value==='on'});
+   if(fresh(token,version)&&state.admin)await open('diagnostics');
+   return;
+  }
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');

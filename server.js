@@ -20,6 +20,9 @@ const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/porta
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth}=require('./src/portal/integration-health');
+const {createServerMetrics}=require('./src/portal/server-metrics');
+const {createMemoryReservation}=require('./src/portal/memory-reservation');
+const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -30,6 +33,7 @@ const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
 const {createVideoViewRegistry,validViewId}=require('./src/video/video-viewing');
 const {serveVideo}=require('./video-worker/index.mjs');
+const {createLocalVideoStore,sendLocalVideo}=require('./src/video/local-video-store');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -358,6 +362,10 @@ async function initializeDatabase(){await pool.query(`
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
  ${WIX_MEMBERSHIP_SCHEMA}
+ CREATE TABLE IF NOT EXISTS portal_host_settings (
+  owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  memory_reservation_enabled BOOLEAN NOT NULL DEFAULT FALSE
+ );
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  CREATE TABLE IF NOT EXISTS portal_sessions (
@@ -473,6 +481,27 @@ app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 // Diagnostics are demand-driven, shared across administrators and cached in memory.
+const serverMetrics=createServerMetrics();
+const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
+const memoryReservation=createMemoryReservation();
+const isHostOwner=user=>Boolean(hostOwnerId&&user?.level==='admin'&&user.personId===hostOwnerId);
+let reservationSync=Promise.resolve();
+function syncMemoryReservation(){
+ reservationSync=reservationSync.catch(()=>{}).then(async()=>{
+  if(!hostOwnerId){memoryReservation.setEnabled(false);return;}
+  try{
+   const {rows}=await pool.query(`SELECT s.memory_reservation_enabled FROM portal_host_settings s
+    JOIN people p ON p.id=s.owner_person_id
+    WHERE p.id=$1 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL`,[hostOwnerId]);
+   memoryReservation.setEnabled(rows[0]?.memory_reservation_enabled===true);
+  }catch(error){
+   memoryReservation.setEnabled(false);
+   console.error('Memory reservation setting unavailable:',error.code||error.name);
+  }
+ });
+ return reservationSync;
+}
+
 const integrationHealth=createIntegrationHealth(()=>{
  const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
@@ -495,12 +524,27 @@ const integrationHealth=createIntegrationHealth(()=>{
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
-  body.integrationHealth=await integrationHealth();
+  [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
+  if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
   // Preserve the configuration-only response for already-open, older portal tabs.
   body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
  }
  res.json(body);
 });
+app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ if(!isHostOwner(req.user))return res.status(403).json({error:'Portal owner access required.'});
+ const enabled=req.body?.enabled;
+ if(typeof enabled!=='boolean')return res.status(400).json({error:'Choose on or off.'});
+ if(enabled&&!memoryReservation.snapshot().supported)return res.status(503).json({error:'RAM reservation is not supported on this host.'});
+ const result=await adminWrite(req.user,async client=>{
+  await client.query(`INSERT INTO portal_host_settings(owner_person_id,memory_reservation_enabled) VALUES($1,$2)
+   ON CONFLICT(owner_person_id) DO UPDATE SET memory_reservation_enabled=EXCLUDED.memory_reservation_enabled`,[hostOwnerId,enabled]);
+  await recordActivity(client,req.user,'Server settings','Artificial RAM reservation',enabled?'Enabled':'Disabled');
+  return {status:200,body:{ok:true}};
+ });
+ if(result.status===200)await syncMemoryReservation();
+ res.status(result.status).json(result.status===200?{...result.body,memoryReservation:memoryReservation.snapshot()}:result.body);
+}catch(error){next(error);}});
 app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){
@@ -1357,9 +1401,11 @@ async function sendResourceStream(req,res,next,mode){
 // are ever put into a browser response.
 function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='legacy',hasPoster=false){
  const relative=(id,mode)=>'/api/resources/'+encodeURIComponent(id)+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+encodeURIComponent(viewId));
- const directWatchUrl=relative(playback.id,'watch');
- const compatibility={compatible:playback.id!==file.id,prepareFirst,
-  ...(hasPoster?{posterUrl:'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
+ const localPath=asset=>'/api/resources/'+encodeURIComponent(file.id)+'/video-local?scope='+scope+
+  '&version='+file.md5Checksum+'&view='+encodeURIComponent(viewId)+'&asset='+asset;
+ const directWatchUrl=playback.local?localPath('video'):relative(playback.id,'watch');
+ const compatibility={compatible:Boolean(playback.local||playback.id!==file.id),prepareFirst,
+  ...(hasPoster?{posterUrl:playback.local?localPath('poster'):'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
  if(!VIDEO_WORKER_AUTH_KEY)
   return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
@@ -1375,6 +1421,12 @@ function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='
 }
 const requestVideoPreparation=createVideoPreparationQueue();
 const videoViews=createVideoViewRegistry();
+const localVideos=createLocalVideoStore();
+const reapLocalVideos=()=>localVideos.reapAbandoned().catch(error=>console.error('Abandoned video cleanup failed:',error.code||error.name));
+void reapLocalVideos();
+const localViewStores=Object.fromEntries(Object.keys(resourceDrives).map(scope=>[scope,{
+ deletePreparedVideoAssets:source=>localVideos.remove(scope,source)
+}]));
 let orphanPurgeAt=0;
 async function purgeOldVideoAssets(){
  const now=Date.now();
@@ -1386,33 +1438,42 @@ async function purgeOldVideoAssets(){
   catch(error){console.error('Stale video cleanup failed:',error.code||error.name);}
  }
 }
-const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();},15*60_000);
+const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();void reapLocalVideos();},15*60_000);
 staleVideoTimer.unref?.();
 
 app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,next)=>{try{
  const viewId=validViewId(req.query.view);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
- const {source,playback,poster,preferCompatible}=await drive.videoPreviewInfo(req.params.id);
+ const {source,preferCompatible}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- await videoViews.remember(scope,drive,source,req.user.sid,viewId);
+ await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
+ const {playback,poster}=localVideos.get(scope,source);
  // A prior server crash can leave orphaned copies. Clean them opportunistically.
  void purgeOldVideoAssets();
- issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&(!playback||!poster),viewId,Boolean(poster));
+ issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&!playback,viewId,Boolean(poster));
 }catch(error){next(error);}});
 
 app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res,next)=>{try{
  const viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
- const {source,playback,poster}=await drive.videoPreviewInfo(req.params.id,true);
+ const {source}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- const key=await videoViews.remember(scope,drive,source,req.user.sid,viewId);
- if(playback&&poster)return issueVideoLinks(req,res,scope,source,playback,false,viewId,true);
+ const key=await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
+ const {playback,poster}=localVideos.get(scope,source);
+ if(playback)return issueVideoLinks(req,res,scope,source,playback,false,viewId,Boolean(poster));
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
  const state=requestVideoPreparation(key,String(req.user.personId),
-  ()=>drive.prepareVideoCopy(source),()=>videoViews.finishWork(key));
+  async()=>{
+   if(!videoViews.hasViewers(key))return;
+   const storage=await localVideos.reserve(source.size);
+   if(!videoViews.hasViewers(key))return;
+   await drive.prepareVideoCopy(source,{
+    ...storage,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
+   });
+  },()=>videoViews.finishWork(key));
  if(state==='queued')videoViews.startWork(key);
  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
@@ -1432,6 +1493,19 @@ app.post('/api/resources/:id/video-close',session,requireMember,(req,res)=>{try{
  videoViews.close(scope,req.params.id,req.user.sid,viewId);
  res.json({ok:true});
 }catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
+
+app.get('/api/resources/:id/video-local',session,requireMember,async(req,res,next)=>{try{
+ const {scope,drive}=resourceContext(req);
+ const {asset,version,view}=req.query;
+ if(!['video','poster'].includes(asset)||typeof version!=='string'||!/^[a-f0-9]{32}$/.test(version)||!validViewId(view))
+  return res.status(400).json({error:'Invalid video preview.'});
+ const {source}=await drive.videoSourceInfo(req.params.id);
+ if(!isVideo(source)||source.md5Checksum!==version||
+  !videoViews.touch(scope,source.id,version,req.user.sid,view))
+  return res.status(404).json({error:'This temporary video preview has expired.'});
+ const assets=localVideos.get(scope,source);
+ await sendLocalVideo(req,res,asset==='video'?assets.playback:assets.poster);
+}catch(error){if(res.headersSent)res.destroy();else next(error);}});
 
 app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
@@ -1453,7 +1527,7 @@ app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,ne
  if(media.body)await pipeline(media.body,res);
  else res.end();
 }catch(error){if(res.headersSent)res.destroy();else next(error);}});
-// This endpoint accepts only authenticated Worker-to-Render requests. It
+// This endpoint accepts only authenticated Worker-to-portal requests. It
 // rechecks the original portal session and Drive folder for every new range.
 app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
  const actual=Buffer.from(req.get('x-tmc-worker-secret')||'');
@@ -1583,30 +1657,56 @@ app.use((err,req,res,next)=>{
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
+ serverMetrics.start();
+ const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;
+ reservationTimer?.unref();
+ if(hostOwnerId)void syncMemoryReservation();
  const stopCalendarSync=startGoogleCalendarSync(pool);
  const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
+ let resourceScanRunning=false,stopping=false;
+ async function resourceScanTick(){
+  if(resourceScanRunning||stopping)return;
+  resourceScanRunning=true;
+  try{
+   for(const [scope,drive] of Object.entries(resourceDrives)){
+    if(stopping)break;
+    if(!drive.enabled())continue;
+    try{await resourceRecency.recentCount(scope);}
+    catch(error){console.error('Background resource scan failed:',error.code||error.name);}
+   }
+  }finally{resourceScanRunning=false;}
+ }
+ let resourceScanTimer;
+ async function scheduleResourceScan(){
+  await resourceScanTick();
+  if(!stopping){resourceScanTimer=setTimeout(scheduleResourceScan,5*60_000);resourceScanTimer.unref();}
+ }
+ resourceScanTimer=setTimeout(scheduleResourceScan,10000);resourceScanTimer.unref();
  let remindersRunning=false;
  async function reminderTick(){
-  if(remindersRunning)return;
+  if(remindersRunning||stopping)return;
   remindersRunning=true;
   try{
-   await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
-   await sendPendingPushes(pool);
+   await advanceTaskCycles(pool);
+   if(pushAvailable()||emailAvailable()){
+    await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
+    await sendPendingPushes(pool);
+   }
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
  }
- const reminderTimer=pushAvailable()||emailAvailable()?setInterval(reminderTick,60_000):null;
- reminderTimer?.unref();
- if(reminderTimer)setTimeout(reminderTick,5000).unref();
+ const reminderTimer=setInterval(reminderTick,60_000);
+ reminderTimer.unref();
+ const initialReminder=setTimeout(reminderTick,5000);initialReminder.unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(emailTick,2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

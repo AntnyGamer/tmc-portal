@@ -6,7 +6,7 @@ const {UserRefreshClient}=require('google-auth-library');
 const {MEMBER_UPLOAD_BYTES,LEADERSHIP_UPLOAD_BYTES,checkUploadSize}=require('./resource-upload');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('../video/video-tickets');
 const {serveVideo}=require('../../video-worker/index.mjs');
-const {MAX_SOURCE_BYTES,prepareVideo,preparePoster}=require('../video/video-preparation');
+const {MAX_SOURCE_BYTES,prepareVideo}=require('../video/video-preparation');
 
 // Each instance is restricted to one explicit folder: shared or admin-only.
 // Never set either folder to the unrestricted "TMC Files" parent, which contains donor records.
@@ -288,13 +288,17 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const [playback,poster]=await findVideoAssets(source,['mp4','jpg']);
   return {playback,poster};
  }
- async function videoPreviewInfo(id,forceCompatible=false){
+ async function videoSourceInfo(id){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
   const duration=Number(source.videoMediaMetadata?.durationMillis);
   const video=isVideo(source);
   const preferCompatible=video&&duration>0&&Number(source.size)*8000/duration>16_000_000&&
    Number(source.size)<=MAX_SOURCE_BYTES&&/^[a-f0-9]{32}$/.test(source.md5Checksum||'');
-  const playable=video&&(forceCompatible||preferCompatible);
+  return {source,preferCompatible};
+ }
+ async function videoPreviewInfo(id,forceCompatible=false){
+  const {source,preferCompatible}=await videoSourceInfo(id);
+  const playable=isVideo(source)&&(forceCompatible||preferCompatible);
   const {playback,poster}=playable?await findVideoPreviewAssets(source):{playback:null,poster:null};
   return {source,preferCompatible,playback,poster:playback?poster:null};
  }
@@ -343,17 +347,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
   if(bytesRead!==chunk.length)throw failure('The file could not be read.');
  }
- async function uploadVideoAsset(source,localPath,extension,signal){
-  const name=previewAssetName(source.id,source.md5Checksum,extension);
-  const mimeType=extension==='mp4'?'video/mp4':'image/jpeg';
-  const input=await open(localPath,'r');
-  try{
-   const {size}=await input.stat();
-   if(!size||extension==='jpg'&&size>MAX_THUMBNAIL_BYTES)throw failure('The prepared file has an invalid size.');
-   await uploadResumable({name,mimeType,parents:source.parents},size,(chunk,offset)=>readFileChunk(input,chunk,offset),signal);
-  }finally{await input.close();}
- }
- async function prepareVideoCopy(original){
+ async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes}){
   async function currentSource(){
    const source=await checkedMetadata(original.id,',md5Checksum');
    if(!isVideo(source)||source.md5Checksum!==original.md5Checksum||source.parents[0]!==original.parents[0])
@@ -366,23 +360,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    if(!response.ok||!response.body){await discard(response.body);throw failure(message);}
    return response.body;
   }
-  async function publishPreparedAsset(localPath,extension,signal){
-   const current=await currentSource();
-   if(!await findVideoAsset(current,extension))await uploadVideoAsset(current,localPath,extension,signal);
-  }
   const source=await currentSource();
-  const {playback:prior,poster}=await findVideoPreviewAssets(source);
-  if(prior){
-   if(poster)return;
-   await preparePoster(prior,{
-    download:signal=>downloadForPreparation(prior,'The playable copy cannot be read.',signal),
-    publish:publishPreparedAsset
-   });
-   return;
-  }
   await prepareVideo(source,{
+   workspace,maxOutputBytes,
    download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
-   publish:publishPreparedAsset
+   publish:async(localPath,extension,signal)=>{
+    await currentSource();
+    return publish(localPath,extension,signal);
+   }
   });
  }
  // The original Drive file remains untouched. Preview copies are permanently
@@ -601,6 +586,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoSourceInfo,videoPreviewInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata,safeName};

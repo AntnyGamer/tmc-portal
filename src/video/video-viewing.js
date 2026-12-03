@@ -92,12 +92,17 @@ function createVideoViewRegistry(){
    void cleanup(slot);
   }
  }
+ // Queued work is useful only while at least one unexpired viewer remains.
+ function hasViewers(idKey){
+  const slot=entries.get(idKey),now=Date.now();
+  return Boolean(slot&&[...slot.viewers.values()].some(expiry=>expiry>now));
+ }
  function isActive(scope,id,checksum){
   const slot=entries.get(key(scope,id,checksum));
   return Boolean(slot&&(slot.viewers.size||slot.jobs||slot.deleting));
  }
  const timer=setInterval(sweep,60_000);
  timer.unref?.();
- return {remember,touch,keepAlive,close,startWork,finishWork,sweep,isActive,ORPHAN_AGE_MS};
+ return {remember,touch,keepAlive,close,startWork,finishWork,sweep,hasViewers,isActive,ORPHAN_AGE_MS};
 }
 module.exports={createVideoViewRegistry,validViewId};

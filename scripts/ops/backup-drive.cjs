@@ -1,0 +1,79 @@
+'use strict';
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const {randomUUID,createHash}=require('node:crypto');
+const BASE='https://www.googleapis.com/drive/v3';
+const TAG='tmc-postgres-v1';
+const OWNER='themoralcoalition@gmail.com';
+const MAX=16*1024*1024;
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now=new Date()}){
+ if(!/^[A-Za-z0-9_-]{10,120}$/.test(folder||'')||!['tmc_portal','tmc_portal_rehearsal'].includes(database))throw Error('Invalid backup configuration');
+ if(credentials.type!=='authorized_user'||!credentials.client_id||!credentials.client_secret||!credentials.refresh_token)throw Error('Owner OAuth credentials required');
+ if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>MAX)throw Error('Encrypted archive size outside allowed limits');
+ const tokenResponse=await fetcher('https://oauth2.googleapis.com/token',{
+  method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+  body:new URLSearchParams({client_id:credentials.client_id,client_secret:credentials.client_secret,refresh_token:credentials.refresh_token,grant_type:'refresh_token'})
+ });
+ if(!tokenResponse.ok)throw Error('Drive authorization failed: '+tokenResponse.status);
+ const {access_token:token}=await tokenResponse.json();
+ if(!token)throw Error('Drive authorization failed');
+ async function request(url,options={}){
+  const response=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(60000),
+   headers:{...options.headers,Authorization:'Bearer '+token}});
+  if(!response.ok){await response.body?.cancel().catch(()=>{});throw Error('Drive request failed: '+response.status);}
+  return response;
+ }
+ const query=(url,params)=>url+'?'+new URLSearchParams(params);
+ const identity=await (await request(query(BASE+'/about',{fields:'user(emailAddress),storageQuota(limit,usage)'}))).json();
+ if(identity.user?.emailAddress!==OWNER)throw Error('Wrong Google account');
+ const {limit,usage}=identity.storageQuota||{};
+ if(limit&&Number(limit)-Number(usage)<bytes.length*2)throw Error('Insufficient Drive storage');
+ const parent=await (await request(query(BASE+'/files/'+folder,{fields:'id,mimeType,trashed,shared,ownedByMe,permissions(type,role,emailAddress),capabilities(canAddChildren)'}))).json();
+ if(parent.id!==folder||parent.mimeType!=='application/vnd.google-apps.folder'||parent.trashed||parent.shared!==false||parent.ownedByMe!==true||
+  parent.capabilities?.canAddChildren!==true||parent.permissions?.length!==1||parent.permissions[0].role!=='owner'||parent.permissions[0].emailAddress!==OWNER)
+  throw Error('Backup folder is not exclusively owned by TMC');
+ const name='tmc-'+database+'-'+now.toISOString().replace(/[:.]/g,'-')+'-'+randomUUID()+'.dump.gpg';
+ const boundary='tmc-'+randomUUID();
+ const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database}};
+ const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n'),bytes,Buffer.from('\r\n--'+boundary+'--\r\n')]);
+ const uploaded=await (await request(query('https://www.googleapis.com/upload/drive/v3/files',{uploadType:'multipart',fields:'id,size,parents,sha256Checksum,shared'}),{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();
+ if(!/^[A-Za-z0-9_-]{10,120}$/.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
+  uploaded.parents?.length!==1||uploaded.parents[0]!==folder||uploaded.shared!==false||
+  (uploaded.sha256Checksum&&uploaded.sha256Checksum!==hash(bytes)))throw Error('Drive upload verification failed');
+ const downloaded=await request(query(BASE+'/files/'+uploaded.id,{alt:'media'}));
+ const copy=Buffer.from(await downloaded.arrayBuffer());
+ if(!copy.equals(bytes))throw Error('Encrypted backup readback mismatch');
+ // Only after verified upload: permanently delete our own expired artifacts.
+ // Recheck metadata immediately before deletion; never delete other Drive files.
+ const cutoff=new Date(now.getTime()-15*86400000).toISOString();
+ const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
+ const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith('.dump.gpg')&&Date.parse(item.createdTime)<Date.parse(cutoff);
+ const fields='id,name,parents,appProperties,createdTime,ownedByMe,shared,trashed,mimeType';
+ let pageToken,expired=new Set();
+ do{
+  const result=await (await request(query(BASE+'/files',{q,fields:'nextPageToken,files('+fields+')',pageSize:'100',...(pageToken?{pageToken}:{})}))).json();
+  for(const item of result.files||[]){
+   if(eligible(item))expired.add(item.id);
+  }
+  pageToken=result.nextPageToken;
+ }while(pageToken);
+ let deleted=0;
+ for(const id of expired){
+  const current=await (await request(query(BASE+'/files/'+id,{fields}))).json();
+  if(current.id!==id||!eligible(current))continue;
+  await request(BASE+'/files/'+id,{method:'DELETE'});
+  deleted++;
+ }
+ return {name,id:uploaded.id,bytes:bytes.length,expired:deleted};
+}
+async function main(){
+ const [file,database]=process.argv.slice(2);
+ const credentials=JSON.parse(await fs.readFile(path.join(process.env.CREDENTIALS_DIRECTORY,'drive-auth'),'utf8'));
+ const stat=await fs.stat(file);
+ if(stat.size>MAX)throw Error('Backup exceeds size limit');
+ const result=await uploadBackup({folder:process.env.BACKUP_DRIVE_FOLDER,credentials,bytes:await fs.readFile(file),database});
+ console.info('Verified encrypted Drive backup:',result.name,result.bytes+' bytes; expired archives permanently deleted:',result.expired);
+}
+if(require.main===module)main().catch(error=>{console.error('Database backup failed:',/^(Drive request failed|Drive authorization failed): \d+$/.test(error.message)?error.message:'configuration, encryption, network or verification error');process.exitCode=1;});
+module.exports={uploadBackup};

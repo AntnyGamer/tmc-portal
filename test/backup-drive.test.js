@@ -1,0 +1,49 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {uploadBackup}=require('../scripts/ops/backup-drive.cjs');
+const folder='privateFolder12345',owner='themoralcoalition@gmail.com',bytes=Buffer.alloc(128,42);
+const now=new Date('2026-12-02T00:00:00Z');
+const credentials={type:'authorized_user',client_id:'test',client_secret:'test',refresh_token:'test'};
+const newId='newArchive123456';
+function artifact(id,overrides={}){
+ return {id,name:'tmc-tmc_portal-2026-11-01-example.dump.gpg',parents:[folder],mimeType:'application/octet-stream',ownedByMe:true,shared:false,trashed:false,createdTime:'2026-11-01T00:00:00Z',appProperties:{tmcBackup:'tmc-postgres-v1',database:'tmc_portal'},...overrides};
+}
+function mock({items=[],current={},wrongOwner=false,shared=false,corrupt=false,uploadFail=false}={}){
+ const calls=[],deleted=[];
+ const json=x=>Response.json(x);
+ const fetcher=async(raw,opt={})=>{
+  const u=new URL(raw),p=u.pathname,m=opt.method||'GET';
+  calls.push([p,m,u.searchParams.get('alt')]);
+  if(u.hostname==='oauth2.googleapis.com')return json({access_token:'mock-token'});
+  if(p.endsWith('/about'))return json({user:{emailAddress:wrongOwner?'wrong@example.com':owner},storageQuota:{limit:'10000000',usage:'10'}});
+  if(p.endsWith('/files/'+folder))return json({id:folder,mimeType:'application/vnd.google-apps.folder',trashed:false,shared,ownedByMe:true,permissions:[{role:'owner',emailAddress:owner}],capabilities:{canAddChildren:true}});
+  if(p==='/upload/drive/v3/files')return uploadFail?new Response(null,{status:503}):json({id:newId,size:String(bytes.length),parents:[folder],shared:false});
+  if(p.endsWith('/files/'+newId)&&u.searchParams.get('alt')==='media')return new Response(corrupt?Buffer.alloc(128,7):bytes);
+  if(p==='/drive/v3/files')return json({files:items});
+  const id=p.split('/').at(-1);
+  if(m==='DELETE'){deleted.push(id);return new Response(null,{status:204});}
+  return json(current[id]||items.find(x=>x.id===id));
+ };
+ return {fetcher,calls,deleted};
+}
+const run=(m,database='tmc_portal')=>uploadBackup({folder,credentials,bytes,now,database,fetcher:m.fetcher});
+test('15-day retention permanently deletes only expired owned private tagged archives after readback',async()=>{
+ const expired=artifact('expiredArchive123',{mimeType:'application/pgp-encrypted'});
+ const moved=artifact('movedArchive12345');
+ const items=[expired,moved,artifact('recentArchive123',{createdTime:'2026-11-18T00:00:00Z'}),artifact('boundaryArchive123',{createdTime:'2026-11-17T00:00:00Z'}),artifact('unrelatedArchive123',{appProperties:{}}),artifact('sharedArchive123',{shared:true}),artifact('folderArchive123',{mimeType:'application/vnd.google-apps.folder'}),artifact(newId),artifact('wrongParent12345',{parents:['elsewhere123']}),artifact('renamedArchive123',{name:'unrelated-file'})];
+ const m=mock({items,current:{[moved.id]:{...moved,parents:['elsewhere123']}}});
+ const result=await run(m);
+ assert.deepEqual(m.deleted,[expired.id]);assert.equal(result.expired,1);
+ assert.ok(m.calls.findIndex(x=>x[2]==='media')<m.calls.findIndex(x=>x[1]==='DELETE'));
+});
+test('failed upload, mismatched readback, wrong account and shared folder never delete files',async()=>{
+ for(const scenario of [{uploadFail:true},{corrupt:true},{wrongOwner:true},{shared:true}]){
+  const m=mock({...scenario,items:[artifact('expiredArchive123')]});
+  await assert.rejects(run(m));assert.deepEqual(m.deleted,[]);
+ }
+});
+test('a rehearsal backup cannot expire a production backup',async()=>{
+ const m=mock({items:[artifact('expiredArchive123')]});
+ await run(m,'tmc_portal_rehearsal');assert.deepEqual(m.deleted,[]);
+});

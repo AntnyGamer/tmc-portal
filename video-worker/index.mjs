@@ -54,7 +54,7 @@ async function handle(request,env){
  const mode=url.searchParams.get('mode');
  if(!match||!ticket||ticket.length>2000||!['watch','download'].includes(mode)||url.searchParams.size!==2)
   return response('Invalid video link.',400);
- const base=origin(env.RENDER_ORIGIN);
+ const base=origin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN);
  if(!base||!env.VIDEO_WORKER_SHARED_SECRET||env.VIDEO_WORKER_SHARED_SECRET.length<32)
   return response('Video streaming is not configured.',503);
  // Range applies only to GET. Without a matching validator, If-Range must

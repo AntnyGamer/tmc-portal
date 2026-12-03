@@ -8,24 +8,25 @@ It uses per-file tickets and checks the portal session on every new stream/range
 
 1. From `video-worker`, run `npx --yes wrangler@4.170.0 whoami` to verify the
    target Cloudflare account. Use the Workers Free plan. For staging, use a
-   distinct Worker name and set `RENDER_ORIGIN` to the staging portal's HTTPS
-   origin. `wrangler.toml` targets the production Render service.
+   distinct Worker name and set `PORTAL_ORIGIN` to the staging portal's HTTPS
+   origin. `wrangler.toml` targets the production portal backend. The Worker
+   still accepts legacy `RENDER_ORIGIN` when `PORTAL_ORIGIN` is absent.
 2. Run `npx --yes wrangler@4.170.0 deploy --dry-run` to validate the bundle and
    bindings. When ready to deploy to the chosen environment, run
    `npx --yes wrangler@4.170.0 deploy` and record the `workers.dev` URL.
 3. Generate a random 32-byte secret. Set it with
    `npx --yes wrangler@4.170.0 secret put VIDEO_WORKER_SHARED_SECRET`. Use a
    distinct secret for each environment.
-4. Set `VIDEO_WORKER_ORIGIN` on the matching Render service to the Worker's
+4. Set `VIDEO_WORKER_ORIGIN` on the matching portal backend to the Worker's
    HTTPS origin, such as `https://tmc-private-video.<your-subdomain>.workers.dev`.
-   Set `VIDEO_WORKER_SHARED_SECRET` to the same secret and deploy the Render
+   Set `VIDEO_WORKER_SHARED_SECRET` to the same secret and deploy the portal backend
    configuration. Verify that the portal's `media-src` policy includes the
    exact Worker origin.
 5. Check that a Worker request with no ticket returns `400` and one with an
    invalid ticket returns `403`. Complete the authenticated playback and
    download checks below before calling the integration verified.
 
-Keep the existing Google Drive credentials on Render only.
+Keep the existing Google Drive credentials on the portal backend only.
 Upload large MP4/WebM/MOV files via the TMC-owned Google Drive account,
 into the already configured Shared or Admin-only resources folder.
 
@@ -47,7 +48,7 @@ into the already configured Shared or Admin-only resources folder.
   flowing in an authorized response cannot be recalled. An active full download
   or playback response can finish after logout or ticket expiry. The portal resets
   its own video element when closed/locked; external copies cannot be controlled.
-- Worker playback streams directly from Drive. Render handles authorization,
+- Worker playback streams directly from Drive. The portal backend handles authorization,
   same-origin retries, and preparation of compatible copies.
 - The Worker honors complete single HTTP byte ranges, including suffix ranges,
   for playback and downloads. GET without Range returns the full file with 200;
@@ -75,29 +76,42 @@ the portal uses the same-origin route from the start.
 The portal queues conversion to H.264 and AAC for high-bitrate originals and when
 the browser cannot decode an original's video. It stops the original stream during
 preparation and loads the playable copy directly through the signed-in portal.
-The first play may take time, especially for large recordings. Render's native
-runtime provides FFmpeg. The portal runs one conversion at a time and caps
+The first play may take time, especially for large recordings. Playback no
+longer waits for the optional poster once the compatible MP4 is published.
+Backend logs report download, encoding, and local publication durations without file identifiers.
+Install FFmpeg on the Oracle backend. The portal runs one conversion at a time,
+using up to two encoder threads, and caps
 automatic conversion at a 2 GiB source and 20 minutes of processing. The original
 can be downloaded separately.
 
-The portal writes the playback copy and poster to the original's private Drive
-folder and hides both from the Resources list. They exist only while a signed-in
-viewer has the preview open: closing the final preview permanently deletes both
-copies through Drive's DELETE API, rather than moving them to Trash. Multiple
-viewers share one prepared copy and deletion waits until encoding has finished.
-Heartbeat leases expire after five minutes of inactivity, and a periodic orphan
-cleanup deletes stale copies after two hours in case the portal restarts or
-the browser crashes. The original remains untouched. Missing posters are
-regenerated from the existing playable MP4. The conversion queue permits at
-most one request per account, three pending jobs globally, and six new jobs per
-account per hour. The converter still needs sufficient disk and CPU; on free
-Render, especially large videos may not finish.
+Converted MP4s and posters are published by an atomic move into a private
+process-owned temporary directory on the Oracle backend, outside the public
+site. No new preview files are uploaded to Google Drive. The original remains
+untouched. Each local media request validates the live portal session, current
+Drive folder ancestry and original checksum, and the viewer's temporary lease.
+Local playback supports full and single-range responses; originals still stream
+through the Worker, and downloads always save the original.
+
+Multiple viewers share a temporary conversion within the same portal scope.
+Files are deleted when the last preview closes, or after five minutes without
+a viewer heartbeat; active conversions finish before cleanup. Queued conversions
+with no remaining viewers are skipped. Startup and
+periodic cleanup remove abandoned process directories after crashes. The store
+caps published previews at 4 GiB in total and checks available space before
+starting a conversion. An output-size/free-space watchdog aborts an encode if
+it exceeds reserved capacity or disk headroom becomes too small. The system temporary directory must reside on a volume
+with sufficient space; set TMPDIR to a private local-disk location if necessary.
+Existing legacy Drive preview files are still handled by the old orphan cleanup.
+
+The conversion queue permits at most one request per account, three pending
+jobs globally, and six new jobs per account per hour. The converter still needs
+sufficient disk and CPU; on CPU-constrained hosts large videos may not finish.
 
 ## Credentials and least privilege
 
 The Worker shared secret authenticates the server-to-server broker; portal
-`SESSION_KEY` signs the file/mode/scope/session tickets and stays on Render.
-Google client secrets and refresh tokens stay on Render. Only the short-lived
+`SESSION_KEY` signs the file/mode/scope/session tickets and stays on the portal backend.
+Google client secrets and refresh tokens stay on the portal backend. Only the short-lived
 Google access token crosses the authenticated HTTPS broker connection to the
 trusted Worker, which uses it only at the fixed Google Drive API URL. Google
 a single HTTPS Googleusercontent media redirect is allowed with the OAuth token omitted; other redirects, errors, and upstream headers are never relayed verbatim.
@@ -131,7 +145,7 @@ Cloudflare currently documents 100,000 requests/day on Workers Free, 10 ms CPU
 per HTTP request and 128 MB memory. Streaming HTTP responses have no enforced
 body-size limit and can continue while the client remains connected. Each seek,
 HEAD, retry or resumed download still consumes requests; every authorized media
-request also uses Render/DB resources and Google API quota. Stream disconnections,
+request also uses portal/DB resources and Google API quota. Stream disconnections,
 runtime updates and provider restrictions can still interrupt a transfer.
 
 Check the actual Google Cloud project quotas, download/egress allowance and
@@ -171,10 +185,10 @@ MP4 in each resource scope:
    move/trash the file, then confirm *new* requests are denied as appropriate.
 5. Throttle bandwidth and go offline/reconnect. Confirm seeking/retry works and
    closing the player cancels the request. Reopen for a fresh ticket after expiry.
-6. Confirm network media responses come from the Worker, not Render. Render
-   should transfer only metadata and broker JSON for these video flows. Inspect
+6. Confirm original media responses come from the Worker, with compatible
+   previews streamed only from the authenticated portal backend. Inspect
    responses and sanitized diagnostics for absence of OAuth credentials.
-7. Compare Worker request/CPU counts, Google quota/egress and Render traffic
+7. Compare Worker request/CPU counts, Google quota/egress and portal traffic
    before/after testing. Verify account alerts and absence of unexpected charges.
 
 Do not merge or deploy production until those results are reviewed and the owner

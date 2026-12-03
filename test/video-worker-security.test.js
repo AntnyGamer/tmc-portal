@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
 const worker=import('../video-worker/index.mjs');
 const id='1saPzq4v1GdKX6T23bYT';
-const env={RENDER_ORIGIN:'https://portal.example',VIDEO_WORKER_SHARED_SECRET:'a'.repeat(64)};
+const env={PORTAL_ORIGIN:'https://portal.example',VIDEO_WORKER_SHARED_SECRET:'a'.repeat(64)};
 const url='https://video.example/video/'+id+'?ticket=opaque-test&mode=watch';
 const grant={accessToken:'private-google-token',size:1024*1024*1024,mimeType:'video/mp4',name:'Community.mp4'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status});
@@ -44,6 +44,19 @@ test('full watch GETs return 200 and HEAD ignores Range without transferring med
  assert.equal(calls[1].opts.headers.Range,undefined);
 });
 
+test('portal origin takes precedence and legacy origin still works',async t=>{
+ const {handle}=await worker;
+ const calls=stub(t,()=>new Response('video'));
+ const {PORTAL_ORIGIN,...rest}=env;
+ for(const config of [{...rest,RENDER_ORIGIN:PORTAL_ORIGIN},{...env,RENDER_ORIGIN:'https://old.example'}]){
+  const result=await handle(new Request(url,{method:'HEAD'}),config);
+  assert.equal(result.status,200);
+ }
+ assert.deepEqual(calls.map(call=>call.input),Array(2).fill(PORTAL_ORIGIN+'/api/internal/video-authorize'));
+ assert.equal((await handle(new Request(url),{...rest,PORTAL_ORIGIN:'invalid',RENDER_ORIGIN:PORTAL_ORIGIN})).status,503);
+ assert.equal(calls.length,2);
+});
+
 test('If-Range falls back to a full response instead of corrupting a resumed file',async t=>{
  const {handle}=await worker;
  const calls=stub(t,()=>new Response('current version'));
@@ -74,7 +87,7 @@ test('invalid methods, paths and ranges never fetch private data',async t=>{
   [new Request(url.replace('/video/','/other/')),400],
   [new Request(url,{headers:{Range:'bytes=0-1,4-5'}}),416]
  ])assert.equal((await handle(request,env)).status,status);
- assert.equal((await handle(new Request(url),{RENDER_ORIGIN:env.RENDER_ORIGIN})).status,503);
+ assert.equal((await handle(new Request(url),{PORTAL_ORIGIN:env.PORTAL_ORIGIN})).status,503);
  assert.equal(calls.length,0);
 });
 
