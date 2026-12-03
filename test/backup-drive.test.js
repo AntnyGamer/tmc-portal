@@ -29,7 +29,7 @@ function mock({items=[],current={},wrongOwner=false,shared=false,corrupt=false,u
 }
 const run=(m,database='tmc_portal')=>uploadBackup({folder,credentials,bytes,now,database,fetcher:m.fetcher});
 test('15-day retention permanently deletes only expired owned private tagged archives after readback',async()=>{
- const expired=artifact('expiredArchive123');
+ const expired=artifact('expiredArchive123',{mimeType:'application/pgp-encrypted'});
  const moved=artifact('movedArchive12345');
  const items=[expired,moved,artifact('recentArchive123',{createdTime:'2026-11-18T00:00:00Z'}),artifact('boundaryArchive123',{createdTime:'2026-11-17T00:00:00Z'}),artifact('unrelatedArchive123',{appProperties:{}}),artifact('sharedArchive123',{shared:true}),artifact('folderArchive123',{mimeType:'application/vnd.google-apps.folder'}),artifact(newId),artifact('wrongParent12345',{parents:['elsewhere123']}),artifact('renamedArchive123',{name:'unrelated-file'})];
  const m=mock({items,current:{[moved.id]:{...moved,parents:['elsewhere123']}}});
