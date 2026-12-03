@@ -184,6 +184,23 @@ test('API responses never allow caching regardless of path capitalization',()=>w
  }
 }));
 
+test('API body limits and upload content types match case-insensitive routes',()=>withServer(async base=>{
+ const payload={photo_data:'x'.repeat(13000)};
+ for(const path of ['/api/hub/events','/API/HUB/Events/']){
+  assert.equal((await request(base,path,'POST',payload)).status,401);
+  assert.equal((await request(base,path,'POST',{photo_data:'x'.repeat(440000)})).status,413);
+ }
+ for(const path of ['/api/hub/rules','/API/HUB/Rules/','/api/hub/offers','/API/HUB/Offers/']){
+  assert.equal((await request(base,path,'PATCH',payload)).status,401);
+  assert.equal((await request(base,path,'PATCH',payload,'',{Origin:'https://untrusted.example'})).status,403);
+ }
+ for(const path of ['/api/resources','/API/Resources/']){
+  const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:Buffer.from('test')});
+  assert.equal(response.status,401);
+ }
+ assert.equal((await request(base,'/API/member','POST',payload)).status,413);
+}));
+
 test('diagnostics is authenticated and exposes integration health only to administrators',()=>withServer(async base=>{
  const path='/api/hub/diagnostics';
  assert.equal((await request(base,path)).status,401);
