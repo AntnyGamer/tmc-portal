@@ -1,0 +1,16 @@
+[Unit]
+Description=Install CI-approved TMC portal release
+After=network-online.target postgresql@18-main.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/bin/bash /opt/tmc-deploy/deploy.sh
+TimeoutStartSec=15min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/tmc-portal/releases /var/lib/tmc-deploy /etc/systemd/system/tmc-portal.service.d /run

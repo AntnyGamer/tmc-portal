@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a CI-approved Oracle portal release
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=tmc-portal-deploy.service
+
+[Install]
+WantedBy=timers.target

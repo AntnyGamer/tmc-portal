@@ -1,0 +1,27 @@
+[Unit]
+Description=Encrypted TMC server configuration backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=/etc/tmc-backup/backup.env
+Environment=PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LoadCredential=drive-auth:/etc/tmc-backup/drive-auth.json
+StateDirectory=tmc-config-backup-status
+StateDirectoryMode=0755
+RuntimeDirectory=tmc-config-backup
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/bin/bash /opt/tmc-backup/backup-config.sh
+TimeoutStartSec=5min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
