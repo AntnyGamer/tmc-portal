@@ -1,5 +1,6 @@
 'use strict';
 process.env.NODE_ENV='test';
+process.env.TMC_OWNER_PERSON_ID='1';
 process.env.SESSION_KEY='local-only-session-key-for-automated-tests';
 process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
 // These tests exercise unconfigured integrations. Keep Render's production
@@ -27,9 +28,12 @@ const people=[
 ];
 const tasks=[{id:'101',person_id:'1',title:'Own task',status:'current'}, {id:'102',person_id:'2',title:'Other task',status:'current'}];
 const sessions=new Map();
+let hostReservationEnabled=false;
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 pg.Pool.prototype.query=async function(sql,params=[]){
  const q=String(sql).replace(/\s+/g,' ').trim();
+ if(q.startsWith('SELECT s.memory_reservation_enabled FROM portal_host_settings'))return {rows:[{memory_reservation_enabled:hostReservationEnabled}]};
+ if(q.startsWith('INSERT INTO portal_host_settings')){assert.equal(params[0],'1');hostReservationEnabled=params[1];return {rowCount:1,rows:[]};}
  if(q.startsWith('CREATE TABLE IF NOT EXISTS people'))return {rowCount:0,rows:[]};
  if(q.startsWith('WITH due AS MATERIALIZED'))return {rowCount:0,rows:[]};
  if(['BEGIN','COMMIT','ROLLBACK','SELECT pg_advisory_xact_lock(214,1)'].includes(q))return {rowCount:0,rows:[]};
@@ -175,6 +179,28 @@ test('diagnostics is authenticated and exposes integration health only to admini
  assert.equal(metrics.cpuSampleCount,0,'test server does not run background sampling');
 }));
 
+
+test('RAM reservation is restricted to the fixed owner account, including against other admins',()=>withServer(async base=>{
+ const path='/api/hub/diagnostics/memory-reservation';
+ assert.equal((await request(base,path,'PATCH',{enabled:false})).status,401);
+ const member=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.217'});
+ assert.equal(member.status,200);
+ assert.equal((await request(base,path,'PATCH',{enabled:false},member.cookie)).status,403);
+ const owner=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.218'});
+ assert.equal(owner.status,200);
+ try{
+  people[1].is_admin=true;
+  assert.equal((await request(base,path,'PATCH',{enabled:false},member.cookie)).status,403);
+  assert.equal((await request(base,'/api/hub/diagnostics','GET',null,member.cookie)).json.memoryReservation,undefined);
+ }finally{people[1].is_admin=false;}
+ assert.equal((await request(base,path,'PATCH',{enabled:'false'},owner.cookie)).status,400);
+ const result=await request(base,path,'PATCH',{enabled:false},owner.cookie);
+ assert.equal(result.status,200);assert.equal(result.json.memoryReservation.enabled,false);
+ assert.equal(hostReservationEnabled,false);
+ const diagnostics=await request(base,'/api/hub/diagnostics','GET',null,owner.cookie);
+ assert.equal(diagnostics.json.memoryReservation.enabled,false);
+ assert.ok(['Unknown','Current','Overdue'].includes(diagnostics.json.databaseBackup.status));
+}));
 
 test('membership applications are administrator-only and disabled without production credentials',()=>withServer(async base=>{
  const path='/api/hub/applications';
