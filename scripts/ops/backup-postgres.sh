@@ -21,3 +21,12 @@ timeout 240s pg_dump --host=/var/run/postgresql --username=tmc_backup \
  --no-password --dbname="$database" |
  gpg --batch --no-tty --trust-model always --recipient "$recipient" --encrypt --output "$work/backup.dump.gpg"
 node /opt/tmc-backup/backup-drive.cjs "$work/backup.dump.gpg" "$database"
+# Expose only a successful production-backup timestamp, never archive contents.
+if [[ $database == tmc_portal ]]; then
+ status="${STATE_DIRECTORY:?systemd state directory required}"
+ marker=$(mktemp "$status/.last-success.XXXXXXXX")
+ trap 'rm -f -- "$marker"; rm -rf -- "$work"' EXIT
+ date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"
+ chmod 0644 "$marker"
+ mv -f -- "$marker" "$status/last-success"
+fi
