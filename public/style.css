@@ -792,7 +792,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .icon-control{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;min-height:36px;padding:6px;line-height:1;text-decoration:none;border-radius:7px}
 .icon-control .ui-arrow{width:18px;height:18px;pointer-events:none}
 .icon-control:hover{text-decoration:none}
-.icon-control:focus-visible{outline:2px solid var(--portal-accent,#6b347d);outline-offset:2px}
+:is(.icon-control,.download-button):focus-visible{outline:2px solid var(--portal-accent,#6b347d);outline-offset:2px}
 .icon-control[data-hub=favorite][aria-pressed=true] svg{fill:currentColor}
 .hub-tools .icon-control{width:42px}
 @media(pointer:coarse){.icon-control,.hub-tools .icon-control,#app .portal-panel .hub-tools .icon-control{width:44px;min-height:44px}}
@@ -819,6 +819,12 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 @container resource-actions (min-width:14rem){
  .resource-actions .download-button{width:auto;padding:7px 10px}
  .resource-actions .download-button span{display:inline}
+}
+@media(pointer:fine){
+ @container resource-actions (min-width:13rem){
+  .resource-actions .download-button{width:auto;padding:7px 10px}
+  .resource-actions .download-button span{display:inline}
+ }
 }
 
 
