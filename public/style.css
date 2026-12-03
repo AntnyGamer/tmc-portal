@@ -85,7 +85,6 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resources-toolbar{display:flex;gap:8px;margin-bottom:12px}
 .resource-info{display:flex;flex-direction:column;min-width:0;flex:1}
 .resource-info span{font-size:11px}
-.resource-actions{flex:none}
 .resources-admin{border-top:1px solid #eee8f0;padding-top:16px;margin-top:17px}
 .resources-admin label{display:block;font-size:12px;font-weight:600;margin-bottom:8px}
 .resources-admin p{font-size:11px;line-height:1.55}
@@ -238,7 +237,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .resource-title{display:block;border:0;background:transparent;text-align:left;padding:0;color:#603469;font:inherit;font-size:13px;font-weight:650;cursor:pointer;overflow-wrap:anywhere}
 .resource-open-area:is(:hover,:focus-within) .resource-title{text-decoration:underline}
 .resource-info span{line-height:1.45}
-.resource-actions{position:relative;display:flex;flex-wrap:wrap;gap:4px;padding:0 8px;margin-top:auto;align-items:center;container-type:inline-size;container-name:resource-actions}
+.resource-actions{position:relative;display:flex;flex:none;flex-wrap:wrap;gap:4px;padding:0 8px;margin-top:auto;align-items:center;container:resource-actions / inline-size}
 .resource-actions .inline-button{font-size:11px}
 .resource-preview-dialog{width:min(95vw,910px);max-height:94vh}
 .resource-preview-dialog .dialog-heading h2{overflow-wrap:anywhere;min-width:0}
@@ -264,7 +263,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :root[data-theme="dark"] .resource-title{color:#d5addf}
 @media(max-width:480px){
  .resources-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
- .resource-row{flex-direction:column;align-items:stretch;gap:8px}
+ .resource-row{gap:8px}
  .resource-thumbnail-area{height:120px}
  .resource-preview-stage{height:min(60vh,530px)}
 }
@@ -493,6 +492,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-qr-tools {gap:12px;margin-top:12px}
 .download-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;text-decoration:none}
 .download-button .ui-arrow{width:18px;height:18px;flex-shrink:0}
+@media(pointer:coarse){#resourcePreviewDownload{min-height:44px}}
 .hub-referral-qr {display:block;width:192px;max-width:100%;height:auto;background:#fff;border-radius:6px}
 .hub-digital-card {max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
 .hub-card-brand {display:flex;align-items:center;gap:12px}
