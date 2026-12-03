@@ -424,6 +424,7 @@ function clearPrivateData(){
  signInPeople=null;renderedSignInMatches=null;resetSignInStatus();
  for(const control of signInControls())control.disabled=false;
  setSignInMode(false);
+ $('memberSelect').disabled=false;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});

@@ -20,8 +20,9 @@ const {generateKeys}=require('../src/notifications/push-alerts');
 test('admins invite, members self-activate, and inactive accounts lose access without losing work',async()=>{
  database=await PGlite.create();const server=app.listen(0);
  const base='http://127.0.0.1:'+server.address().port;
- const request=async(url,method='GET',body,cookie)=>{
-  const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},
+ const request=async(url,method='GET',body,cookie,forwarded)=>{
+  const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{}),
+   ...(forwarded?{'X-Forwarded-For':forwarded}:{})},
    body:body===undefined?undefined:JSON.stringify(body)});
   let result={};try{result=await r.json();}catch{}
   return {status:r.status,body:result,cookie:r.headers.get('set-cookie')?.split(';')[0]};
@@ -67,11 +68,12 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const publicNames=await request('/api/people-options?entry_type=other');
   assert.ok(publicNames.body.people.every(person=>person.id!==privateId));
   const intakeActivation={entry_type:'other',code:'654321',password:'TMC_INTAKE_PASSWORD'};
-  assert.equal((await request('/api/activate','POST',{...intakeActivation,person_id:privateId})).status,401);
-  const intakeMember=await request('/api/activate','POST',{...intakeActivation,email:'Member-Intake@Example.invalid'});
+  const activateIntake=identity=>request('/api/activate','POST',{...intakeActivation,...identity},undefined,'192.0.2.31');
+  assert.equal((await activateIntake({person_id:privateId})).status,401);
+  const intakeMember=await activateIntake({email:'Member-Intake@Example.invalid'});
   assert.equal(intakeMember.status,200);
   assert.equal(intakeMember.body.personId,privateId);
-  assert.equal((await request('/api/activate','POST',{...intakeActivation,email:'member-intake@example.invalid'})).status,401);
+  assert.equal((await activateIntake({email:'member-intake@example.invalid'})).status,401);
   const intakeSignIn=await request('/api/member','POST',{entry_type:'other',email:'member-intake@example.invalid',password:intakeActivation.password});
   assert.equal(intakeSignIn.status,200);
   assert.equal(activated.status,200);
