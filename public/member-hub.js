@@ -1111,7 +1111,11 @@
   const hostRows=host?[
    ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
    ['CPU 95th percentile (up to 7 days)',percent(host.cpuP95)],['CPU samples',host.cpuSampleCount],
+   ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
    ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
+   ['Estimated system RAM used',host.memoryTotalBytes>0&&Number.isFinite(host.memoryAvailableBytes)?percent(100*(1-host.memoryAvailableBytes/host.memoryTotalBytes)):null],
+   ['Network receive (last sample)',Number.isFinite(host.network?.receiveMbps)?host.network.receiveMbps+' Mbps':null],
+   ['Network send (last sample)',Number.isFinite(host.network?.sendMbps)?host.network.sendMbps+' Mbps':null],
    ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
    ['Temporary volume capacity',gb(host.disk?.totalBytes)],
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
@@ -1120,7 +1124,7 @@
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
    '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
-   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate and CPU history is held in memory since the last process restart. Oracle Cloud metrics are authoritative for reclamation decisions.</p>':'')+
+   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate; network throughput is summed across non-loopback interfaces, and CPU history is held in memory since the last process restart. Oracle Cloud metrics are authoritative for reclamation decisions.</p>':'')+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
