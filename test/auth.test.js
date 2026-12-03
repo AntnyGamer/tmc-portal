@@ -598,9 +598,16 @@ test('server utilization calculations use elapsed CPU and network counters',()=>
 });
 
 test('account deactivation attempts are limited across changing IP addresses',()=>withServer(async base=>{
- const session=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
- assert.equal(session.status,200);
- const attempt=i=>request(base,'/api/account/deactivate','POST',{},session.cookie,{'X-Forwarded-For':'192.0.2.'+(100+i)});
- for(let i=0;i<10;i++)assert.equal((await attempt(i)).status,400);
- const blocked=await attempt(10);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+ const person={...people[1],id:'87654321',password_hash:pass('DEACTIVATE_TEST_PASSWORD'),credential_version:1,portal_type:'leadership',is_active:true,is_admin:false};
+ people.push(person);
+ try{
+  const session=await login(base,person.id,'DEACTIVATE_TEST_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
+  assert.equal(session.status,200);
+  const attempt=i=>request(base,'/api/account/deactivate','POST',{},session.cookie,{'X-Forwarded-For':'192.0.2.'+(100+i)});
+  for(let i=0;i<10;i++)assert.equal((await attempt(i)).status,400);
+  const blocked=await attempt(10);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+ }finally{
+  people.splice(people.indexOf(person),1);
+  for(const [id,session] of sessions)if(String(session.person_id)===person.id)sessions.delete(id);
+ }
 }));
