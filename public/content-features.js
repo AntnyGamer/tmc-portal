@@ -180,8 +180,8 @@
     <div class="announcement-actions">${ack}${mark}${admin}</div>
    </article>`;
   });
-  const recent=rows.slice(0,10).join(''),olderRows=rows.slice(10);
-  const expandOlder=older?.open||f.items.slice(10).some(a=>a.id===f.focusedAnnouncementId||(restoreFocus&&focusedRow.id==='announcement-'+encodeURIComponent(a.id)));
+  const visibleCount=5,recent=rows.slice(0,visibleCount).join(''),olderRows=rows.slice(visibleCount);
+  const expandOlder=older?.open||f.items.slice(visibleCount).some(a=>a.id===f.focusedAnnouncementId||(restoreFocus&&focusedRow.id==='announcement-'+encodeURIComponent(a.id)));
   list.innerHTML=recent+(olderRows.length?
    `<details id="olderAnnouncements" class="hub-details"${expandOlder?' open':''}><summary>Older announcements (${olderRows.length})</summary><div class="older-announcement-list">${olderRows.join('')}</div></details>`:'');
   f.renderedAnnouncements=signature;
