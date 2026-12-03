@@ -1,0 +1,133 @@
+'use strict';
+const crypto=require('node:crypto');
+const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
+const {productionMain}=require('./deployment-env');
+const {reviewConfig,findWixMember}=require('./wix-applications');
+const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
+const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
+const CONTACTS='https://www.wixapis.com/contacts/v4/contacts';
+const APPLICATION_LABEL='custom.tmc-membership-application-jCMMp';
+const MEMBER_LABEL='custom.tmc-member-mM2sS';
+const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+class DeliveryError extends Error {
+ constructor(code,permanent=false){super(code);this.code=code;this.permanent=permanent;}
+}
+
+async function wixContactRequest(request,key,path,method,body){
+ const response=await request(CONTACTS+path,{method,headers:{
+  Authorization:key,'wix-site-id':SITE,'Content-Type':'application/json'
+ },...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(8000)});
+ if(!response.ok){
+  if(response.body)void response.body.cancel().catch(()=>{});
+  throw new DeliveryError('wix_http_'+response.status,[400,401,403,404,422].includes(response.status));
+ }
+ return response.status===204?{}:response.json();
+}
+
+async function syncContact(pool,item,key,request){
+ const call=(path,method,body)=>wixContactRequest(request,key,path,method,body);
+ const matches=contact=>UUID.test(contact?.id||'')&&contact.info?.emails?.items?.some(e=>emailAddress(e.email)===item.email);
+ let contact;
+ if(item.wix_contact_id){
+  ({contact}=await call('/'+item.wix_contact_id,'GET'));
+  if(contact?.id!==item.wix_contact_id||!matches(contact))throw new DeliveryError('wix_contact_email_changed',true);
+ }else{
+  const {contacts,pagingMetadata}=await call('/query','POST',{query:{filter:{'info.emails.email':{$eq:item.email}},paging:{limit:2,offset:0}}});
+  if(!Array.isArray(contacts)||pagingMetadata?.total!==contacts.length)throw new DeliveryError('wix_contact_lookup');
+  if(contacts.length>1)throw new DeliveryError('wix_duplicate_contact',true);
+  [contact]=contacts;
+  if(!contact){
+   // Wix rejects duplicate emails even when another writer wins the create race.
+   // Retrying starts with an email lookup and adopts the winning contact ID.
+   ({contact}=await call('','POST',{allowDuplicates:false,info:{
+    name:{first:item.details.first,last:item.details.last},emails:{items:[{email:item.email,primary:true}]}
+   }}));
+  }
+  if(!matches(contact))throw new DeliveryError('wix_unexpected_contact',true);
+  await pool.query('UPDATE membership_applications SET wix_contact_id=$2 WHERE id=$1 AND wix_contact_id IS NULL',[item.id,contact.id]);
+ }
+ const path='/'+contact.id+'/labels';
+ const approved=item.status==='approved';
+ await call(path,'POST',{labelKeys:[approved?MEMBER_LABEL:APPLICATION_LABEL]});
+ if(approved)await call(path+'?labelKeys='+encodeURIComponent(APPLICATION_LABEL),'DELETE');
+}
+
+function applicationEmail(item,key,origin){
+ const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
+ switch(item.kind){
+  case 'verify': return {subject:'Verify your TMC membership application',text:
+   'Confirm your email address to submit your TMC membership application for review. This link expires in 24 hours.\n\n'+
+   origin+CONFIRM+'#'+verificationToken(key,item.id,item.verify_expires_at)+'\n\nIf you did not apply, you can ignore this message.'};
+  case 'acknowledge': return {subject:'TMC membership application received',text:
+   'Your email is verified and your TMC application is ready for review. If approved, we’ll email instructions to activate your TMC Portal account.'};
+  case 'activate': return {subject:'Activate your TMC Portal account',text:
+   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers. Select your name and account number #${item.person_id} from the list, or type your full name and account number. Choose “Activate your account”, then enter the one-time code ${activationCode(key,item.id)} and create your membership password. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
+  case 'onboarding': return {subject:'Getting started with The Moral Coalition',text:
+   `Welcome to The Moral Coalition. Sign in to find member rules, offers, upcoming events, and your onboarding checklist.\n\n${origin}/getting-started\n\nNeed help accessing your account? Contact themoralcoalition@gmail.com.`};
+ }
+}
+
+async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,deliver=sendEmail}){
+ const expired=await pool.query(`UPDATE membership_delivery SET failed_at=NOW(),last_error='expired'
+  WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at<=NOW()
+  AND (claimed_until IS NULL OR claimed_until<=NOW())`);
+ if(expired.rowCount)console.error('Membership delivery expired:',expired.rowCount);
+ for(let i=0;i<15;i++){
+  const {rows:[item]}=await pool.query(`WITH next AS (
+   SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
+    AND (expires_at IS NULL OR expires_at>NOW()) AND (claimed_until IS NULL OR claimed_until<=NOW())
+    AND (CASE WHEN kind='contact' THEN $1::boolean ELSE $2::boolean END)
+   ORDER BY run_at,application_id,kind LIMIT 1 FOR UPDATE SKIP LOCKED
+  ), claimed AS (
+   UPDATE membership_delivery j SET claimed_until=NOW()+INTERVAL '90 seconds',attempts=j.attempts+1
+   FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind RETURNING j.*
+  ) SELECT a.*,c.kind,c.generation,c.attempts,p.activation_expires_at,p.is_active AS person_active,
+    p.email_address AS person_email,p.password_hash IS NOT NULL AS activated,p.activation_hash
+   FROM claimed c JOIN membership_applications a ON a.id=c.application_id LEFT JOIN people p ON p.id=a.person_id`,
+  [Boolean(wixKey&&readKey),Boolean(deliver)]);
+  if(!item)break;
+  const identity=[item.id,item.kind,item.generation];
+  try{
+   if(item.kind==='contact'){
+    if(item.status==='approved'||!await findWixMember(readKey,item.email,request))await syncContact(pool,item,wixKey,request);
+   }else{
+    const matchesAccount=item.person_active&&item.person_email===item.email;
+    const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===
+     crypto.createHmac('sha256',key).update(activationCode(key,item.id)).digest('hex');
+    if((item.kind==='verify'&&item.status==='unverified')||item.kind==='acknowledge'||
+     (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount)){
+     await deliver({to:item.email,...applicationEmail(item,key,publicPortalOrigin()),idempotencyKey:'tmc-membership-'+item.generation});
+    }
+   }
+   await pool.query(`UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL
+    WHERE application_id=$1 AND kind=$2 AND generation=$3`,identity);
+  }catch(error){
+   const code=error instanceof DeliveryError?error.code:'delivery_failed';
+   const terminal=Boolean(error.permanent)||item.attempts>=12;
+   console.error('Membership delivery failed:',item.kind,code,terminal?'terminal':'retrying');
+   await pool.query(`UPDATE membership_delivery SET claimed_until=NULL,failed_at=CASE WHEN $4 THEN NOW() ELSE NULL END,
+     last_error=$5,run_at=NOW()+LEAST(21600,POWER(2,LEAST(attempts,10))*60)*INTERVAL '1 second'
+     WHERE application_id=$1 AND kind=$2 AND generation=$3`,[...identity,terminal,code]);
+  }
+ }
+}
+
+function startMembershipDelivery(pool,key){
+ if(process.env.NODE_ENV!=='production'||!productionMain())return ()=>{};
+ let busy=false;
+ const tick=async()=>{
+  if(busy)return;
+  busy=true;
+  try{
+   await processMembershipDelivery(pool,{key,wixKey:process.env.WIX_CONTACT_SYNC_API_KEY,
+    readKey:reviewConfig().readKey,deliver:emailAvailable()?sendEmail:null});
+  }catch(error){console.error('Membership queue processing failed:',error.code||error.name);}
+  finally{busy=false;}
+ };
+ const timer=setInterval(tick,30_000),initial=setTimeout(tick,5000);
+ timer.unref();initial.unref();
+ return ()=>{clearInterval(timer);clearTimeout(initial);};
+}
+
+module.exports={processMembershipDelivery,startMembershipDelivery,syncContact};

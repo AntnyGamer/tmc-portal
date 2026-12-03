@@ -1,0 +1,192 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const express=require('express');
+const {PGlite}=require('@electric-sql/pglite');
+const intake=require('../src/portal/membership-intake');
+const {processMembershipDelivery,syncContact}=require('../src/portal/membership-delivery');
+const {approvedWixMembership,findWixMember}=require('../src/portal/wix-applications');
+const {schema:legacySchema}=require('../src/portal/wix-membership-sync');
+const SITE='https://www.themoralcoalition.org';
+const KEY='synthetic-membership-integration-secret';
+const CONTACT='d380eeac-cbb7-4828-a25f-e4bdf822ccfb';
+const candidate={firstName:'Example',lastName:'Member',email:' Example@Example.invalid ',
+ birthdate:'2000-10-11',reason:'I would like to volunteer.',acceptTerms:'2026-11-28-v8',
+ subscribe:true,referral:'abcdefgh',captcha:'synthetic-token'};
+const ok=data=>({ok:true,json:async()=>data});
+
+test('preview and nonproduction processes cannot enable public membership intake',()=>{
+ const fixture={TMC_DEPLOYMENT_BRANCH:'main',NODE_ENV:'production',TMC_PORTAL_APPLICATIONS_ENABLED:'true',
+  TMC_APPLICATION_TURNSTILE_SITE_KEY:'site',TMC_APPLICATION_TURNSTILE_SECRET:'turnstile',WIX_MEMBERSHIP_API_KEY:'members',
+  WIX_CONTACT_SYNC_API_KEY:'contacts',RESEND_API_KEY:'resend',EMAIL_FROM:'test@example.invalid',TMC_DEPLOYMENT_PREVIEW:'false'};
+ const previous=Object.fromEntries(Object.keys(fixture).map(k=>[k,process.env[k]]));
+ try{
+  Object.assign(process.env,fixture);
+  assert.equal(intake.settings().enabled,true);
+  process.env.TMC_PORTAL_APPLICATIONS_ENABLED='false';
+  assert.equal(intake.settings().enabled,false);
+  assert.equal(intake.settings().review,true);
+  process.env.TMC_PORTAL_APPLICATIONS_ENABLED='true';
+  process.env.TMC_DEPLOYMENT_PREVIEW='true';
+  assert.equal(intake.settings().enabled,false);
+  assert.equal(intake.settings().wixKey,false);
+  process.env.TMC_DEPLOYMENT_PREVIEW='false';
+  process.env.NODE_ENV='test';
+  assert.equal(intake.settings().enabled,false);
+ }finally{
+  for(const [key,value] of Object.entries(previous)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+});
+
+test('verifies, reviews, approves and provisions exactly one portal member with durable work',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`
+  CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
+   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT);
+  ${intake.schema}
+  ${legacySchema}
+ `);
+ const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const posted=intake.parseApplication(candidate);
+ assert.equal(posted.email,'example@example.invalid');
+ assert.equal(posted.details.referral,'ABCDEFGH');
+ assert.equal(posted.details.newsletter,true);
+ assert.equal(posted.details.privacyPolicyVersion,'2026-11-28');
+ assert.throws(()=>intake.parseApplication({...candidate,acceptTerms:'2026-11-27'}),/current Terms/);
+ const minor={...candidate,birthdate:'2010-12-15'};
+ const reviewedAt=new Date('2026-12-03T18:00:00Z');
+ assert.throws(()=>intake.parseApplication(minor,reviewedAt),/parent or guardian/);
+ assert.equal(intake.parseApplication({...minor,parentalPermissionAttested:true},reviewedAt).details.parentalPermissionAttested,true);
+ await intake.saveApplication(pool,posted);
+ await intake.saveApplication(pool,intake.parseApplication({...candidate,reason:'A duplicate must not replace the first submission.'}));
+ assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
+ const {rows:[application]}=await db.query('SELECT * FROM membership_applications');
+ assert.equal(application.details.reason,candidate.reason);
+ const mails=[];
+ await processMembershipDelivery(pool,{key:KEY,deliver:async()=>{throw Error('Synthetic provider outage');}});
+ const {rows:[retry]}=await db.query("SELECT attempts,last_error,sent_at,run_at,generation FROM membership_delivery WHERE kind='verify'");
+ assert.equal(retry.attempts,1);
+ assert.equal(retry.last_error,'delivery_failed');
+ assert.equal(retry.sent_at,null);
+ assert.ok(retry.run_at>Date.now());
+ await db.query("UPDATE membership_delivery SET failed_at=NOW() WHERE kind='verify'");
+ const repeated=intake.parseApplication({...candidate,reason:'A retry must not replace the application.'});
+ await intake.saveApplication(pool,repeated);
+ const {rows:[recentFailure]}=await db.query("SELECT failed_at FROM membership_delivery WHERE kind='verify'");
+ assert.ok(recentFailure.failed_at);
+ await db.query("UPDATE membership_delivery SET failed_at=NOW()-INTERVAL '11 minutes' WHERE kind='verify'");
+ await intake.saveApplication(pool,repeated);
+ const {rows:[rescheduled]}=await db.query(`SELECT a.details,d.failed_at,d.generation FROM membership_delivery d
+  JOIN membership_applications a ON a.id=d.application_id WHERE d.kind='verify'`);
+ assert.equal(rescheduled.failed_at,null);
+ assert.equal(rescheduled.generation,retry.generation);
+ assert.equal(rescheduled.details.reason,candidate.reason);
+ await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
+ assert.equal(mails.length,1);
+ const token=intake.verificationToken(KEY,application.id,application.verify_expires_at);
+ assert.ok(mails[0].text.includes('#'+token));
+ assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
+ assert.equal(await intake.verifyApplication(pool,KEY,token),true);
+ assert.equal(await intake.verifyApplication(pool,KEY,token),true);
+ assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
+ const input={id:application.id,key:KEY,body:{decision:'approve'},user:{personId:null},
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{},readLegacy:async()=>null};
+ const oldWixMember={id:'c2cea73c-e45e-4c8c-b272-29b388df24ee',contactId:CONTACT,loginEmail:'another@example.invalid'};
+ const wixLookup=(status)=>async(url,options)=>options.method==='POST'
+  ?ok({members:[{...oldWixMember,status}],metadata:{total:1}})
+  :ok({contact:{id:CONTACT,info:{extendedFields:{items:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':'ZBCDEFGH'}}}}});
+ for(const status of ['PENDING','BLOCKED'])
+  await assert.rejects(approvedWixMembership('read-only',oldWixMember.loginEmail,wixLookup(status)),{status:409});
+ assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
+ await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
+ await assert.rejects(intake.decidePortalApplication(pool,input),{status:400});
+ const approval={...input,body:{decision:'approve',parentalPermission:true}};
+ assert.deepEqual(await intake.decidePortalApplication(pool,approval),{status:200,body:{ok:true}});
+ await assert.rejects(intake.decidePortalApplication(pool,approval),{status:409});
+ const {rows:[person]}=await db.query('SELECT * FROM people');
+ assert.equal(person.email_address,posted.email);
+ assert.equal(person.password_hash,null);
+ assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
+ assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
+ await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
+ assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Activate your TMC Portal account']);
+ assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
+ assert.ok(mails[2].text.includes(`#${person.id}`));
+ const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
+ assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
+ assert.equal(followUp.sent_at,null);
+
+ const {email,details}=intake.parseApplication({...candidate,email:'another@example.invalid'});
+ await intake.saveApplication(pool,{email,details});
+ const {rows:[sameName]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
+ assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,sameName.id,sameName.verify_expires_at)),true);
+ const readLegacy=email=>approvedWixMembership('read-only',email,wixLookup('APPROVED'));
+ assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id,readLegacy})).status,200);
+ const {rows:[restored]}=await db.query("SELECT legacy_wix_id,wix_contact_id,details->>'referral' AS referral FROM membership_applications WHERE id=$1",[sameName.id]);
+ assert.deepEqual(restored,{legacy_wix_id:oldWixMember.id,wix_contact_id:CONTACT,referral:'ZBCDEFGH'});
+ const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
+ assert.deepEqual(matching.rows.map(row=>row.email_address),[posted.email,email]);
+ assert.equal(new Set(matching.rows.map(row=>row.id)).size,2);
+});
+
+test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{
+ const app=express();
+ app.use(express.json());
+ let captures=0;
+ const next=(req,res,callback)=>callback();
+ const denied=(req,res)=>res.sendStatus(401);
+ intake.registerMembershipIntake(app,{pool:null,key:KEY,ensureDatabase:next,throttle:()=>next,session:denied,
+  requireMember:next,requireAdmin:next,urlencoded:express.urlencoded({extended:false}),
+  config:()=>({enabled:true,secret:'test-secret',siteKey:'public-key'}),
+  request:async(url,options)=>{
+   captures++;
+   assert.equal(JSON.parse(options.body).response,candidate.captcha);
+   return ok({success:true,hostname:'example.invalid',action:'membership_apply'});
+  }});
+ app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.message}));
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const endpoint=origin+intake.APPLY;
+ const options=await fetch(endpoint,{method:'OPTIONS',headers:{Origin:SITE}});
+ assert.equal(options.status,204);
+ assert.equal(options.headers.get('access-control-allow-origin'),SITE);
+ assert.equal(options.headers.get('access-control-allow-credentials'),null);
+ assert.equal((await fetch(endpoint,{headers:{Origin:'https://example.invalid'}})).status,403);
+ const invalid=await fetch(endpoint,{method:'POST',headers:{Origin:SITE,'Content-Type':'application/json'},body:JSON.stringify(candidate)});
+ assert.equal(invalid.status,400);
+ assert.equal(captures,1);
+ assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
+});
+
+test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
+ const calls=[];
+ const pool={query:async(sql,values)=>calls.push(['cache',values])};
+ const contact={id:CONTACT,info:{emails:{items:[{email:' Example@Example.invalid '}]},
+  labelKeys:['custom.unrelated'],'extendedFields':{items:{'emailSubscriptions.subscriptionStatus':'UNSUBSCRIBED'}}}};
+ const item={id:crypto.randomUUID(),email:'example@example.invalid',status:'approved',details:{}};
+ await syncContact(pool,item,'synthetic-wix-key',async(url,options)=>{
+  calls.push([options.method,url,options.body&&JSON.parse(options.body)]);
+  if(url.endsWith('/query'))return ok({contacts:[contact],pagingMetadata:{total:1}});
+  return ok({});
+ });
+ assert.deepEqual(calls.map(([method])=>method),['POST','cache','POST','DELETE']);
+ assert.deepEqual(calls[2][2],{labelKeys:['custom.tmc-member-mM2sS']});
+ assert.match(calls[3][1],/labels\?labelKeys=custom\.tmc-membership-application-jCMMp$/);
+ assert.equal(contact.info.extendedFields.items['emailSubscriptions.subscriptionStatus'],'UNSUBSCRIBED');
+});
+
+test('legacy lookup treats any exact Wix match as already registered',async()=>{
+ for(const status of ['PENDING','APPROVED','BLOCKED'])assert.equal(await findWixMember('test','applicant@example.invalid',
+  async(url,options)=>{
+   assert.deepEqual(JSON.parse(options.body).query.filter,{loginEmail:{$eq:'applicant@example.invalid'}});
+   return ok({members:[{loginEmail:'Applicant@Example.invalid',status}],metadata:{total:1}});
+  }),true);
+ await assert.rejects(findWixMember('test','applicant@example.invalid',
+  async()=>ok({members:[{loginEmail:'somebody@example.invalid'}],metadata:{total:1}})),{status:503});
+});
