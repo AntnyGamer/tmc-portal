@@ -1424,7 +1424,7 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
  const state=requestVideoPreparation(key,String(req.user.personId),
   async()=>drive.prepareVideoCopy(source,{
-   workspace:await localVideos.reserve(),
+   ...await localVideos.reserve(),
    publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
   }),()=>videoViews.finishWork(key));
  if(state==='queued')videoViews.startWork(key);
