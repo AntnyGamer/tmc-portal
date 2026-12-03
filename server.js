@@ -50,6 +50,7 @@ const validParticipationMode=value=>value===null||value==='in_person'||value==='
 const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
 const workerSecret=process.env.VIDEO_WORKER_SHARED_SECRET||'';
 const VIDEO_WORKER_AUTH_KEY=videoReady(VIDEO_WORKER_ORIGIN,workerSecret)?Buffer.from(workerSecret):null;
+const apiPath=/^\/api(?:\/|$)/i;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -60,7 +61,7 @@ app.use((req,res,next)=>{
  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; media-src 'self'"+(VIDEO_WORKER_ORIGIN?' '+VIDEO_WORKER_ORIGIN:'')+"; frame-ancestors 'none'");
  if(process.env.NODE_ENV==='production')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
- if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
+ if(apiPath.test(req.path))res.setHeader('Cache-Control','no-store');
  next();
 });
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
@@ -93,7 +94,7 @@ const servePublic=express.static(path.join(__dirname,'public'),{index:false,redi
 }});
 app.use((req,res,next)=>{
  const pathname=req.path;
- if(pathname==='/api'||pathname.startsWith('/api/'))return next();
+ if(apiPath.test(pathname))return next();
  servePublic(req,res,next);
 });
 const PORT=Number(process.env.PORT)||3000;
