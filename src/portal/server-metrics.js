@@ -39,9 +39,10 @@ async function networkBytes(){
   for(const line of content.split('\n').slice(2)){
    const [name,values]=line.split(':');
    if(!values||name.trim()==='lo')continue;
-   const fields=values.trim().split(/\s+/).map(Number);
-   if(fields.length>=16&&Number.isSafeInteger(fields[0])&&Number.isSafeInteger(fields[8])){
-    received+=fields[0];sent+=fields[8];
+   const fields=values.trim().split(/\s+/);
+   const rx=Number(fields[0]),tx=Number(fields[8]);
+   if(fields.length>=16&&Number.isSafeInteger(rx)&&Number.isSafeInteger(tx)){
+    received+=rx;sent+=tx;
    }
   }
   return {received,sent,at:Date.now()};

@@ -285,10 +285,7 @@
    // render timestamps or new editors in the wrong time zone.
    const [result] = await Promise.all([request(path),['socials','rules','offers'].includes(section)?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
-   data=month && result.items?{...result,items:result.items.filter(item=>{
-    const starts=displayDateParts(new Date(item.starts_at));
-    return starts.year===month.getUTCFullYear() && starts.month===month.getUTCMonth()+1;
-   })}:result;
+   data=result;
    renderView();
    if(section==='onboarding'&&expandForm){
     const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
@@ -661,23 +658,31 @@
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
-  const byDay=new Map();
+  // Map local dates to day indices without assuming local days are 24 hours long.
+  const dayIndex=instant=>{
+   const {year,month:localMonth,day}=displayDateParts(new Date(instant));
+   return (Date.UTC(year,localMonth-1,day)-month)/86400000;
+  };
+  const byDay=Array.from({length:count},()=>[]), visibleItems=[];
   for(const item of items){
-   const day=displayDateParts(new Date(item.starts_at)).day;
-   if(!byDay.has(day))byDay.set(day,[]);
-   byDay.get(day).push(item);
+   const starts=+new Date(item.starts_at), first=dayIndex(starts);
+   // An event ending exactly at midnight does not occupy the next day.
+   const last=item.ends_at?dayIndex(Math.max(starts,+new Date(item.ends_at)-1)):first;
+   const from=Math.max(0,first), to=Math.min(count-1,last);
+   if(from>to)continue;
+   visibleItems.push(item);
+   for(let i=from;i<=to;i++)byDay[i].push(item);
   }
-  const days=Array.from({length:count},(_,i)=>{
-   const day=i+1,matches=byDay.get(day)||[];
-   return `<li class="hub-calendar-day"><time>${day}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`;
-  }).join('');
+  const days=byDay.map((matches,i)=>
+   `<li class="hub-calendar-day"><time>${i+1}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`
+  ).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
-   <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
+   <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
  function activityCard(item,expanded) {
@@ -695,7 +700,7 @@
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
   const calendar=event&&expanded&&!archived?
-   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
+   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>',false,'hub-add-calendar'):'';
   const tools=event&&!expanded?'':responses+calendar;
   const manage=expanded&&data.canManage?
    details(event?'Manage event':'Manage opportunity',
@@ -1123,7 +1128,7 @@
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'')+
    (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate; network throughput is summed across non-loopback interfaces, and CPU history is held in memory since the last process restart.</p>':'')+
-   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours. Overdue means no verified backup for more than four hours.</p>':'')+
+   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
    (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">This host does not support the reservation.</p>'):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
