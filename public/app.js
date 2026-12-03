@@ -426,7 +426,7 @@ function clearPrivateData(){
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
- $('peopleSearch').value='';
+ $('peopleSearch').value='';$('clearPeopleSearch').classList.add('hidden');
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
  resetTaskHistory();
@@ -916,6 +916,7 @@ function render(){
   if(selected)leaders.setAttribute('aria-labelledby',tab.id);
  }
  const query=personSearchText($('peopleSearch').value);
+ $('clearPeopleSearch').classList.toggle('hidden',!$('peopleSearch').value);
  let matchedPeople=false;
  const people=state.people.filter(person=>{
   if((state.mineOnly||profileOnly)&&!same(person.id,state.personId))return false;
@@ -2767,6 +2768,10 @@ function showMyTasks(upcoming=false){
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
 $('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
+$('clearPeopleSearch').addEventListener('click',()=>{
+ if(!authenticated())return;
+ const search=$('peopleSearch');search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();
+});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  memberAssignmentFilter=null;

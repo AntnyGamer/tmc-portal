@@ -11,8 +11,8 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.dcc95ac9236d.css">
- <script defer src="/assets/app.239170370fe0.js"></script>
+ <link rel="stylesheet" href="/assets/style.b67666c724f4.css">
+ <script defer src="/assets/app.76466c0acd61.js"></script>
  <script defer src="/content-features.js?v=e4de56e9ab2a"></script>
  <script defer src="/member-hub.js?v=df2950ec138c"></script>
 </head>
@@ -279,7 +279,7 @@
    </div>
    <div class="compact-filters">
     <label class="sr-only" for="peopleSearch">Search people by name</label>
-    <input id="peopleSearch" class="people-search" type="search" placeholder="Search people by name" aria-controls="leaders" autocomplete="off">
+    <div class="people-search-wrap"><input id="peopleSearch" class="people-search" type="search" placeholder="Search people by name" aria-controls="leaders" autocomplete="off"><button id="clearPeopleSearch" class="close people-search-clear hidden" type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
     <button id="overdueFilter" class="overdue-filter hidden" type="button" aria-pressed="false">Overdue only</button>
     <label id="areaFilterGroup" class="area-filter hidden" for="areaFilter">Group <select id="areaFilter" aria-label="Filter people by login type"><option value="all">All</option><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select></label>
    </div>

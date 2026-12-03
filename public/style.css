@@ -74,7 +74,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .task-scope{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .task-scope .small-btn{min-height:40px}
 .task-scope .small-btn[aria-pressed="true"]{background:#f2e9f6;border-color:#a98bb5;color:#45284f}
-.people-search{flex:1 1 12rem;min-width:0;font-size:13px}
+.people-search-wrap{position:relative;flex:1 1 12rem;min-width:0}
+.people-search{min-width:0;font-size:13px;appearance:none;padding-inline-end:40px}
+.people-search::-webkit-search-cancel-button{display:none}
+.people-search-clear{position:absolute;inset-block:2px;inset-inline-end:2px;width:36px;padding:0;border-radius:6px;font-size:24px;color:var(--portal-muted)}
+.people-search-clear:hover{background:var(--portal-soft);color:var(--portal-accent)}
 .overview-error{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:12px 0;padding:12px;border:1px solid #e7dfea;border-radius:8px;font-size:13px}
 .overview-error:not(.hidden)+.people-list{display:none}
 .area-filter{display:inline-flex;align-items:center;gap:7px;margin-left:auto;font-size:12px;color:#6b6072}.area-filter select{width:auto;min-height:29px;padding:4px 28px 4px 8px;border-radius:6px;border-color:#ded4e3;font-size:12px;color:#563164}
