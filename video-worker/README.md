@@ -94,7 +94,8 @@ through the Worker, and downloads always save the original.
 
 Multiple viewers share a temporary conversion within the same portal scope.
 Files are deleted when the last preview closes, or after five minutes without
-a viewer heartbeat; active conversions finish before cleanup. Startup and
+a viewer heartbeat; active conversions finish before cleanup. Queued conversions
+with no remaining viewers are skipped. Startup and
 periodic cleanup remove abandoned process directories after crashes. The store
 caps published previews at 4 GiB in total and checks available space before
 starting a conversion. An output-size/free-space watchdog aborts an encode if
