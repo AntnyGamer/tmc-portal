@@ -1425,6 +1425,91 @@ test('repeat Done clicks remain blocked through a render and can retry after a f
  finish(json({error:'Try again.'},503));await turn();await turn();assert.equal(replaced.disabled,false);replaced.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);finish(json({error:'Try again.'},503));await turn();
 });
 
+test('assignment responses and issue controls can retry after a failed save',async t=>{
+ const pending=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/tasks/101/response'||url==='/api/tasks/101/blocked'){
+   return new Promise(resolve=>pending.push({body:JSON.parse(options.body),resolve}));
+  }
+ });
+ p.activate();
+ p.w.prompt=()=> 'Test note';
+ const selector=()=>p.$('assignment-101').querySelector('[data-response-for]');
+ const button=action=>p.$('assignment-101').querySelector('[data-action="'+action+'"]');
+ const reject=async()=>{
+  pending.at(-1).resolve(json({error:'Try again.'},503));
+  await turn();
+  await turn();
+ };
+ const select=selector();
+ select.value='need_help';
+ select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(select.disabled,true);
+ assert.deepEqual(pending.at(-1).body,{status:'need_help',note:''});
+ await reject();
+ assert.equal(select.value,'accepted');
+ assert.equal(select.disabled,false);
+ select.value='cant_do';
+ select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(pending.length,2);
+ p.client.render();
+ assert.equal(selector().disabled,true);
+ await reject();
+ assert.equal(selector().disabled,false);
+
+ p.client.state.tasks[0].response_status='need_help';
+ p.client.render();
+ for(const action of ['response-note','block','unblock']){
+  if(action==='unblock'){
+   p.client.state.tasks[0].blocked_at=new Date().toISOString();
+   p.client.render();
+  }
+  const control=button(action);
+  const before=pending.length;
+  for(let i=0;i<2;i++){
+   control.click();
+   assert.equal(pending.length,before+i+1);
+   assert.equal(control.disabled,true);
+   await reject();
+   assert.equal(control.disabled,false,action+' is available to retry');
+  }
+ }
+});
+
+test('Undo can retry from a completion toast and after the archive rerenders',async t=>{
+ const task={id:'101',person_id:'1',title:'Recently completed',status:'completed',completed_at:new Date().toISOString()};
+ let finish;
+ const p=await portal(t,url=>{
+  if(url==='/api/tasks/101/complete')return json({ok:true});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
+  if(url==='/api/archive')return json({tasks:[task],nextCursor:null});
+  if(url==='/api/tasks/101/undo')return new Promise(resolve=>{finish=resolve;});
+ });
+ p.activate();
+ p.$('assignment-101').querySelector('[data-action="complete"]').click();
+ await turn();await turn();
+ const toast=()=>p.$('notice').querySelector('[data-undo-id]');
+ toast().click();
+ finish(json({error:'Try again.'},503));await turn();await turn();
+ assert.equal(toast()?.disabled,false);
+ assert.match(p.$('notice').textContent,/Try again/);
+ toast().click();
+ assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/undo').length,2);
+ finish(json({error:'Try again.'},503));await turn();await turn();
+
+ p.$('archiveToggle').open=true;
+ await p.client.loadArchive();
+ const undo=()=>p.$('archivedTasks').querySelector('[data-action="undo"]');
+ undo().click();
+ p.client.render();
+ assert.equal(undo().disabled,true);
+ finish(json({error:'Try again.'},503));await turn();await turn();
+ assert.equal(undo().disabled,false);
+ undo().click();
+ assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/undo').length,4);
+ finish(json({error:'Undo expired.'},409));await turn();
+});
+
 test('notifications show at most 15 and retain the feed after failed refreshes',async t=>{
  let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
  const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
@@ -3551,7 +3636,7 @@ test('resources paginate beyond 100 items, deduplicate and retry failed pages',a
  const files=Array.from({length:100},(_,i)=>({id:'resource_file_'+i,name:'Guide '+i,mimeType:'application/pdf',hasThumbnail:true}));
  let resolveMore,attempts=0;
  const p=await portal(t,url=>{
-  if(url==='/api/resources?scope=member')return json({configured:true,files,nextPageToken:'page-two'});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[...files,files[0]],nextPageToken:'page-two'});
   if(url==='/api/resources?scope=member&pageToken=page-two')return new Promise(resolve=>{resolveMore=resolve;});
   if(url==='/api/resources?scope=member&pageToken=page-three')return ++attempts===1?json({error:'Try again'},503):json({configured:true,files:[],nextPageToken:null});
  });
@@ -4736,6 +4821,30 @@ test('application review is admin-only, escapes application text and clears it o
  const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/portal-applications').length,previous);
+});
+
+test('a failed application request shows errors only in the view that started it',async t=>{
+ let finish;
+ const p=await portal(t,url=>{
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:10});
+  if(url==='/api/hub/portal-applications?offset=10')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
+ },{withHub:true});
+ p.activate();
+ const open=name=>p.$('portalMore').querySelector('[data-page-link="'+name+'"]').click();
+ open('applications');await turn();await turn();
+ const more=p.$('hubDialogContent').querySelector('[data-hub="applications-next"]');
+ more.click();
+ finish(json({error:'Application history unavailable.'},503));await turn();await turn();
+ assert.equal(p.$('hubStatus').textContent,'Application history unavailable.');
+ assert.equal(more.disabled,false);
+
+ more.click();
+ open('socials');await turn();await turn();
+ finish(json({error:'Application history unavailable.'},503));await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');
+ assert.equal(p.$('hubStatus').textContent,'');
+ assert.match(p.$('hubDialogContent').textContent,/Discord/);
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{

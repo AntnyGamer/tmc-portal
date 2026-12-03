@@ -347,8 +347,6 @@ async function initializeDatabase(){await pool.query(`
   detail VARCHAR(450) NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
- -- The primary key already supports reverse-order ID scans; avoid maintaining a duplicate index.
- DROP INDEX IF EXISTS activity_log_recent;
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,

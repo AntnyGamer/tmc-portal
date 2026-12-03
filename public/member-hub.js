@@ -1761,12 +1761,12 @@
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
-  const version=sessionVersion;
+  const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
   const disable=target.tagName==='BUTTON'&&!['participants','rsvp'].includes(target.dataset.hub);
   if(disable)target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
-   if (version!==sessionVersion) return;
+   if (version!==sessionVersion || (viewRevision!==null&&viewRevision!==revision)) return;
    if (dialog.open) status(error.message);else notice(error.message);
   } finally { if (disable&&target.isConnected) target.disabled=false; }
  });

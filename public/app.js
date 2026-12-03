@@ -414,7 +414,16 @@ function notice(msg,undoId=null){
  el.classList.remove('hidden');clearTimeout(notice.timer);
  notice.timer=setTimeout(()=>el.classList.add('hidden'),undoId?8500:3500);
 }
-function finishTaskAction(id,version){if(version!==sessionVersion)return;taskActions.delete(String(id));for(const button of document.querySelectorAll('button[data-action="complete"],button[data-action="restore"]'))if(same(button.dataset.id,id))button.disabled=false;}
+function setTaskActionPending(id,pending){
+ const key=String(id);
+ if(pending)taskActions.add(key);else taskActions.delete(key);
+ for(const row of [$('assignment-'+key),$('completed-assignment-'+key)]){
+  for(const control of row?.querySelectorAll('[data-task-write]')||[])control.disabled=pending;
+ }
+ const undo=$('notice').querySelector('[data-undo-id]');
+ if(undo?.dataset.undoId===key)undo.disabled=pending;
+}
+function finishTaskAction(id,version){if(version===sessionVersion)setTaskActionPending(id,false);}
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
@@ -807,21 +816,22 @@ function taskProgress(t){
 }
 function taskRow(t,p,isOverdue){
  const taskId=escapeHtml(t.id),taskTitle=escapeHtml(t.title);
+ const disabled=taskActions.has(String(t.id))?' disabled':'';
  const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
  const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
  const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="primary" type="button" data-action="progress" data-id="${taskId}">Update progress</button>`:'';
- const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="primary" type="button" data-action="complete" data-id="${taskId}"${taskActions.has(String(t.id))?' disabled':''}>Done</button>`:'';
- const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}">Report an issue</button>`:'';
- const unblockAction=owns&&t.blocked_at?`<button class="primary" type="button" data-action="unblock" data-id="${taskId}">Unblock</button>`:'';
+ const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="primary" type="button" data-action="complete" data-id="${taskId}" data-task-write${disabled}>Done</button>`:'';
+ const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}" data-task-write${disabled}>Report an issue</button>`:'';
+ const unblockAction=owns&&t.blocked_at?`<button class="primary" type="button" data-action="unblock" data-id="${taskId}" data-task-write${disabled}>Unblock</button>`:'';
  const blocked=t.blocked_at?`<span class="blocked-label">Blocked</span>${t.blocked_reason?`<p class="blocked-reason">${escapeHtml(t.blocked_reason)}</p>`:''}`:'';
  const response=t.response_status||'accepted';
  const responseText=response==='need_help'?'Need Help':response==='cant_do'?'Can’t Do':null;
  const responseLabel=responseText?`<span class="response-label">${responseText}</span>`:'';
  const responseNote=t.response_note?`<p class="response-note">Response note: ${escapeHtml(t.response_note)}</p>`:'';
- const noteAction=owns&&response!=='accepted'?`<button class="inline-button" type="button" data-action="response-note" data-id="${taskId}">${t.response_note?'Edit note':'Add explanation'}</button>`:'';
+ const noteAction=owns&&response!=='accepted'?`<button class="inline-button" type="button" data-action="response-note" data-id="${taskId}" data-task-write${disabled}>${t.response_note?'Edit note':'Add explanation'}</button>`:'';
  const help=owns?`<details class="task-help" data-task-id="${taskId}">
   <summary>Help &amp; status</summary><div class="task-help-actions">
-   <label class="task-response">Response<select data-response-for="${taskId}" aria-label="Response to ${taskTitle}">
+   <label class="task-response">Response<select data-response-for="${taskId}" aria-label="Response to ${taskTitle}" data-task-write${disabled}>
     <option value="accepted"${response==='accepted'?' selected':''}>Accepted</option>
     <option value="need_help"${response==='need_help'?' selected':''}>Ask for help</option>
     <option value="cant_do"${response==='cant_do'?' selected':''}>Can’t complete</option>
@@ -1006,8 +1016,8 @@ function renderArchive(){
   const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
-   const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Restore</button>`:'';
-   const undo=undoableTasks.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}"${busy?' disabled':''}>Undo</button>`:'';
+   const restore=state.admin?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Restore</button>`:'';
+   const undo=undoableTasks.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Undo</button>`:'';
    const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
    return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty portal-empty-state">No completed tasks.</p>';
@@ -1038,14 +1048,22 @@ function showArchivedAssignment(task){
  renderArchive();
  return $('completed-assignment-'+task.id);
 }
-async function undoCompletion(id){
+async function undoCompletion(id,fromToast=false){
  if(taskActions.has(String(id)))return;
- const version=sessionVersion;taskActions.add(String(id));
+ const version=sessionVersion;
+ setTaskActionPending(id,true);
+ let undone=false;
  try{
   await api(`/api/tasks/${id}/undo`,{method:'POST'});
+  undone=true;
   await reload();
-  notice('Completion undone.');
- }catch(error){notice(error.message);}
+  if(version===sessionVersion)notice('Completion undone.');
+ }catch(error){
+  if(version===sessionVersion){
+   const retry=fromToast&&!undone&&(!error.status||error.status>=500);
+   notice(error.message,retry?id:null);
+  }
+ }
  finally{finishTaskAction(id,version);}
 }
 function renderTrash(){
@@ -1702,6 +1720,13 @@ function resetResourceListing(){
  $('resourcesList').replaceChildren();
  $('resourcesUploadPanel').classList.add('hidden');
 }
+function appendResourceFiles(files){
+ for(const file of files){
+  if(resources.fileById.has(file.id))continue;
+  resources.fileById.set(file.id,file);
+  resources.files.push(file);
+ }
+}
 async function loadResources(){
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
@@ -1722,9 +1747,8 @@ async function loadResources(){
    $('resourcesUploadTypes').textContent=videoOnly?'MP4, WebM or MOV.':'Accepts MP4, WebM, MOV, PDF, images, text, CSV and Office files.';
    $('resourcesUploadPanel').classList.remove('hidden');
   }
-  resources.files=Array.isArray(result.files)?result.files:[];
+  if(Array.isArray(result.files))appendResourceFiles(result.files);
   resources.favoriteIds=new Set(result.favoriteIds||[]);
-  for(const file of resources.files)if(!resources.fileById.has(file.id))resources.fileById.set(file.id,file);
   resources.nextPageToken=result.nextPageToken||null;renderResourcePagination();
   resources.path=Array.isArray(result.path)?result.path:[];
   renderResourcePath();
@@ -1759,9 +1783,7 @@ async function loadMoreResources(){
    if(!result.configured||!Array.isArray(result.files)||(next!=null&&(typeof next!=='string'||next===cursor||resources.loadedPageTokens.has(next))))
     throw Error('The folder returned an incomplete page. Refresh the folder and try again.');
    resources.loadedPageTokens.add(cursor);
-   for(const file of result.files)if(!resources.fileById.has(file.id)){
-    resources.fileById.set(file.id,file);resources.files.push(file);
-   }
+   appendResourceFiles(result.files);
    resources.nextPageToken=next||null;loaded=true;
   }while(resources.nextPageToken&&$('resourcesSort').value!=='name-asc');
   $('resourcesMessage').textContent='';
@@ -2651,10 +2673,12 @@ $('leaders').addEventListener('change',async event=>{
  const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
  const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));
  if(!t||!same(t.person_id,state.personId)||taskActions.has(String(id)))return;
- const version=sessionVersion;taskActions.add(String(id));select.disabled=true;
+ const version=sessionVersion,status=select.value;
+ setTaskActionPending(id,true);
  try{
-  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status:select.value,note:''})});
-  await reload();notice(select.value==='accepted'?'Task accepted.':'Task response updated. You can add an explanation if needed.');
+  await api(`/api/tasks/${id}/response`,{method:'POST',body:JSON.stringify({status,note:''})});
+  await reload();
+  if(version===sessionVersion)notice(status==='accepted'?'Task accepted.':'Task response updated. You can add an explanation if needed.');
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
@@ -2665,9 +2689,13 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
   const note=window.prompt('Explanation (up to 500 characters)',t.response_note||'');
   if(note===null)return;
   if(note.length>500){notice('Use an explanation under 500 characters.');return;}
-  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
-  try{await api(`/api/tasks/${t.id}/response`,{method:'POST',body:JSON.stringify({status:t.response_status||'accepted',note})});await reload();notice('Response explanation saved.');}
-  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+  const version=sessionVersion;setTaskActionPending(t.id,true);
+  try{
+   await api(`/api/tasks/${t.id}/response`,{method:'POST',body:JSON.stringify({status:t.response_status||'accepted',note})});
+   await reload();
+   if(version===sessionVersion)notice('Response explanation saved.');
+  }
+  catch(err){if(version===sessionVersion)notice(err.message);}finally{finishTaskAction(t.id,version);}
   return;
  }
  if(action==='block'||action==='unblock'){
@@ -2676,12 +2704,27 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
   const reason=blocked?window.prompt('Describe the issue blocking this assignment (optional).',''):'';
   if(blocked&&reason===null)return;
   if(blocked&&reason.length>500){notice('Use a reason under 500 characters.');return;}
-  const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
-  try{await api(`/api/tasks/${t.id}/blocked`,{method:'POST',body:JSON.stringify({blocked,reason})});await reload();notice(blocked?'Task marked blocked.':'Task unblocked.');}
-  catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+  const version=sessionVersion;setTaskActionPending(t.id,true);
+  try{
+   await api(`/api/tasks/${t.id}/blocked`,{method:'POST',body:JSON.stringify({blocked,reason})});
+   await reload();
+   if(version===sessionVersion)notice(blocked?'Task marked blocked.':'Task unblocked.');
+  }
+  catch(err){if(version===sessionVersion)notice(err.message);}finally{finishTaskAction(t.id,version);}
   return;
  }
- if(action==='complete'){if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;try{await api(`/api/tasks/${t.id}/complete`,{method:'POST'});await reload();notice('Task completed.',t.id);}catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}}});
+ if(action==='complete'){
+  if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
+  const version=sessionVersion;
+  setTaskActionPending(t.id,true);
+  try{
+   await api(`/api/tasks/${t.id}/complete`,{method:'POST'});
+   await reload();
+   if(version===sessionVersion)notice('Task completed.',t.id);
+  }catch(err){if(version===sessionVersion)notice(err.message);}
+  finally{finishTaskAction(t.id,version);}
+ }
+});
 function cycleHistoryRecord(c){
  return '<div class="cycle-record"><span><time datetime="'+escapeHtml(c.cycle_started_at)+'">'+dateString(c.cycle_started_at)+'</time> &ndash; <time datetime="'+
   escapeHtml(c.ended_at)+'">'+dateString(c.ended_at)+'</time></span><strong>'+
@@ -2790,7 +2833,7 @@ $('trashEntries').addEventListener('click',async e=>{
 });
 $('notice').addEventListener('click',async e=>{
  const b=e.target.closest('button[data-undo-id]');if(!b||b.disabled)return;
- b.disabled=true;await undoCompletion(b.dataset.undoId);
+ await undoCompletion(b.dataset.undoId,true);
 });
 $('loadArchiveMore').addEventListener('click',loadArchive);
 $('archivedTasks').addEventListener('click',async e=>{
@@ -2798,9 +2841,13 @@ $('archivedTasks').addEventListener('click',async e=>{
  const t=archivedTask(b.dataset.id);if(!t)return;
  if(b.dataset.action==='undo'){if(same(t.person_id,state.personId))await undoCompletion(t.id);return;}
  if(b.dataset.action!=='restore'||!state.admin||taskActions.has(String(t.id)))return;
- const version=sessionVersion;taskActions.add(String(t.id));b.disabled=true;
- try{await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});await reload();notice('Task restored.');}
- catch(err){notice(err.message);}finally{finishTaskAction(t.id,version);}
+ const version=sessionVersion;setTaskActionPending(t.id,true);
+ try{
+  await api(`/api/tasks/${t.id}`,{method:'PATCH',body:JSON.stringify({...t,status:'current'})});
+  await reload();
+  if(version===sessionVersion)notice('Task restored.');
+ }
+ catch(err){if(version===sessionVersion)notice(err.message);}finally{finishTaskAction(t.id,version);}
 });
 function showMyTasks(upcoming=false){
  memberAssignmentFilter=null;
