@@ -1519,7 +1519,10 @@ app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,ne
  const controller=new AbortController();
  res.once('close',()=>controller.abort());
  const headers=new Headers();
- for(const name of ['range','if-range'])if(req.get(name))headers.set(name,req.get(name));
+ for(const name of ['range','if-range']){
+  const value=req.get(name);
+  if(value)headers.set(name,value);
+ }
  const mediaRequest=new Request('https://portal.invalid/',{method:req.method,headers,signal:controller.signal});
  const accessToken=await drive.accessToken();
  const media=await serveVideo(mediaRequest,file.id,mode,{...file,accessToken});

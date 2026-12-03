@@ -54,7 +54,7 @@ function networkRate(before,after){
   sendMbps:Math.round((after.sent-before.sent)*8/seconds/1000)/1000};
 }
 function createServerMetrics(){
- let previous=cpuTimes(),lastSample=null,samples=[],timer,delay,networkPrevious,network=null,sampling=false;
+ let previous,lastSample=null,samples=[],timer,delay,networkPrevious,network=null,sampling=false;
  const started=Date.now();
  async function sample(){
   if(sampling)return;
