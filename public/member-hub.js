@@ -285,7 +285,7 @@
    // render timestamps or new editors in the wrong time zone.
    const [result] = await Promise.all([request(path),['socials','rules','offers'].includes(section)?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
-   data=month && result.items?{...result,items:result.items.filter(item=>calendarDayRange(item,month))}:result;
+   data=result;
    renderView();
    if(section==='onboarding'&&expandForm){
     const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
@@ -314,22 +314,6 @@
 
  function adjacentMonth(date,delta) {
   return new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+delta,1));
- }
-
- // Use local calendar dates mapped to UTC day numbers to avoid DST-length assumptions.
- function calendarDayRange(item,calendarMonth) {
-  const dayNumber=instant=>{
-   const {year,month,day}=displayDateParts(new Date(instant));
-   return Date.UTC(year,month-1,day)/86400000;
-  };
-  const starts=+new Date(item.starts_at);
-  // An event ending exactly at midnight does not occupy the next day.
-  const lastInstant=item.ends_at?Math.max(starts,+new Date(item.ends_at)-1):starts;
-  const firstDay=+calendarMonth/86400000;
-  const lastDay=+adjacentMonth(calendarMonth,1)/86400000-1;
-  const first=Math.max(dayNumber(starts),firstDay);
-  const last=Math.min(dayNumber(lastInstant),lastDay);
-  return first<=last?[first-firstDay+1,last-firstDay+1]:null;
  }
 
  function clockChoice(date, wallTime) {
@@ -674,26 +658,31 @@
  function calendarView(items) {
   const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
-  const byDay=new Map();
+  // Map local dates to day indices without assuming local days are 24 hours long.
+  const dayIndex=instant=>{
+   const {year,month:localMonth,day}=displayDateParts(new Date(instant));
+   return (Date.UTC(year,localMonth-1,day)-month)/86400000;
+  };
+  const byDay=Array.from({length:count},()=>[]), visibleItems=[];
   for(const item of items){
-   const range=calendarDayRange(item,month);
-   if(!range)continue;
-   for(let day=range[0];day<=range[1];day++){
-    if(!byDay.has(day))byDay.set(day,[]);
-    byDay.get(day).push(item);
-   }
+   const starts=+new Date(item.starts_at), first=dayIndex(starts);
+   // An event ending exactly at midnight does not occupy the next day.
+   const last=item.ends_at?dayIndex(Math.max(starts,+new Date(item.ends_at)-1)):first;
+   const from=Math.max(0,first), to=Math.min(count-1,last);
+   if(from>to)continue;
+   visibleItems.push(item);
+   for(let i=from;i<=to;i++)byDay[i].push(item);
   }
-  const days=Array.from({length:count},(_,i)=>{
-   const day=i+1,matches=byDay.get(day)||[];
-   return `<li class="hub-calendar-day"><time>${day}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`;
-  }).join('');
+  const days=byDay.map((matches,i)=>
+   `<li class="hub-calendar-day"><time>${i+1}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`
+  ).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
-   <div class="hub-calendar-list">${items.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
+   <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
  function activityCard(item,expanded) {
