@@ -1695,6 +1695,43 @@ test('preferred time zone places events on the correct calendar day and defaults
  assert.equal(Number(day),new Date(Date.UTC(year,month,0)).getUTCDate());
 });
 
+test('calendar includes every occupied date, including events spanning months',async t=>{
+ const now=new Date(),year=now.getUTCFullYear(),month=now.getUTCMonth();
+ const iso=(day,hour=12)=>new Date(Date.UTC(year,month,day,hour)).toISOString();
+ const event=(id,title,starts_at,ends_at)=>({id,kind:'event',title,description:'',audience:'all',mode:'in_person',
+  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at,ends_at,capacity:null,taken:0,response:null,published:true,archived_at:null});
+ const lastDay=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+ const items=[
+  event('71','Carryover',iso(0),iso(2)),
+  event('72','Multi-day',iso(4),iso(6)),
+  event('73','Midnight end',iso(8),iso(10,0)),
+  event('74','No end',iso(11),null),
+  event('75','Next month carryover',iso(lastDay),iso(lastDay+2)),
+  event('76','Outside month',iso(-2),iso(-1))
+ ];
+ const p=await portal(t,url=>{
+  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'UTC'}});
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url.startsWith('/api/hub/events'))return json({items,canManage:true});
+ },{withHub:true});
+ p.activate();p.$('openSettings').click();await turn();await turn();
+ p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const dates=id=>[...content.querySelectorAll('.hub-cal-event[data-item="'+id+'"]')].map(button=>Number(button.closest('li').querySelector('time').textContent));
+ assert.deepEqual(dates('71'),[1,2]);
+ assert.deepEqual(dates('72'),[4,5,6]);
+ assert.deepEqual(dates('73'),[8,9]);
+ assert.deepEqual(dates('74'),[11]);
+ assert.deepEqual(dates('75'),[lastDay]);
+ assert.deepEqual(dates('76'),[]);
+ assert.equal(content.querySelectorAll('.hub-calendar-list #hub-item-72').length,1);
+ assert.equal(content.querySelector('.hub-calendar-list #hub-item-76'),null);
+ content.querySelector('[data-hub="month"][data-value="1"]').click();await turn();await turn();
+ assert.deepEqual(dates('75'),[1,2]);
+ assert.deepEqual(dates('72'),[]);
+});
+
 test('event details wait for saved time zone even when event response arrives first',async t=>{
  let resolveSettings;
  const pending=new Promise(resolve=>{resolveSettings=resolve;});
