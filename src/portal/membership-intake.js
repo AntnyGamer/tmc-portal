@@ -161,7 +161,7 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
   legacy=await readLegacy(pending.email);
  }
  return adminWrite(user,async db=>{
-  const {rows:[item]}=await db.query("SELECT * FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
+  const {rows:[item]}=await db.query("SELECT email,details FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
   if(!item)throw problem('This application is no longer pending. Refresh the list.',409);
   const name=item.details.first+' '+item.details.last;
   const approved=body.decision==='approve';

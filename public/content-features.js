@@ -231,13 +231,17 @@
      <span class="muted">${p.acknowledged_at?'Confirmed '+escapeHtml(dateTimeString(p.acknowledged_at)):'Awaiting confirmation'}</span></div>`).join('');
   }catch(error){if(version===sessionVersion&&revision===f.reportRevision&&alertDialog.open&&!$('acknowledgmentsReport').classList.contains('hidden'))$('acknowledgmentsReportContent').textContent=error.message;}
  }
+ function closeReport(){
+  f.reportRevision++;
+  $('acknowledgmentsReport').classList.add('hidden');
+  $('acknowledgmentsReportContent').replaceChildren();
+ }
  function onLock(){
   f.personId=null;f.items=[];f.rules=null;f.unread=null;f.newFiles=null;f.newFilesRequest=null;f.pending=0;
-  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;f.reportRevision++;
+  f.announcementRequest=null;f.rulesRequest=null;f.announcementRevision++;f.rulesRevision++;f.renderedAnnouncements=null;
   f.lastDeepLink=null;f.targetAnnouncementId=null;f.focusedAnnouncementId=null;
   $('announcementsList').replaceChildren();$('announcementsList').hidden=false;$('announcementsMessage').textContent='';
-  $('rulesStatus').textContent='';$('acknowledgmentsReportContent').replaceChildren();
-  $('acknowledgmentsReport').classList.add('hidden');resetEditor();
+  $('rulesStatus').textContent='';closeReport();resetEditor();
   alertDialog.close();
  }
  function openLinkedAnnouncement(){
@@ -270,7 +274,7 @@
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
- $('acknowledgmentsClose').addEventListener('click',()=>{f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();});
+ $('acknowledgmentsClose').addEventListener('click',closeReport);
  function clearAnnouncementFocus(){
   if(f.focusedAnnouncementId){
    f.announcementRevision++;f.announcementRequest=null;
@@ -282,7 +286,7 @@
  alertDialog.addEventListener('close',()=>{
   if(alertDialog.open)return;
   clearAnnouncementFocus();
-  f.reportRevision++;$('acknowledgmentsReport').classList.add('hidden');$('acknowledgmentsReportContent').replaceChildren();
+  closeReport();
  });
  $('rulesReview').addEventListener('click',()=>openReport('rules'));
 
@@ -321,7 +325,7 @@
   finally{button.disabled=false;}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,openReport,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
+ window.TMCContent={onRender,onLock,onResources,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

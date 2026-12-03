@@ -987,6 +987,11 @@ app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
+const taskAdminDelivery=`delivered AS (
+  INSERT INTO notification_recipients(notification_id,person_id)
+  SELECT e.id,p.id FROM event e CROSS JOIN people p
+  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
+ )`;
 app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{try{
  const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
  if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
@@ -1000,11 +1005,7 @@ app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{t
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
   SELECT c.id,p.id,p.name,c.title,$3::text FROM changed c JOIN people p ON p.id=$2::bigint
   WHERE $3<>'accepted' RETURNING id
- ), delivered AS (
-  INSERT INTO notification_recipients(notification_id,person_id)
-  SELECT e.id,p.id FROM event e CROSS JOIN people p
-  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
- ), logged AS (
+ ), ${taskAdminDelivery}, logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,'task_response',c.title,
     LEFT((CASE c.response_status WHEN 'need_help' THEN 'Need Help' WHEN 'cant_do' THEN 'Can’t Do' ELSE 'Accepted' END)
@@ -1029,11 +1030,7 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{tr
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind)
   SELECT c.id,p.id,p.name,c.title,CASE WHEN $3::boolean THEN 'blocked' ELSE 'unblocked' END
   FROM changed c JOIN people p ON p.id=$2::bigint RETURNING id
- ), delivered AS (
-  INSERT INTO notification_recipients(notification_id,person_id)
-  SELECT e.id,p.id FROM event e CROSS JOIN people p
-  WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
- ), logged AS (
+ ), ${taskAdminDelivery}, logged AS (
   INSERT INTO activity_log(actor_id,actor_name,action,subject,detail)
   SELECT p.id,p.name,CASE WHEN $3::boolean THEN 'task_blocked' ELSE 'task_unblocked' END,
     c.title,CASE WHEN $3::boolean THEN COALESCE(c.blocked_reason,'No reason provided') ELSE 'Block resolved' END

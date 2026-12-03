@@ -79,7 +79,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
  }
  async function findVisibleAnnouncement(user,id){
-  const {rows}=await pool.query(`SELECT id::text,requires_ack,revision
+  const {rows}=await pool.query(`SELECT requires_ack,revision
    FROM portal_announcements WHERE id=$1 AND archived=FALSE
    AND ($2::boolean OR audience='all' OR audience=$3::text)`,[id,user.level==='admin',user.gateType]);
   if(!rows.length)throw bad('Announcement not found.',404);

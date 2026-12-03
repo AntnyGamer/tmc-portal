@@ -3251,33 +3251,33 @@ test('switching acknowledgment reports cannot display a stale response',async t=
  const responses=[];
  const p=await portal(t,url=>{
   if(url.includes('/acknowledgments'))return new Promise(resolve=>responses.push({url,resolve}));
-  if(url==='/api/announcements')return json({items:[]});
+  if(url==='/api/announcements')return json({items:['10','11','12'].map(id=>({id,title:'Announcement '+id,body:'Text',audience:'all',requires_ack:true,pinned:false,is_read:true,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'}))});
   if(url==='/api/rules')return json({acknowledged:true});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
  },{withContent:true});
- p.activate();
- const first=p.w.TMCContent.openReport('announcement','10');
- const second=p.w.TMCContent.openReport('announcement','11');
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const report=id=>p.$('announcement-'+id).querySelector('[data-ann-action=report]').click();
+ report('10');report('11');
  assert.equal(responses.length,2);
  responses[1].resolve(json({title:'Current report',people:[{name:'Current member',portal_type:'leadership',acknowledged_at:null}]}));
- await second;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
  responses[0].resolve(json({title:'Outdated report',people:[{name:'Old member',portal_type:'leadership',acknowledged_at:null}]}));
- await first;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportHeading').textContent,'Current report');
  assert.ok(p.$('acknowledgmentsReportContent').textContent.includes('Current member'));
  assert.ok(!p.$('acknowledgmentsReportContent').textContent.includes('Old member'));
 
- const third=p.w.TMCContent.openReport('rules');
+ p.$('rulesReview').click();
  p.$('acknowledgmentsClose').click();
  responses[2].resolve(json({title:'Closed report',people:[{name:'Hidden member',portal_type:'other',acknowledged_at:null}]}));
- await third;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReport').classList.contains('hidden'),true);
  assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
- const fourth=p.w.TMCContent.openReport('announcement','12');
+ report('12');
  p.$('announcementsDialog').close();
  responses[3].resolve(json({title:'Dialog closed',people:[{name:'Another member',portal_type:'other',acknowledged_at:null}]}));
- await fourth;
+ await turn();await turn();
  assert.equal(p.$('acknowledgmentsReportContent').textContent,'');
 });
 
