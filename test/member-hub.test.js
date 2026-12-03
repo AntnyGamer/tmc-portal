@@ -718,8 +718,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('polls/'+id+'/vote','member','POST',{option:1})).status,200);
   assert.equal((await hub('polls/'+id+'/vote','member','POST',{option:0})).status,409);
   assert.deepEqual((await hub('polls/'+id+'/responses','engagement')).body.items,[]);
-  assert.equal((await hub('engagement','peer')).body.polls[0].option_index,null);
-  assert.equal((await hub('engagement','peer')).body.polls[0].results,null);
+  const visiblePoll=(await hub('engagement','peer')).body.polls[0];
+  assert.equal(visiblePoll.id,id);
+  assert.equal(typeof visiblePoll.id,'string');
+  assert.deepEqual(Object.keys(visiblePoll).sort(),['anonymous','audience','closed','closes_at','id','option_index','options','question','results']);
+  assert.equal(visiblePoll.option_index,null);
+  assert.equal(visiblePoll.results,null);
   assert.equal((await hub('polls/'+id+'/close','engagement','POST')).status,200);
   assert.equal((await hub('polls/'+id+'/vote','peer','POST',{option:0})).status,409);
   assert.deepEqual((await hub('engagement','peer')).body.polls[0].results,{'1':1});

@@ -80,7 +80,7 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   const id = requiredId(req.params.id, safeId);
   let item;
   if (kind === 'event') {
-   [item] = await listActivities(pool, req.user, kind, {focus:id});
+   [item] = await listActivities(pool, req.user, kind, {focus:id,calendar:true});
   } else if (kind === 'task') {
    const {rows} = await pool.query(`SELECT id::text,title,due_at,to_char(due_date,'YYYY-MM-DD') AS due_date,
     updated_at,progress_version AS revision FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL
