@@ -1056,8 +1056,9 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .hub-event-response button[aria-disabled=true]{opacity:.65;cursor:wait}
 .error.hub-rsvp-feedback{display:block}
 :root[data-theme="dark"] .hub-rsvp-feedback{color:#ffa9b5}
-.hub-referral-code{display:flex;align-items:center;gap:12px;margin-top:10px}
-.hub-referral-code .hub-code{margin:0}
+.hub-referral-code{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:center;justify-content:start;column-gap:12px;margin-top:10px}
+.hub-referral-code>.muted{grid-column:1/-1}
+.hub-referral-code .hub-code{margin:0;min-width:0}
 @media(max-width:440px){
  .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:#fff;flex-wrap:wrap}
  .admin-member-actions>button{flex:1 1 auto}
