@@ -8,7 +8,7 @@
  recapDialog.setAttribute('aria-label','Event recap');
  document.body.append(recapDialog);
  const eventTags = {'':'No tag',tmc_hosted:'TMC Hosted',outside_event:'Outside Event',member_hosted:'Member Hosted'};
- const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
+ const modes = {in_person:'In-person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',
   submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'};

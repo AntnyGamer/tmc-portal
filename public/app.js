@@ -3155,7 +3155,7 @@ function renderAdminMemberSummary(){
   ['Activation',person.has_password===false?'Awaiting activation':'Activated'],
   ['Category',category],
   ['Member since',person.member_since?dateString(person.member_since):'Not recorded'],
-  ['Participation',person.participation_mode==='in_person'?'In person':person.participation_mode==='remote'?'Remote':'No preference recorded'],
+  ['Participation',person.participation_mode==='in_person'?'In-person':person.participation_mode==='remote'?'Remote':'No preference recorded'],
   ['Portal visits',formatNumber(person.portal_visit_count??0)],
   ['Last portal activity',person.portal_activity_at?dateTimeString(person.portal_activity_at):'Not recorded']
  ];
