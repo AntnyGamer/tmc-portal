@@ -1001,7 +1001,7 @@
   if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
   const size=rows.length+8,path=[];
   forEachQRRun(rows,(x,y,width)=>path.push(`M${x} ${y}h${width}v1h-${width}z`));
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn hub-qr-download" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
+  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn download-button" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
  }
 
  function downloadReferralQR(rows) {
