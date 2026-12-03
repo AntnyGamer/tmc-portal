@@ -12,7 +12,7 @@ const text=value=>typeof value==='string'?value:'';
 function applicant(member,contact){
  const info=contact.info||{},fields=info.extendedFields?.items||{};
  const raw=text(fields[REASON])||text(fields[LEGACY_REASON]);
- const match=raw.match(/\s*\[(Terms\/Privacy[^\]]+)\]\s*$/);
+ const match=raw.match(/\s*\[((?:Terms\/Privacy|Terms accepted:)[^\]]+)\]\s*$/);
  const address=(info.addresses?.items||[]).map(({address:a={}})=>[a.addressLine1||a.addressLine,a.addressLine2,a.city,a.subdivision,a.postalCode,a.country].filter(Boolean).join(', ')).filter(Boolean).join('; ');
  return {id:member.id,name:[info.name?.first||member.contact?.firstName,info.name?.last||member.contact?.lastName].filter(Boolean).join(' ')||'Unnamed applicant',email:text(member.loginEmail),phone:(info.phones?.items||[]).map(p=>text(p.phone)).filter(Boolean).join(', ')||(member.contact?.phones||[]).join(', '),birthdate:text(info.birthdate||member.contact?.birthdate),address,reason:match?raw.slice(0,match.index):raw,consent:match?.[1]||'',subscription:text(fields['emailSubscriptions.subscriptionStatus']),referral:text(fields[REFERRAL]),submitted:text(member.createdDate)};
 }
@@ -44,6 +44,15 @@ async function checkApplicationAccess(key,request=fetch){
  const {members}=await queryPendingMembers(key,0,1,request);
  if(!members.length)return 'Configured';
  await applicationContact(key,members[0],request);
+}
+async function findWixMember(key,email,request=fetch){
+ const {members,metadata}=await wixRequest(key,'/members/v1/members/query',{
+  query:{filter:{loginEmail:{$eq:email}},paging:{limit:2,offset:0}},fieldsets:['EXTENDED']
+ },request);
+ if(!Array.isArray(members)||metadata?.total!==members.length||
+  members.some(m=>typeof m.loginEmail!=='string'||m.loginEmail.trim().toLowerCase()!==email))
+  throw problem('Wix could not verify whether this email has an existing membership.',503);
+ return members.length>0;
 }
 async function listApplications(key,offset,request=fetch){
  const result=await queryPendingMembers(key,offset,PAGE_SIZE,request);
@@ -82,4 +91,4 @@ function registerWixApplications(app,{session,requireMember,requireAdmin,config=
   finally{deciding.delete(id);}
  });
 }
-module.exports={registerWixApplications,applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig};
+module.exports={registerWixApplications,applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig,findWixMember};

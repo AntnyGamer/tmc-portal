@@ -1,0 +1,255 @@
+'use strict';
+const crypto=require('node:crypto');
+const {productionMain}=require('./deployment-env');
+const {problem,field,isoDate}=require('./member-hub-common');
+const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
+const {reviewConfig,findWixMember}=require('./wix-applications');
+
+const APPLY='/api/public/membership-application';
+const CONFIRM='/membership-application/verify';
+const TERMS='2026-11-27';
+const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
+const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const PAGE_SIZE=10;
+const schema=`
+ CREATE TABLE IF NOT EXISTS membership_applications (
+  id UUID PRIMARY KEY,
+  email VARCHAR(254) UNIQUE NOT NULL,
+  details JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','pending','approved','blocked')),
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  verify_expires_at TIMESTAMPTZ NOT NULL,
+  verified_at TIMESTAMPTZ,
+  person_id BIGINT UNIQUE REFERENCES people(id) ON DELETE SET NULL,
+  decided_at TIMESTAMPTZ,
+  decided_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
+  parental_permission_confirmed_at TIMESTAMPTZ,
+  wix_contact_id UUID
+ );
+ CREATE TABLE IF NOT EXISTS membership_delivery (
+  application_id UUID NOT NULL REFERENCES membership_applications(id),
+  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact')),
+  generation UUID NOT NULL,
+  run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  claimed_until TIMESTAMPTZ,
+  sent_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  last_error TEXT,
+  PRIMARY KEY(application_id,kind)
+ );
+`;
+
+function settings(){
+ const live=process.env.NODE_ENV==='production'&&productionMain();
+ const secret=live&&process.env.TMC_APPLICATION_TURNSTILE_SECRET;
+ const siteKey=live&&process.env.TMC_APPLICATION_TURNSTILE_SITE_KEY;
+ const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
+ const readKey=live&&reviewConfig().readKey;
+ const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
+ const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&readKey&&emailAvailable());
+ return {secret,siteKey,wixKey,readKey,review:live,requested,enabled};
+}
+
+function parseApplication(body,now=new Date()){
+ const email=emailAddress(body?.email);
+ if(!email)throw problem('Enter a valid email address.');
+ const first=field(body.firstName,'your first name',99,true);
+ const last=field(body.lastName,'your last name',99,true);
+ if((first+' '+last).length>100||/[\x00-\x1f\x7f]/.test(first+last))throw problem('Enter a valid first and last name.');
+ const birthdate=isoDate(body.birthdate,'birthday');
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',dateStyle:'short'}).format(now);
+ const cutoff=age=>String(Number(today.slice(0,4))-age)+today.slice(4);
+ if(birthdate>cutoff(13))throw problem('You must be at least 13 years old to apply.');
+ if(body.acceptTerms!==TERMS)throw problem('Read and accept the current Terms & Conditions and Privacy Policy.');
+ const phone=field(body.phone,'a phone number',16);
+ if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw problem('Enter a valid international phone number.');
+ const referral=typeof body.referral==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(body.referral)?body.referral.toUpperCase():null;
+ const address=field(body.address,'your address',500),reason=field(body.reason,'your reason for applying',4900,true);
+ if((address+reason).includes('\0'))throw problem('Enter a valid address and reason.');
+ return {email,details:{first,last,birthdate,phone,referral,address,reason,termsVersion:TERMS,
+  privacyAcknowledged:true,minor:birthdate>cutoff(18),newsletter:body.subscribe===true}};
+}
+
+function keyed(key,purpose,value){
+ return crypto.createHmac('sha256',key).update(purpose+':'+value).digest('hex');
+}
+function verificationToken(key,id,expires){
+ return id+'.'+keyed(key,'membership-email',id+':'+new Date(expires).toISOString());
+}
+function activationCode(key,id){
+ const n=Number.parseInt(keyed(key,'membership-activation',id).slice(0,8),16);
+ return String(n%1_000_000).padStart(6,'0');
+}
+
+async function queue(db,id,kind,delaySeconds=0,lifetimeSeconds=null){
+ await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,run_at,expires_at)
+  VALUES($1,$2,$3,NOW()+$4::int*INTERVAL '1 second',NOW()+($4::int+$5::int)*INTERVAL '1 second')
+  ON CONFLICT(application_id,kind) DO UPDATE SET generation=EXCLUDED.generation,run_at=EXCLUDED.run_at,
+   expires_at=EXCLUDED.expires_at,attempts=0,sent_at=NULL,failed_at=NULL,last_error=NULL`,
+ [id,kind,crypto.randomUUID(),delaySeconds,lifetimeSeconds]);
+}
+
+async function transact(pool,work){
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');
+  const result=await work(db);
+  await db.query('COMMIT');
+  return result;
+ }catch(error){await db.query('ROLLBACK');throw error;}
+ finally{db.release();}
+}
+
+async function saveApplication(pool,{email,details}){
+ await transact(pool,async db=>{
+  const {rows:[item]}=await db.query(`
+   INSERT INTO membership_applications(id,email,details,verify_expires_at)
+   SELECT $1,$2::text,$3,NOW()+INTERVAL '24 hours'
+   WHERE NOT EXISTS(SELECT 1 FROM people WHERE lower(email_address)=$2)
+   ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,submitted_at=NOW(),
+    verify_expires_at=EXCLUDED.verify_expires_at
+   WHERE membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW()
+   RETURNING id`,[crypto.randomUUID(),email,details]);
+  if(item)await queue(db,item.id,'verify',0,23*3600);
+ });
+}
+
+async function verifyApplication(pool,key,token){
+ if(typeof token!=='string'||token.length!==101||!UUID.test(token.slice(0,36))||!/^\.[0-9a-f]{64}$/.test(token.slice(36)))return false;
+ return transact(pool,async db=>{
+  const {rows:[item]}=await db.query(`SELECT id,status,verify_expires_at,verify_expires_at>NOW() AS current
+   FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
+  if(!item?.current||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
+  if(item.status==='unverified'){
+   await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
+   await queue(db,item.id,'acknowledge',0,23*3600);
+   await queue(db,item.id,'contact');
+  }
+  return true;
+ });
+}
+
+async function listPortalApplications(pool,offset){
+ const {rows}=await pool.query(`SELECT id,email,details,submitted_at FROM membership_applications
+  WHERE status='pending' ORDER BY verified_at,id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset]);
+ return {nextOffset:rows.length>PAGE_SIZE?offset+PAGE_SIZE:null,items:rows.slice(0,PAGE_SIZE).map(row=>{
+  const d=row.details;
+  return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
+   address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
+   consent:'Terms '+d.termsVersion+(d.minor?' · parental permission and media consent unverified':' · adult applicant'),
+   subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
+ })};
+}
+
+async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity,findLegacy}){
+ if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
+ if(body.decision==='approve'){
+  const {rows:[pending]}=await pool.query("SELECT email FROM membership_applications WHERE id=$1 AND status='pending'",[id]);
+  if(!pending)throw problem('This application is no longer pending. Refresh the list.',409);
+  if(await findLegacy(pending.email))throw problem('This email already has a Wix membership record. Resolve the decision through the legacy flow.',409);
+ }
+ return adminWrite(user,async db=>{
+  const {rows:[item]}=await db.query("SELECT * FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
+  if(!item)throw problem('This application is no longer pending. Refresh the list.',409);
+  const name=item.details.first+' '+item.details.last;
+  const approved=body.decision==='approve';
+  let personId=null;
+  if(approved){
+   if(item.details.minor&&body.parentalPermission!==true)
+    throw problem('Confirm that the parent or legal guardian gave permission for membership.');
+   const conflict=await db.query('SELECT 1 FROM people WHERE lower(name)=lower($1) OR lower(email_address)=$2 LIMIT 1',[name,item.email]);
+   if(conflict.rowCount)throw problem('An existing portal account uses this name or email. Review the existing account before approving.',409);
+   const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at)
+    VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours') RETURNING id`,
+   [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
+   personId=person.id;
+   await queue(db,id,'activate',0,23*3600);
+   await queue(db,id,'onboarding',3*24*3600,23*3600);
+   await queue(db,id,'contact');
+  }
+  await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4,
+   parental_permission_confirmed_at=CASE WHEN $5 THEN NOW() ELSE NULL END WHERE id=$1`,
+  [id,approved?'approved':'blocked',personId,user.personId,approved&&item.details.minor]);
+  await recordActivity(db,user,approved?'membership_approved':'membership_blocked',name);
+  return {status:200,body:{ok:true}};
+ });
+}
+
+async function verifyCaptcha(token,secret,origin,request=fetch){
+ if(typeof token!=='string'||!token||token.length>2048)throw problem('Complete the security check.');
+ let result;
+ try{
+  const response=await request('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret,response:token}),
+   signal:AbortSignal.timeout(6000),redirect:'error'
+  });
+  if(!response.ok)throw Error('Turnstile unavailable');
+  result=await response.json();
+ }catch{throw problem('The security check is temporarily unavailable. Please try again.',503);}
+ if(!result.success||result.action!=='membership_apply'||result.hostname!==new URL(origin).hostname)
+  throw problem('Complete a new security check and try again.');
+}
+
+function applicationOrigin(req,res,next){
+ res.vary('Origin');
+ const origin=req.get('Origin');
+ if(!ORIGINS.has(origin))return res.status(403).json({error:'Invalid request origin.'});
+ res.set('Access-Control-Allow-Origin',origin);
+ if(req.method==='OPTIONS'){
+  return res.set({'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Content-Type'}).sendStatus(204);
+ }
+ next();
+}
+
+function verificationPage(state){
+ const title={confirm:'Verify your email',done:'Email verified',invalid:'This link is invalid or expired'}[state];
+ const content={
+  confirm:'<p id="verificationInstructions">Confirm your email address to send your TMC membership application for review.</p><form method="post"><input type="hidden" name="token"><button type="submit" class="button" disabled>Confirm my email</button></form><noscript><p>Enable JavaScript and reopen the link from your email.</p></noscript>',
+  done:'<p>Your application is ready for review. If approved, you’ll receive an email with instructions to activate your TMC Portal account.</p>',
+  invalid:'<p>Check the most recent message or return to the application form to request a new link.</p>'
+ }[state];
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · TMC</title><link rel="stylesheet" href="/verify-email.css">${state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':''}</head><body><main><h1>${title}</h1>${content}<a class="return-link" href="https://www.themoralcoalition.org/apply-to-join">Back to the application</a></main></body></html>`;
+}
+
+function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,requireMember,requireAdmin,
+ adminWrite,recordActivity,config=settings,request=fetch,urlencoded}){
+ app.options(APPLY,applicationOrigin);
+ app.get(APPLY,applicationOrigin,(req,res)=>{
+  const {requested,enabled,siteKey}=config();
+  if(requested&&!enabled)throw problem('Membership applications are temporarily unavailable.',503);
+  res.json(enabled?{enabled,siteKey}:{enabled:false});
+ });
+ app.post(APPLY,applicationOrigin,throttle('membership-application'),ensureDatabase,async(req,res)=>{
+  const {enabled,secret}=config();
+  if(!enabled)throw problem('Membership applications are temporarily unavailable. Please try again later.',503);
+  const application=parseApplication(req.body);
+  await verifyCaptcha(req.body.captcha,secret,req.get('Origin'),request);
+  await saveApplication(pool,application);
+  res.status(202).json({ok:true});
+ });
+ app.get(CONFIRM,(req,res)=>res.set('Cache-Control','no-store').send(verificationPage('confirm')));
+ app.post(CONFIRM,urlencoded,throttle('membership-verification'),ensureDatabase,async(req,res)=>{
+  const ok=await verifyApplication(pool,key,req.body?.token);
+  res.set('Cache-Control','no-store').status(ok?200:400).send(verificationPage(ok?'done':'invalid'));
+ });
+ const admin=[session,requireMember,requireAdmin];
+ app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
+  const {review,readKey}=config();
+  if(!review)return res.json({configured:false,canDecide:false,items:[],nextOffset:null});
+  const offset=req.query.offset??'0';
+  if(typeof offset!=='string'||!/^\d{1,6}$/.test(offset))throw problem('Invalid application page.');
+  res.json({configured:true,canDecide:Boolean(readKey),...await listPortalApplications(pool,Number(offset))});
+ });
+ app.post('/api/hub/portal-applications/:id',...admin,async(req,res)=>{
+  const {review,readKey}=config();
+  if(!review||!readKey)throw problem('Portal application decisions are temporarily unavailable.',503);
+  const result=await decidePortalApplication(pool,{id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity,
+   findLegacy:email=>findWixMember(readKey,email,request)});
+  res.status(result.status).json(result.body);
+ });
+}
+
+module.exports={APPLY,CONFIRM,schema,settings,parseApplication,saveApplication,verifyApplication,verificationToken,
+ activationCode,listPortalApplications,decidePortalApplication,registerMembershipIntake,verifyCaptcha};

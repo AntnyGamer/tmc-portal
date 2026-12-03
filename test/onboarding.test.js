@@ -58,6 +58,22 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const wrongArea=await activate(issued.body.code,'leadership');
   assert.equal(wrongArea.status,401);
   const activated=await activate(issued.body.code);
+  const privateAccount=await database.query(`INSERT INTO people(name,rank,portal_type,other_label,email_address,activation_hash,activation_expires_at)
+   VALUES('Private Intake Member','Other','other','member',$1,$2,NOW()+INTERVAL '1 hour') RETURNING id::text`,
+  ['member-intake@example.invalid',crypto.createHmac('sha256',process.env.SESSION_KEY).update('654321').digest('hex')]);
+  const privateId=privateAccount.rows[0].id;
+  await database.query(`INSERT INTO membership_applications(id,email,details,status,person_id,verify_expires_at)
+   VALUES($1,$2,'{}','approved',$3,NOW())`,[crypto.randomUUID(),'member-intake@example.invalid',privateId]);
+  const publicNames=await request('/api/people-options?entry_type=other');
+  assert.ok(publicNames.body.people.every(person=>person.id!==privateId));
+  const intakeActivation={entry_type:'other',code:'654321',password:'TMC_INTAKE_PASSWORD'};
+  assert.equal((await request('/api/activate','POST',{...intakeActivation,person_id:privateId})).status,401);
+  const intakeMember=await request('/api/activate','POST',{...intakeActivation,email:'Member-Intake@Example.invalid'});
+  assert.equal(intakeMember.status,200);
+  assert.equal(intakeMember.body.personId,privateId);
+  assert.equal((await request('/api/activate','POST',{...intakeActivation,email:'member-intake@example.invalid'})).status,401);
+  const intakeSignIn=await request('/api/member','POST',{entry_type:'other',email:'member-intake@example.invalid',password:intakeActivation.password});
+  assert.equal(intakeSignIn.status,200);
   assert.equal(activated.status,200);
   assert.equal(activated.body.personName,'New Volunteer');
   assert.equal((await request('/api/settings/tour','PATCH',{step:'events'})).status,401);

@@ -56,11 +56,12 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const p=people.find(x=>x.id===String(s.person_id));return {rowCount:1,rows:[{id:s.id,person_id:p?.id||null,name:p?.name,credential_version:p?.credential_version,is_admin:p?.is_admin,portal_type:p?.portal_type}]};
  }
  if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
- if(q.includes('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1')){
-  const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[p]:[]};
+ if(q.startsWith('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people')){
+  const p=people.find(x=>q.includes('WHERE email=$1')?x.application_email===params[0]:x.id===String(params[0])&&!x.application_email);
+  return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.includes('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name')){
-  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name,has_password:!!p.password_hash}));
+ if(q.startsWith('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1')){
+  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false&&!p.application_email).map(p=>({id:p.id,name:p.name,has_password:!!p.password_hash}));
   return {rows,rowCount:rows.length};
  }
  if(q.startsWith('SELECT id::text,name,rank,roles,')){
@@ -317,6 +318,26 @@ test('signed sessions expire and cannot be modified',()=>{
  assert.equal(unsign(sign({...payload,exp:Date.now()-1000})),null);
  assert.equal(unsign(sign({...payload,level:'gate'})),null,'retired entry cookies cannot authenticate');
 });
+
+test('portal-intake members use a verified application email without entering the public name list',()=>withServer(async base=>{
+ const person={id:'920',name:'Application Member',portal_type:'other',is_admin:false,application_email:'new@example.invalid',
+  password_hash:pass('PORTAL_INTAKE_PASSWORD'),credential_version:1};
+ people.push(person);
+ try{
+  const list=await request(base,'/api/people-options?entry_type=other');
+  assert.equal(list.status,200);
+  assert.ok(!JSON.stringify(list.json).includes(person.name));
+  const body={entry_type:'other',password:'PORTAL_INTAKE_PASSWORD'};
+  assert.equal((await request(base,'/api/member','POST',{...body,person_id:person.id})).status,403);
+  const unknown=await request(base,'/api/member','POST',{...body,email:'unknown@example.invalid'});
+  const wrong=await request(base,'/api/member','POST',{...body,email:person.application_email,password:'incorrect'});
+  assert.equal(unknown.status,401);
+  assert.deepEqual(wrong.json,unknown.json);
+  const valid=await request(base,'/api/member','POST',{...body,email:' New@Example.invalid '});
+  assert.equal(valid.status,200);
+  assert.equal(valid.json.personId,person.id);
+ }finally{people.splice(people.indexOf(person),1);}
+}));
 
 test('the role descriptions page is public without unlocking private API data',()=>withServer(async base=>{
  const response=await fetch(base+'/roles');assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.equal(response.headers.get('set-cookie'),null);

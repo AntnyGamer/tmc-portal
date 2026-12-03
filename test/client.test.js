@@ -4705,6 +4705,31 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
 
+test('an intake applicant can choose email activation without selecting a public name',async t=>{
+ let activation;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people-options?entry_type=other')return json({people:[]});
+  if(url==='/api/activate'&&options.method==='POST'){
+   activation=JSON.parse(options.body);
+   return json({ok:true,admin:false,personId:'28',personName:'Portal Applicant',gateType:'other',otherLabel:'member'});
+  }
+ });
+ p.w.document.querySelector('#login [data-entry-type="other"]').click();await turn();
+ p.$('signInSwitch').click();
+ assert.equal(p.$('memberSelect').disabled,true);
+ assert.equal(p.$('signInEmail').disabled,false);
+ p.$('signInEmail').value='new@example.invalid';
+ p.$('showActivation').click();
+ assert.equal(p.$('activationEmail').value,'new@example.invalid');
+ assert.equal(p.$('activationEmail').disabled,false);
+ p.$('activationCode').value='123456';
+ p.$('activationPassword').value='Sole-Portal-Password';
+ p.$('activationConfirm').value='Sole-Portal-Password';
+ p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.deepEqual(activation,{entry_type:'other',email:'new@example.invalid',code:'123456',password:'Sole-Portal-Password'});
+});
+
 test('rules and offers open from existing links and both navigation menus',async t=>{
  let acknowledged=false;
  const rules=require('../content/member-rules.json');

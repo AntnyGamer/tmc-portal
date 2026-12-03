@@ -12,9 +12,9 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.0a9bdf8518f9.css">
- <script defer src="/assets/app.ae0ec9e9e33b.js"></script>
+ <script defer src="/assets/app.33ad66a879a0.js"></script>
  <script defer src="/content-features.js?v=026f2d4d7d85"></script>
- <script defer src="/member-hub.js?v=163b32780164"></script>
+ <script defer src="/member-hub.js?v=13d267c8e24f"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -22,9 +22,9 @@
   <div class="login-card">
    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
    <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
-    <p>Save this referral code for The Moral Coalition. You can enter it when you activate your portal account.</p>
+    <p>Use this referral link to apply to The Moral Coalition. You can also enter the code when you activate your portal account.</p>
     <output id="hubReferralCode" class="hub-code"></output>
-    <p><a href="https://www.themoralcoalition.org/?popup=ekd4k" rel="noreferrer">Apply to join The Moral Coalition</a></p>
+    <p><a id="hubReferralApply" href="https://www.themoralcoalition.org/apply-to-join" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
    <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
@@ -39,8 +39,8 @@
  <main id="identity" class="center-screen hidden">
   <form id="memberForm" class="login-card">
    <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
-   <h1 id="identityHeading">Personal sign-in</h1><p class="muted">Select your name and enter your password.</p>
-   <div class="sign-in-filters">
+   <h1 id="identityHeading">Personal sign-in</h1><p id="identityInstructions" class="muted">Select your name and enter your password.</p>
+   <div id="signInNames" class="sign-in-filters">
     <label for="memberSelect"><span>Your name</span><select id="memberSelect" required></select></label>
     <label for="memberNameRange"><span>Letter</span><select id="memberNameRange">
      <option value="">All names</option><option value="a-c">A–C</option><option value="d-f">D–F</option>
@@ -49,18 +49,24 @@
      <option value="y-z">Y–Z</option><option value="other">Other</option>
     </select></label>
    </div>
+   <div id="signInEmailField" class="hidden">
+    <label for="signInEmail">Application email</label>
+    <input id="signInEmail" type="email" autocomplete="username" maxlength="254" disabled required>
+   </div>
    <p id="memberError" class="error" role="alert"></p>
-   <p class="muted name-help">If your name is missing, ask a leader at The Moral Coalition to add it.</p>
+   <p id="signInNameHelp" class="muted name-help">If your name is missing, try signing in with your application email or contact TMC.</p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
+   <a class="public-roles-link" href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20password%20help">Need help with your password?</a>
    <a id="signInServiceStatus" class="public-roles-link sign-in-service-status hidden" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a>
    <div class="activation-prompt">
     <strong>First time signing in?</strong>
     <p>Use the six-digit activation code from The Moral Coalition to create your password.</p>
     <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
    </div>
+   <button class="text-btn" type="button" id="signInSwitch">Use application email</button>
    <button class="text-btn" type="button" id="identityBack">Back</button>
   </form>
  </main>
@@ -69,6 +75,10 @@
    <h1>Activate your account</h1>
    <p class="muted">Ask an administrator for your one-time activation code. Set your own personal password here.</p>
    <p id="activationName" class="activation-person"></p>
+   <div id="activationEmailField" class="hidden">
+    <label for="activationEmail">Application email</label>
+    <input id="activationEmail" type="email" autocomplete="username" maxlength="254" disabled required>
+   </div>
    <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>

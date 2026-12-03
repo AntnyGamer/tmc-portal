@@ -91,7 +91,7 @@
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(path.startsWith('applications')||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^(?:portal-)?applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
  const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
@@ -117,9 +117,11 @@
  const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
   $('hubReferralCode').textContent=refCode;
+  $('hubReferralApply').href='https://www.themoralcoalition.org/apply-to-join?ref='+encodeURIComponent(refCode.toUpperCase());
   $('hubReferralEntry').classList.remove('hidden');
  }
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
+ let applicationSource='applications';
  let dashboard = null, dashboardPending = null, dashboardPerson = null, lastHash = null, dashboardCheckedAt = 0;
  let nextAssignment=null,requiredAnnouncement=null;
  const pendingEventResponses=new Set();
@@ -271,12 +273,12 @@
   view=section;focused=id;data=null;
   const token=++revision,version=sessionVersion;
   toggleAccountMenu(false);
-  content.innerHTML=section==='diagnostics'?diagnosticsActions():'';$('hubDialogTitle').textContent=portalPages[section];
+  content.innerHTML=section==='diagnostics'?diagnosticsActions():section==='applications'?applicationControls():'';$('hubDialogTitle').textContent=portalPages[section];
   dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
-   const target = section==='onboarding' ? 'profile' : section;
+   const target = section==='onboarding'?'profile':section==='applications'?applicationSource:section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
    const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
    const path = target==='resources' ? 'resources?scope='+resources.scope :
@@ -1188,13 +1190,20 @@
    reader.readAsDataURL(file);
   });
  }
+ function applicationControls(){
+  return '<div class="hub-tools" role="group" aria-label="Application source">'+
+   viewButton('show-portal-applications','Portal applications',applicationSource==='portal-applications')+
+   viewButton('show-wix-applications','Legacy Wix applications',applicationSource==='applications')+
+   iconButton('applications','Refresh applications','refresh')+'</div>';
+ }
  function applications() {
   if(!state.admin)return '';
-  if(!data.configured)return empty('Wix application review is not connected in this environment.');
+  if(!data.configured)return applicationControls()+empty('This application source is unavailable in this environment.');
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
-  return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>'+
-   (!data.canDecide?'<p class="muted">Read-only access. Approval and blocking require a Wix review API key.</p>':'')+
+  return applicationControls()+
+   (!data.canDecide?'<p class="muted">Read-only access. Review credentials are required to make decisions.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+    (item.minor&&data.canDecide?check('parentalPermission','I verified parent or guardian permission for membership',false):'')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (data.nextOffset!==null?button('applications-next','Load more','',''+data.nextOffset):'');
  }
@@ -1440,19 +1449,27 @@
    if(fresh(token,version))await open('rules');
    return;
   }
+  if(['show-portal-applications','show-wix-applications'].includes(code)&&state.admin&&view==='applications'){
+   applicationSource=code==='show-portal-applications'?'portal-applications':'applications';
+   await open('applications');
+   if(state.admin&&view==='applications')content.querySelector('[aria-pressed="true"]')?.focus();
+   return;
+  }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const page=await request('applications?offset='+encodeURIComponent(value));
+   const page=await request(applicationSource+'?offset='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
    if(!item||!data.canDecide||!['approve','block'].includes(value))return;
-   if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant? They cannot sign up again with the same email unless unblocked.'))return;
+   const parentalPermission=target.closest('details')?.querySelector('[name="parentalPermission"]')?.checked===true;
+   if(value==='approve'&&item.minor&&!parentalPermission){status('Confirm permission from a parent or guardian before approving.');return;}
+   if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
    const token=revision,version=sessionVersion;
-   await request('applications/'+id,'POST',{decision:value});
-   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved in Wix.':'Applicant blocked in Wix.');}
+   await request(applicationSource+'/'+id,'POST',{decision:value,...(item.minor&&value==='approve'?{parentalPermission}:{})});
+   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.');}
    return;
   }
   if (code==='back') return open(value);

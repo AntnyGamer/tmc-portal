@@ -167,10 +167,10 @@ document.addEventListener('click',event=>{
 });
 
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
-let signInPeople=null,renderedSignInMatches=null,failedSignIns=0;
+let signInPeople=null,renderedSignInMatches=null,failedSignIns=0,useEmailSignIn=false;
 function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.add('hidden');}
 function signInControls(){
- return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberSelect','memberNameRange','memberPassword','retryNames'].map($)];
+ return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberSelect','memberNameRange','memberPassword','retryNames','signInSwitch','signInEmail'].map($)];
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
@@ -423,6 +423,7 @@ function clearPrivateData(){
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
  signInPeople=null;renderedSignInMatches=null;resetSignInStatus();
  for(const control of signInControls())control.disabled=false;
+ setSignInMode(false);
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
@@ -543,7 +544,23 @@ for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.
 async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.otherLabel=r.otherLabel||null;state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
 function updateActivationPrompt(){
  const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
- $('showActivation').closest('.activation-prompt').classList.toggle('hidden',person?.has_password===true);
+ $('showActivation').closest('.activation-prompt').classList.toggle('hidden',!useEmailSignIn&&person?.has_password===true);
+}
+function setSignInMode(byEmail){
+ useEmailSignIn=byEmail;
+ $('signInEmailField').classList.toggle('hidden',!byEmail);
+ $('signInNames').classList.toggle('hidden',byEmail);
+ $('signInNameHelp').classList.toggle('hidden',byEmail);
+ $('signInEmail').disabled=!byEmail;
+ $('memberNameRange').disabled=byEmail;
+ $('memberSelect').disabled=byEmail||!renderedSignInMatches?.length;
+ $('signInSwitch').textContent=byEmail?'Select your name instead':'Use application email';
+ $('identityInstructions').textContent=byEmail?'Enter the email you applied with and your portal password.':'Select your name and enter your password.';
+ if(byEmail)$('retryNames').classList.add('hidden');
+ $('memberError').textContent='';
+ $('memberPassword').value='';
+ resetSignInStatus();
+ updateActivationPrompt();
 }
 function renderSignInNames(){
  if(!signInPeople)return;
@@ -558,7 +575,7 @@ function renderSignInNames(){
  renderedSignInMatches=matches;
  const placeholder=matches.length?'Select your name':'No matching names';
  select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(person.name,person.id)));
- select.disabled=!matches.length;
+ select.disabled=useEmailSignIn||!matches.length;
  if(selected){
   if(matches.some(person=>person.id===selected))select.value=selected;
   else {$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);}
@@ -577,7 +594,7 @@ async function loadNames(){
  }catch(error){
   if(version!==sessionVersion)return;
   select.replaceChildren(new Option('Names unavailable',''));
-  showError('memberError',error);retry.classList.remove('hidden');
+  if(!useEmailSignIn){showError('memberError',error);retry.classList.remove('hidden');}
  }
 }
 function refreshDeadlines(){
@@ -1152,6 +1169,11 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  $('identityHeading').textContent=button.textContent.trim()+' sign-in';
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
+$('signInSwitch').addEventListener('click',()=>{
+ setSignInMode(!useEmailSignIn);
+ $(useEmailSignIn?'signInEmail':'memberNameRange').focus();
+ if(!useEmailSignIn&&!signInPeople)void loadNames();
+});
 $('memberNameRange').addEventListener('change',renderSignInNames);
 $('memberSelect').addEventListener('change',()=>{$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
@@ -1162,12 +1184,15 @@ $('identityBack').addEventListener('click',()=>{
 });
 $('showActivation').addEventListener('click',()=>{
  const selected=$('memberSelect').selectedOptions?.[0];
- if(!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
- $('activationName').textContent=selected?.textContent||'';
+ if(!useEmailSignIn&&!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
+ $('activationName').textContent=useEmailSignIn?'':selected?.textContent||'';
  $('activationError').textContent='';$('activationForm').reset();
+ $('activationEmailField').classList.toggle('hidden',!useEmailSignIn);
+ $('activationEmail').disabled=!useEmailSignIn;
+ $('activationEmail').value=useEmailSignIn?$('signInEmail').value:'';
  const referral=new URLSearchParams(location.search).get('ref')||'';
  if(/^[2-9A-HJ-NP-Z]{8}$/i.test(referral))$('activationReferral').value=referral.toUpperCase();
- screen('activation');$('activationCode').focus();
+ screen('activation');$(useEmailSignIn&&!$('activationEmail').value?'activationEmail':'activationCode').focus();
 });
 $('activationBack').addEventListener('click',()=>{
  $('activationForm').reset();$('activationError').textContent='';
@@ -1182,7 +1207,8 @@ $('activationForm').addEventListener('submit',async event=>{
  button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   entry_type:state.gateType,person_id:$('memberSelect').value,code:$('activationCode').value.trim(),password,...(referral?{referral_code:referral}:{})
+   entry_type:state.gateType,...(useEmailSignIn?{email:$('activationEmail').value}:{person_id:$('memberSelect').value}),
+   code:$('activationCode').value.trim(),password,...(referral?{referral_code:referral}:{})
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
   const url=new URL(location.href);
@@ -1202,15 +1228,15 @@ $('activationForm').addEventListener('submit',async event=>{
 $('memberForm').addEventListener('submit',async event=>{
  event.preventDefault();
  const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
- const personId=$('memberSelect').value;
- if(button.disabled||state.stage!=='identity'||!personId)return;
+ const identity=useEmailSignIn?{email:$('signInEmail').value}:{person_id:$('memberSelect').value};
+ if(button.disabled||state.stage!=='identity'||!(identity.email||identity.person_id))return;
  const version=sessionVersion,controls=signInControls(),disabled=controls.map(control=>control.disabled);
  let rejected=false;
  for(const control of controls)control.disabled=true;
  $('memberError').textContent='';
  try{
   try{
-   await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
+   await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,...identity,password:$('memberPassword').value})});
   }catch(error){
    if(error.status===401&&version===sessionVersion&&state.stage==='identity'){
     if(++failedSignIns>=3)$('signInServiceStatus').classList.remove('hidden');
@@ -2852,7 +2878,7 @@ const tourSteps=[
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},
  {id:'card',target:'#hubDialogContent .hub-print-actions button',fallback:'#hubDialogTitle',title:'Membership card',copy:'Keep your digital membership card handy. You can also print it or save a PDF.'},
- {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review pending Wix applications here and refresh the list.'},
+ {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review portal and legacy Wix applications here.'},
  {id:'onboarding',target:'#hubSetupChecklist [data-hub="rules"]',fallback:'#hubDialogTitle',title:'Your setup checklist',copy:'Use Getting started to review the member rules, connect with the community and set your preferences. You can reopen this tour here or in Settings.'},
  {id:'install',title:'Take TMC Portal with you',copy:'Add TMC Portal to your Home Screen or app launcher so assignments, events and updates are one tap away.'}
 ];
