@@ -16,7 +16,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const pg=require('pg');
 const http=require('node:http');
 const {UserRefreshClient}=require('google-auth-library');
-const {signTicket,TICKET_LIFETIME,previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
+const {signTicket,TICKET_LIFETIME,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {mkdtemp,readFile,rm}=require('node:fs/promises');
@@ -50,7 +50,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   ['unrelated_root_12345',{id:'unrelated_root_12345',mimeType:'application/vnd.google-apps.folder',parents:[]}]
  ]);
  let metadataReads=0,tokenReads=0,providerFailure=false;
- let preparedCopy,preparedPoster,uploadForTest;
+ let uploadForTest;
  t.mock.method(UserRefreshClient.prototype,'request',async opts=>{
   if(opts.url.endsWith('/drive/v3/about')){
    assert.deepEqual(opts.params,{fields:'user(emailAddress)'});
@@ -59,10 +59,10 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   if(providerFailure)throw Error('Provider leaked '+accessToken+' synthetic-refresh-token');
   if(uploadForTest&&opts.url.startsWith('https://www.googleapis.com/upload/drive/v3/files'))return uploadForTest(opts);
   if(opts.params?.q){
-   if(opts.params.q.includes('name ='))return {data:{files:[preparedCopy,preparedPoster].filter(Boolean)}};
+   if(opts.params.q.includes('name ='))assert.fail('Local previews must not query Drive for prepared assets');
    if(opts.params.q.startsWith("name contains '"+PREVIEW_ASSET_PREFIX+"'"))return {data:{files:[]}};
    assert.equal(opts.params.q,`'${shared}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
-   const listed=[files.get(sharedId),preparedCopy].filter(Boolean);
+   const listed=[files.get(sharedId)];
    return {data:{files:listed,...(opts.params.pageToken?{}:{nextPageToken:'next-page'})}};
   }
   assert.equal(opts.params?.alt,undefined,'Render never fetches video bytes');
