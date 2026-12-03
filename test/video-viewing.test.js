@@ -124,3 +124,43 @@ test('synchronous video deletion failure does not leave a permanently pending le
  registry.sweep();await tick();assert.equal(attempts,2);
  assert.equal(registry.isActive('member',source.id,source.md5Checksum),false);
 });
+
+test('local storage isolates scope and version and removes actual preview bytes',async()=>{
+ const {createLocalVideoStore}=require('../src/video/local-video-store');
+ const {writeFile,stat}=require('node:fs/promises');
+ const store=createLocalVideoStore();
+ const {workspace}=await store.reserve();
+ const signal=new AbortController().signal;
+ const input=join(workspace,'test-input');
+ const changed={...source,md5Checksum:'b'.repeat(32)};
+ await writeFile(input,Buffer.from('private video'));
+ const published=await store.publish('member',source,input,'mp4',signal);
+ assert.equal((await readFile(published)).toString(),'private video');
+ await assert.rejects(stat(input),{code:'ENOENT'});
+ assert.equal(store.get('admin',source).playback,undefined);
+ assert.equal(store.get('member',changed).playback,undefined);
+ await writeFile(input,Buffer.from('poster'));
+ const poster=await store.publish('member',source,input,'jpg',signal);
+ assert.equal((await readFile(poster)).toString(),'poster');
+ await store.remove('member',source);
+ await assert.rejects(stat(published),{code:'ENOENT'});
+ await assert.rejects(stat(poster),{code:'ENOENT'});
+ assert.equal(store.get('member',source).playback,undefined);
+ await store.remove('member',source);
+});
+
+test('local video startup cleanup removes only abandoned process directories',async()=>{
+ const {createLocalVideoStore}=require('../src/video/local-video-store');
+ const {stat}=require('node:fs/promises');
+ const active=await mkdtemp(join(tmpdir(),'tmc-local-video-'+process.pid+'-'));
+ const abandoned=execFileSync(process.execPath,['-e',
+  "const fs=require('node:fs');const path=require('node:path');console.log(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'tmc-local-video-'+process.pid+'-')))"],
+  {encoding:'utf8'}).trim();
+ try{
+  await createLocalVideoStore().reapAbandoned();
+  await assert.rejects(stat(abandoned),{code:'ENOENT'});
+  assert.equal((await stat(active)).isDirectory(),true);
+ }finally{
+  await rm(active,{recursive:true,force:true});await rm(abandoned,{recursive:true,force:true});
+ }
+});
