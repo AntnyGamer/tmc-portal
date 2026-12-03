@@ -11,6 +11,8 @@ EnvironmentFile=/etc/tmc-backup/backup.env
 Environment=GNUPGHOME=/var/lib/tmc-backup/gnupg
 Environment=PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LoadCredential=drive-auth:/etc/tmc-backup/drive-auth.json
+StateDirectory=tmc-backup-status
+StateDirectoryMode=0755
 RuntimeDirectory=tmc-backup
 RuntimeDirectoryMode=0700
 UMask=0077
