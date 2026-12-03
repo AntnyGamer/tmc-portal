@@ -741,7 +741,31 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .portal-mobile-nav [data-page-link=more][aria-current=page]{background:var(--portal-soft);color:var(--portal-accent)}
 
 #app:not([data-page=notifications]) #portalNotificationsHost{display:none}
-#portalAllNotifications{margin:6px 12px;color:var(--portal-accent);font-weight:650}
+#portalAllNotifications{display:block;width:100%;min-height:44px;padding:10px 16px;border:0;border-top:1px solid var(--portal-line);border-radius:0 0 12px 12px;background:transparent;color:var(--portal-accent);font-size:13px;font-weight:650;text-align:center}
+#portalAllNotifications:hover{background:var(--portal-soft)}
+#portalAllNotifications:focus-visible{outline:2px solid var(--control-focus);outline-offset:-3px}
+#portalNotificationAnchor>.notifications-panel{border-color:var(--portal-line);border-radius:13px;background:var(--portal-surface);color:var(--portal-text);box-shadow:0 12px 36px #18102124}
+#portalNotificationAnchor .notifications-heading{gap:8px;padding:12px 16px;border-color:var(--portal-line)}
+#portalNotificationAnchor .notifications-heading h2{font-size:15px;font-weight:700}
+#portalNotificationAnchor #markNotificationsRead{border-color:transparent;background:transparent;color:var(--portal-accent);font-size:12px}
+#portalNotificationAnchor #markNotificationsRead:not(:disabled):hover{background:var(--portal-soft)}
+#portalNotificationAnchor #closeNotifications{width:36px;height:36px;border-radius:7px;color:var(--portal-muted)}
+#portalNotificationAnchor #closeNotifications:hover{background:var(--portal-soft)}
+#portalNotificationAnchor .notifications-body{max-height:min(420px,max(120px,calc(100dvh - 190px)));overflow:auto;overscroll-behavior:contain}
+#portalNotificationAnchor :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
+#portalNotificationAnchor article.notification-item{padding:0}
+#portalNotificationAnchor :is(article.notification-item>.hub-notice,button.notification-item){padding:12px 16px;line-height:1.5;gap:4px;border-radius:0;overflow-wrap:anywhere}
+#portalNotificationAnchor .notification-item{border-bottom:1px solid var(--portal-line)}
+#portalNotificationAnchor button.notification-item:not(.unread){border-left:0}
+#portalNotificationAnchor .notification-item.unread{border-left:3px solid var(--portal-accent)}
+#portalNotificationAnchor :is(article.notification-item.unread>.hub-notice,button.notification-item.unread){padding-left:13px}
+#portalNotificationAnchor .hub-notice:hover{background:var(--portal-soft);text-decoration:none}
+#portalNotificationAnchor .hub-notice:focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px;text-decoration:none}
+#portalNotificationAnchor .notification-item time{color:var(--portal-muted)}
+#portalNotificationAnchor .notifications-footer{border-color:var(--portal-line)}
+#portalNotificationAnchor .hub-extra-notices:empty{display:none}
+#portalNotificationAnchor .hub-extra-notices>.text-btn{margin:8px 12px}
+@media(max-width:520px){#portalNotificationAnchor .notifications-heading{padding-inline:12px;gap:5px}}
 #portalNotificationsHost .notifications-panel{position:relative;inset:auto;width:100%;border:1px solid var(--portal-line);border-radius:15px;background:var(--portal-surface);box-shadow:none}
 #portalNotificationsHost .notifications-heading{padding:20px;gap:12px}
 #portalNotificationsHost .notifications-heading h2{font-size:clamp(22px,3vw,30px);letter-spacing:-.03em}

@@ -3859,6 +3859,8 @@ test('responsive portal routes major workspaces without modal navigation and pre
  select(sidebar,'notifications');await turn();
  assert.equal(p.$('app').dataset.page,'notifications');
  assert.equal(p.$('notificationsPanel').parentElement,p.$('portalNotificationsHost'));
+ assert.equal(p.$('notificationsPanel').lastElementChild,p.$('portalAllNotifications'));
+ assert.ok(p.$('notificationsList').parentElement.contains(p.$('notificationsFooter')));
  assert.equal(p.$('notificationsPanel').classList.contains('hidden'),false);
  p.$('notificationsButton').click();
  assert.equal(p.$('app').dataset.page,'home');
