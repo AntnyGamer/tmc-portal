@@ -14,22 +14,25 @@ It uses per-file tickets and checks the portal session on every new stream/range
 2. Run `npx --yes wrangler@4.170.0 deploy --dry-run` to validate the bundle and
    bindings. When ready to deploy to the chosen environment, run
    `npx --yes wrangler@4.170.0 deploy` and record the `workers.dev` URL.
-3. Generate a random 32-byte secret. Set it with
+3. For a new environment, generate a random 32-byte secret and set it with
    `npx --yes wrangler@4.170.0 secret put VIDEO_WORKER_SHARED_SECRET`. Use a
-   distinct secret for each environment.
-4. Set `VIDEO_WORKER_ORIGIN` on the matching portal backend to the Worker's
-   HTTPS origin, such as `https://tmc-private-video.<your-subdomain>.workers.dev`.
-   Set `VIDEO_WORKER_SHARED_SECRET` to the same secret and deploy the portal backend
-   configuration. Verify that the portal's `media-src` policy includes the
-   exact Worker origin.
-5. Check `GET /health` on the Worker for HTTP `200` and `{"ok":true}` before
-   deploying a portal version that uses it for Diagnostics. It returns `503`
-   and `{"ok":false}` when required local configuration is missing or invalid;
-   it does not contact the portal or Google Drive or verify matching secrets.
-   Public uptime monitors can check this endpoint without video tickets.
-   Requests to `/` without a ticket still return `400`, and invalid tickets
-   on a video route return `403`. Complete the authenticated playback and
-   download checks below before calling the integration verified.
+   distinct secret for each environment. When upgrading an existing Worker,
+   retain its current secret unless deliberately coordinating a credential rotation.
+4. Before deploying a portal version that uses the new Diagnostics probe,
+   verify that `GET /health` on the deployed Worker returns HTTP `200` and
+   `{"ok":true}`. It returns `503` and `{"ok":false}` when required local
+   configuration is missing or invalid; it does not contact the portal or Google
+   Drive or verify matching secrets. Also verify that `/` still returns
+   `400` with `Invalid video link.`. Public uptime monitors can check
+   `/health` without video tickets after these checks succeed.
+5. Set `VIDEO_WORKER_ORIGIN` on the matching portal backend to the Worker's
+   HTTPS origin, such as `https://tmc-private-video.<your-subdomain>.workers.dev`,
+   and ensure its `VIDEO_WORKER_SHARED_SECRET` matches the Worker. Deploy the
+   portal only after step 4 succeeds. Verify that the portal's `media-src`
+   policy includes the exact Worker origin and Diagnostics reports Configured.
+   Invalid tickets on a video route must still return `403`. Complete the
+   authenticated playback and download checks below before calling the
+   integration verified.
 
 Keep the existing Google Drive credentials on the portal backend only.
 Upload large MP4/WebM/MOV files via the TMC-owned Google Drive account,
