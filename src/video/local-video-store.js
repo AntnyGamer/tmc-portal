@@ -6,9 +6,9 @@ const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {pipeline}=require('node:stream/promises');
 const {parseRange}=require('../../video-worker/index.mjs');
+const {MAX_PREVIEW_BYTES}=require('./video-preparation');
 
 const PREFIX='tmc-local-video-';
-const MAX_BYTES=4*1024**3;
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
 function processAlive(pid){
@@ -46,10 +46,10 @@ function createLocalVideoStore(){
  async function reserve(){
   const root=await workspace();
   const disk=await statfs(root);
-  if(disk.bavail*disk.bsize<MAX_BYTES+2*1024**3)
+  if(disk.bavail*disk.bsize<MAX_PREVIEW_BYTES+3*1024**3)
    throw unavailable('Not enough temporary video storage.');
-  if(bytes>=MAX_BYTES)throw unavailable('Temporary video storage is busy.');
-  return root;
+  if(bytes>=MAX_PREVIEW_BYTES)throw unavailable('Temporary video storage is busy.');
+  return {workspace:root,maxOutputBytes:MAX_PREVIEW_BYTES-bytes};
  }
  function get(scope,source){
   return entries.get(key(scope,source))||{};
@@ -61,7 +61,7 @@ function createLocalVideoStore(){
   const existing=entries.get(id)||{};
   if(existing[kind])return existing[kind].path;
   const {size}=await stat(localPath);
-  if(!size||size>(extension==='jpg'?MAX_POSTER_BYTES:MAX_BYTES)||bytes+size>MAX_BYTES)
+  if(!size||size>(extension==='jpg'?MAX_POSTER_BYTES:MAX_PREVIEW_BYTES)||bytes+size>MAX_PREVIEW_BYTES)
    throw unavailable('Temporary video storage is full.');
   const root=await workspace();
   const file=join(root,createHash('sha256').update(id).digest('hex')+'.'+extension);
