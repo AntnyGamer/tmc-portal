@@ -2025,7 +2025,7 @@ test('member hub initiates authenticated task navigation from one notification a
  p.client.state.tasks=[{id:'101',person_id:'1',title:'Specific <assignment>',status:'current',due_date:'2026-11-28'}];
  p.client.render();
  const row=p.$('assignment-101');
- assert.match(p.$('hubWelcome').textContent,/Welcome, Synthetic/);
+ assert.equal(p.$('hubWelcome').textContent,'Welcome, Synthetic!');
  assert.equal(p.$('hubGettingStarted').classList.contains('hidden'),false);
 
  assert.equal(p.w.document.querySelector('.hub-nav,.portal-shortcuts'),null);

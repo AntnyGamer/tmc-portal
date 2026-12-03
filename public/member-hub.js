@@ -200,7 +200,7 @@
  function renderDashboard() {
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
-  const welcome=greeting?'Welcome, '+greeting:'My dashboard';
+  const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
   const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
