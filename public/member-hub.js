@@ -8,7 +8,7 @@
  recapDialog.setAttribute('aria-label','Event recap');
  document.body.append(recapDialog);
  const eventTags = {'':'No tag',tmc_hosted:'TMC Hosted',outside_event:'Outside Event',member_hosted:'Member Hosted'};
- const modes = {in_person:'In person',remote:'Remote',hybrid:'Hybrid'};
+ const modes = {in_person:'In-person',remote:'Remote',hybrid:'Hybrid'};
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',
   submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'};
@@ -107,7 +107,11 @@
  const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
  const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
- const status = text => { $('hubStatus').textContent = text; };
+ let statusTimer;
+ const status = (text,timeout=0) => {
+  clearTimeout(statusTimer);$('hubStatus').textContent=text;
+  if(timeout)statusTimer=setTimeout(()=>{$('hubStatus').textContent='';},timeout);
+ };
  const validId = id => idPattern.test(id || '');
  function entryLink(){
   const match=entryHash.exec(location.hash);
@@ -155,7 +159,7 @@
  }
  function dashboardRow(action,title,id,caption,badges='') {
   return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
-   <strong>${esc(title)}${badges}</strong><span>${esc(caption)}</span></button>`;
+   <strong${badges?' class="hub-event-title-row"':''}>${badges?'<span class="hub-event-title">'+esc(title)+'</span>'+badges:esc(title)}</strong><span>${esc(caption)}</span></button>`;
  }
 
  function firstUnread(items,limit) {
@@ -196,7 +200,7 @@
  function renderDashboard() {
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
-  const welcome=greeting?'Welcome, '+greeting:'My dashboard';
+  const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
   const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
    ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
@@ -713,7 +717,7 @@
   const edit=event&&data.canManage&&!archived&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
-   '<h3>'+heading+(event?eventBadges(item):'')+edit+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
+   '<h3'+(event?' class="hub-event-title-row"':'')+'>'+ (event?'<span class="hub-event-title">'+heading+'</span>'+eventBadges(item)+edit:heading)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response: '+esc(labels[item.response])+'</p>':'')+
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
@@ -1073,7 +1077,7 @@
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
    '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
-   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Ends (optional)','','type="datetime-local"')+
+   check('anonymous','Anonymous voting',true)+input('closes','Ends (optional)','','type="datetime-local"')+
    zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated end time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
@@ -1196,11 +1200,19 @@
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
  function roster(){
-  const rows=data.items||[];
-  return '<div class="hub-tools"><label>Search members<input type="search" name="rosterSearch" placeholder="Search by name or role" autocomplete="off"></label></div><p class="muted" data-roster-count>'+rows.length+' active member'+(rows.length===1?'':'s')+'</p>'+
-   (rows.length?rows.map(item=>'<article class="hub-panel" data-roster-member><strong>'+esc(item.name)+'</strong><p class="muted">'+
-    esc(item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':'Member')+
-    (item.member_since?' · Member since '+esc(dateString(item.member_since)):'')+'</p></article>').join(''):empty('No active members.'));
+  const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[];
+  const count=rows.length+others.length;
+  const countLabel=state.admin?'account':'active member';
+  const row=item=>{
+   const role=item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':item.other_label==='volunteer'?'Volunteer':'Member';
+   const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
+   const edit=state.admin?iconButton('roster-edit','Edit '+item.name,'edit',item.id):'';
+   const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
+   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+'<span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+  };
+  const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
+  return '<div class="hub-roster-toolbar"><label class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"></label><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
+   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'));
  }
  function applications() {
   if(!state.admin)return '';
@@ -1209,7 +1221,6 @@
   return applicationControls()+
    (!data.canDecide?'<p class="muted">Read-only access. Review credentials are required to make decisions.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
-    (item.minor&&data.canDecide?check('parentalPermission','I verified parent or guardian permission for membership',false):'')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (data.nextOffset!==null?button('applications-next','Load more','',''+data.nextOffset):'');
  }
@@ -1403,6 +1414,15 @@
  }
 
  async function action({hub:code,item:id,value},target) {
+  if(view==='roster'&&state.admin&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
+   if(code==='roster-add')return openPerson();
+   if(![...(data?.items||[]),...(data?.otherAccounts||[])].some(p=>same(p.id,id)))return;
+   const version=sessionVersion,token=revision;
+   let person=state.people.find(p=>same(p.id,id));
+   if(!person){await reload();if(!state.admin||!fresh(token,version)||view!=='roster')return;person=state.people.find(p=>same(p.id,id));}
+   if(!person)throw Error('This account is unavailable. Refresh the roster.');
+   return code==='roster-dashboard'?openAdminMemberDashboard(person.id):openPerson(person);
+  }
   if (code==='participation-preferences') return open('onboarding','',false,true);
   if(code==='event-recap'&&validId(id)&&view==='events'&&data?.canManage){
    const item=data.item?.id===id?data.item:data.items?.find(event=>event.id===id);
@@ -1464,12 +1484,10 @@
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
    if(!item||!data.canDecide||!['approve','block'].includes(value))return;
-   const parentalPermission=target.closest('details')?.querySelector('[name="parentalPermission"]')?.checked===true;
-   if(value==='approve'&&item.minor&&!parentalPermission){status('Confirm permission from a parent or guardian before approving.');return;}
    if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+id,'POST',{decision:value,...(item.minor&&value==='approve'?{parentalPermission}:{})});
-   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.');}
+   await request('portal-applications/'+id,'POST',{decision:value});
+   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);}
    return;
   }
   if (code==='back') return open(value);
@@ -1642,9 +1660,13 @@
   if(view==='roster'&&event.target.name==='rosterSearch'){
    const query=event.target.value.trim().toLowerCase();
    const rows=[...content.querySelectorAll('[data-roster-member]')];
-   for(const row of rows)row.hidden=!row.textContent.toLowerCase().includes(query);
+   for(const row of rows)row.hidden=![...row.querySelector('.hub-roster-name').children].map(node=>node.textContent).join(' ').toLowerCase().includes(query);
    const count=rows.filter(row=>!row.hidden).length;
-   content.querySelector('[data-roster-count]').textContent=query?count+' of '+rows.length+' active members':rows.length+' active member'+(rows.length===1?'':'s');
+   for(const group of content.querySelectorAll('[data-roster-group]'))group.hidden=!group.querySelector('[data-roster-member]:not([hidden])');
+   const noMatches=content.querySelector('[data-roster-empty]');
+   if(noMatches)noMatches.hidden=count!==0;
+   const label=state.admin?'account':'active member';
+   content.querySelector('[data-roster-count]').textContent=query?count+' of '+rows.length+' '+label+'s':rows.length+' '+label+(rows.length===1?'':'s');
   }
   const element=event.target.form;
   if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);
@@ -1899,9 +1921,9 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
- dialog.addEventListener('close',()=>{if(!dialog.open){closeMemberSearch();revision++;data=null;content.replaceChildren();}});
+ dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeMemberSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  refreshChecklist:()=>refreshDashboard(true),openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!state.admin)return;const query=content.querySelector('[name=rosterSearch]')?.value||'',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]');if(search&&query){search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}));}},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

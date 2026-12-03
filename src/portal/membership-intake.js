@@ -158,8 +158,7 @@ async function listPortalApplications(pool,offset){
   return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
    address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
    consent:'Terms '+d.termsVersion+(d.privacyPolicyVersion?' · Privacy Policy '+d.privacyPolicyVersion:'')+
-    (d.minor?(d.parentalPermissionAttested?' · applicant attests parental permission':'')+
-     ' · parental permission and media consent unverified':' · adult applicant'),
+    (d.minor?(d.parentalPermissionAttested?' · applicant attests parental permission':''):' · adult applicant'),
    subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
  })};
 }
@@ -179,8 +178,8 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
   const approved=body.decision==='approve';
   let personId=null;
   if(approved){
-   if(item.details.minor&&body.parentalPermission!==true)
-    throw problem('Confirm that the parent or legal guardian gave permission for membership.');
+   if(item.details.minor&&item.details.parentalPermissionAttested!==true)
+    throw problem('This application does not include the required parental permission attestation.');
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
    if(conflict.rowCount)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
    if(legacy){
@@ -199,9 +198,8 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
    await queue(db,id,'onboarding',3*24*3600,23*3600);
    await queue(db,id,'contact');
   }
-  await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4,
-   parental_permission_confirmed_at=CASE WHEN $5 THEN NOW() ELSE NULL END WHERE id=$1`,
-  [id,approved?'approved':'blocked',personId,user.personId,approved&&item.details.minor]);
+  await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4 WHERE id=$1`,
+  [id,approved?'approved':'blocked',personId,user.personId]);
   await recordActivity(db,user,approved?'membership_approved':'membership_blocked',name);
   return {status:200,body:{ok:true}};
  });

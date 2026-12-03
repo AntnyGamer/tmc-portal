@@ -105,7 +105,11 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
  await assert.rejects(intake.decidePortalApplication(pool,input),{status:400});
- const approval={...input,body:{decision:'approve',parentalPermission:true}};
+ await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{parentalPermissionAttested}','true') WHERE id=$1",[application.id]);
+ const pendingConsent=(await intake.listPortalApplications(pool,0)).items[0].consent;
+ assert.match(pendingConsent,/applicant attests parental permission/);
+ assert.doesNotMatch(pendingConsent,/unverified/);
+ const approval=input;
  assert.deepEqual(await intake.decidePortalApplication(pool,approval),{status:200,body:{ok:true}});
  await assert.rejects(intake.decidePortalApplication(pool,approval),{status:409});
  const {rows:[person]}=await db.query('SELECT * FROM people');
@@ -114,6 +118,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[membership]}=await db.query(`SELECT p.member_since=(a.decided_at AT TIME ZONE 'America/New_York')::date AS correct
   FROM people p JOIN membership_applications a ON a.person_id=p.id WHERE a.id=$1`,[application.id]);
  assert.equal(membership.correct,true);
+ assert.equal((await db.query('SELECT parental_permission_confirmed_at FROM membership_applications WHERE id=$1',[application.id])).rows[0].parental_permission_confirmed_at,null);
  assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});

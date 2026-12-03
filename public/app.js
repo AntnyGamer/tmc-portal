@@ -121,6 +121,11 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
  for(const item of $('app').querySelectorAll('[data-admin-only]'))item.hidden=!state.admin;
  const rosterAllowed=Boolean(canAccessRoster());
+ for(const group of $('app').querySelectorAll('[data-management-group]')){
+  const membership=group.parentElement.querySelector('[data-membership-group]');
+  if(rosterAllowed||state.admin){if(group.nextElementSibling!==membership)membership.before(group);}
+  else if(membership.nextElementSibling!==group)membership.after(group);
+ }
  for(const item of $('app').querySelectorAll('[data-roster-only]'))item.hidden=!rosterAllowed;
  $('membershipManagementShortcuts').hidden=!(rosterAllowed||state.admin);
  if(!rosterAllowed&&$('app').dataset.page==='roster')navigatePortal('home',null,'',true);
@@ -932,7 +937,7 @@ function render(){
   const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
   const collapsed=!profileOnly&&collapsedAssignments.has(String(p.id));
   const toggle=!profileOnly&&tasks.length?`<button type="button" class="inline-button assignment-collapse" data-action="toggleassignments" data-id="${p.id}" aria-controls="person-assignments-${p.id}" aria-expanded="${!collapsed}" aria-label="${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} for ${escapeHtml(p.name)}">${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} ${controlIcon('right')}</button>`:'';
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${state.admin?'<button type="button" class="person-dashboard-link" data-action="memberdashboard" data-id="'+escapeHtml(p.id)+'" aria-label="View dashboard for '+escapeHtml(p.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+escapeHtml(p.name)+'</button>':escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button><button type="button" class="inline-button icon-control" data-action="editperson" data-id="${p.id}" aria-label="Edit person" title="Edit person">${controlIcon('edit')}</button>`:''}</div>`:''}</div>
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button>`:''}</div>`:''}</div>
  ${tasks.length?`<ul id="person-assignments-${p.id}" class="task-list${collapsed?' hidden':''}">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} assignments</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
@@ -1070,6 +1075,7 @@ function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
 }
 function openPerson(p=null){
+ if(!state.admin||!authenticated())return;
  personEditorRevision++;
  $('personForm').reset();
  clearActivationCode();
@@ -1143,7 +1149,7 @@ $('personActiveToggle').addEventListener('click',async()=>{
  const button=$('personActiveToggle');button.disabled=true;
  try{
   await api('/api/people/'+encodeURIComponent(id)+'/active',{method:'PATCH',body:JSON.stringify({active})});
-  $('personDialog').close();await reload();
+  $('personDialog').close();await reload();window.TMCHub?.refreshRoster();
   notice(active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
  }catch(error){showError('personError',error);}
  finally{button.disabled=false;}
@@ -1344,12 +1350,12 @@ function renderResourcePath(){
    const separator=document.createElement('span');separator.className='separator';
    separator.innerHTML='<svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>';separator.setAttribute('aria-hidden','true');nav.append(separator);
   }
-  const button=document.createElement('button');
-  button.type='button';button.className='text-btn';
-  button.dataset.resourceFolder=index?folder.id:'';
-  button.textContent=index?folder.name:resources.scope==='admin'?'Admin-only resources':'Shared resources';
-  if(index===path.length-1){button.disabled=true;button.setAttribute('aria-current','location');}
-  nav.append(button);
+  const current=index===path.length-1;
+  const item=document.createElement(current?'span':'button');
+  item.textContent=index?folder.name:resources.scope==='admin'?'Admin-only resources':'Shared resources';
+  if(current)item.setAttribute('aria-current','location');
+  else{item.type='button';item.className='text-btn';item.dataset.resourceFolder=index?folder.id:'';}
+  nav.append(item);
  });
 }
 function openResourceFolder(folderId){
@@ -2579,11 +2585,11 @@ $('accountMenuButton').addEventListener('click',()=>{
 });
 $('exitButton').addEventListener('click',lockPortal);
 $('retryLock').addEventListener('click',lockPortal);
-$('addPerson').addEventListener('click',()=>openPerson());$('addTask').addEventListener('click',()=>openTask());
+$('addTask').addEventListener('click',()=>openTask());
 $('personForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('personError').textContent='';const id=$('personId').value,changesOwnPassword=!!id&&same(id,state.personId)&&!!$('personPassword').value;const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);try{const name=[$('personFirstName').value.trim(),$('personLastName').value.trim()].join(' ');
  if(name.length>100||!$('personFirstName').value.trim()||(!$('personLastName').value.trim()&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
- const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated())await reload();notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
-$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();}catch(err){showError('personError',err);}});
+ const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};if($('personPassword').value)body.password=$('personPassword').value;await api(id?`/api/people/${id}`:'/api/people',{method:id?'PATCH':'POST',body:JSON.stringify(body)});$('personPassword').value='';$('personDialog').close();if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}else{await refreshSession();if(authenticated()){await reload();window.TMCHub?.refreshRoster();}notice(id?'Person updated.':'Person added.');}}catch(err){showError('personError',err);}finally{b.disabled=false;}});
+$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();window.TMCHub?.refreshRoster();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
  let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
@@ -2609,7 +2615,7 @@ $('leaders').addEventListener('change',async event=>{
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='toggleassignments'&&authenticated())return setPersonAssignmentsCollapsed(id,b.getAttribute('aria-expanded')==='true');if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);if(action==='editperson'&&state.admin)return openPerson(state.people.find(p=>same(p.id,id)));const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='toggleassignments'&&authenticated())return setPersonAssignmentsCollapsed(id,b.getAttribute('aria-expanded')==='true');if(action==='newtask'&&state.admin)return openTask(null,id);const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='response-note'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
@@ -3149,7 +3155,7 @@ function renderAdminMemberSummary(){
   ['Activation',person.has_password===false?'Awaiting activation':'Activated'],
   ['Category',category],
   ['Member since',person.member_since?dateString(person.member_since):'Not recorded'],
-  ['Participation',person.participation_mode==='in_person'?'In person':person.participation_mode==='remote'?'Remote':'No preference recorded'],
+  ['Participation',person.participation_mode==='in_person'?'In-person':person.participation_mode==='remote'?'Remote':'No preference recorded'],
   ['Portal visits',formatNumber(person.portal_visit_count??0)],
   ['Last portal activity',person.portal_activity_at?dateTimeString(person.portal_activity_at):'Not recorded']
  ];
@@ -3184,7 +3190,7 @@ async function loadAdminContributionHistory(){
 function openAdminMemberDashboard(id){
  if(!state.admin||!authenticated()||adminDashboard.open)return;
  const person=state.people.find(p=>same(p.id,id));
- if(!person){notice('This person is unavailable in Assignments. Refresh the portal and try again.');return;}
+ if(!person){notice('This account is unavailable. Refresh the portal and try again.');return;}
  adminDashboardPerson=person.id;adminDashboardTrigger=document.activeElement;
  $('adminMemberHeading').textContent=person.name+' — dashboard';
  adminDashboard.showModal();renderAdminMemberSummary();$('adminMemberHeading').focus({preventScroll:true});
@@ -3196,11 +3202,10 @@ adminDashboard.addEventListener('close',()=>{
  clearAdminMemberDashboard();
  if(document.querySelector(portalModalSelector))return;
  if(trigger?.isConnected){trigger.focus();return;}
- const replacement=Array.from($('leaders').querySelectorAll('[data-action=memberdashboard]')).find(button=>same(button.dataset.id,id));
+ const replacement=Array.from(document.querySelectorAll('[data-hub=roster-dashboard]')).find(button=>same(button.dataset.item,id));
  replacement?.focus();
 });
 for(const [id,action] of [
- ['adminMemberEdit',person=>openPerson(person)],
  ['adminMemberAddTask',person=>openTask(null,person.id)],
  ['adminMemberTasks',person=>{
   state.mineOnly=false;state.peopleFilter='all';state.overdueOnly=false;state.upcomingOnly=false;state.view='current';

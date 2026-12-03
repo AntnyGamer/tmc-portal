@@ -1,6 +1,6 @@
 # Membership intake
 
-The public website accepts passwordless applications. Applicants verify their email before an administrator reviews their submission in **Membership applications**. The portal stores application details, recorded terms and privacy consent, referral information and decisions. The current accepted Terms version is `2026-11-28-v8` and the Privacy Policy version is `2026-11-28`. Applicants must be 13 or older; those under 18 attest parental permission, and an administrator separately confirms it before approval. Media authorization is separate.
+The public website accepts passwordless applications. Applicants verify their email before an administrator reviews their submission in **Membership applications**. The portal stores application details, recorded terms and privacy consent, referral information and decisions. The current accepted Terms version is `2026-11-28-v8` and the Privacy Policy version is `2026-11-28`. Applicants must be 13 or older; those under 18 attest parental permission before approval; the applicant’s attestation is retained, not treated as independently verified permission. Media authorization is separate.
 
 Approval creates a portal account and sends a 24-hour activation code; the member creates one password on activation. Historical Wix associations and referrals are retained for existing account recovery and duplicate prevention, but Wix no longer reviews applications or automatically provisions members.
 

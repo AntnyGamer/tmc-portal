@@ -167,10 +167,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
    const result=await hub('roster',account);
    assert.equal(result.status,200);
    assert.deepEqual(result.body.items.map(row=>row.name),['Administrator','Communications Organiser','Events Organiser','Member A','Membership Organiser','Volunteer Organiser']);
-   for(const row of result.body.items)assert.deepEqual(Object.keys(row).sort(),['id','member_since','name','other_label','portal_type','roles']);
+   for(const row of result.body.items)assert.deepEqual(Object.keys(row).sort(),account==='admin'?['has_password','id','member_since','name','other_label','participation_mode','portal_type','roles']:['id','member_since','name','other_label','portal_type','roles']);
+   if(account==='admin'){assert.deepEqual(result.body.otherAccounts.map(row=>row.name),['Member B']);assert.equal(result.body.otherAccounts[0].is_active,true);assert.equal(result.body.otherAccounts[0].has_password,true);}
+   else assert.equal(result.body.otherAccounts,undefined);
   }
   await database.query("UPDATE people SET is_active=false WHERE id=4");
-  try{assert.ok(!(await hub('roster','membership')).body.items.some(row=>row.id==='4'));}
+  try{assert.ok(!(await hub('roster','membership')).body.items.some(row=>row.id==='4'));const admin=await hub('roster','admin');assert.ok(admin.body.otherAccounts.some(row=>row.id==='4'&&row.is_active===false));}
   finally{await database.query("UPDATE people SET is_active=true WHERE id=4");}
   assert.equal((await hub('applications','admin')).status,404);
  });
