@@ -1423,10 +1423,14 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
  const state=requestVideoPreparation(key,String(req.user.personId),
-  async()=>drive.prepareVideoCopy(source,{
-   ...await localVideos.reserve(source.size),
-   publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
-  }),()=>videoViews.finishWork(key));
+  async()=>{
+   if(!videoViews.hasViewers(key))return;
+   const storage=await localVideos.reserve(source.size);
+   if(!videoViews.hasViewers(key))return;
+   await drive.prepareVideoCopy(source,{
+    ...storage,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
+   });
+  },()=>videoViews.finishWork(key));
  if(state==='queued')videoViews.startWork(key);
  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
