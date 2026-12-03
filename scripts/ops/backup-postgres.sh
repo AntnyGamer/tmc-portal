@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Forced SSH command for read-only encrypted backups. No plaintext archive is written.
+# Database credentials are unnecessary: the backup account uses local peer auth.
 set -euo pipefail
 umask 077
-[[ ${SSH_ORIGINAL_COMMAND:-} == backup ]] || { echo 'Only the backup command is permitted.' >&2; exit 1; }
+: "${RUNTIME_DIRECTORY:?systemd runtime directory required}"
 database=$(cat /etc/tmc-backup/database)
 case "$database" in tmc_portal|tmc_portal_rehearsal) ;; *) echo 'Invalid backup database' >&2; exit 1;; esac
 recipient=$(cat /etc/tmc-backup/recipient)
 [[ $recipient =~ ^[0-9A-Fa-f]{40}$ ]] || exit 1
 export GNUPGHOME=/var/lib/tmc-backup/gnupg
-# Peer authentication on the local PostgreSQL socket; no database password.
-exec 9>/run/tmc-backup/backup.lock
+exec 9>"$RUNTIME_DIRECTORY/backup.lock"
 flock -n 9 || { echo 'Backup already running.' >&2; exit 1; }
+work=$(mktemp -d "$RUNTIME_DIRECTORY/backup.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Stream the transaction-consistent compressed dump directly to GPG.
+# No plaintext dump is written. pipefail prevents upload of partial dumps.
 timeout 240s pg_dump --host=/var/run/postgresql --username=tmc_backup \
  --format=custom --compress=6 --no-owner --no-privileges --no-tablespaces \
  --no-password --dbname="$database" |
- gpg --batch --no-tty --trust-model always --recipient "$recipient" --encrypt
+ gpg --batch --no-tty --trust-model always --recipient "$recipient" --encrypt --output "$work/backup.dump.gpg"
+node /opt/tmc-backup/backup-drive.cjs "$work/backup.dump.gpg" "$database"
