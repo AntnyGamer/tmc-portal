@@ -175,6 +175,42 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
 });
 
+test('application review keeps its place when another reviewer clears earlier applications',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY); ${intake.schema}
+  INSERT INTO membership_applications(id,email,details,status,verify_expires_at,verified_at)
+  SELECT ('11111111-1111-4111-8111-'||lpad(n::text,12,'0'))::uuid,
+   n||'@example.invalid','{"first":"Applicant","last":"Example"}','pending',NOW(),
+   CASE WHEN n<=18 THEN '2026-12-03T21:00:00.123456Z'::timestamptz END
+  FROM generate_series(1,23) n`);
+ const app=express(),pass=(req,res,next)=>next();
+ intake.registerMembershipIntake(app,{pool:{query:db.query.bind(db)},key:KEY,ensureDatabase:pass,
+  throttle:()=>pass,session:pass,requireMember:pass,requireAdmin:pass,urlencoded:express.urlencoded({extended:false}),
+  config:()=>({review:true,readKey:'synthetic-key'})});
+ app.use((error,req,res,next)=>res.sendStatus(error.status||500));
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const endpoint='http://127.0.0.1:'+server.address().port+'/api/hub/portal-applications';
+ const request=query=>fetch(endpoint+query);
+ const lastNumber=({id})=>Number(id.slice(-12));
+ const first=await (await request('')).json();
+ assert.deepEqual(first.items.map(lastNumber),Array.from({length:10},(_,i)=>i+1));
+ assert.equal(first.nextOffset,10,'older clients can continue to use offsets');
+ assert.equal(first.nextCursor,first.items.at(-1).id);
+ const legacyPage=await (await request('?offset='+first.nextOffset)).json();
+ assert.equal(lastNumber(legacyPage.items[0]),11);
+ assert.equal((await request('?before=bad')).status,400);
+ assert.equal((await request('?before='+first.nextCursor+'&offset=1')).status,400);
+ await db.query("UPDATE membership_applications SET status='blocked' WHERE id IN ($1,$2)",[first.items[0].id,first.nextCursor]);
+ const second=await (await request('?before='+first.nextCursor)).json();
+ assert.deepEqual(second.items.map(lastNumber),Array.from({length:10},(_,i)=>i+11));
+ const last=await (await request('?before='+second.nextCursor)).json();
+ assert.deepEqual(last.items.map(lastNumber),[21,22,23]);
+ assert.equal(last.nextCursor,null);
+});
+
 test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
  const calls=[];
  const pool={query:async(sql,values)=>calls.push(['cache',values])};

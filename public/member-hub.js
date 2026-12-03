@@ -1211,12 +1211,13 @@
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('This application source is unavailable in this environment.');
+  const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   return applicationControls()+
    (!data.canDecide?'<p class="muted">Read-only access. Review credentials are required to make decisions.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
-   (data.nextOffset!==null?button('applications-next','Load more','',''+data.nextOffset):'');
+   (next!=null?button('applications-next','Load more','',String(next)):'');
  }
  function renderView() {
   content.innerHTML=renderers[view]();
@@ -1482,7 +1483,8 @@
   }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const page=await request('portal-applications?offset='+encodeURIComponent(value));
+   const parameter=data.nextCursor?'before':'offset';
+   const page=await request('portal-applications?'+parameter+'='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }

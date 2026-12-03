@@ -225,7 +225,12 @@ function displayDateParts(date){
  const parts=Object.fromEntries(preferredDateParts.formatToParts(date).map(({type,value})=>[type,value]));
  return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};
 }
-const resources={files:[],fileById:new Map(),path:[],folderId:null,searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadingMore:false,upload:null,revision:0,scope:'member',historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
+const emptyResourceListing=()=>({
+ files:[],searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',visibleCount:0,lastSearchQuery:null,
+ nextPageToken:null,loadedPageTokens:new Set(),loadingMore:false,upload:null,favoriteIds:new Set()
+});
+const resources={...emptyResourceListing(),fileById:new Map(),path:[],folderId:null,revision:0,scope:'member',
+ historyCursor:null,historyLoaded:false,historyLoading:false,historyRefreshPending:false,historyRevision:0};
 const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
@@ -271,9 +276,11 @@ const collapsedAssignments=new Set();
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
-const notifications={items:[],unread:0,latestId:null,initialized:false,loading:false,revision:0,rendered:null,nextCursor:null,loadingMore:false,moreRevision:0,expanded:false,historyError:'',refreshError:''};
+const emptyNotifications=()=>({items:[],unread:0,latestId:null,initialized:false,loading:false,rendered:null,
+ nextCursor:null,loadingMore:false,expanded:false,historyError:'',refreshError:''});
+const notifications={...emptyNotifications(),revision:0,moreRevision:0};
 const taskActions=new Set();
-const donations={page:null,cell:null,loading:false,saving:false,revision:0};
+const donations={page:null,requested:null,cell:null,loading:false,saving:false,revision:0};
 
 function resetPagedCollection(cache,key='items'){
  cache[key]=[];
@@ -446,8 +453,9 @@ function clearPrivateData(){
  $('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
  window.TMCContent?.onLock();
  window.TMCHub?.clear();
- Object.assign(donations,{page:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
- $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationSave').disabled=false;$('donationPrevious').disabled=true;$('donationNext').disabled=true;$('donationEdit').classList.add('hidden');$('donationDialog').close();
+ Object.assign(donations,{page:null,requested:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
+ $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationEdit').classList.add('hidden');$('donationDialog').close();
+ updateDonationControls();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
  overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
@@ -455,7 +463,8 @@ function clearPrivateData(){
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
  resetTaskHistory();
- Object.assign(notifications,{items:[],unread:0,latestId:null,initialized:false,loading:false,revision:notifications.revision+1,rendered:null,nextCursor:null,loadingMore:false,moreRevision:notifications.moreRevision+1,expanded:false,historyError:'',refreshError:''});
+ Object.assign(notifications,emptyNotifications());
+ notifications.revision++;notifications.moreRevision++;
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
@@ -1318,23 +1327,32 @@ function donationCellMarkup(cell){
  const address=escapeHtml(cell.address);
  return `<td><button type="button" class="sheet-cell" data-cell="${address}" aria-label="Edit ${address}">${escapeHtml(cell.display)||'&nbsp;'}</button></td>`;
 }
-async function loadDonations(start=1,sheetId=donations.page?.sheetId){
+function updateDonationControls(){
+ const {loading,saving,page}=donations;
+ const pagingUnavailable=loading||saving||!page;
+ $('donationPrevious').disabled=pagingUnavailable||page.start<=1;
+ $('donationNext').disabled=pagingUnavailable||page.end>=page.totalRows;
+ for(const id of ['donationTab','donationRefresh','donationSave','donationValue'])$(id).disabled=saving;
+}
+async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
  if(!authenticated()||donations.saving)return;
  const version=sessionVersion,revision=++donations.revision;
+ donations.requested={start,sheetId};
  donations.loading=true;donations.cell=null;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
+ updateDonationControls();
  try{
   const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
   const page=await api('/api/donation-sheet?'+params);
   if(version!==sessionVersion||revision!==donations.revision)return;
   if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
+  donations.requested={start:page.start,sheetId:page.sheetId};
   donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
   $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
   $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
-  $('donationPrevious').disabled=page.start<=1;$('donationNext').disabled=page.end>=page.totalRows;
  }catch(error){if(version===sessionVersion&&revision===donations.revision){donations.page=null;$('donationMessage').textContent=error.message;}}
- finally{if(version===sessionVersion&&revision===donations.revision)donations.loading=false;}
+ finally{if(version===sessionVersion&&revision===donations.revision){donations.loading=false;updateDonationControls();}}
 }
-$('donationRefresh').addEventListener('click',()=>loadDonations(donations.page?.start||1));
+$('donationRefresh').addEventListener('click',()=>loadDonations(donations.requested?.start,donations.requested?.sheetId));
 $('donationPrevious').addEventListener('click',()=>{if(donations.page)loadDonations(Math.max(1,donations.page.start-25));});
 $('donationNext').addEventListener('click',()=>{if(donations.page)loadDonations(donations.page.end+1);});
 $('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').value));
@@ -1353,13 +1371,16 @@ $('donationGrid').addEventListener('click',event=>{
 $('donationEdit').addEventListener('submit',async event=>{
  event.preventDefault();if(!donations.cell||donations.saving||donations.loading||!authenticated())return;
  const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
- donations.saving=true;$('donationSave').disabled=true;$('donationMessage').textContent='Saving…';
+ donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
  try{
   await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision})});
-  if(version!==sessionVersion||revision!==donations.revision)return;
-  donations.saving=false;await loadDonations(page.start,page.sheetId);
- }catch(error){if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';}
- finally{if(version===sessionVersion){donations.saving=false;$('donationSave').disabled=false;}}
+ }catch(error){
+  if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
+  return;
+ }finally{
+  if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
+ }
+ if(version===sessionVersion&&revision===donations.revision)void loadDonations(page.start,page.sheetId);
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
@@ -1371,6 +1392,9 @@ function resourceSize(bytes){
 function resourcePath(suffix='',withFolder=false){
  return '/api/resources'+suffix+'?scope='+resources.scope+
   (withFolder&&resources.folderId?'&folder='+encodeURIComponent(resources.folderId):'');
+}
+function isCurrentResourceFolder(version,scope,folderId){
+ return version===sessionVersion&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
 }
 const RESOURCE_FOLDER_TYPE='application/vnd.google-apps.folder';
 function renderResourcePath(){
@@ -1711,10 +1735,7 @@ async function openResourcePreview(file){
  dialog.showModal();
 }
 function resetResourceListing(){
- Object.assign(resources,{
-  files:[],searchNames:[],cards:[],emptyMessage:null,renderedOrder:'name-asc',
-  visibleCount:0,lastSearchQuery:null,nextPageToken:null,loadedPageTokens:new Set(),loadingMore:false,upload:null,favoriteIds:new Set()
- });
+ Object.assign(resources,emptyResourceListing());
  resources.fileById.clear();
  renderResourcePagination();
  $('resourcesList').replaceChildren();
@@ -1736,7 +1757,7 @@ async function loadResources(){
  $('resourcesHistory').classList.toggle('hidden',!state.admin);
  try{
   const result=await (scope==='member'&&!folderId?getMemberResources():api(resourcePath('',true)));
-  if(version!==sessionVersion||revision!==resources.revision||scope!==resources.scope||folderId!==resources.folderId||!$('resourcesDialog').open)return;
+  if(revision!==resources.revision||!isCurrentResourceFolder(version,scope,folderId))return;
   if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
   resources.upload=result.upload||null;
   if(resources.upload){
@@ -1758,7 +1779,7 @@ async function loadResources(){
   if(scope==='member'&&!folderId)window.TMCContent?.onResources();
   applyResourceSort();
  }catch(error){
-  if(version===sessionVersion&&revision===resources.revision)$('resourcesMessage').textContent=error.message;
+  if(revision===resources.revision&&isCurrentResourceFolder(version,scope,folderId))$('resourcesMessage').textContent=error.message;
  }
 }
 function renderResourcePagination(){
@@ -1770,7 +1791,7 @@ function renderResourcePagination(){
 async function loadMoreResources(){
  if(!authenticated()||!$('resourcesDialog').open||resources.loadingMore||!resources.nextPageToken)return;
  const version=sessionVersion,revision=resources.revision,scope=resources.scope,folderId=resources.folderId;
- const current=()=>version===sessionVersion&&revision===resources.revision&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
+ const current=()=>revision===resources.revision&&isCurrentResourceFolder(version,scope,folderId);
  let loaded=false;
  resources.loadingMore=true;renderResourcePagination();
  if($('resourcesSort').value!=='name-asc')$('resourcesMessage').textContent='Loading all files to sort…';
@@ -1885,7 +1906,7 @@ $('resourcesUpload').addEventListener('click',async()=>{
   $('resourcesMessage').textContent='Choose a supported file type.';return;
  }
  const version=sessionVersion,scope=resources.scope,folderId=resources.folderId;
- const sameFolder=()=>version===sessionVersion&&scope===resources.scope&&folderId===resources.folderId&&$('resourcesDialog').open;
+ const sameFolder=()=>isCurrentResourceFolder(version,scope,folderId);
  button.disabled=true;input.disabled=true;$('resourcesMessage').textContent='Uploading…';
  try{
   await api(resourcePath('',true),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Resource-Name':encodeURIComponent(file.name)},body:file,timeoutMs:15*60_000});
@@ -2020,23 +2041,27 @@ $('resourcesList').addEventListener('click',async event=>{
  }else if(action==='remove'){
   if(!window.confirm(record.mimeType===RESOURCE_FOLDER_TYPE?'Move folder "'+record.name+'" and all its contents to Google Drive trash?':'Move "'+record.name+'" to Google Drive trash?'))return;
  }
- const version=sessionVersion,refreshNestedCount=resources.scope==='member'&&Boolean(resources.folderId)&&action==='remove';
- const scope=resources.scope,folder=resources.folderId;
+ const version=sessionVersion,scope=resources.scope,folder=resources.folderId;
+ const sameFolder=()=>isCurrentResourceFolder(version,scope,folder);
  button.disabled=true;$('resourcesMessage').textContent='Saving…';
  try{
   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
   else return;
-  if(version===sessionVersion){
-   if(refreshNestedCount)window.TMCContent?.onResources();
+  if(version!==sessionVersion)return;
+  if(scope==='member'){
+   if(!folder)memberResourcesRequest=null;
+   if(action==='remove'&&(folder||!sameFolder()))window.TMCContent?.onResources();
+  }
+  if(sameFolder()){
    await loadResources();
-   if(scope===resources.scope&&folder===resources.folderId&&$('resourcesDialog').open&&document.activeElement===document.body){
+   if(sameFolder()&&document.activeElement===document.body){
     const replacement=$('resource-'+id)?.querySelector('.resource-file-actions summary');
     (replacement??$('resourcesSearch')).focus({preventScroll:true});
    }
   }
-  if(state.admin&&resources.historyLoaded)loadResourceActivity(false,true);
- }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
+  if(version===sessionVersion&&state.admin&&resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
+ }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
 $('resourcesList').addEventListener('keydown',event=>{

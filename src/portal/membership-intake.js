@@ -146,17 +146,24 @@ async function verifyApplication(pool,key,token){
  });
 }
 
-async function listPortalApplications(pool,offset){
- const {rows}=await pool.query(`SELECT id,email,details,submitted_at FROM membership_applications
-  WHERE status='pending' ORDER BY verified_at,id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset]);
- return {nextOffset:rows.length>PAGE_SIZE?offset+PAGE_SIZE:null,items:rows.slice(0,PAGE_SIZE).map(row=>{
+async function listPortalApplications(pool,offset,before=null){
+ // Decisions leave the application row in place, keeping the cursor stable.
+ const {rows}=await pool.query(`SELECT a.id,a.email,a.details,a.submitted_at FROM membership_applications a
+  WHERE a.status='pending' AND ($3::uuid IS NULL OR
+   (a.verified_at IS NULL,COALESCE(a.verified_at,'infinity'::timestamptz),a.id) > (
+    SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$3
+   ))
+  ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset,before]);
+ const more=rows.length>PAGE_SIZE;
+ const items=rows.slice(0,PAGE_SIZE).map(row=>{
   const d=row.details;
   return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
    address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
    consent:'Terms '+d.termsVersion+(d.privacyPolicyVersion?' · Privacy Policy '+d.privacyPolicyVersion:'')+
     (d.minor?(d.parentalPermissionAttested?' · applicant attests parental permission':''):' · adult applicant'),
    subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
- })};
+ });
+ return {items,nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?items.at(-1).id:null};
 }
 
 async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity,readLegacy}){
@@ -262,9 +269,10 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
   const {review,readKey}=config();
   if(!review)return res.json({configured:false,canDecide:false,items:[],nextOffset:null});
-  const offset=req.query.offset??'0';
-  if(typeof offset!=='string'||!/^\d{1,6}$/.test(offset))throw problem('Invalid application page.');
-  res.json({configured:true,canDecide:Boolean(readKey),...await listPortalApplications(pool,Number(offset))});
+  const offset=req.query.offset??'0',before=req.query.before??null;
+  if(typeof offset!=='string'||!/^\d{1,6}$/.test(offset)||
+   (before!==null&&(typeof before!=='string'||!UUID.test(before)||req.query.offset!==undefined)))throw problem('Invalid application page.');
+  res.json({configured:true,canDecide:Boolean(readKey),...await listPortalApplications(pool,Number(offset),before)});
  });
  app.post('/api/hub/portal-applications/:id',...admin,async(req,res)=>{
   const {review,readKey}=config();

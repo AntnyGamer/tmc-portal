@@ -38,13 +38,7 @@ const {createVideoViewRegistry,validViewId}=require('./src/video/video-viewing')
 const {serveVideo}=require('./video-worker/index.mjs');
 const {createLocalVideoStore,sendLocalVideo}=require('./src/video/local-video-store');
 
-const RANKS = Object.freeze([
- 'President','Vice President','Treasurer','Secretary','Executive Director',
- 'Chief Communications Officer','Chief Outreach Officer','Chief Membership Officer',
- 'Chapter Director','Membership Director','Events Director','Community Outreach Director',
- 'Communications Director','Social Media Outreach Director','Digital Content Director',
- 'Volunteer Coordinator','Education Director','Donations Manager','Standards Director'
-]);
+const RANKS=Object.freeze(require('./content/roles.json').roles.map(role=>role.name));
 const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
 const validParticipationMode=value=>value===null||value==='in_person'||value==='remote';
 const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
@@ -1405,7 +1399,7 @@ app.get('/api/resources/recent-count',session,requireMember,async(req,res)=>{
  if(!drive.enabled())return res.json({configured:false,count:null});
  res.json({configured:true,count:await resourceRecency.recentCount(scope)});
 });
-async function sendResourceStream(req,res,next,mode){
+async function sendResourceStream(req,res,mode){
  try{
   const {drive}=resourceContext(req);
   const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
@@ -1426,7 +1420,7 @@ async function sendResourceStream(req,res,next,mode){
    callback(null,chunk);
   }});
   await pipeline(file.stream,limit,res);
- }catch(error){if(res.headersSent)res.destroy();else next(error);}
+ }catch(error){if(res.headersSent)res.destroy();else throw error;}
 }
 // Only members with a live personal session can create a video link.
 // Google Drive remains private: no Google account permissions or OAuth tokens
@@ -1589,9 +1583,9 @@ app.post('/api/internal/video-authorize',async(req,res)=>{
  res.json({accessToken,name:file.name,mimeType:file.mimeType,size:file.size});
 });
 
-app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
-app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
-app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
+app.get('/api/resources/:id/file',session,requireMember,(req,res)=>sendResourceStream(req,res,'download'));
+app.get('/api/resources/:id/preview',session,requireMember,(req,res)=>sendResourceStream(req,res,'preview'));
+app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res)=>sendResourceStream(req,res,'thumbnail'));
 app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const policy=uploadPolicy(req.user);

@@ -291,9 +291,6 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    try{assert.ok([401,403].includes((await media()).status));}
    finally{await database.query('UPDATE people SET is_active=TRUE WHERE id=1');}
    assert.equal((await media(watch.replace('scope=member','scope=admin'))).status,403);
-   source.md5Checksum='b'.repeat(32);assert.equal((await media()).status,404);
-   source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await media()).status,404);
-   source.parents=[shared];source.trashed=true;assert.equal((await media()).status,404);source.trashed=false;
    let cached;
    for(let i=0;i<100;i++){
     cached=await viewLinks(secondView);
@@ -306,6 +303,11 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    assert.equal(poster.status,200);assert.equal(poster.headers.get('content-type'),'image/jpeg');
    assert.equal(Buffer.from(await poster.arrayBuffer()).subarray(0,2).toString('hex'),'ffd8');
    assert.equal(originals.length,1,'polling and other viewers do not convert again');
+   // The background poster publish also checks the original Drive metadata.
+   // Finish publishing before simulating later changes to the original.
+   source.md5Checksum='b'.repeat(32);assert.equal((await media()).status,404);
+   source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await media()).status,404);
+   source.parents=[shared];source.trashed=true;assert.equal((await media()).status,404);source.trashed=false;
    await close(firstView);assert.equal((await media()).status,404);
    const other=await media(cached.body.watchUrl);assert.equal(other.status,200);await other.body.cancel();
    await close(secondView);assert.equal((await media(cached.body.watchUrl)).status,404);
