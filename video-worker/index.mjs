@@ -46,17 +46,27 @@ function origin(raw){
   return url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/'?url.origin:null;
  }catch{return null;}
 }
+function configuredOrigin(env){
+ const base=origin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN);
+ return base&&typeof env.VIDEO_WORKER_SHARED_SECRET==='string'&&env.VIDEO_WORKER_SHARED_SECRET.length>=32?base:null;
+}
 async function handle(request,env){
  if(!['GET','HEAD'].includes(request.method))return response('Method not allowed.',405,{'Allow':'GET, HEAD'});
  const url=new URL(request.url);
+ if(url.pathname==='/health'){
+  const ok=Boolean(configuredOrigin(env));
+  return new Response(request.method==='HEAD'?null:JSON.stringify({ok}),{
+   status:ok?200:503,
+   headers:{...BASE_HEADERS,'Content-Type':'application/json; charset=utf-8'}
+  });
+ }
  const match=/^\/video\/([A-Za-z0-9_-]{10,120})$/.exec(url.pathname);
  const ticket=url.searchParams.get('ticket');
  const mode=url.searchParams.get('mode');
  if(!match||!ticket||ticket.length>2000||!['watch','download'].includes(mode)||url.searchParams.size!==2)
   return response('Invalid video link.',400);
- const base=origin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN);
- if(!base||!env.VIDEO_WORKER_SHARED_SECRET||env.VIDEO_WORKER_SHARED_SECRET.length<32)
-  return response('Video streaming is not configured.',503);
+ const base=configuredOrigin(env);
+ if(!base)return response('Video streaming is not configured.',503);
  // Range applies only to GET. Without a matching validator, If-Range must
  // fall back to a complete representation rather than splice changed bytes.
  const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;

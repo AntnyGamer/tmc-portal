@@ -17,6 +17,37 @@ function stub(t,media,authorize=()=>json(grant)){
  return calls;
 }
 
+test('health reports configuration without accessing the broker or private media',async t=>{
+ const {handle}=await worker;
+ const calls=stub(t,()=>assert.fail('Unexpected media request'),()=>assert.fail('Unexpected broker request'));
+ const health='https://video.example/health';
+ const {PORTAL_ORIGIN,...rest}=env;
+ for(const config of [env,{...rest,RENDER_ORIGIN:PORTAL_ORIGIN},{...env,RENDER_ORIGIN:'https://old.example'}]){
+  const result=await handle(new Request(health),config);
+  assert.equal(result.status,200);
+  assert.equal(await result.text(),'{"ok":true}');
+  assert.equal(result.headers.get('content-type'),'application/json; charset=utf-8');
+  assert.match(result.headers.get('cache-control'),/no-store/);
+  const head=await handle(new Request(health,{method:'HEAD'}),config);
+  assert.equal(head.status,200);
+  assert.equal(head.body,null);
+ }
+ for(const config of [{},{...rest,PORTAL_ORIGIN:'http://portal.example'},{...env,VIDEO_WORKER_SHARED_SECRET:'short'},{...env,VIDEO_WORKER_SHARED_SECRET:undefined},{...env,PORTAL_ORIGIN:'invalid',RENDER_ORIGIN:PORTAL_ORIGIN}]){
+  const result=await handle(new Request(health),config);
+  assert.equal(result.status,503);
+  assert.equal(await result.text(),'{"ok":false}');
+  const head=await handle(new Request(health,{method:'HEAD'}),config);
+  assert.equal(head.status,503);
+  assert.equal(head.body,null);
+ }
+ const root=await handle(new Request('https://video.example/'),env);
+ assert.equal(root.status,400);
+ assert.equal(await root.text(),'Invalid video link.');
+ assert.equal((await handle(new Request(health,{method:'POST'}),env)).status,405);
+ assert.equal((await handle(new Request(health+'/extra'),env)).status,400);
+ assert.equal(calls.length,0);
+});
+
 test('single ranges retain complete suffix metadata, clamp endpoints, and reject unsafe numbers',async()=>{
  const {parseRange}=await worker,size=grant.size;
  assert.deepEqual(parseRange('bytes=-16777216',size),{start:size-16777216,end:size-1,partial:true});

@@ -516,9 +516,8 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Email alerts',emailAvailable()],
   ['Push alerts',pushAvailable()],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
-   const response=await fetch(VIDEO_WORKER_ORIGIN+'/',{redirect:'error',signal:AbortSignal.timeout(4500)});
-   const body=await response.text();
-   if(response.status!==400||body!=='Invalid video link.')throw Error('Video worker did not respond as expected');
+   const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
+   if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
   },'Configured']
  ];
 });

@@ -22,8 +22,13 @@ It uses per-file tickets and checks the portal session on every new stream/range
    Set `VIDEO_WORKER_SHARED_SECRET` to the same secret and deploy the portal backend
    configuration. Verify that the portal's `media-src` policy includes the
    exact Worker origin.
-5. Check that a Worker request with no ticket returns `400` and one with an
-   invalid ticket returns `403`. Complete the authenticated playback and
+5. Check `GET /health` on the Worker for HTTP `200` and `{"ok":true}` before
+   deploying a portal version that uses it for Diagnostics. It returns `503`
+   and `{"ok":false}` when required local configuration is missing or invalid;
+   it does not contact the portal or Google Drive or verify matching secrets.
+   Public uptime monitors can check this endpoint without video tickets.
+   Requests to `/` without a ticket still return `400`, and invalid tickets
+   on a video route return `403`. Complete the authenticated playback and
    download checks below before calling the integration verified.
 
 Keep the existing Google Drive credentials on the portal backend only.
