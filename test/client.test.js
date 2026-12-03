@@ -102,6 +102,28 @@ test('service status appears only after three rejected password attempts and cle
  p.$('identityBack').click();assert.ok(link.classList.contains('hidden'));
 });
 
+test('pending sign-in prevents account switching and restores controls after rejection',async t=>{
+ let finish;
+ const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ p.$('memberSelect').value='2';p.$('memberPassword').value='wrong password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,true,id);
+ finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
+ for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,false,id);
+ assert.equal(p.w.document.activeElement,p.$('memberPassword'));
+ assert.equal(p.$('memberPassword').value,'');
+ p.$('memberPassword').value='another password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();
+ p.client.screen('locked');
+ finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
+ assert.equal(p.$('memberError').textContent,'');
+ assert.equal(p.$('memberSelect').disabled,false);
+ assert.ok(p.$('signInServiceStatus').classList.contains('hidden'));
+});
+
 test('personal sign-in loads notification setup eligibility from the session',async t=>{
  let signedIn=false;
  const p=await portal(t,(url,options)=>{
