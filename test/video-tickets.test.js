@@ -13,6 +13,10 @@ test('video support accepts large videos but not regular resources',()=>{
  assert.equal(workerOrigin('https://evil.example/path'),null);
  assert.equal(ready('https://video.example.org','short'),false);
  assert.equal(ready('https://video.example.org',secret),true);
+ for(const mimeType of ['video/webm','video/quicktime'])assert.equal(isVideo({...file,mimeType}),true);
+ for(const size of [0,-1,1.5,Infinity,'invalid'])assert.equal(isVideo({...file,size}),false);
+ for(const value of ['http://video.example.org','https://user@video.example.org','https://video.example.org?x=1','https://video.example.org#x'])
+  assert.equal(ready(value,secret),false);
 });
 test('scoped signed video URLs are tamper-resistant and expire',()=>{
  const now=1000000;

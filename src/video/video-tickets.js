@@ -1,12 +1,14 @@
 'use strict';
 const crypto=require('node:crypto');
-const VIDEO_TYPES=new Set(['video/mp4','video/webm','video/quicktime']);
+const {workerOrigin,configuredWorkerOrigin,isVideoMime}=require('../../video-worker/shared.mjs');
 const PREVIEW_ASSET_PREFIX='.tmc-preview-';
 const PREVIEW_ASSET=/^\.tmc-preview-([A-Za-z0-9_-]{10,120})-([a-f0-9]{32})\.(mp4|jpg)$/;
 const TICKET_LIFETIME=10*60*1000;
 
 function isVideo(file){
- return Boolean(file&&VIDEO_TYPES.has(file.mimeType)&&Number.isSafeInteger(Number(file.size))&&Number(file.size)>0);
+ if(!file||!isVideoMime(file.mimeType))return false;
+ const size=Number(file.size);
+ return Number.isSafeInteger(size)&&size>0;
 }
 function previewAssetName(id,checksum,extension){
  if(typeof id!=='string'||typeof checksum!=='string')return null;
@@ -17,14 +19,8 @@ function previewAssetSource(name){
  const match=PREVIEW_ASSET.exec(String(name||''));
  return match?{id:match[1],checksum:match[2],extension:match[3]}:null;
 }
-function workerOrigin(raw){
- try{
-  const url=new URL(raw);
-  return url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/'?url.origin:null;
- }catch{return null;}
-}
 function ready(origin,secret){
- return Boolean(workerOrigin(origin)&&typeof secret==='string'&&secret.length>=32);
+ return Boolean(configuredWorkerOrigin(origin,secret));
 }
 function signTicket({file,scope,mode,user,userAgent,secret,now=Date.now()}){
  if(!isVideo(file)||!['member','admin'].includes(scope)||!['watch','download'].includes(mode)||
