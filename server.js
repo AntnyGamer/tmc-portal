@@ -160,8 +160,9 @@ function throttle(scope){return(req,res,next)=>{
  const now=Date.now(),ip=req.ip||'unknown';
  const keys=[`${scope}:ip:${ip}`],activation=scope==='activation';
  const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
- const personId=scope==='password-change'?req.user?.personId:safeId(req.body?.person_id);
- if((scope==='member'||activation||scope==='password-change')&&personId)keys.push(`${scope}:person:${personId}`);
+ const accountAction=scope==='password-change'||scope==='deactivate';
+ const personId=accountAction?req.user?.personId:safeId(req.body?.person_id);
+ if((scope==='member'||activation||accountAction)&&personId)keys.push(`${scope}:person:${personId}`);
  let missing=0;
  for(const key of keys){if(attempts.get(key)?.until<=now)attempts.delete(key);if(!attempts.has(key))missing++;}
  if(now>=nextAttemptCleanup||attempts.size+missing>10000){

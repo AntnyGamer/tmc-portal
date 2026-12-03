@@ -596,3 +596,11 @@ test('server utilization calculations use elapsed CPU and network counters',()=>
  assert.deepEqual(networkRate({received:100,sent:100,at:1000},{received:125100,sent:25100,at:2000}),{receiveMbps:1,sendMbps:0.2});
  assert.equal(networkRate({received:100,sent:100,at:1000},{received:0,sent:0,at:2000}),null);
 });
+
+test('account deactivation attempts are limited across changing IP addresses',()=>withServer(async base=>{
+ const session=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
+ assert.equal(session.status,200);
+ const attempt=i=>request(base,'/api/account/deactivate','POST',{},session.cookie,{'X-Forwarded-For':'192.0.2.'+(100+i)});
+ for(let i=0;i<10;i++)assert.equal((await attempt(i)).status,400);
+ const blocked=await attempt(10);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
+}));

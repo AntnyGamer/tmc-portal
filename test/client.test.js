@@ -87,6 +87,21 @@ test('member profile updates participation and account type labels',async t=>{
  assert.equal(p.$('profileType').textContent,'Volunteer');
 });
 
+test('service status appears only after three rejected password attempts and clears on leaving sign-in',async t=>{
+ let responseStatus=401;
+ const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ const field=p.$('memberPassword'),select=p.$('memberSelect'),link=p.$('signInServiceStatus');
+ select.value='2';field.value='old password';select.value='3';select.dispatchEvent(new p.w.Event('change'));assert.equal(field.value,'');
+ const attempt=async()=>{field.value='wrong password';p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();};
+ assert.ok(link.classList.contains('hidden'));
+ await attempt();assert.equal(field.value,'');assert.ok(link.classList.contains('hidden'));
+ responseStatus=503;await attempt();assert.ok(link.classList.contains('hidden'));
+ responseStatus=401;await attempt();assert.ok(link.classList.contains('hidden'));
+ await attempt();assert.equal(link.classList.contains('hidden'),false);assert.equal(link.href,'https://status.themoralcoalition.org/');assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'));
+ p.$('identityBack').click();assert.ok(link.classList.contains('hidden'));
+});
+
 test('personal sign-in loads notification setup eligibility from the session',async t=>{
  let signedIn=false;
  const p=await portal(t,(url,options)=>{
