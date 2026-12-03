@@ -32,8 +32,29 @@ function supportedHost(){
   return true;
  }catch{return false;}
 }
-function nextStep(memory,reserved){
- if(!memory||memory.total<10*GiB||memory.total>16*GiB||memory.available<Math.max(4*GiB,memory.total*0.5))return 'release';
+// Linux PSI reports real stalls caused by memory pressure. If it cannot be
+// read reliably, fail closed rather than hold unnecessary memory.
+function memoryPressure(data){
+ try{
+  const some=/^some avg10=([0-9.]+) /m.exec(data)?.[1];
+  const full=/^full avg10=([0-9.]+) /m.exec(data)?.[1];
+  if(some===undefined||full===undefined)return true;
+  const a=Number(some),b=Number(full);
+  return !Number.isFinite(a)||!Number.isFinite(b)||a<0||b<0||a>=0.1||b>=0.01;
+ }catch{return true;}
+}
+function underPressure(){
+ try{return memoryPressure(readFileSync('/proc/pressure/memory','utf8'));}
+ catch{return true;}
+}
+function residentAnonymousBytes(){
+ try{
+  const match=/^RssAnon:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/self/status','utf8'));
+  return match?Number(match[1])*1024:null;
+ }catch{return null;}
+}
+function nextStep(memory,reserved,pressure=false){
+ if(pressure||!memory||memory.total<10*GiB||memory.total>16*GiB||memory.available<Math.max(4*GiB,memory.total*0.5))return 'release';
  const used=memory.total-memory.available;
  // Return excess reservation when genuine workloads grow.
  if(reserved>0&&used>memory.total*0.35)return 'release';
@@ -49,13 +70,14 @@ function worker(){
  process.on('disconnect',()=>process.exit(0));
  process.on('SIGTERM',()=>process.exit(0));
  const tick=()=>{
-  const action=nextStep(hostMemory(),reserved);
+  const action=nextStep(hostMemory(),reserved,underPressure());
   if(action==='release'||!supportedHost())return process.exit(0);
   if(action==='allocate'){
    try{buffers.push(Buffer.alloc(CHUNK,1));reserved+=CHUNK;}
    catch{return process.exit(1);}
   }
-  process.send({reserved});
+  const residentBytes=residentAnonymousBytes();
+  process.send({reserved,residentBytes},error=>{if(error)process.exit(1);});
  };
  tick();
  setInterval(tick,1000);
@@ -63,25 +85,38 @@ function worker(){
 function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(__filename,['--worker'],{
  execArgv:['--max-old-space-size=64'],env:{PATH:process.env.PATH||'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']
  }),now=Date.now}={}){
- let enabled=false,child=null,reserved=0,retryAt=0,stopped=false;
+ let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,lastReport=0;
  function tick(){
-  if(!enabled||stopped||child||now()<retryAt||!supported())return;
+  if(child){if(!enabled||stopped||now()-lastReport>15_000)release();return;}
+  if(!enabled||stopped||now()<retryAt||!supported())return;
   try{
    const worker=spawnWorker();
-   child=worker;reserved=0;
+   child=worker;reserved=0;residentBytes=null;lastReport=now();
    worker.on('message',message=>{
-    if(child===worker&&Number.isSafeInteger(message?.reserved)&&message.reserved>=0&&message.reserved<=MAX)reserved=message.reserved;
+    if(child!==worker||!Number.isSafeInteger(message?.reserved)||message.reserved<0||message.reserved>MAX)return;
+    reserved=message.reserved;
+    residentBytes=Number.isSafeInteger(message.residentBytes)&&message.residentBytes>=0?message.residentBytes:null;
+    lastReport=now();
    });
    const reset=()=>{
     if(child!==worker)return;
-    child=null;reserved=0;retryAt=now()+5*60_000;
+    clearTimeout(releaseTimer);releaseTimer=null;
+    child=null;reserved=0;residentBytes=null;retryAt=now()+5*60_000;
    };
    worker.once('exit',reset);
-   worker.once('error',()=>{try{worker.kill('SIGKILL');}catch{}reset();});
+   worker.once('close',reset);
+   worker.once('error',()=>{if(child===worker)release();});
   }catch{retryAt=now()+5*60_000;}
  }
  function release(){
-  if(child){try{child.kill('SIGTERM');}catch{}}
+  if(!child||releaseTimer)return;
+  const worker=child;
+  try{worker.kill('SIGTERM');}catch{}
+  if(child!==worker)return;
+  releaseTimer=setTimeout(()=>{
+   if(child===worker){try{worker.kill('SIGKILL');}catch{}}
+  },5000);
+  releaseTimer.unref();
  }
  function setEnabled(value){
   if(stopped)return;
@@ -91,10 +126,10 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
  }
  function snapshot(){
   const available=supported();
-  return {supported:available,enabled,reservedBytes:reserved,targetPercent:30,maxBytes:MAX,
+  return {supported:available,enabled,reservedBytes:reserved,residentBytes,targetPercent:30,maxBytes:MAX,
    state:!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
  }
  return {setEnabled,tick,snapshot,stop(){stopped=true;enabled=false;release();}};
 }
 if(require.main===module&&process.argv[2]==='--worker')worker();
-module.exports={createMemoryReservation,nextStep,supportedHost,hostMemory,CHUNK,MAX};
+module.exports={createMemoryReservation,nextStep,supportedHost,hostMemory,memoryPressure,CHUNK,MAX};
