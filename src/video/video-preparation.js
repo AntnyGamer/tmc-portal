@@ -52,7 +52,7 @@ async function prepareVideo(source,{download,publish,workspace=os.tmpdir()}){
    '-c:v','libx264','-threads',ENCODER_THREADS,'-preset','veryfast','-crf','21','-fpsmax','30','-maxrate','2500k','-bufsize','5M','-pix_fmt','yuv420p',
    '-c:a','aac','-b:a','128k','-movflags','+faststart',video],signal);
   const encoded=performance.now();
-  await publish(video,'mp4',signal);
+  const playablePath=await publish(video,'mp4',signal)||video;
   const published=performance.now();
   // Aggregate stage durations only: no file names, IDs, URLs or credentials.
   console.info('Video preparation timing (ms):',{
@@ -60,7 +60,7 @@ async function prepareVideo(source,{download,publish,workspace=os.tmpdir()}){
    publish:Math.round(published-encoded),threads:Number(ENCODER_THREADS)
   });
   try{
-   await extractPoster(video,poster,signal);
+   await extractPoster(playablePath,poster,signal);
    await publish(poster,'jpg',signal);
   }catch(error){console.error('Video poster preparation failed:',error.code||error.name);}
  }finally{await rm(directory,{recursive:true,force:true});}
