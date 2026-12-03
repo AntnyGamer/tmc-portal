@@ -742,9 +742,13 @@ app.post('/api/lock',async(req,res,next)=>{try{
 });
 app.get('/api/hub/roster',session,requireMember,async(req,res,next)=>{try{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since
-  FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member') ORDER BY lower(name),id`);
- res.json({items:rows});
+ const admin=req.user.level==='admin';
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active':''}
+  FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
+ if(!admin)return res.json({items:rows});
+ const isMember=row=>row.is_active&&(row.portal_type==='leadership'||row.other_label==='member');
+ const items=rows.filter(isMember).map(({is_active,...row})=>row);
+ res.json({items,otherAccounts:rows.filter(row=>!isMember(row))});
 }catch(error){next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);

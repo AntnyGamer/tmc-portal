@@ -634,7 +634,7 @@ test('administrators can filter people by area and reset the filter on Lock',asy
 
 test('switching a person to Other and back does not silently erase selected leadership roles',async t=>{
  const p=await portal(t);p.activate();
- p.$('addPerson').click();
+ p.client.openPerson();
  const president=p.$('personRoles').querySelector('input[value="President"]');
  assert.ok(president);president.checked=true;
  p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
@@ -693,7 +693,7 @@ test('Other account labels appear only in Other edit form and survive saving',as
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},{id:'2',name:'Helper',portal_type:'other',other_label:'volunteer',roles:[]}],tasks:[],ranks:['President']});
  });
- p.activate();p.$('addPerson').click();
+ p.activate();p.client.openPerson();
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),true);
  p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
@@ -701,7 +701,7 @@ test('Other account labels appear only in Other edit form and survive saving',as
  p.$('personFirstName').value='New';p.$('personLastName').value='helper';p.$('personOtherLabel').value='volunteer';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.equal(requests[0].body.portal_type,'other');assert.equal(requests[0].body.other_label,'volunteer');assert.deepEqual(requests[0].body.roles,[]);
- p.$('addPerson').click();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ p.client.openPerson();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  p.$('personFirstName').value='New';p.$('personLastName').value='leader';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.equal(requests[1].body.other_label,null);
@@ -717,7 +717,7 @@ test('person editor keeps common fields visible and groups optional account cont
  let volunteer=p.$('leaders').querySelector('section[data-person-id="2"]');
  assert.match(volunteer.textContent,/Remote/);
  assert.match(volunteer.querySelector('.rank').textContent,/Volunteer/);
- volunteer.querySelector('button[data-action="editperson"]').click();
+ p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personParticipationMode').value,'remote');
  assert.equal(p.$('personAdvanced').open,false);
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
@@ -725,7 +725,7 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('personAdmin').checked,false);
  assert.equal(p.$('personPasswordHelp').textContent.includes('Changing it signs the person out'),true);
  p.$('personDialog').close();
- p.$('addPerson').click();
+ p.client.openPerson();
  assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
  assert.equal(p.$('personAdvanced').open,false);
  assert.equal(p.$('leadershipRoleFields').open,false);
@@ -738,7 +738,7 @@ test('person editor keeps common fields visible and groups optional account cont
  p.$('personDialog').close();
  p.client.state.people[1].has_password=false;
  p.client.render();
- p.$('leaders').querySelector('section[data-person-id="2"] button[data-action="editperson"]').click();
+ p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
 });
@@ -757,7 +757,7 @@ test('person label saves with account type and displays consistently after refre
    tasks:[],ranks:['President','Secretary']
   });
  });
- p.activate();p.$('addPerson').click();
+ p.activate();p.client.openPerson();
  p.$('personFirstName').value='New';p.$('personLastName').value='remote member';
  p.$('personPortalType').value='other';
  p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
@@ -769,8 +769,7 @@ test('person label saves with account type and displays consistently after refre
  assert.deepEqual(requests[0].body.roles,[]);
  assert.equal(requests[0].body.other_label,'member');
  p.client.render();
- const edit=p.$('leaders').querySelector('section[data-person-id="2"] button[data-action="editperson"]');
- edit.click();
+ p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personParticipationMode').value,'in_person');
  assert.equal(p.$('personFirstName').value,'Helper');
  assert.equal(p.$('personLastName').required,false,'Legacy single-word names stay editable');
@@ -1372,14 +1371,14 @@ test('the administrator trash remains collapsed, lazy and unavailable to ordinar
  assert.equal(p.$('trashToggle').classList.contains('hidden'),true);
 });
 test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
- const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
+ const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.client.openPerson();
  const check=p.$('personRoles').querySelector('input[value="President"]');
  assert.equal(check.disabled,true);
  assert.match(check.closest('label').textContent,/President \(#1\).*Assigned to Synthetic Admin/);
  const other=p.$('personRoles').querySelector('input[value="Secretary"]');
  assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
  p.$('personDialog').close();
- p.client.render();p.$('leaders').querySelector('button[data-action="editperson"][data-id="1"]').click();
+ p.client.render();p.client.openPerson(p.client.state.people[0]);
  const selfRole=p.$('personRoles').querySelector('input[value="President"]');
  assert.equal(selfRole.checked,true);assert.equal(selfRole.disabled,false);
  assert.equal(p.$('personRoles').querySelector('input[value="Secretary"]').disabled,true);
@@ -2943,17 +2942,21 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.client.resources.folderId,folder);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
- assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').tagName,'SPAN');
  const uploaded=p.$('resourcesList').querySelector('a[download]');
  assert.match(uploaded.href,/scope=member/);assert.equal(uploaded.textContent,'Download');
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
  assert.match(p.$('resourcesList').textContent,/Handbook.pdf/);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,0);
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Shared resources');
  p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
  p.$('resourcesScope').value='admin';p.$('resourcesScope').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
- assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
+ assert.equal(p.$('resourcesPath').querySelectorAll('button').length,0);
+ assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Admin-only resources');
  assert.ok(!p.requests.some(request=>request.url==='/api/resources?scope=admin&folder='+folder));
 });
 
@@ -3140,8 +3143,7 @@ test('admin can issue activation code and deactivate member without deleting pro
  });
  p.activate();p.client.state.people[1].has_password=false;p.client.state.people[1].is_active=true;
  p.client.render();
- const edit=p.$('leaders').querySelector('button[data-action="editperson"][data-id="2"]');
- assert.ok(edit);edit.click();
+ p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
  p.$('issueActivation').click();await turn();await turn();
  assert.equal(p.$('activationIssuedCode').textContent,'A'.repeat(32));
@@ -4678,7 +4680,7 @@ test('application review is admin-only, escapes application text and clears it o
  const id='11111111-1111-4111-8111-111111111111';
  let pending=true;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
  p.activate();
@@ -4690,14 +4692,17 @@ test('application review is admin-only, escapes application text and clears it o
  assert.match(content.textContent,/<img src=x onerror=alert\(1\)>/);
  assert.equal(content.querySelector('img'),null);
  assert.match(content.textContent,/Terms\/Privacy test/);
+ assert.equal(content.querySelector('[name=parentalPermission]'),null);
  assert.equal(p.w.location.pathname,'/applications');
  p.w.confirm=()=>false;
  content.querySelector('[data-value="approve"]').click();await turn();
  assert.equal(pending,true);
+ let expire;const originalTimer=p.w.setTimeout.bind(p.w);p.w.setTimeout=(fn,ms)=>ms===5000?(expire=fn,123456):originalTimer(fn,ms);
  p.w.confirm=()=>true;
  content.querySelector('[data-value="approve"]').click();await turn();await turn();await turn();
  assert.equal(pending,false);
  assert.match(content.textContent,/No pending membership applications/);
+ assert.equal(p.$('hubStatus').textContent,'Application approved.');assert.equal(typeof expire,'function');expire();assert.equal(p.$('hubStatus').textContent,'');
  p.client.screen('locked');
  assert.equal(content.textContent,'');
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
@@ -4721,18 +4726,38 @@ test('member roster is accessible to membership managers and search filters visi
  shortcut.click();await turn();await turn();
  const content=p.$('hubDialogContent');
  assert.equal(p.w.location.pathname,'/member-roster');
- assert.equal(content.querySelectorAll('[data-roster-member]').length,2);
+ assert.equal(content.querySelectorAll('ul[aria-label="Active members"] > li[data-roster-member]').length,2);
+ assert.equal(p.$('leaders').querySelector('[data-action=editperson]'),null);
+ assert.equal(p.$('addPerson'),null);
+ assert.equal(nav.closest('[data-management-group]').nextElementSibling.hasAttribute('data-membership-group'),true);
+ content.querySelector('[data-hub=roster-add]').click();assert.equal(p.$('personDialog').open,true);p.$('personDialog').close();
+ content.querySelector('[data-hub=roster-edit][data-item="2"]').click();assert.equal(p.$('personId').value,'2');p.$('personDialog').close();
+ assert.equal(content.querySelector('.hub-roster-date time').getAttribute('datetime'),'2026-01-01');
+ assert.match(content.querySelector('.hub-roster-date').textContent,/Not recorded/);
  const search=content.querySelector('[name="rosterSearch"]');
  search.value='President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,0);
+ assert.equal(content.querySelector('[data-roster-empty]').hidden,false);
+ search.value='';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,2);
+ assert.equal(content.querySelector('[data-roster-empty]').hidden,true);
  p.client.screen('locked');
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Example Member',gateType:'other'});
  p.client.screen('member');
  assert.equal(nav.hidden,true);assert.equal(shortcut.hidden,true);
+ assert.equal(nav.closest('[data-management-group]').previousElementSibling.hasAttribute('data-membership-group'),true);
  const prior=p.requests.filter(r=>r.url==='/api/hub/roster').length;
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/roster').length,prior);
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',gateType:'leadership',people:[{id:'2',name:'Example Member',roles:['Membership Director']}]});
+ p.client.screen('member');assert.equal(nav.hidden,false);
+ assert.equal(nav.closest('[data-management-group]').nextElementSibling.hasAttribute('data-membership-group'),true);
+ nav.click();await turn();await turn();
+ assert.equal(content.querySelector('[data-hub=roster-add]'),null);
+ assert.equal(content.querySelector('[data-hub=roster-edit]'),null);
 });
 
 test('the picker distinguishes identical names and accepts a typed name and number for activation',async t=>{
@@ -4923,7 +4948,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'},databaseBackup:{status:'Verified',lastSuccess:'2026-11-30T04:00:00Z'},memoryReservation:{state:'Disabled',reservedBytes:0,residentBytes:0,targetPercent:20,supported:true,enabled:false}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Membership",["applications","roster","onboarding","rules","card","profile","offers"]],["Management",["donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Management",["applications","roster","donations"]],["Membership",["onboarding","rules","card","profile","offers"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
