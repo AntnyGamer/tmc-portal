@@ -119,6 +119,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .announcement-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13px;color:#5e5162;margin:5px 0 10px}
 .announcement-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 .announcement-actions .small-btn{font-size:11px}
+.older-announcement-list{margin-top:12px}
+#app .older-announcement-list>.announcement-row:last-child{margin-bottom:0}
 .announcement-pill{display:inline-block;background:#f0e9f3;color:#65446e;font-size:10px;border-radius:8px;padding:3px 6px;font-weight:600}
 .announcement-pill.pending{background:#fff4e5;color:#8b622e}
 .rules-acknowledgment{margin-top:18px;padding-top:15px;border-top:1px solid #ebe5ed}

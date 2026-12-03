@@ -1922,6 +1922,29 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.$('deactivatePassword').value,'');
 });
 
+test('announcements collapse older notices and keep expansion and focused rows on refresh',async t=>{
+ let items=Array.from({length:12},(_,i)=>({id:String(12-i),title:'Notice '+(12-i),body:'Body',audience:'all',requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}));
+ const p=await portal(t,url=>url.startsWith('/api/announcements')?json({items}):url==='/api/rules'?json({acknowledged:true}):undefined,{withContent:true});
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const list=p.$('announcementsList'),older=()=>p.$('olderAnnouncements');
+ assert.equal(list.querySelectorAll(':scope > .announcement-row').length,10);
+ assert.equal(older().open,false);
+ assert.equal(older().querySelectorAll('.announcement-row').length,2);
+ assert.match(older().querySelector('summary').textContent,/Older announcements \(2\)/);
+ assert.equal(list.querySelectorAll('.announcement-row').length,12);
+ older().open=true;const button=p.$('announcement-2').querySelector('[data-ann-action="read"]');button.focus();
+ items=[{...items[0],id:'13',title:'New notice'},...items];
+ await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(older().open,true);
+ assert.equal(p.w.document.activeElement.closest('.announcement-row').id,'announcement-2');
+ assert.equal(older().querySelectorAll('.announcement-row').length,3);
+ older().open=false;
+ p.w.TMCContent.focusAnnouncement('1',true);await turn();await turn();
+ assert.equal(older().open,true);
+ assert.equal(p.w.document.activeElement.id,'announcement-1');
+ await p.client.lockPortal();assert.equal(older(),null);
+});
+
 test('announcement email deep link opens its exact notice after member sign-in',async t=>{
  const p=await portal(t,url=>{
   if(url.startsWith('/api/announcements'))return json({items:url.endsWith('focus=42')?[{id:'42',title:'Friday gathering',body:'Please attend.',audience:'all',
