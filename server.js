@@ -20,6 +20,7 @@ const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/porta
 const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth}=require('./src/portal/integration-health');
+const {createServerMetrics}=require('./src/portal/server-metrics');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -474,6 +475,7 @@ app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 // Diagnostics are demand-driven, shared across administrators and cached in memory.
+const serverMetrics=createServerMetrics();
 const integrationHealth=createIntegrationHealth(()=>{
  const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
@@ -496,7 +498,7 @@ const integrationHealth=createIntegrationHealth(()=>{
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
-  body.integrationHealth=await integrationHealth();
+  [body.integrationHealth,body.serverMetrics]=await Promise.all([integrationHealth(),serverMetrics.snapshot()]);
   // Preserve the configuration-only response for already-open, older portal tabs.
   body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
  }
@@ -1614,30 +1616,49 @@ app.use((err,req,res,next)=>{
 if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
+ serverMetrics.start();
  const stopCalendarSync=startGoogleCalendarSync(pool);
  const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
+ let resourceScanRunning=false,stopping=false;
+ async function resourceScanTick(){
+  if(resourceScanRunning||stopping)return;
+  resourceScanRunning=true;
+  try{
+   for(const [scope,drive] of Object.entries(resourceDrives)){
+    if(stopping)break;
+    if(!drive.enabled())continue;
+    try{await resourceRecency.recentCount(scope);}
+    catch(error){console.error('Background resource scan failed:',error.code||error.name);}
+   }
+  }finally{resourceScanRunning=false;}
+ }
+ const resourceScanTimer=setInterval(resourceScanTick,5*60_000);resourceScanTimer.unref();
+ const initialResourceScan=setTimeout(resourceScanTick,10000);initialResourceScan.unref();
  let remindersRunning=false;
  async function reminderTick(){
-  if(remindersRunning)return;
+  if(remindersRunning||stopping)return;
   remindersRunning=true;
   try{
-   await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
-   await sendPendingPushes(pool);
+   await advanceTaskCycles(pool);
+   if(pushAvailable()||emailAvailable()){
+    await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
+    await sendPendingPushes(pool);
+   }
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
  }
- const reminderTimer=pushAvailable()||emailAvailable()?setInterval(reminderTick,60_000):null;
- reminderTimer?.unref();
- if(reminderTimer)setTimeout(reminderTick,5000).unref();
+ const reminderTimer=setInterval(reminderTick,60_000);
+ reminderTimer.unref();
+ const initialReminder=setTimeout(reminderTick,5000);initialReminder.unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(emailTick,2000).unref();
  const cleanup=setInterval(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(resourceScanTimer);clearTimeout(initialResourceScan);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
