@@ -17,10 +17,10 @@ umask 077
 for command in pg_dump pg_restore gpg rclone cmp flock mktemp; do
   command -v "$command" >/dev/null || { echo "Missing required command: $command" >&2; exit 1; }
 done
-: "${STATE_DIRECTORY:?Set a private service state directory}"
-exec 9>"$STATE_DIRECTORY/backup.lock"
+: "${RUNTIME_DIRECTORY:?Set a private service runtime directory}"
+exec 9>"$RUNTIME_DIRECTORY/backup.lock"
 flock -n 9 || { echo 'A database backup is already running' >&2; exit 1; }
-work=$(mktemp -d "$STATE_DIRECTORY/backup.XXXXXXXX")
+work=$(mktemp -d "$RUNTIME_DIRECTORY/backup.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
