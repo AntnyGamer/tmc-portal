@@ -13,4 +13,4 @@ enabled = false
 enabled = false
 
 [vars]
-RENDER_ORIGIN = "https://portal.themoralcoalition.org"
+PORTAL_ORIGIN = "https://portal.themoralcoalition.org"
