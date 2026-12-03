@@ -78,7 +78,9 @@ the browser cannot decode an original's video. It stops the original stream duri
 preparation and loads the playable copy directly through the signed-in portal.
 The first play may take time, especially for large recordings. Playback no
 longer waits for the optional poster once the compatible MP4 is published.
-Backend logs report download, encoding, and upload durations without file identifiers. Install FFmpeg on the Oracle backend. The portal runs one conversion at a time, using up to two encoder threads, and caps
+Backend logs report download, encoding, and upload durations without file identifiers.
+Install FFmpeg on the Oracle backend. The portal runs one conversion at a time,
+using up to two encoder threads, and caps
 automatic conversion at a 2 GiB source and 20 minutes of processing. The original
 can be downloaded separately.
 
