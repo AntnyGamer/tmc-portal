@@ -60,18 +60,18 @@ function createServerMetrics(){
   if(sampling)return;
   sampling=true;
   try{
-  const now=Date.now(),current=cpuTimes();
-  const value=cpuPercent(previous,current);
-  previous=current;
-  if(value!==null){
-   lastSample=value;
-   samples.push({at:now,value});
-  }
-  samples=samples.filter(item=>item.at>now-WEEK*MINUTE);
-  if(samples.length>WEEK)samples.splice(0,samples.length-WEEK);
-  const currentNetwork=await networkBytes();
-  network=networkRate(networkPrevious,currentNetwork);
-  networkPrevious=currentNetwork;
+   const now=Date.now(),current=cpuTimes();
+   const value=cpuPercent(previous,current);
+   previous=current;
+   if(value!==null){
+    lastSample=value;
+    samples.push({at:now,value});
+   }
+   samples=samples.filter(item=>item.at>now-WEEK*MINUTE);
+   if(samples.length>WEEK)samples.splice(0,samples.length-WEEK);
+   const currentNetwork=await networkBytes();
+   network=networkRate(networkPrevious,currentNetwork);
+   networkPrevious=currentNetwork;
   }finally{sampling=false;}
  }
  function start(){
@@ -93,12 +93,12 @@ function createServerMetrics(){
    const info=await statfs(os.tmpdir());
    disk={totalBytes:info.blocks*info.bsize,availableBytes:info.bavail*info.bsize};
   }catch{}
-  const now=Date.now();
+  const now=Date.now(),recent=samples.filter(item=>item.at>now-WEEK*MINUTE);
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
    processRssBytes:process.memoryUsage.rss(),disk,network,
-   cpuPercent:lastSample,cpuP95:percentile(samples.filter(item=>item.at>now-WEEK*MINUTE).map(item=>item.value),0.95),
-   cpuSampleCount:samples.length,observedMinutes:Math.floor((now-started)/MINUTE),
+   cpuPercent:lastSample,cpuP95:percentile(recent.map(item=>item.value),0.95),
+   cpuSampleCount:recent.length,observedMinutes:Math.min(WEEK,Math.floor((now-started)/MINUTE)),
    eventLoopP95Ms:delay&&delay.count?Math.round(delay.percentile(95)/1e5)/10:null,
    uptimeSeconds:Math.floor(process.uptime())
   };
