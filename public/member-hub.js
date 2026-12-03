@@ -653,7 +653,7 @@
     <label class="hub-feed-label">Calendar subscription URL
      <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
     </label>
-    <div class="hub-tools">${button('copy-calendar','Copy calendar URL')}
+    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
      <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
      <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
     </div>
@@ -1041,7 +1041,7 @@
   }).join('');
   return `<div class="hub-entry"><h3>Invite someone to The Moral Coalition</h3>
    <div class="hub-tools">${button('copy-link','Copy invite link','','','primary')}</div>
-   <div class="hub-referral-code"><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output>${button('copy-referral','Copy code')}</div>
+   <div class="hub-referral-code"><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
    <p class="muted">Someone can enter this code when they activate their portal account.</p></div>
    <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
@@ -1126,7 +1126,7 @@
    ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
   ]:[];
   const backup=data.databaseBackup,reservation=data.memoryReservation;
-  return diagnosticsActions(button('diagnostics','Refresh diagnostics'))+
+  return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'')+
@@ -1195,7 +1195,7 @@
   if(!state.admin)return '';
   if(!data.configured)return empty('Wix application review is not connected in this environment.');
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
-  return '<div class="hub-tools">'+button('applications','Refresh applications')+'</div>'+
+  return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>'+
    (!data.canDecide?'<p class="muted">Read-only access. Approval and blocking require a Wix review API key.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+

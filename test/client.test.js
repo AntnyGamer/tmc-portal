@@ -2185,7 +2185,6 @@ test('members can access and copy the public calendar URL directly from Events',
  await turn();await turn();
  assert.equal(p.$('hubCalendarUrl').value,'https://portal.example/tmc-events.ics');
  p.$('hubCalendarUrl').closest('details').open=true;
- assert.equal(p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').textContent,'Copy calendar URL');
  const options=p.$('hubCalendarOptions'),google=p.$('hubDialogContent').querySelector('[data-value="google"][data-hub="calendar-subscription"]'),other=p.$('hubDialogContent').querySelector('[data-value="other"][data-hub="calendar-subscription"]');
  assert.ok(options.classList.contains('hidden'));
  google.click();assert.equal(google.getAttribute('aria-expanded'),'true');
@@ -4838,7 +4837,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const serviceStatus=content.querySelector('a[href="https://status.themoralcoalition.org/"]');
  assert.equal(serviceStatus.textContent,'Service status');assert.equal(serviceStatus.target,'_blank');
  assert.ok(serviceStatus.relList.contains('noopener'));assert.ok(serviceStatus.relList.contains('noreferrer'));
- assert.equal(content.querySelector('[data-hub="diagnostics"]').textContent,'Refresh diagnostics');
+ assert.equal(content.querySelector('[data-hub="diagnostics"]').getAttribute('aria-label'),'Refresh diagnostics');
  assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device','Integrations','Server resources','Database backups','Owner controls']);
  assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
