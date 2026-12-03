@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const {productionMain}=require('./deployment-env');
-const {problem,field,isoDate}=require('./member-hub-common');
+const {problem,field,isoDate,withTransaction}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
 const {reviewConfig,approvedWixMembership}=require('./wix-applications');
 
@@ -98,19 +98,8 @@ async function queue(db,id,kind,delaySeconds=0,lifetimeSeconds=null){
  [id,kind,crypto.randomUUID(),delaySeconds,lifetimeSeconds]);
 }
 
-async function transact(pool,work){
- const db=await pool.connect();
- try{
-  await db.query('BEGIN');
-  const result=await work(db);
-  await db.query('COMMIT');
-  return result;
- }catch(error){await db.query('ROLLBACK');throw error;}
- finally{db.release();}
-}
-
 async function saveApplication(pool,{email,details}){
- await transact(pool,async db=>{
+ await withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`
    INSERT INTO membership_applications(id,email,details,verify_expires_at)
    SELECT $1,$2::text,$3,NOW()+INTERVAL '24 hours'
@@ -136,7 +125,7 @@ async function saveApplication(pool,{email,details}){
 
 async function verifyApplication(pool,key,token){
  if(typeof token!=='string'||token.length!==101||!UUID.test(token.slice(0,36))||!/^\.[0-9a-f]{64}$/.test(token.slice(36)))return false;
- return transact(pool,async db=>{
+ return withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`SELECT id,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
   if(!item?.current||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
@@ -280,4 +269,4 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
 }
 
 module.exports={APPLY,CONFIRM,schema,settings,parseApplication,saveApplication,verifyApplication,verificationToken,
- activationCode,listPortalApplications,decidePortalApplication,registerMembershipIntake,verifyCaptcha};
+ activationCode,listPortalApplications,decidePortalApplication,registerMembershipIntake};

@@ -14,7 +14,7 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
-const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
+const {problem,transaction,canManage,withTransaction}=require('./src/portal/member-hub-common');
 const {recordActivationReferral}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA}=require('./src/portal/wix-membership-sync');
 const {reviewConfig}=require('./src/portal/wix-applications');
@@ -482,17 +482,13 @@ async function sendAssignmentNotice(client,user,taskId,recipientId,title,kind){
  ) INSERT INTO notification_recipients(notification_id,person_id)
  SELECT id,$5::bigint FROM event`,[taskId,user.personId,title,kind,recipientId]);
 }
-async function adminWrite(user,work){
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
+function adminWrite(user,work){
+ return withTransaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const actor=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[user.personId]);
-  let result;
-  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)result={status:403,body:{error:'Administrator access required.'}};
-  else result=await work(client);
-  await client.query('COMMIT');return result;
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)return {status:403,body:{error:'Administrator access required.'}};
+  return work(client);
+ });
 }
 const releaseInfo=(()=>{
  const commit=releaseCommit();

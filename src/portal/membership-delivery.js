@@ -89,7 +89,7 @@ async function syncContact(pool,item,key,request){
 // A fresh, verified checkbox is the only source of newsletter consent. Never replay
 // an ambiguous submission: Wix may already have accepted it, and an unsubscribe
 // may have occurred since the original request.
-async function syncNewsletter(pool,item,key,request){
+async function syncNewsletter(item,key,request){
  if(item.details.newsletter!==true||!item.verified_at)return;
  if(item.attempts>1)throw new DeliveryError('newsletter_delivery_uncertain',true);
  const {contacts,pagingMetadata}=await wixContactRequest(request,key,'/query','POST',{
@@ -162,7 +162,7 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
    if(item.kind==='contact'){
     if(item.status==='approved'||!await findWixMember(readKey,item.email,request))await syncContact(pool,item,wixKey,request);
    }else if(item.kind==='newsletter'){
-    await syncNewsletter(pool,item,wixKey,request);
+    await syncNewsletter(item,wixKey,request);
    }else{
     const matchesAccount=item.person_active&&item.person_email===item.email;
     const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===
