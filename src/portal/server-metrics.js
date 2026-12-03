@@ -31,10 +31,35 @@ async function memoryAvailable(){
  }
  return os.freemem();
 }
+async function networkBytes(){
+ if(process.platform!=='linux')return null;
+ try{
+  const content=await readFile('/proc/net/dev','utf8');
+  let received=0,sent=0;
+  for(const line of content.split('\n').slice(2)){
+   const [name,values]=line.split(':');
+   if(!values||name.trim()==='lo')continue;
+   const fields=values.trim().split(/\s+/).map(Number);
+   if(fields.length>=16&&Number.isSafeInteger(fields[0])&&Number.isSafeInteger(fields[8])){
+    received+=fields[0];sent+=fields[8];
+   }
+  }
+  return {received,sent,at:Date.now()};
+ }catch{return null;}
+}
+function networkRate(before,after){
+ if(!before||!after||after.at<=before.at||after.received<before.received||after.sent<before.sent)return null;
+ const seconds=(after.at-before.at)/1000;
+ return {receiveMbps:Math.round((after.received-before.received)*8/seconds/1000)/1000,
+  sendMbps:Math.round((after.sent-before.sent)*8/seconds/1000)/1000};
+}
 function createServerMetrics(){
- let previous=cpuTimes(),lastSample=null,samples=[],timer,delay;
+ let previous=cpuTimes(),lastSample=null,samples=[],timer,delay,networkPrevious,network=null,sampling=false;
  const started=Date.now();
- function sample(){
+ async function sample(){
+  if(sampling)return;
+  sampling=true;
+  try{
   const now=Date.now(),current=cpuTimes();
   const value=cpuPercent(previous,current);
   previous=current;
@@ -44,13 +69,18 @@ function createServerMetrics(){
   }
   samples=samples.filter(item=>item.at>now-WEEK*MINUTE);
   if(samples.length>WEEK)samples.splice(0,samples.length-WEEK);
+  const currentNetwork=await networkBytes();
+  network=networkRate(networkPrevious,currentNetwork);
+  networkPrevious=currentNetwork;
+  }finally{sampling=false;}
  }
  function start(){
   if(timer)return;
   delay=monitorEventLoopDelay({resolution:20});
   delay.enable();
   previous=cpuTimes();
-  timer=setInterval(sample,MINUTE);timer.unref();
+  void networkBytes().then(value=>{if(!networkPrevious)networkPrevious=value;});
+  timer=setInterval(()=>{void sample();},MINUTE);timer.unref();
  }
  function stop(){
   clearInterval(timer);timer=null;
@@ -66,7 +96,7 @@ function createServerMetrics(){
   const now=Date.now();
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
-   processRssBytes:process.memoryUsage.rss(),disk,
+   processRssBytes:process.memoryUsage.rss(),disk,network,
    cpuPercent:lastSample,cpuP95:percentile(samples.filter(item=>item.at>now-WEEK*MINUTE).map(item=>item.value),0.95),
    cpuSampleCount:samples.length,observedMinutes:Math.floor((now-started)/MINUTE),
    eventLoopP95Ms:delay&&delay.count?Math.round(delay.percentile(95)/1e5)/10:null,
@@ -75,4 +105,4 @@ function createServerMetrics(){
  }
  return {start,stop,snapshot};
 }
-module.exports={createServerMetrics,cpuPercent,percentile};
+module.exports={createServerMetrics,cpuPercent,percentile,networkRate};
