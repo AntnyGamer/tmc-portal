@@ -21,6 +21,8 @@ const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./s
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth}=require('./src/portal/integration-health');
 const {createServerMetrics}=require('./src/portal/server-metrics');
+const {createMemoryReservation}=require('./src/portal/memory-reservation');
+const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
@@ -360,6 +362,10 @@ async function initializeDatabase(){await pool.query(`
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
  ${WIX_MEMBERSHIP_SCHEMA}
+ CREATE TABLE IF NOT EXISTS portal_host_settings (
+  owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  memory_reservation_enabled BOOLEAN NOT NULL DEFAULT FALSE
+ );
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
  ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  CREATE TABLE IF NOT EXISTS portal_sessions (
@@ -476,6 +482,26 @@ const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org",
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 // Diagnostics are demand-driven, shared across administrators and cached in memory.
 const serverMetrics=createServerMetrics();
+const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
+const memoryReservation=createMemoryReservation();
+const isHostOwner=user=>Boolean(hostOwnerId&&user?.level==='admin'&&user.personId===hostOwnerId);
+let reservationSync=Promise.resolve();
+function syncMemoryReservation(){
+ reservationSync=reservationSync.catch(()=>{}).then(async()=>{
+  if(!hostOwnerId){memoryReservation.setEnabled(false);return;}
+  try{
+   const {rows}=await pool.query(`SELECT s.memory_reservation_enabled FROM portal_host_settings s
+    JOIN people p ON p.id=s.owner_person_id
+    WHERE p.id=$1 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL`,[hostOwnerId]);
+   memoryReservation.setEnabled(rows[0]?.memory_reservation_enabled===true);
+  }catch(error){
+   memoryReservation.setEnabled(false);
+   console.error('Memory reservation setting unavailable:',error.code||error.name);
+  }
+ });
+ return reservationSync;
+}
+
 const integrationHealth=createIntegrationHealth(()=>{
  const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
@@ -498,12 +524,27 @@ const integrationHealth=createIntegrationHealth(()=>{
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
-  [body.integrationHealth,body.serverMetrics]=await Promise.all([integrationHealth(),serverMetrics.snapshot()]);
+  [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
+  if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
   // Preserve the configuration-only response for already-open, older portal tabs.
   body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
  }
  res.json(body);
 });
+app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ if(!isHostOwner(req.user))return res.status(403).json({error:'Portal owner access required.'});
+ const enabled=req.body?.enabled;
+ if(typeof enabled!=='boolean')return res.status(400).json({error:'Choose on or off.'});
+ if(enabled&&!memoryReservation.snapshot().supported)return res.status(503).json({error:'RAM reservation is not supported on this host.'});
+ const result=await adminWrite(req.user,async client=>{
+  await client.query(`INSERT INTO portal_host_settings(owner_person_id,memory_reservation_enabled) VALUES($1,$2)
+   ON CONFLICT(owner_person_id) DO UPDATE SET memory_reservation_enabled=EXCLUDED.memory_reservation_enabled`,[hostOwnerId,enabled]);
+  await recordActivity(client,req.user,'Server settings','Artificial RAM reservation',enabled?'Enabled':'Disabled');
+  return {status:200,body:{ok:true}};
+ });
+ if(result.status===200)await syncMemoryReservation();
+ res.status(result.status).json(result.status===200?{...result.body,memoryReservation:memoryReservation.snapshot()}:result.body);
+}catch(error){next(error);}});
 app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){
@@ -1617,6 +1658,9 @@ if(require.main===module)initDb().then(()=>{
  const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
  serverMetrics.start();
+ const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;
+ reservationTimer?.unref();
+ if(hostOwnerId)void syncMemoryReservation();
  const stopCalendarSync=startGoogleCalendarSync(pool);
  const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
@@ -1662,7 +1706,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
