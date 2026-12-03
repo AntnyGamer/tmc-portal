@@ -1333,8 +1333,8 @@ function resourceCardMarkup(file){
  // videos use the separate Worker and never pass their bytes through Render.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
  const downloadAction=folder?'':
- largeVideo?`<button class="inline-button icon-control" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}</button>`:
-  `<a class="inline-button icon-control" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}</a>`;
+ largeVideo?`<button class="small-btn icon-control download-button" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}<span>Download</span></button>`:
+  `<a class="small-btn icon-control download-button" href="${resourcePath('/'+id+'/file')}" download aria-label="Download" title="Download">${controlIcon('download')}<span>Download</span></a>`;
  const favorite=!folder&&Boolean(resources.favoriteIds?.has(file.id));
  return `<article class="resource-row" id="resource-${id}" tabindex="-1">
   <div class="resource-open-area">

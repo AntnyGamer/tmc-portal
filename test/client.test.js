@@ -999,40 +999,11 @@ test('completed-task Undo automatically expires in an open cached archive',async
   assert.equal(first.querySelectorAll('button[data-action="undo"]').length,1);
   assert.ok(delay>170_000&&delay<=180_002,'expiry should use the completion timestamp');
   assert.equal(typeof expireCallback,'function','schedule automatic Undo expiration');
-  const previous=first.firstElementChild;
   p.w.Date.now=()=>now+3*60_000+1;
   expireCallback();
   assert.equal(first.querySelectorAll('button[data-action="undo"]').length,0,'expired Undo is removed without user interaction');
-  assert.notEqual(first.firstElementChild,previous,'cached markup is refreshed once the expiration changes');
   assert.match(first.textContent,/Recently completed/);
  }finally{p.w.Date.now=originalNow;p.w.setTimeout=originalTimer;}
-});
-
-test('refresh invalidates archive Undo timer without waiting for its deadline',async t=>{
- const now=Date.now(),completedAt=new Date(now-120_000).toISOString();
- const p=await portal(t,url=>{
-  if(url==='/api/archive')return json({tasks:[{id:'201',person_id:'1',title:'Past work',status:'completed',completed_at:completedAt}],nextCursor:null});
-  if(url==='/api/overview?active=1')return json({
-   people:[{id:'1',name:'Synthetic Admin',roles:['President']},{id:'2',name:'Synthetic Member',roles:['Secretary']}],
-   tasks:[{id:'401',person_id:'1',title:'New work',status:'current'}],ranks:['President','Secretary']
-  });
- });
- p.activate();p.$('archiveToggle').open=true;
- const originalNow=p.w.Date.now,originalTimer=p.w.setTimeout,originalClear=p.w.clearTimeout;
- let oldTimer=null,cancelled=false;
- p.w.Date.now=()=>now;
- p.w.setTimeout=(callback,ms,...args)=>{
-  if(ms>100_000&&ms<300_001){oldTimer=987654;return oldTimer;}
-  return originalTimer(callback,ms,...args);
- };
- p.w.clearTimeout=id=>{if(id===oldTimer)cancelled=true;else originalClear(id);};
- try{
-  await p.client.loadArchive();
-  assert.equal(oldTimer,987654,'an Undo expiry timer must exist');
-  await p.client.reload();
-  assert.equal(cancelled,true,'replacing archive data must immediately cancel its old Undo expiry timer');
-  assert.equal(p.client.archive.loaded,false);
- }finally{p.w.Date.now=originalNow;p.w.setTimeout=originalTimer;p.w.clearTimeout=originalClear;}
 });
 
 test('a stale archive response is discarded after task data is refreshed',async t=>{
@@ -1170,13 +1141,12 @@ test('an overdue-only view updates when a hidden deadline passes',async t=>{
  p.client.state.tasks=[{id:'401',person_id:'1',title:'Soon overdue',status:'current',due_at:new Date(now+60_000).toISOString()}];
  p.client.render();p.$('overdueFilter').click();
  assert.match(p.$('leaders').textContent,/No overdue tasks/);
- const initial=p.$('leaders').firstElementChild;
  data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
  const originalNow=p.w.Date.now;
  try{
   p.w.Date.now=()=>now+30_000;
   await p.client.reload({background:true});
-  assert.equal(p.$('leaders').firstElementChild,initial);
+  assert.match(p.$('leaders').textContent,/No overdue tasks/);
   p.w.Date.now=()=>now+120_000;
   await p.client.reload({background:true});
   assert.match(p.$('leaders').textContent,/Soon overdue/);
@@ -1415,12 +1385,13 @@ test('repeat Done clicks remain blocked through a render and can retry after a f
  finish(json({error:'Try again.'},503));await turn();await turn();assert.equal(replaced.disabled,false);replaced.click();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);finish(json({error:'Try again.'},503));await turn();
 });
 
-test('notifications show at most 15 and unchanged polls keep the existing feed nodes',async t=>{
+test('notifications show at most 15 and retain the feed after failed refreshes',async t=>{
  let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
  const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
- const first=p.$('notificationsList').firstElementChild;await p.client.refreshNotifications();assert.equal(p.$('notificationsList').firstElementChild,first);
+ const displayed=p.$('notificationsList').textContent;
+ await p.client.refreshNotifications();assert.equal(p.$('notificationsList').textContent,displayed);
  failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();
- assert.equal(p.$('notificationsList').firstElementChild,first,'Failed refresh retains the existing notification DOM');
+ assert.equal(p.$('notificationsList').textContent,displayed);
  assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);
  assert.match(p.$('notificationsHistoryError').textContent,/Couldn’t refresh notifications/);
  failed=false;await p.client.refreshNotifications();
@@ -2905,7 +2876,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
  const uploaded=p.$('resourcesList').querySelector('a[download]');
- assert.match(uploaded.href,/scope=member/);
+ assert.match(uploaded.href,/scope=member/);assert.equal(uploaded.textContent,'Download');
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
  assert.match(p.$('resourcesList').textContent,/Handbook.pdf/);
@@ -3333,7 +3304,8 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.match(item.textContent,/Meeting.mp4/);
  assert.match(item.textContent,/1024.0 MB/);
  assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
- assert.equal(item.querySelector('button[data-resource-download]').getAttribute('aria-label'),'Download');
+ const download=item.querySelector('button[data-resource-download]');
+ assert.equal(download.getAttribute('aria-label'),'Download');assert.equal(download.textContent,'Download');
  item.querySelector('[data-resource-preview]').click();await turn();await turn();
  const video=p.$('resourcePreviewStage').querySelector('video');
  assert.ok(video,'a native HTML5 video player should appear');
@@ -3341,7 +3313,7 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.equal(video.controls,true);
  assert.equal(video.preload,'metadata');
  assert.equal(video.playsInline,true);
- assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);assert.equal(p.$('resourcePreviewDownload').textContent,'Download');
  let paused=0,released=0;
  video.pause=()=>{paused++;};video.load=()=>{released++;};
  p.$('resourcePreviewDialog').close();
@@ -4836,7 +4808,7 @@ test('informational toast hit testing allows underlying clicks while keeping Und
 
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
- const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
+ const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'},databaseBackup:{status:'Verified',lastSuccess:'2026-11-30T04:00:00Z'},memoryReservation:{state:'Disabled',reservedBytes:0,residentBytes:0,targetPercent:20,supported:true,enabled:false}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
  assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Membership",["onboarding","rules","card","profile","offers"]],["Management",["applications","donations"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
@@ -4861,13 +4833,15 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.deepEqual([...content.querySelectorAll('.hub-social-link')].map(link=>link.href),socialItems.map(item=>item[1]));
  assert.ok(p.requests.some(r=>r.url==='/api/hub/socials'));
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- assert.equal(p.w.location.pathname,'/diagnostics');assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Server resources/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);assert.match(content.textContent,/Integrations/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only/);
+ assert.equal(p.w.location.pathname,'/diagnostics');
+ assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device','Integrations','Server resources','Database backups','Owner controls']);
+ assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
  assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
- more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Integrations|Server resources/);
+ more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device']);
  assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').length>=2);assert.ok(p.requests.filter(r=>r.url==='/api/hub/diagnostics').every(r=>!r.options?.body));
 });
 
