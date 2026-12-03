@@ -27,6 +27,28 @@ async function wixContactRequest(request,key,path,method,body){
  return response.status===204?{}:response.json();
 }
 
+// Populate missing CRM fields only; the portal remains the application record.
+function missingContactInfo(details,existing={}){
+ const info={};
+ const name={...existing.name};
+ if(!name.first&&details.first)name.first=details.first;
+ if(!name.last&&details.last)name.last=details.last;
+ if(name.first!==existing.name?.first||name.last!==existing.name?.last)info.name=name;
+ if(details.phone&&!existing.phones?.items?.length)info.phones={items:[{phone:details.phone,tag:'UNTAGGED'}]};
+ if(details.birthdate&&!existing.birthdate)info.birthdate=details.birthdate;
+ if(details.address&&!existing.addresses?.items?.length)
+  info.addresses={items:[{tag:'UNTAGGED',address:{addressLine:details.address}}]};
+ const fields=existing.extendedFields?.items||{};
+ const reasonKey='custom.membership-application-reaso-qaxmne',referralKey='custom.tmc-referral-code-ycwpgzebelmbqrizy';
+ const extra={};
+ if(details.reason&&!fields[reasonKey])extra[reasonKey]=details.reason;
+ if(details.referral&&!fields[referralKey])extra[referralKey]=details.referral;
+ if(Object.keys(extra).length)info.extendedFields={items:{
+  ...Object.fromEntries(Object.entries(fields).filter(([key])=>key.startsWith('custom.'))),...extra
+ }};
+ return info;
+}
+
 async function syncContact(pool,item,key,request){
  const call=(path,method,body)=>wixContactRequest(request,key,path,method,body);
  const matches=contact=>UUID.test(contact?.id||'')&&contact.info?.emails?.items?.some(e=>emailAddress(e.email)===item.email);
@@ -53,6 +75,15 @@ async function syncContact(pool,item,key,request){
  const approved=item.status==='approved';
  await call(path,'POST',{labelKeys:[approved?MEMBER_LABEL:APPLICATION_LABEL]});
  if(approved)await call(path+'?labelKeys='+encodeURIComponent(APPLICATION_LABEL),'DELETE');
+ if(!Object.keys(missingContactInfo(item.details,contact.info)).length)return;
+ const contactId=contact.id;
+ ({contact}=await call('/'+contactId,'GET'));
+ if(!matches(contact)||contact.id!==contactId)throw new DeliveryError('wix_unexpected_contact',true);
+ const info=missingContactInfo(item.details,contact.info);
+ if(!Object.keys(info).length)return;
+ if(!Number.isInteger(contact.revision))throw new DeliveryError('wix_contact_revision');
+ const updated=await call('/'+contact.id,'PATCH',{info,revision:contact.revision,allowDuplicates:false});
+ if(!matches(updated.contact)||updated.contact.id!==contact.id)throw new DeliveryError('wix_unexpected_contact',true);
 }
 
 // A fresh, verified checkbox is the only source of newsletter consent. Never replay
@@ -117,7 +148,7 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
    SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
     AND (expires_at IS NULL OR expires_at>NOW()) AND (claimed_until IS NULL OR claimed_until<=NOW())
     AND (CASE WHEN kind IN ('contact','newsletter') THEN $1::boolean ELSE $2::boolean END)
-   ORDER BY run_at,application_id,kind LIMIT 1 FOR UPDATE SKIP LOCKED
+   ORDER BY run_at,application_id,(kind='contact'),kind LIMIT 1 FOR UPDATE SKIP LOCKED
   ), claimed AS (
    UPDATE membership_delivery j SET claimed_until=NOW()+INTERVAL '90 seconds',attempts=j.attempts+1
    FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind RETURNING j.*

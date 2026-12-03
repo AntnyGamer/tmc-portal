@@ -178,7 +178,7 @@ test('diagnostics is authenticated and exposes integration health only to admini
  const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
  assert.equal(admin.status,200);
  const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.ok(result.json.integrations);assert.ok(Object.values(result.json.integrations).every(v=>v===false));assert.deepEqual(Object.keys(result.json.integrationHealth),Object.keys(result.json.integrations));assert.ok(Object.values(result.json.integrationHealth).every(v=>v==='Not configured'));
- assert.equal(result.json.integrationHealth['Wix application decisions'],'Not configured');
+ assert.equal(result.json.integrationHealth['Wix contact integration'],'Not configured');
  const metrics=result.json.serverMetrics;
  assert.ok(metrics.cores>=1);assert.ok(metrics.memoryTotalBytes>0);assert.ok(metrics.processRssBytes>0);
  assert.ok(metrics.memoryAvailableBytes>=0&&metrics.memoryAvailableBytes<=metrics.memoryTotalBytes);
@@ -209,7 +209,7 @@ test('RAM reservation is restricted to the fixed owner account, including agains
 }));
 
 test('membership applications are administrator-only and disabled without production credentials',()=>withServer(async base=>{
- const path='/api/hub/applications';
+ const path='/api/hub/portal-applications';
  const id='11111111-1111-4111-8111-111111111111';
  assert.equal((await request(base,path)).status,401);
  assert.equal((await request(base,path+'/'+id,'POST',{decision:'approve'})).status,401);

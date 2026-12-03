@@ -247,9 +247,9 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  adminWrite,recordActivity,config=settings,request=fetch,urlencoded}){
  app.options(APPLY,applicationOrigin);
  app.get(APPLY,applicationOrigin,(req,res)=>{
-  const {requested,enabled,siteKey}=config();
-  if(requested&&!enabled)throw problem('Membership applications are temporarily unavailable.',503);
-  res.json(enabled?{enabled,siteKey}:{enabled:false});
+  const {enabled,siteKey}=config();
+  if(!enabled)throw problem('Membership applications are temporarily unavailable.',503);
+  res.json({enabled,siteKey});
  });
  app.post(APPLY,applicationOrigin,throttle('membership-application'),ensureDatabase,async(req,res)=>{
   const {enabled,secret}=config();

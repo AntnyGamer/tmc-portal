@@ -14,10 +14,10 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
-const {problem,transaction}=require('./src/portal/member-hub-common');
+const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral}=require('./src/portal/member-profile');
-const {schema:WIX_MEMBERSHIP_SCHEMA,startWixMembershipSync}=require('./src/portal/wix-membership-sync');
-const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./src/portal/wix-applications');
+const {schema:WIX_MEMBERSHIP_SCHEMA}=require('./src/portal/wix-membership-sync');
+const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
 const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
@@ -63,7 +63,7 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-rules|offers|socials|diagnostics|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 // Redirect only browser-facing pages from the legacy host after the new origin
 // is configured. Old calendar subscriptions, worker requests, and API clients
 // continue to work on their original URLs.
@@ -536,8 +536,7 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix application review',Boolean(wix.readKey),()=>checkApplicationAccess(wix.readKey)],
-  ['Wix application decisions',Boolean(wix.writeKey)],
+  ['Wix contact integration',Boolean(wix.readKey&&process.env.WIX_CONTACT_SYNC_API_KEY)],
   ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
@@ -741,6 +740,12 @@ app.post('/api/lock',async(req,res,next)=>{try{
  clearSession(res);res.json({ok:true});
  }catch(error){next(error);}
 });
+app.get('/api/hub/roster',session,requireMember,async(req,res,next)=>{try{
+ if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since
+  FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member') ORDER BY lower(name),id`);
+ res.json({items:rows});
+}catch(error){next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
@@ -1702,7 +1707,6 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
 registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
-registerWixApplications(app,{session,requireMember,requireAdmin});
 registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
  adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
@@ -1725,7 +1729,6 @@ if(require.main===module)initDb().then(()=>{
  reservationTimer?.unref();
  if(hostOwnerId)void syncMemoryReservation();
  const stopCalendarSync=startGoogleCalendarSync(pool);
- const stopWixMembershipSync=startWixMembershipSync(pool,SESSION_KEY);
  const stopMembershipDelivery=startMembershipDelivery(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
@@ -1770,7 +1773,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopWixMembershipSync();stopMembershipDelivery();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopMembershipDelivery();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
