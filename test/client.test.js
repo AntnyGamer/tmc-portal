@@ -4716,7 +4716,7 @@ test('application review is admin-only, escapes application text and clears it o
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
  const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
-  {id:'2',name:'Example Member',roles:[],portal_type:'other',member_since:'2026-01-01'}
+  {id:'2',name:'Example Member',roles:[],portal_type:'other',member_since:'2026-01-01',participation_mode:'remote',has_password:false}
  ]}):undefined,{withHub:true});
  p.activate();
  const nav=p.w.document.querySelector('[data-page-link="roster"]');
@@ -4734,8 +4734,9 @@ test('member roster is accessible to membership managers and search filters visi
  content.querySelector('[data-hub=roster-edit][data-item="2"]').click();assert.equal(p.$('personId').value,'2');p.$('personDialog').close();
  assert.equal(content.querySelector('.hub-roster-date time').getAttribute('datetime'),'2026-01-01');
  assert.match(content.querySelector('.hub-roster-date').textContent,/Not recorded/);
+ assert.match(content.querySelectorAll('[data-roster-member]')[1].textContent,/Remote · Awaiting activation/);
  const search=content.querySelector('[name="rosterSearch"]');
- search.value='President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
  search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
@@ -4758,6 +4759,32 @@ test('member roster is accessible to membership managers and search filters visi
  nav.click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub=roster-add]'),null);
  assert.equal(content.querySelector('[data-hub=roster-edit]'),null);
+});
+
+test('roster account edits refresh the list and preserve search including inactive volunteers',async t=>{
+ let name='Synthetic Volunteer',writes=0,reads=0;
+ const people=()=>[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership',is_active:true,has_password:true},{id:'2',name,roles:[],portal_type:'other',other_label:'volunteer',is_active:false,has_password:false,participation_mode:'remote'}];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
+  if(url==='/api/overview?active=1')return json({people:people(),tasks:[],ranks:['President','Secretary']});
+  if(url==='/api/hub/roster'){reads++;const rows=people();return json({items:[rows[0]],otherAccounts:[rows[1]]});}
+  if(url==='/api/people/2'&&options.method==='PATCH'){writes++;name=JSON.parse(options.body).name;return json({ok:true});}
+ },{withHub:true});
+ p.activate();p.client.state.gateType='leadership';p.client.state.people=people();p.client.render();
+ p.w.document.querySelector('[data-page-link=roster]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.querySelector('ul[aria-label="Other accounts"]').textContent,/Volunteer · Remote · Inactive/);
+ const search=content.querySelector('[name=rosterSearch]');search.value='Volunteer';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelector('ul[aria-label="Active members"]').closest('[data-roster-group]').hidden,true);
+ content.querySelector('[data-hub=roster-edit][data-item="2"]').click();
+ assert.equal(p.$('personActiveToggle').textContent,'Reactivate account');
+ p.$('personFirstName').value='Updated';
+ p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ for(let i=0;i<8;i++)await turn();
+ assert.equal(writes,1);assert.equal(reads,2);
+ assert.equal(content.querySelector('[name=rosterSearch]').value,'Volunteer');
+ assert.match(content.querySelector('ul[aria-label="Other accounts"]').textContent,/Updated Volunteer/);
+ assert.equal(content.querySelector('ul[aria-label="Active members"]').closest('[data-roster-group]').hidden,true);
 });
 
 test('the picker distinguishes identical names and accepts a typed name and number for activation',async t=>{

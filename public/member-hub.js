@@ -159,7 +159,7 @@
  }
  function dashboardRow(action,title,id,caption,badges='') {
   return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
-   <strong${badges?' class="hub-event-title-row"':''}><span class="hub-event-title">${esc(title)}</span>${badges}</strong><span>${esc(caption)}</span></button>`;
+   <strong${badges?' class="hub-event-title-row"':''}>${badges?'<span class="hub-event-title">'+esc(title)+'</span>'+badges:esc(title)}</strong><span>${esc(caption)}</span></button>`;
  }
 
  function firstUnread(items,limit) {
@@ -1205,7 +1205,7 @@
   const countLabel=state.admin?'account':'active member';
   const row=item=>{
    const role=item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':item.other_label==='volunteer'?'Volunteer':'Member';
-   const description=role+(item.is_active===false?' · Inactive':'');
+   const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=state.admin?iconButton('roster-edit','Edit '+item.name,'edit',item.id):'';
    return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name"><strong>'+esc(item.name)+'</strong><span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
@@ -1659,7 +1659,7 @@
   if(view==='roster'&&event.target.name==='rosterSearch'){
    const query=event.target.value.trim().toLowerCase();
    const rows=[...content.querySelectorAll('[data-roster-member]')];
-   for(const row of rows)row.hidden=!row.querySelector('.hub-roster-name').textContent.toLowerCase().includes(query);
+   for(const row of rows)row.hidden=![...row.querySelector('.hub-roster-name').children].map(node=>node.textContent).join(' ').toLowerCase().includes(query);
    const count=rows.filter(row=>!row.hidden).length;
    for(const group of content.querySelectorAll('[data-roster-group]'))group.hidden=!group.querySelector('[data-roster-member]:not([hidden])');
    const noMatches=content.querySelector('[data-roster-empty]');

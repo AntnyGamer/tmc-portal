@@ -616,7 +616,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-roster-heading,.hub-roster-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,auto);align-items:center;gap:20px;padding:12px 16px}
 .hub-roster-heading{background:var(--portal-bg);color:var(--portal-muted);font-size:12px;font-weight:650;border-bottom:1px solid var(--portal-line)}
 .hub-roster-heading>span:last-child{text-align:right}
-.hub-roster-group+.hub-roster-group{border-top:1px solid var(--portal-line)}
+.hub-roster-group:not([hidden])~.hub-roster-group:not([hidden]){border-top:1px solid var(--portal-line)}
 .hub-roster-meta{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0}
 .hub-roster-meta>.icon-control{flex:none;min-width:40px;min-height:40px}
 .hub-roster-group:has(.hub-roster-meta>.icon-control) .hub-roster-heading>span:last-child{padding-inline-end:52px}
@@ -633,7 +633,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 @media(max-width:550px){
  .hub-roster-toolbar{gap:9px}
  .hub-roster-search{max-width:none;flex-basis:100%}
- .hub-roster-heading{display:none}
+ .hub-roster-heading{display:block;padding:9px 12px}
+ .hub-roster-heading>span:last-child{display:none}
  .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
  .hub-roster-avatar{width:36px;height:36px}
  .hub-roster-meta{padding-inline-start:48px;justify-content:space-between}

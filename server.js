@@ -743,7 +743,7 @@ app.post('/api/lock',async(req,res,next)=>{try{
 app.get('/api/hub/roster',session,requireMember,async(req,res,next)=>{try{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active':''}
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,(password_hash IS NOT NULL) AS has_password':''}
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
  const isMember=row=>row.is_active&&(row.portal_type==='leadership'||row.other_label==='member');
