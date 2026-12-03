@@ -2334,7 +2334,9 @@ test('recruitment displays and downloads a personal QR code and supports copying
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
- assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
+ const referralCode=p.$('hubDialogContent').querySelector('output.hub-code');
+ assert.equal(referralCode.textContent,'ABCDEF23');
+ assert.equal(referralCode.nextElementSibling.dataset.hub,'copy-referral');
  const qr=p.$('hubDialogContent').querySelector('svg.hub-referral-qr');
  assert.ok(qr);
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');
@@ -2342,7 +2344,7 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.equal(qr.querySelector('path').getAttribute('d'),'M4 4h2v1h-2zM5 5h2v1h-2zM4 6h1v1h-1zM6 6h1v1h-1z');
  const download=qr.nextElementSibling;
  assert.equal(download.dataset.hub,'download-qr');
- assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));
+ assert.equal(download.textContent,'Download');assert.ok(download.querySelector('svg'));assert.ok(download.classList.contains('download-button'));
  let downloaded=null;
  const rectangles=[];
  p.w.HTMLCanvasElement.prototype.getContext=()=>({fillRect(...args){rectangles.push(args);}});
@@ -2905,7 +2907,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
  const uploaded=p.$('resourcesList').querySelector('a[download]');
- assert.match(uploaded.href,/scope=member/);
+ assert.match(uploaded.href,/scope=member/);assert.equal(uploaded.textContent,'Download');assert.ok(uploaded.classList.contains('download-button'));
  p.$('resourcesPath').querySelector('[data-resource-folder=""]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,null);
  assert.match(p.$('resourcesList').textContent,/Handbook.pdf/);
@@ -3333,7 +3335,8 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.match(item.textContent,/Meeting.mp4/);
  assert.match(item.textContent,/1024.0 MB/);
  assert.equal(item.querySelector('a[download]'),null,'large videos bypass the legacy 50 MB endpoint');
- assert.equal(item.querySelector('button[data-resource-download]').getAttribute('aria-label'),'Download');
+ const download=item.querySelector('button[data-resource-download]');
+ assert.equal(download.getAttribute('aria-label'),'Download');assert.equal(download.textContent,'Download');assert.ok(download.classList.contains('download-button'));
  item.querySelector('[data-resource-preview]').click();await turn();await turn();
  const video=p.$('resourcePreviewStage').querySelector('video');
  assert.ok(video,'a native HTML5 video player should appear');
@@ -3341,7 +3344,7 @@ test('large private videos use separate playback and direct-download URLs',async
  assert.equal(video.controls,true);
  assert.equal(video.preload,'metadata');
  assert.equal(video.playsInline,true);
- assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);
+ assert.equal(p.$('resourcePreviewDownload').href,downloadUrl);assert.equal(p.$('resourcePreviewDownload').textContent,'Download');assert.ok(p.$('resourcePreviewDownload').classList.contains('download-button'));
  let paused=0,released=0;
  video.pause=()=>{paused++;};video.load=()=>{released++;};
  p.$('resourcePreviewDialog').close();
@@ -4863,7 +4866,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/diagnostics');
  assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device','Integrations','Server resources','Database backups','Owner controls']);
- assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/Server resources/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);assert.match(content.textContent,/Integrations/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only/);
+ assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/The build timestamp identifies|Configuration only|Optional artificial allocation|Oracle Cloud metrics are authoritative/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
