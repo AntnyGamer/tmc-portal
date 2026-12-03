@@ -97,7 +97,7 @@ async function sendLocalVideo(req,res,asset){
   if(size!==asset.size)throw unavailable('Temporary video preview has expired.',404);
   const video=asset.mimeType==='video/mp4';
   const range=video&&req.method==='GET'&&!req.get('if-range')?req.get('range'):null;
-  const parsed=parseRange(range,size);
+  const parsed=range&&range.length>128?null:parseRange(range,size);
   res.set({'Cache-Control':'private, no-store','Accept-Ranges':video?'bytes':'none','Content-Type':asset.mimeType});
   if(!parsed){
    res.status(416).set('Content-Range','bytes */'+size).end();
