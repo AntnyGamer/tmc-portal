@@ -1077,7 +1077,7 @@
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
    '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
-   check('anonymous','Keep voters anonymous to portal organizers',true)+input('closes','Ends (optional)','','type="datetime-local"')+
+   check('anonymous','Anonymous voting',true)+input('closes','Ends (optional)','','type="datetime-local"')+
    zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated end time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
    '<h3>Suggestions &amp; feedback</h3>'+details('Send a message to leadership',form('suggestion',select('kind','Type',kinds,'suggestion')+
