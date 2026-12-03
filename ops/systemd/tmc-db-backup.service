@@ -1,0 +1,24 @@
+[Unit]
+Description=TMC encrypted PostgreSQL backup to independent object storage
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tmc-backup
+Group=tmc-backup
+EnvironmentFile=/etc/tmc-backup/backup.env
+Environment=GNUPGHOME=/var/lib/tmc-backup/gnupg
+StateDirectory=tmc-backup
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/bin/bash /opt/tmc-backup/backup-postgres.sh
+TimeoutStartSec=20min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
