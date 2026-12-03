@@ -319,7 +319,22 @@ function rolePosition(role){
 const rankOrder=p=>rolePosition(firstRank(p))??999;
 const roleLabel=role=>{const index=rolePosition(role);return index===undefined?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
-const tasksFor=(p,status)=>tasksByPerson.get(String(p.id))?.get(status)||[];
+function tasksFor(personId,status){
+ if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
+  tasksByPerson.clear();
+  for(const task of state.tasks){
+   const id=String(task.person_id);
+   let statuses=tasksByPerson.get(id);
+   if(!statuses){statuses=new Map();tasksByPerson.set(id,statuses);}
+   let group=statuses.get(task.status);
+   if(!group){group=[];statuses.set(task.status,group);}
+   group.push(task);
+  }
+  indexedTasks=state.tasks;
+  indexedTaskCount=state.tasks.length;
+ }
+ return tasksByPerson.get(String(personId))?.get(status)||[];
+}
 function formattedDate(s,withTime=false){
  if(!s)return '';
  const instant=withTime||String(s).includes('T');
@@ -849,25 +864,13 @@ function render(){
  const openHelp=new Set([...leaders.querySelectorAll('.task-help[open]')].map(details=>details.dataset.taskId));
  lastTaskRenderAt=Date.now();
  const isOverdue=overdueAt(lastTaskRenderAt);
- if(indexedTasks!==state.tasks||indexedTaskCount!==state.tasks.length){
-  tasksByPerson.clear();
-  for(const task of state.tasks){
-   const key=String(task.person_id);
-   let statuses=tasksByPerson.get(key);
-   if(!statuses){statuses=new Map();tasksByPerson.set(key,statuses);}
-   let grouped=statuses.get(task.status);
-   if(!grouped){grouped=[];statuses.set(task.status,grouped);}
-   grouped.push(task);
-  }
-  indexedTasks=state.tasks;indexedTaskCount=state.tasks.length;
- }
  upcomingRefreshAt=Infinity;
  const upcomingCache=state.upcomingOnly?new Map():null;
  const now=Date.now(),week=now+7*86400000;
  const upcomingFor=person=>{
   const id=String(person.id);
   if(!upcomingCache.has(id)){
-   upcomingCache.set(id,tasksFor(person,'current').filter(task=>{
+   upcomingCache.set(id,tasksFor(id,'current').filter(task=>{
     const date=task.due_at||(task.due_date?task.due_date+'T23:59:59':null);
     const due=date?Date.parse(date):NaN;
     if(!Number.isFinite(due))return false;
@@ -897,8 +900,8 @@ function render(){
   const name=state.personName||person?.name||'My profile';
   const initials=nameInitials(name);
   const participation=person?.participation_mode;
-  const ownCurrent=tasksFor({id:state.personId},'current');
-  const currentCount=ownCurrent.length,futureCount=tasksFor({id:state.personId},'future').length;
+  const ownCurrent=tasksFor(state.personId,'current');
+  const currentCount=ownCurrent.length,futureCount=tasksFor(state.personId,'future').length;
   let overdueCount=0;
   for(const task of ownCurrent)if(isOverdue(task))overdueCount++;
   $('profileName').textContent=name;
@@ -925,7 +928,7 @@ function render(){
   if(memberAssignmentFilter!==null&&!same(person.id,memberAssignmentFilter))return false;
   if(query&&!searchablePersonName(person).includes(query))return false;
   matchedPeople=true;
-  return (!state.overdueOnly||tasksFor(person,'current').some(isOverdue))&&
+  return (!state.overdueOnly||tasksFor(person.id,'current').some(isOverdue))&&
    (!state.upcomingOnly||upcomingFor(person).length>0);
  }).sort(byRank);
  const emptyPeopleMessage=!overviewLoaded&&!state.people.length&&!state.tasks.length?'Loading tasks…':
@@ -936,7 +939,7 @@ function render(){
    (p.participation_mode==='in_person'?'<span class="role participation-label">In-person</span>':
     p.participation_mode==='remote'?'<span class="role participation-label">Remote</span>':'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
-  const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
+  const tasks=state.overdueOnly?tasksFor(p.id,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p.id,state.view);
   const collapsed=!profileOnly&&collapsedAssignments.has(String(p.id));
   const toggle=!profileOnly&&tasks.length?`<button type="button" class="inline-button assignment-collapse" data-action="toggleassignments" data-id="${p.id}" aria-controls="person-assignments-${p.id}" aria-expanded="${!collapsed}" aria-label="${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} for ${escapeHtml(p.name)}">${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} ${controlIcon('right')}</button>`:'';
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button>`:''}</div>`:''}</div>
@@ -3190,7 +3193,7 @@ function renderAdminMemberSummary(){
  if(!state.admin||!adminDashboard.open)return;
  const person=state.people.find(p=>same(p.id,adminDashboardPerson));
  if(!person){clearAdminMemberDashboard();return;}
- const current=tasksFor(person,'current'),future=tasksFor(person,'future');
+ const current=tasksFor(person.id,'current'),future=tasksFor(person.id,'future');
  const overdue=overdueAt();
  const category=person.portal_type==='leadership'?'Leadership':person.other_label==='volunteer'?'Volunteer':'Member';
  const fields=[

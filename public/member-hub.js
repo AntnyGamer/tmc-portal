@@ -91,7 +91,7 @@
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^(?:portal-)?applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^portal-applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
  const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
@@ -202,9 +202,7 @@
   const greeting = state.personName?.trim().split(/\s+/)[0];
   const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
-  const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
-   ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
-   : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
+  const assigned=[...tasksFor(state.personId,'current'),...tasksFor(state.personId,'future')];
   const ranked=[];
   let next=null;
   const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');

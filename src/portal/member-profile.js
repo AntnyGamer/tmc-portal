@@ -258,13 +258,6 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
   if (!rowCount) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   res.type('text').send('Verified active TMC membership.\nMembership ID: ' + card.id);
  });
- app.get('/api/hub/members', ...manager, async (req,res) => {
-  const query = field(req.query.q,'a name',100,true);
-  const {rows} = await pool.query(`SELECT p.id::text,p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,
-   COALESCE(h.recognition_note,'') AS recognition_note FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id
-   WHERE p.is_active AND position(lower($1) in lower(p.name))>0 ORDER BY p.name LIMIT 20`,[query]);
-  res.json({items:rows});
- });
  app.get('/api/hub/members/:id', ...manager, async(req,res)=>{
   const id=requiredId(req.params.id,safeId);
   const {rows:[item]}=await pool.query(`SELECT p.id::text,p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,

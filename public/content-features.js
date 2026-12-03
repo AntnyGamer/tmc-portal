@@ -16,13 +16,9 @@
  }
  function renderDashboard(){
   if(!authenticated())return;
-  const now=Date.now(),week=now+7*86400000,personId=String(state.personId);
-  let current=0,overdue=0,upcoming=0;
-  const tasks=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length?
-   tasksFor({id:personId},'current'):state.tasks;
+  const now=Date.now(),week=now+7*86400000,tasks=tasksFor(state.personId,'current');
+  let overdue=0,upcoming=0;
   for(const task of tasks){
-   if(String(task.person_id)!==personId||task.status!=='current')continue;
-   current++;
    const date=task.due_at?task.due_at:task.due_date?task.due_date+'T23:59:59':null;
    if(!date)continue;
    const due=Date.parse(date);
@@ -30,7 +26,7 @@
    if(due<now)overdue++;
    else if(due<=week)upcoming++;
   }
-  setDashboardText('dashboardCurrent',String(current));
+  setDashboardText('dashboardCurrent',String(tasks.length));
   setDashboardText('dashboardUpcoming',String(upcoming));
   setDashboardText('dashboardUnread',f.unread==null?'—':String(f.unread));
   setDashboardText('dashboardNewFiles',f.newFiles==null?'—':String(f.newFiles));

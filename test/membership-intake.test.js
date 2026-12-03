@@ -7,7 +7,6 @@ const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
 const {processMembershipDelivery,syncContact,syncNewsletter}=require('../src/portal/membership-delivery');
 const {approvedWixMembership,findWixMember}=require('../src/portal/wix-applications');
-const {schema:legacySchema}=require('../src/portal/wix-membership-sync');
 const SITE='https://www.themoralcoalition.org';
 const KEY='synthetic-membership-integration-secret';
 const CONTACT='d380eeac-cbb7-4828-a25f-e4bdf822ccfb';
@@ -48,7 +47,6 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
   ${intake.schema}
-  ${legacySchema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
  const posted=intake.parseApplication(candidate);

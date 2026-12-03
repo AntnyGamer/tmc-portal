@@ -1,5 +1,6 @@
 'use strict';
 const {createHash,randomUUID}=require('node:crypto');
+const {withTransaction}=require('../data/transaction');
 
 // Each publication has a durable, deterministic Google event ID. Keep old
 // publications until cancellation is acknowledged, even after re-publication.
@@ -143,21 +144,10 @@ async function syncEvent(request,calendarId,row){
 
 // Keep the advisory lock only around the short reconciliation transaction.
 // Queue rows are claimed with a lease, then all Google requests run after COMMIT.
-async function locked(pool,work){
- const db=await pool.connect();
- try{
-  await db.query('BEGIN');
+function reconcile(pool,id){
+ return withTransaction(pool,async db=>{
   const {rows:[row]}=await db.query('SELECT pg_try_advisory_xact_lock(674209,1) AS locked');
-  if(!row.locked){await db.query('ROLLBACK');return false;}
-  await work(db);
-  await db.query('COMMIT');
-  return true;
- }catch(error){await db.query('ROLLBACK');throw error;}
- finally{db.release();}
-}
-
-async function reconcile(pool,id){
- return locked(pool,async db=>{
+  if(!row.locked)return false;
   // Never send a new private title: withdrawn publications are delete-only.
   await db.query(`UPDATE hub_google_calendar_sync q SET active=FALSE,desired_revision=a.revision,retry_at=NOW()
    FROM hub_activities a WHERE q.calendar_id=$1 AND q.item_id=a.id AND q.active
@@ -170,6 +160,7 @@ async function reconcile(pool,id){
    ON CONFLICT(calendar_id,item_id) WHERE active DO UPDATE SET
     desired_revision=EXCLUDED.desired_revision,retry_at=NOW()
    WHERE hub_google_calendar_sync.desired_revision<>EXCLUDED.desired_revision`,[id]);
+  return true;
  });
 }
 

@@ -18,6 +18,19 @@ pg.Pool.prototype.query=async function(sql,params=[]){
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
 const {app,encodePassword,sign,unsign}=require('../server');
+const {withTransaction}=require('../src/data/transaction');
+
+test('a failed rollback discards the client and preserves the original error',async()=>{
+ const original=Error('Write failed'),rollback=Error('Connection lost');
+ const statements=[],released=[];
+ const pool={connect:async()=>({
+  async query(sql){statements.push(sql);if(sql==='ROLLBACK')throw rollback;},
+  release(error){released.push(error);}
+ })};
+ await assert.rejects(withTransaction(pool,async()=>{throw original;}),error=>error===original);
+ assert.deepEqual(statements,['BEGIN','ROLLBACK']);
+ assert.deepEqual(released,[rollback]);
+});
 
 test('database initialization, session rotation, admin transactions and archive cursors execute in PostgreSQL',async()=>{
  database=await PGlite.create();const server=app.listen(0);

@@ -1,7 +1,8 @@
 'use strict';
 const crypto=require('node:crypto');
 const {productionMain}=require('./deployment-env');
-const {problem,field,isoDate,withTransaction}=require('./member-hub-common');
+const {withTransaction}=require('../data/transaction');
+const {problem,field,isoDate}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
 const {reviewConfig,approvedWixMembership}=require('./wix-applications');
 
@@ -12,7 +13,16 @@ const PRIVACY_POLICY='2026-11-28';
 const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE_SIZE=10;
+// Retain historical Wix associations for account and referral recovery.
 const schema=`
+ CREATE TABLE IF NOT EXISTS wix_member_provisioning (
+  wix_id UUID PRIMARY KEY,
+  person_id BIGINT UNIQUE REFERENCES people(id) ON DELETE SET NULL,
+  referral_code VARCHAR(8),
+  email VARCHAR(254) NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  sent_at TIMESTAMPTZ
+ );
  CREATE TABLE IF NOT EXISTS membership_applications (
   id UUID PRIMARY KEY,
   email VARCHAR(254) UNIQUE NOT NULL,

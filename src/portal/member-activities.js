@@ -292,13 +292,20 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
     if (req.body.photo_data===undefined || kind!=='event') values[15]=null;
-    const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
-     COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
-      AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
-     FROM hub_participation p JOIN people member ON member.id=p.person_id
-     WHERE item_id=$1`, [id, values[2]]);
-    if (values[10] !== null && count.taken > values[10]) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
-    if (values[2] !== 'all' && count.outside) throw problem('The new audience excludes confirmed participants.', 409);
+    const audience=values[2],capacity=values[10];
+    if (capacity !== null || audience !== 'all') {
+     const {rows:[conflicts]} = await db.query(`SELECT
+      ($3::int IS NOT NULL AND EXISTS (
+       SELECT 1 FROM hub_participation WHERE item_id=$1 AND ${activeSlot} LIMIT 1 OFFSET $3
+      )) AS over_capacity,
+      ($2<>'all' AND EXISTS (
+       SELECT 1 FROM hub_participation p JOIN people member ON member.id=p.person_id
+       WHERE p.item_id=$1 AND p.response IN ('going','approved','pending','maybe')
+        AND member.portal_type<>$2 AND NOT member.is_admin
+      )) AS excluded`,[id,audience,capacity]);
+     if (conflicts.over_capacity) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
+     if (conflicts.excluded) throw problem('The new audience excludes confirmed participants.', 409);
+    }
     const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,

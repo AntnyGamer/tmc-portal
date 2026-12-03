@@ -257,6 +257,30 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(history.some(item=>item.kind==='event'&&item.title===event.title));
   assert.equal((await hub('profile','member')).body.history.length,0);
  });
+ await t.test('event edits enforce participation restrictions only when applicable',async t=>{
+  const made=await hub('events','events','POST',{...event,capacity:2});
+  assert.equal(made.status,201);
+  const {id}=made.body.item;
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[id]));
+  const path='events/'+id;
+  for (const account of ['member','peer']) {
+   assert.equal((await hub(path+'/response',account,'POST',{response:'going'})).status,200);
+  }
+  const edit={...event,revision:1};
+  const tooSmall=await hub(path,'events','PATCH',edit);
+  assert.equal(tooSmall.status,409);
+  assert.match(tooSmall.body.error,/Capacity cannot be below/);
+  const excluded=await hub(path,'events','PATCH',{...edit,audience:'leadership',capacity:null});
+  assert.equal(excluded.status,409);
+  assert.match(excluded.body.error,/excludes confirmed participants/);
+
+  const query=pg.Pool.prototype.query;
+  t.mock.method(pg.Pool.prototype,'query',function(sql,...args){
+   assert.doesNotMatch(sql,/AS over_capacity/);
+   return query.call(this,sql,...args);
+  });
+  assert.equal((await hub(path,'events','PATCH',{...edit,capacity:null})).status,200);
+ });
 
  await t.test('notifications open just one item, protect recipients and deduplicate event reminders',async()=>{
   const made=await hub('events','events','POST',{...event,capacity:null,starts:reminderTime,ends:tomorrowEnd});

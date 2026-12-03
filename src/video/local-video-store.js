@@ -67,7 +67,7 @@ function createLocalVideoStore(){
   const file=join(root,createHash('sha256').update(id).digest('hex')+'.'+extension);
   signal.throwIfAborted();
   await rename(localPath,file);
-  existing[kind]={id:source.id,local:true,path:file,size,mimeType:extension==='mp4'?'video/mp4':'image/jpeg'};
+  existing[kind]={path:file,size,mimeType:extension==='mp4'?'video/mp4':'image/jpeg'};
   entries.set(id,existing);
   bytes+=size;
   return file;
