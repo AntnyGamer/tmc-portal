@@ -21,6 +21,7 @@ const {registerWixApplications,reviewConfig,checkApplicationAccess}=require('./s
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth}=require('./src/portal/integration-health');
 const {createServerMetrics}=require('./src/portal/server-metrics');
+const {releaseCommit}=require('./src/portal/deployment-env');
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
 const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
@@ -184,7 +185,7 @@ function restrictOrigin(req,res,next){
     const received=new URL(origin).origin;
     const host=String(req.headers.host||'').toLowerCase();
     const direct=`${req.protocol}://${host}`;
-    // Render may forward an HTTPS browser request to Node over HTTP.
+    // A reverse proxy may forward an HTTPS browser request to Node over HTTP.
     // Accept HTTPS only for this service's known public hosts, even when
     // PUBLIC_BASE_URL selects a different custom domain.
     const publicHost=new URL(publicPortalOrigin()).host.toLowerCase();
@@ -468,7 +469,7 @@ async function adminWrite(user,work){
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 const releaseInfo=(()=>{
- const commit=process.env.RENDER_GIT_COMMIT||'';
+ const commit=releaseCommit();
  const version=/^[a-f0-9]{40}$/i.test(commit)?commit.slice(0,12):null;
  let builtAt=null;
  try{

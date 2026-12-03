@@ -1,4 +1,5 @@
 'use strict';
+const {productionMain}=require('./deployment-env');
 const {problem}=require('./member-hub-common');
 const SITE_ID='68de9035-aaf3-48d0-93b5-844476b75552';
 const BASE='https://www.wixapis.com';
@@ -16,7 +17,7 @@ function applicant(member,contact){
  return {id:member.id,name:[info.name?.first||member.contact?.firstName,info.name?.last||member.contact?.lastName].filter(Boolean).join(' ')||'Unnamed applicant',email:text(member.loginEmail),phone:(info.phones?.items||[]).map(p=>text(p.phone)).filter(Boolean).join(', ')||(member.contact?.phones||[]).join(', '),birthdate:text(info.birthdate||member.contact?.birthdate),address,reason:match?raw.slice(0,match.index):raw,consent:match?.[1]||'',subscription:text(fields['emailSubscriptions.subscriptionStatus']),referral:text(fields[REFERRAL]),submitted:text(member.createdDate)};
 }
 function reviewConfig(){
- if(process.env.RENDER_GIT_BRANCH!=='main'||process.env.RENDER_IS_PULL_REQUEST==='true')return {};
+ if(!productionMain())return {};
  const writeKey=process.env.WIX_APPLICATION_REVIEW_API_KEY;
  return {readKey:process.env.WIX_MEMBERSHIP_API_KEY||writeKey,writeKey};
 }

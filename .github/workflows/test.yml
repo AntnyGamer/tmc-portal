@@ -32,13 +32,13 @@ jobs:
       - run: npm test
       - name: Verify Cloudflare Worker bundle
         run: npx --yes wrangler@4.170.0 deploy --dry-run --config video-worker/wrangler.toml
-      - name: Verify Render production installation
+      - name: Verify production installation
         run: npm ci --omit=dev --no-audit --no-fund
         env:
           VIDEO_WORKER_ORIGIN: https://video.example
           VIDEO_WORKER_SHARED_SECRET: synthetic-video-worker-key-for-install-tests
-          RENDER_GIT_BRANCH: main
-          RENDER_IS_PULL_REQUEST: "false"
+          TMC_DEPLOYMENT_BRANCH: main
+          TMC_DEPLOYMENT_PREVIEW: "false"
           WIX_MEMBERSHIP_API_KEY: synthetic-wix-read-key-for-install-tests
           WIX_APPLICATION_REVIEW_API_KEY: synthetic-wix-write-key-for-install-tests
       - name: Verify immutable frontend assets

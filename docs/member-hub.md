@@ -36,7 +36,7 @@ Captured referrals apply only at successful activation. An invalid captured code
 To enable onboarding:
 
 - Require manual Wix approval and publish the updated application.
-- Configure `WIX_MEMBERSHIP_API_KEY` (member/contact read access), `WIX_MEMBERSHIP_SYNC_FROM` (ISO cutoff) and Resend in production Render.
+- Configure `WIX_MEMBERSHIP_API_KEY` (member/contact read access), `WIX_MEMBERSHIP_SYNC_FROM` (ISO cutoff) and Resend on the production portal host with TMC_DEPLOYMENT_BRANCH=main.
 - Deploy to main; preview deployments cannot create accounts or send activation emails.
 
 Existing Wix members are not backfilled. Duplicate accounts or changed recipient emails require manual handling. Administrators can regenerate expired activation codes.
@@ -55,7 +55,7 @@ Set `TMC_PUBLIC_CALENDAR=false` to disable the feed. [Google Calendar subscripti
 
 ### Direct Google Calendar sync
 
-In Render, set `GOOGLE_CALENDAR_ID` to a dedicated secondary calendar ID and `GOOGLE_CALENDAR_CREDENTIALS` to the complete service-account JSON. Enable the Calendar API and grant the service account permission to make changes to events.
+On the production portal host, set `GOOGLE_CALENDAR_ID` to a dedicated secondary calendar ID and `GOOGLE_CALENDAR_CREDENTIALS` to the complete service-account JSON. Enable the Calendar API and grant the service account permission to make changes to events.
 
 The worker checks every 30 seconds while awake, retries failures and synchronizes upcoming published Everyone events, edits and cancellations one-way. Private events and meeting details are never exported. Make changes in the portal, not directly in Google Calendar. Imported copies are not managed; changing the calendar ID does not clean up the old calendar. Check server logs and the administrator status endpoint for failures.
 
@@ -67,7 +67,7 @@ Email and encrypted push notifications support direct links. Older endpoint-only
 
 ## Custom domain
 
-Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin in Render. Old browser-page links redirect with paths and query strings intact. API requests, static assets, health checks and calendar subscriptions continue working at the original Render address. Keep that address enabled.
+Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Old Render-host links only work if that host remains independently available; migrate saved subscription URLs.
 
 Members must sign in again on the new domain and re-enable push notifications or reinstall home-screen shortcuts.
 

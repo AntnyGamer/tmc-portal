@@ -48,12 +48,15 @@ function eventId(calendarId,row){
  return 'tmc'+createHash('sha256').update(JSON.stringify([calendarId,String(row.item_id),row.publication_revision])).digest('hex');
 }
 
+const END_NOTE='End time not specified. The displayed calendar duration is a placeholder.';
 function eventData(id,row){
- // Google requires an end timestamp even when the end time is unspecified.
+ const unspecified=row.ends_at==null;
+ // Google requires an end timestamp and rejected endTimeUnspecified=true on
+ // the dedicated calendar. Use a labeled compatibility duration instead.
  return {id,summary:row.title,location:row.location||'',start:{dateTime:new Date(row.starts_at).toISOString()},
   end:{dateTime:new Date(row.ends_at ?? (+new Date(row.starts_at)+3600000)).toISOString()},
-  endTimeUnspecified:row.ends_at == null,
-  extendedProperties:{private:{tmcPortalPublication:id}}};
+  ...(unspecified?{description:END_NOTE}:{endTimeUnspecified:false}),
+  extendedProperties:{private:{tmcPortalPublication:id,...(unspecified?{tmcPortalEndUnspecified:'true'}:{})}}};
 }
 
 const owned=(event,id)=>event?.id===id&&event.extendedProperties?.private?.tmcPortalPublication===id;
@@ -116,11 +119,25 @@ async function syncEvent(request,calendarId,row){
  }
  // Google can return equivalent timestamps with a different UTC offset.
  // A successful insert followed by a lost response also needs no second write.
+ const unspecified=row.ends_at==null;
+ const marked=existing.extendedProperties?.private?.tmcPortalEndUnspecified==='true';
+ const nativeUnspecified=existing.endTimeUnspecified===true;
+ const description=typeof existing.description==='string'?existing.description:'';
+ const hasNote=description.split('\n').includes(END_NOTE);
+ const matchingEnd=Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime);
  if(existing.summary===data.summary&&(existing.location||'')===data.location&&
   Date.parse(existing.start?.dateTime)===Date.parse(data.start.dateTime)&&
-  Boolean(existing.endTimeUnspecified)===data.endTimeUnspecified&&
-  (data.endTimeUnspecified||Date.parse(existing.end?.dateTime)===Date.parse(data.end.dateTime)))return;
+  (unspecified?(nativeUnspecified||(marked&&hasNote&&matchingEnd)):(!nativeUnspecified&&!marked&&matchingEnd)))return;
  const {id:unused,...patch}=data;
+ if(unspecified){
+  patch.endTimeUnspecified=false;
+  patch.description=hasNote?description:[description,END_NOTE].filter(Boolean).join('\n\n');
+ }else if(marked){
+  patch.extendedProperties.private.tmcPortalEndUnspecified=null;
+  // Remove only our exact trailing note, preserving calendar-editor text.
+  if(description===END_NOTE)patch.description='';
+  else if(description.endsWith('\n\n'+END_NOTE))patch.description=description.slice(0,-END_NOTE.length-2);
+ }
  await request('PATCH',id,patch,existing.etag);
 }
 
