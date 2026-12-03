@@ -1105,9 +1105,22 @@
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
+  const host=data.serverMetrics;
+  const gb=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':null;
+  const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':null;
+  const hostRows=host?[
+   ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
+   ['CPU 95th percentile (up to 7 days)',percent(host.cpuP95)],['CPU samples',host.cpuSampleCount],
+   ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
+   ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
+   ['Temporary volume capacity',gb(host.disk?.totalBytes)],
+   ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
+   ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
+  ]:[];
   return '<div class="hub-tools">'+iconButton('diagnostics','Refresh diagnostics','refresh')+'</div>'+
    '<h3>Portal</h3>'+rows(release)+
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
+   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate and CPU history is held in memory since the last process restart. Oracle Cloud metrics are authoritative for reclamation decisions.</p>':'')+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
