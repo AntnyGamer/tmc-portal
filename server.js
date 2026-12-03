@@ -1379,6 +1379,8 @@ function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='
 const requestVideoPreparation=createVideoPreparationQueue();
 const videoViews=createVideoViewRegistry();
 const localVideos=createLocalVideoStore();
+const reapLocalVideos=()=>localVideos.reapAbandoned().catch(error=>console.error('Abandoned video cleanup failed:',error.code||error.name));
+void reapLocalVideos();
 const localViewStores=Object.fromEntries(Object.keys(resourceDrives).map(scope=>[scope,{
  deletePreparedVideoAssets:source=>localVideos.remove(scope,source)
 }]));
@@ -1393,7 +1395,7 @@ async function purgeOldVideoAssets(){
   catch(error){console.error('Stale video cleanup failed:',error.code||error.name);}
  }
 }
-const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();},15*60_000);
+const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();void reapLocalVideos();},15*60_000);
 staleVideoTimer.unref?.();
 
 app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,next)=>{try{
