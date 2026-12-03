@@ -92,9 +92,19 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Activate your TMC Portal account']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
+ assert.ok(mails[2].text.includes(`#${person.id}`));
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
+
+ const {email,details}=intake.parseApplication({...candidate,email:'another@example.invalid'});
+ await intake.saveApplication(pool,{email,details});
+ const {rows:[sameName]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
+ assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,sameName.id,sameName.verify_expires_at)),true);
+ assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id})).status,200);
+ const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
+ assert.deepEqual(matching.rows.map(row=>row.email_address),[posted.email,email]);
+ assert.equal(new Set(matching.rows.map(row=>row.id)).size,2);
 });
 
 test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{

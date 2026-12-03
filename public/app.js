@@ -167,10 +167,10 @@ document.addEventListener('click',event=>{
 });
 
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
-let signInPeople=null,renderedSignInMatches=null,failedSignIns=0,useEmailSignIn=false;
+let signInPeople=null,renderedSignInMatches=null,failedSignIns=0,useTypedName=false;
 function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.add('hidden');}
 function signInControls(){
- return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberSelect','memberNameRange','memberPassword','retryNames','signInSwitch','signInEmail'].map($)];
+ return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberSelect','memberNameRange','memberPassword','retryNames','signInSwitch','signInFullName','signInAccountNumber'].map($)];
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
@@ -543,25 +543,26 @@ function markPortalVisit(event){
 }
 for(const type of ['pointerdown','keydown','wheel','visibilitychange'])document.addEventListener(type,markPortalVisit,{passive:true});
 async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const unchanged=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();state.gateType=r.gateType||'leadership';state.otherLabel=r.otherLabel||null;state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
-function updateActivationPrompt(){
- const person=signInPeople?.find(p=>p.id===$('memberSelect').value);
- $('showActivation').closest('.activation-prompt').classList.toggle('hidden',!useEmailSignIn&&person?.has_password===true);
-}
-function setSignInMode(byEmail){
- useEmailSignIn=byEmail;
- $('signInEmailField').classList.toggle('hidden',!byEmail);
- $('signInNames').classList.toggle('hidden',byEmail);
- $('signInNameHelp').classList.toggle('hidden',byEmail);
- $('signInEmail').disabled=!byEmail;
- $('memberNameRange').disabled=byEmail;
- $('memberSelect').disabled=byEmail||!renderedSignInMatches?.length;
- $('signInSwitch').textContent=byEmail?'Select your name instead':'Use application email';
- $('identityInstructions').textContent=byEmail?'Enter the email you applied with and your portal password.':'Select your name and enter your password.';
- if(byEmail)$('retryNames').classList.add('hidden');
+function setSignInMode(typed){
+ useTypedName=typed;
+ $('signInTypedFields').classList.toggle('hidden',!typed);
+ $('signInNames').classList.toggle('hidden',typed);
+ $('signInNameHelp').classList.toggle('hidden',typed);
+ $('signInFullName').disabled=!typed;
+ $('signInAccountNumber').disabled=!typed;
+ $('memberNameRange').disabled=typed;
+ $('memberSelect').disabled=typed||!renderedSignInMatches?.length;
+ $('signInSwitch').textContent=typed?'Choose from the name list':'Type your full name';
+ $('identityInstructions').textContent=typed?'Enter your full name and portal password.':'Select your name and enter your password.';
+ if(typed)$('retryNames').classList.add('hidden');
  $('memberError').textContent='';
  $('memberPassword').value='';
  resetSignInStatus();
- updateActivationPrompt();
+}
+function signInIdentity(nameField,numberField){
+ if(!useTypedName)return {person_id:$('memberSelect').value};
+ const accountNumber=$(numberField).value.trim().replace(/^#/,'');
+ return {name:$(nameField).value.trim(),...(accountNumber?{account_number:accountNumber}:{})};
 }
 function renderSignInNames(){
  if(!signInPeople)return;
@@ -575,18 +576,17 @@ function renderSignInNames(){
  if(renderedSignInMatches?.length===matches.length&&matches.every((person,i)=>person===renderedSignInMatches[i]))return;
  renderedSignInMatches=matches;
  const placeholder=matches.length?'Select your name':'No matching names';
- select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(person.name,person.id)));
- select.disabled=useEmailSignIn||!matches.length;
+ select.replaceChildren(new Option(placeholder,''),...matches.map(person=>new Option(`${person.name} · #${person.id}`,person.id)));
+ select.disabled=useTypedName||!matches.length;
  if(selected){
   if(matches.some(person=>person.id===selected))select.value=selected;
   else {$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);}
  }
- updateActivationPrompt();
 }
 async function loadNames(){
  const version=sessionVersion,select=$('memberSelect'),retry=$('retryNames');
  retry.classList.add('hidden');$('memberError').textContent='';
- signInPeople=null;renderedSignInMatches=null;updateActivationPrompt();
+ signInPeople=null;renderedSignInMatches=null;
  select.disabled=true;select.replaceChildren(new Option('Loading names…',''));
  try{
   const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));
@@ -595,7 +595,7 @@ async function loadNames(){
  }catch(error){
   if(version!==sessionVersion)return;
   select.replaceChildren(new Option('Names unavailable',''));
-  if(!useEmailSignIn){showError('memberError',error);retry.classList.remove('hidden');}
+  if(!useTypedName){showError('memberError',error);retry.classList.remove('hidden');}
  }
 }
 function refreshDeadlines(){
@@ -1076,7 +1076,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  $('personFirstName').value=lastSpace<0?personName:personName.slice(0,lastSpace);
  $('personLastName').value=lastSpace<0?'':personName.slice(lastSpace+1);
  $('personLastName').required=!p||lastSpace>=0;
- $('personError').textContent='';$('personHeading').textContent=p?'Edit person':'Add person';
+ $('personError').textContent='';$('personHeading').textContent=p?'Edit person · #'+p.id:'Add person';
  $('passwordOptional').textContent='(optional)';$('personPassword').required=false;
  $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Changing it signs the person out.':'Leave blank to activate the account with a one-time code later.';
  $('personAdmin').checked=Boolean(p?.is_admin);
@@ -1171,12 +1171,12 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
 $('signInSwitch').addEventListener('click',()=>{
- setSignInMode(!useEmailSignIn);
- $(useEmailSignIn?'signInEmail':'memberNameRange').focus();
- if(!useEmailSignIn&&!signInPeople)void loadNames();
+ setSignInMode(!useTypedName);
+ $(useTypedName?'signInFullName':'memberNameRange').focus();
+ if(!useTypedName&&!signInPeople)void loadNames();
 });
 $('memberNameRange').addEventListener('change',renderSignInNames);
-$('memberSelect').addEventListener('change',()=>{$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
+$('memberSelect').addEventListener('change',()=>{$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;
@@ -1185,15 +1185,17 @@ $('identityBack').addEventListener('click',()=>{
 });
 $('showActivation').addEventListener('click',()=>{
  const selected=$('memberSelect').selectedOptions?.[0];
- if(!useEmailSignIn&&!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
- $('activationName').textContent=useEmailSignIn?'':selected?.textContent||'';
+ if(!useTypedName&&!$('memberSelect').value){showError('memberError',Error('Select your name first.'));return;}
+ $('activationName').textContent=useTypedName?'':selected?.textContent||'';
  $('activationError').textContent='';$('activationForm').reset();
- $('activationEmailField').classList.toggle('hidden',!useEmailSignIn);
- $('activationEmail').disabled=!useEmailSignIn;
- $('activationEmail').value=useEmailSignIn?$('signInEmail').value:'';
+ $('activationTypedFields').classList.toggle('hidden',!useTypedName);
+ $('activationFullName').disabled=!useTypedName;
+ $('activationAccountNumber').disabled=!useTypedName;
+ $('activationFullName').value=useTypedName?$('signInFullName').value:'';
+ $('activationAccountNumber').value=useTypedName?$('signInAccountNumber').value:'';
  const referral=new URLSearchParams(location.search).get('ref')||'';
  if(/^[2-9A-HJ-NP-Z]{8}$/i.test(referral))$('activationReferral').value=referral.toUpperCase();
- screen('activation');$(useEmailSignIn&&!$('activationEmail').value?'activationEmail':'activationCode').focus();
+ screen('activation');$(useTypedName&&!$('activationFullName').value?'activationFullName':'activationCode').focus();
 });
 $('activationBack').addEventListener('click',()=>{
  $('activationForm').reset();$('activationError').textContent='';
@@ -1208,7 +1210,7 @@ $('activationForm').addEventListener('submit',async event=>{
  button.disabled=true;$('activationBack').disabled=true;$('activationError').textContent='';
  try{
   const user=await api('/api/activate',{method:'POST',body:JSON.stringify({
-   entry_type:state.gateType,...(useEmailSignIn?{email:$('activationEmail').value}:{person_id:$('memberSelect').value}),
+   entry_type:state.gateType,...signInIdentity('activationFullName','activationAccountNumber'),
    code:$('activationCode').value.trim(),password,...(referral?{referral_code:referral}:{})
   })});
   $('activationForm').reset();state.personId=user.personId;state.personName=user.personName;
@@ -1229,8 +1231,8 @@ $('activationForm').addEventListener('submit',async event=>{
 $('memberForm').addEventListener('submit',async event=>{
  event.preventDefault();
  const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
- const identity=useEmailSignIn?{email:$('signInEmail').value}:{person_id:$('memberSelect').value};
- if(button.disabled||state.stage!=='identity'||!(identity.email||identity.person_id))return;
+ const identity=signInIdentity('signInFullName','signInAccountNumber');
+ if(button.disabled||state.stage!=='identity'||!(identity.name||identity.person_id))return;
  const version=sessionVersion,controls=signInControls(),disabled=controls.map(control=>control.disabled);
  let rejected=false;
  for(const control of controls)control.disabled=true;

@@ -46,7 +46,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
-  json({people:[{id:'2',name:'New Member',has_password:false},{id:'3',name:'Existing Member',has_password:true}]}):undefined);
+  json({people:[{id:'2',name:'New Member'},{id:'3',name:'Existing Member'}]}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const button=p.$('showActivation');
  assert.match(button.closest('.activation-prompt').textContent,/First time signing in\?/);
@@ -56,14 +56,13 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.match(p.$('memberError').textContent,/Select your name first/);
  p.$('memberSelect').value='3';
  p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
- assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),true,
-  'existing accounts should not see the activation panel');
+ assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
  p.$('memberSelect').value='2';
  p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
  assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
  button.click();
  assert.equal(p.client.state.stage,'activation');
- assert.equal(p.$('activationName').textContent,'New Member');
+ assert.equal(p.$('activationName').textContent,'New Member · #2');
  assert.equal(p.w.document.activeElement,p.$('activationCode'));
  p.$('activationBack').click();
  assert.equal(p.client.state.stage,'identity');
@@ -555,7 +554,7 @@ test('the member and volunteer sign-in filters names by letter',async t=>{
  assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
  const letterLabel=p.$('memberNameRange').labels[0];
  assert.equal(letterLabel.firstElementChild.textContent,'Letter');
- const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent);
+ const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent.split(' · #')[0]);
  const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
  assert.deepEqual(listed(),people.map(person=>person.name));
  filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
@@ -4705,29 +4704,33 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/applications').length,previous);
 });
 
-test('an intake applicant can choose email activation without selecting a public name',async t=>{
+test('the picker distinguishes identical names and accepts a typed name and number for activation',async t=>{
  let activation;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/people-options?entry_type=other')return json({people:[]});
+  if(url==='/api/people-options?entry_type=other')return json({people:[{id:'27',name:'Portal Applicant'},{id:'28',name:'Portal Applicant'}]});
   if(url==='/api/activate'&&options.method==='POST'){
    activation=JSON.parse(options.body);
    return json({ok:true,admin:false,personId:'28',personName:'Portal Applicant',gateType:'other',otherLabel:'member'});
   }
  });
- p.w.document.querySelector('#login [data-entry-type="other"]').click();await turn();
+ p.w.document.querySelector('#login [data-entry-type="other"]').click();await turn();await turn();
+ assert.deepEqual([...p.$('memberSelect').options].slice(1).map(option=>option.textContent),
+  ['Portal Applicant · #27','Portal Applicant · #28']);
  p.$('signInSwitch').click();
  assert.equal(p.$('memberSelect').disabled,true);
- assert.equal(p.$('signInEmail').disabled,false);
- p.$('signInEmail').value='new@example.invalid';
+ assert.equal(p.$('signInFullName').disabled,false);
+ p.$('signInFullName').value='Portal Applicant';
+ p.$('signInAccountNumber').value='#28';
  p.$('showActivation').click();
- assert.equal(p.$('activationEmail').value,'new@example.invalid');
- assert.equal(p.$('activationEmail').disabled,false);
+ assert.equal(p.$('activationFullName').value,'Portal Applicant');
+ assert.equal(p.$('activationAccountNumber').value,'#28');
+ assert.equal(p.$('activationFullName').disabled,false);
  p.$('activationCode').value='123456';
  p.$('activationPassword').value='Sole-Portal-Password';
  p.$('activationConfirm').value='Sole-Portal-Password';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(activation,{entry_type:'other',email:'new@example.invalid',code:'123456',password:'Sole-Portal-Password'});
+ assert.deepEqual(activation,{entry_type:'other',name:'Portal Applicant',account_number:'28',code:'123456',password:'Sole-Portal-Password'});
 });
 
 test('rules and offers open from existing links and both navigation menus',async t=>{

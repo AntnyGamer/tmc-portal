@@ -11,8 +11,8 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.0a9bdf8518f9.css">
- <script defer src="/assets/app.759288eb385f.js"></script>
+ <link rel="stylesheet" href="/assets/style.9ffb23204e36.css">
+ <script defer src="/assets/app.a46c4f6bd71c.js"></script>
  <script defer src="/content-features.js?v=026f2d4d7d85"></script>
  <script defer src="/member-hub.js?v=13d267c8e24f"></script>
 </head>
@@ -49,12 +49,14 @@
      <option value="y-z">Y–Z</option><option value="other">Other</option>
     </select></label>
    </div>
-   <div id="signInEmailField" class="hidden">
-    <label for="signInEmail">Application email</label>
-    <input id="signInEmail" type="email" autocomplete="username" maxlength="254" disabled required>
+   <div id="signInTypedFields" class="login-typed-fields hidden">
+    <label for="signInFullName">Full name</label>
+    <input id="signInFullName" autocomplete="username" maxlength="100" disabled required>
+    <label for="signInAccountNumber">Account number (if names match)</label>
+    <input id="signInAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" disabled>
    </div>
    <p id="memberError" class="error" role="alert"></p>
-   <p id="signInNameHelp" class="muted name-help">If your name is missing, try signing in with your application email or contact TMC.</p>
+   <p id="signInNameHelp" class="muted name-help">If two people have the same name, choose your account number.</p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
@@ -66,7 +68,7 @@
     <p>Use the six-digit activation code from The Moral Coalition to create your password.</p>
     <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
    </div>
-   <button class="text-btn" type="button" id="signInSwitch">Use application email</button>
+   <button class="text-btn" type="button" id="signInSwitch">Type your full name</button>
    <button class="text-btn" type="button" id="identityBack">Back</button>
   </form>
  </main>
@@ -75,9 +77,11 @@
    <h1>Activate your account</h1>
    <p class="muted">Ask an administrator for your one-time activation code. Set your own personal password here.</p>
    <p id="activationName" class="activation-person"></p>
-   <div id="activationEmailField" class="hidden">
-    <label for="activationEmail">Application email</label>
-    <input id="activationEmail" type="email" autocomplete="username" maxlength="254" disabled required>
+   <div id="activationTypedFields" class="login-typed-fields hidden">
+    <label for="activationFullName">Full name</label>
+    <input id="activationFullName" autocomplete="username" maxlength="100" disabled required>
+    <label for="activationAccountNumber">Account number (if names match)</label>
+    <input id="activationAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" disabled>
    </div>
    <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>

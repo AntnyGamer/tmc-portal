@@ -161,8 +161,8 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
   if(approved){
    if(item.details.minor&&body.parentalPermission!==true)
     throw problem('Confirm that the parent or legal guardian gave permission for membership.');
-   const conflict=await db.query('SELECT 1 FROM people WHERE lower(name)=lower($1) OR lower(email_address)=$2 LIMIT 1',[name,item.email]);
-   if(conflict.rowCount)throw problem('An existing portal account uses this name or email. Review the existing account before approving.',409);
+   const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
+   if(conflict.rowCount)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
    const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at)
     VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours') RETURNING id`,
    [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);

@@ -161,17 +161,14 @@ function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; S
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
 const attempts=new Map();
 let nextAttemptCleanup=0;
-function throttle(scope){return(req,res,next)=>{
- const now=Date.now(),ip=req.ip||'unknown';
- const keys=[`${scope}:ip:${ip}`],activation=scope==='activation';
+function typedSignInName(value){
+ if(typeof value!=='string')return null;
+ const name=value.trim();
+ return name.length&&name.length<=100&&!/[\x00-\x1f\x7f]/.test(name)?name:null;
+}
+function limitAttempts(scope,keys,res){
+ const now=Date.now(),activation=scope==='activation';
  const maxAttempts=activation?5:10,period=activation?60*60_000:15*60_000;
- const accountAction=scope==='password-change'||scope==='deactivate';
- const personId=accountAction?req.user?.personId:safeId(req.body?.person_id);
- if((scope==='member'||activation||accountAction)&&personId)keys.push(`${scope}:person:${personId}`);
- if((scope==='member'||activation)&&!personId){
-  const email=emailAddress(req.body?.email);
-  if(email)keys.push(`${scope}:email:${tokenHash(email)}`);
- }
  let missing=0;
  for(const key of keys){if(attempts.get(key)?.until<=now)attempts.delete(key);if(!attempts.has(key))missing++;}
  if(now>=nextAttemptCleanup||attempts.size+missing>10000){
@@ -181,11 +178,26 @@ function throttle(scope){return(req,res,next)=>{
  const blocked=keys.find(key=>attempts.get(key)?.count>=maxAttempts);
  if(blocked||attempts.size+missing>10000){
   res.setHeader('Retry-After',String(blocked?Math.max(1,Math.ceil((attempts.get(blocked).until-now)/1000)):60));
-  return res.status(429).json({error:'Too many attempts. Try again later.'});
+  res.status(429).json({error:'Too many attempts. Try again later.'});
+  return false;
  }
  for(const key of keys){const value=attempts.get(key)||{count:0,until:now+period};value.count++;attempts.set(key,value);}
- req.loginAttempt=keys;next();
+ return true;
+}
+function throttle(scope){return(req,res,next)=>{
+ const keys=[`${scope}:ip:${req.ip||'unknown'}`];
+ const accountAction=scope==='password-change'||scope==='deactivate';
+ const personId=accountAction?req.user?.personId:safeId(req.body?.person_id);
+ if((scope==='member'||scope==='activation'||accountAction)&&personId)keys.push(`${scope}:person:${personId}`);
+ if(limitAttempts(scope,keys,res)){req.loginAttempt=keys;next();}
 };}
+function throttleTypedAccount(scope,req,res,id){
+ if(!id)return true;
+ const key=`${scope}:person:${id}`;
+ if(!limitAttempts(scope,[key],res))return false;
+ req.loginAttempt.push(key);
+ return true;
+}
 function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete(key);}
 function restrictOrigin(req,res,next){
  if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
@@ -243,12 +255,14 @@ async function initializeDatabase(){await pool.query(`
   activation_hash VARCHAR(64),
   activation_expires_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(name,rank),
   CONSTRAINT people_other_label_check CHECK(
    (portal_type='leadership' AND other_label IS NULL) OR
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
+ -- Names are display values. Accounts and related records are keyed by people.id.
+ ALTER TABLE people DROP CONSTRAINT IF EXISTS people_name_rank_key;
+ CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
  CREATE TABLE IF NOT EXISTS person_role_assignments (
@@ -574,26 +588,34 @@ app.get('/api/session',session,async(req,res)=>{
 app.get('/api/people-options',ensureDatabase,async(req,res,next)=>{try{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const {rows}=await pool.query(`SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1 AND is_active=TRUE
-  AND NOT EXISTS(SELECT 1 FROM membership_applications WHERE person_id=people.id) ORDER BY name`,[area]);
+ const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name,id',[area]);
  res.json({people:rows});
 }catch(err){next(err);}});
-// Keep login tied to the verified application address even if the member
-// subsequently chooses another address for optional portal alerts.
-const applicationEmailAccount="id=(SELECT person_id FROM membership_applications WHERE email=$1 AND status='approved')";
-const nameSelectedAccount='id=$1 AND NOT EXISTS(SELECT 1 FROM membership_applications WHERE person_id=people.id)';
+function signInIdentity(body){
+ const id=safeId(body?.person_id),name=typedSignInName(body?.name);
+ const number=body?.account_number==null?null:safeId(body.account_number);
+ if(Boolean(id)===Boolean(name)||(body?.account_number!=null&&(!number||!name)))return null;
+ return {id,name,number};
+}
+async function findTypedAccount(area,{name,number}){
+ const {rows}=await pool.query(`SELECT id::text FROM people WHERE portal_type=$1 AND is_active
+  AND lower(name)=lower($2) AND ($3::bigint IS NULL OR id=$3) ORDER BY id LIMIT 2`,[area,name,number]);
+ return rows.length===1?rows[0].id:null;
+}
 app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{try{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const personId=safeId(req.body?.person_id),email=emailAddress(req.body?.email),password=req.body?.password;
- if(Boolean(personId)===Boolean(email)||typeof password!=='string')return res.status(400).json({error:'Select your name or enter your application email, then enter your personal password.'});
- const account=email?applicationEmailAccount:nameSelectedAccount;
- const {rows}=await pool.query(`SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE ${account}`,[email||personId]);
+ const identity=signInIdentity(req.body),password=req.body?.password;
+ if(!identity||typeof password!=='string')return res.status(400).json({error:'Enter or select your name, then enter your personal password.'});
+ const {name}=identity,id=name?await findTypedAccount(area,identity):identity.id;
+ if(name&&!throttleTypedAccount('member',req,res,id))return;
+ const {rows}=id?await pool.query(`SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1
+  AND ($2::text IS NULL OR lower(name)=lower($2))`,[id,name]):{rows:[]};
  const p=rows[0];
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
- if(email){
+ if(name){
   const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
-  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Incorrect email or password. Contact TMC if you need help.'});
+  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your password and account number, or select your account from the name list.'});
  }else if(!eligible){
   return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  }else if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
@@ -761,7 +783,7 @@ app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
-  if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Edit their roles instead.'}};
+  if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Review the existing account or approve a separate verified application.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
   const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
@@ -781,8 +803,6 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
-  const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
-  if(conflict.rowCount)return {status:409,body:{error:'Another person already has that name.'}};
   const roleConflict=await findRoleConflict(client,ranks,id);
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
@@ -790,6 +810,10 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
   const previousResult=await client.query('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
+  if(previous.name.toLowerCase()!==name.toLowerCase()){
+   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
+   if(conflict.rowCount)return {status:409,body:{error:'Another person already uses that name. Verify the account before renaming it.'}};
+  }
   if(!isAdmin&&previous.is_admin&&previous.is_active&&previous.has_password){
    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[id]);
    if(!other.rowCount)return {status:400,body:{error:'At least one active administrator with a password must remain.'}};
@@ -850,25 +874,27 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(r
 app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,next)=>{try{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const personId=safeId(req.body?.person_id),email=emailAddress(req.body?.email),code=req.body?.code,password=req.body?.password;
- if(Boolean(personId)===Boolean(email)||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter the activation code and a new password of 8–128 characters.'});
- const account=email?applicationEmailAccount:nameSelectedAccount;
+ const identity=signInIdentity(req.body),code=req.body?.code,password=req.body?.password;
+ if(!identity||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter your name, the activation code, and a new password of 8–128 characters.'});
+ const {name}=identity,id=name?await findTypedAccount(area,identity):identity.id;
+ if(name&&!throttleTypedAccount('activation',req,res,id))return;
  const digest=activationDigest(code);
  const hash=await encodePassword(password);
  const referral=req.body?.referral_code;
  const hasReferral=referral!==undefined&&referral!==null&&referral!=='';
  const activate=async db=>{
   const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
-   activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE ${account} AND portal_type=$2
+   activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
+   AND ($5::text IS NULL OR lower(name)=lower($5))
    AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
-   RETURNING id::text,name,credential_version,is_admin,portal_type,other_label`,[email||personId,area,hash,digest]);
+   RETURNING id::text,name,credential_version,is_admin,portal_type,other_label`,[id,area,hash,digest,name]);
   if(!rows.length)return null;
-  const id=rows[0].id;
-  if(hasReferral)await recordActivationReferral(db,id,referral);
+  const activatedId=rows[0].id;
+  if(hasReferral)await recordActivationReferral(db,activatedId,referral);
   else{
    const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1
-    UNION ALL SELECT referral_code FROM wix_member_provisioning WHERE person_id=$1 LIMIT 1`,[id]);
-   if(application?.referral_code)await recordActivationReferral(db,id,application.referral_code,true);
+    UNION ALL SELECT referral_code FROM wix_member_provisioning WHERE person_id=$1 LIMIT 1`,[activatedId]);
+   if(application?.referral_code)await recordActivationReferral(db,activatedId,application.referral_code,true);
   }
   return rows[0];
  };
@@ -880,7 +906,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
   await db.query('COMMIT');
  }catch(error){await db.query('ROLLBACK');throw error;}
  finally{db.release();}
- if(!person)return res.status(401).json({error:'This activation code is invalid or expired. Ask an administrator for a new code.'});
+ if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also select your account from the name list.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});

@@ -62,7 +62,7 @@ function applicationEmail(item,key,origin){
   case 'acknowledge': return {subject:'TMC membership application received',text:
    'Your email is verified and your TMC application is ready for review. If approved, we’ll email instructions to activate your TMC Portal account.'};
   case 'activate': return {subject:'Activate your TMC Portal account',text:
-   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers, select “Use application email”, then click “Activate your account”. Enter the email you applied with and the one-time code ${activationCode(key,item.id)}. You’ll create your membership password on that screen. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
+   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers. Select your name and account number #${item.person_id} from the list, or type your full name and account number. Choose “Activate your account”, then enter the one-time code ${activationCode(key,item.id)} and create your membership password. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
   case 'onboarding': return {subject:'Getting started with The Moral Coalition',text:
    `Welcome to The Moral Coalition. Sign in to find member rules, offers, upcoming events, and your onboarding checklist.\n\n${origin}/getting-started\n\nNeed help accessing your account? Contact themoralcoalition@gmail.com.`};
  }

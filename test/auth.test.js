@@ -57,11 +57,16 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q==='DELETE FROM portal_sessions WHERE id=$1'){const deleted=sessions.delete(params[0]);return {rowCount:Number(deleted),rows:[]};}
  if(q.startsWith('SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people')){
-  const p=people.find(x=>q.includes('WHERE email=$1')?x.application_email===params[0]:x.id===String(params[0])&&!x.application_email);
+  const p=people.find(x=>x.id===String(params[0])&&(!params[1]||x.name.toLowerCase()===params[1].toLowerCase()));
   return {rowCount:p?1:0,rows:p?[p]:[]};
  }
- if(q.startsWith('SELECT id::text,name,(password_hash IS NOT NULL) AS has_password FROM people WHERE portal_type=$1')){
-  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false&&!p.application_email).map(p=>({id:p.id,name:p.name,has_password:!!p.password_hash}));
+ if(q.startsWith('SELECT id::text FROM people WHERE portal_type=$1 AND is_active AND lower(name)')){
+  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false&&p.name.toLowerCase()===params[1].toLowerCase()&&
+   (!params[2]||p.id===params[2])).slice(0,2).map(p=>({id:p.id}));
+  return {rows,rowCount:rows.length};
+ }
+ if(q.startsWith('SELECT id::text,name FROM people WHERE portal_type=$1')){
+  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name}));
   return {rows,rowCount:rows.length};
  }
  if(q.startsWith('SELECT id::text,name,rank,roles,')){
@@ -319,21 +324,24 @@ test('signed sessions expire and cannot be modified',()=>{
  assert.equal(unsign(sign({...payload,level:'gate'})),null,'retired entry cookies cannot authenticate');
 });
 
-test('portal-intake members use a verified application email without entering the public name list',()=>withServer(async base=>{
- const person={id:'920',name:'Application Member',portal_type:'other',is_admin:false,application_email:'new@example.invalid',
+test('typing a name signs in to the same account as the public picker without using email',()=>withServer(async base=>{
+ const person={id:'920',name:'Application Member',portal_type:'other',is_admin:false,email_address:'new@example.invalid',
   password_hash:pass('PORTAL_INTAKE_PASSWORD'),credential_version:1};
  people.push(person);
  try{
   const list=await request(base,'/api/people-options?entry_type=other');
   assert.equal(list.status,200);
-  assert.ok(!JSON.stringify(list.json).includes(person.name));
+  assert.ok(list.json.people.some(option=>option.id===person.id&&option.name===person.name));
+  assert.ok(!JSON.stringify(list.json).includes(person.email_address));
   const body={entry_type:'other',password:'PORTAL_INTAKE_PASSWORD'};
-  assert.equal((await request(base,'/api/member','POST',{...body,person_id:person.id})).status,403);
-  const unknown=await request(base,'/api/member','POST',{...body,email:'unknown@example.invalid'});
-  const wrong=await request(base,'/api/member','POST',{...body,email:person.application_email,password:'incorrect'});
+  const picked=await request(base,'/api/member','POST',{...body,person_id:person.id});
+  assert.equal(picked.status,200);
+  assert.equal((await request(base,'/api/member','POST',{...body,email:person.email_address})).status,400);
+  const unknown=await request(base,'/api/member','POST',{...body,name:'Unknown Member'});
+  const wrong=await request(base,'/api/member','POST',{...body,name:person.name,password:'incorrect'});
   assert.equal(unknown.status,401);
   assert.deepEqual(wrong.json,unknown.json);
-  const valid=await request(base,'/api/member','POST',{...body,email:' New@Example.invalid '});
+  const valid=await request(base,'/api/member','POST',{...body,name:' application MEMBER '});
   assert.equal(valid.status,200);
   assert.equal(valid.json.personId,person.id);
  }finally{people.splice(people.indexOf(person),1);}
@@ -353,7 +361,7 @@ test('the sign-in list establishes no session and completion is owner-only',asyn
   assert.equal((await request(base,'/api/overview')).status,401);
   const options=await request(base,'/api/people-options?entry_type=leadership');
   assert.equal(options.status,200);assert.equal(options.cookie,'');
-  assert.deepEqual(options.json.people,[{id:'1',name:'Person One',has_password:true},{id:'2',name:'Person Two',has_password:true}]);
+  assert.deepEqual(options.json.people,[{id:'1',name:'Person One'},{id:'2',name:'Person Two'}]);
   const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
   const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
