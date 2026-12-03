@@ -30,6 +30,7 @@ const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
 const {createVideoViewRegistry,validViewId}=require('./src/video/video-viewing');
 const {serveVideo}=require('./video-worker/index.mjs');
+const {createLocalVideoStore,sendLocalVideo}=require('./src/video/local-video-store');
 
 const RANKS = Object.freeze([
  'President','Vice President','Treasurer','Secretary','Executive Director',
@@ -1357,9 +1358,11 @@ async function sendResourceStream(req,res,next,mode){
 // are ever put into a browser response.
 function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='legacy',hasPoster=false){
  const relative=(id,mode)=>'/api/resources/'+encodeURIComponent(id)+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+encodeURIComponent(viewId));
- const directWatchUrl=relative(playback.id,'watch');
- const compatibility={compatible:playback.id!==file.id,prepareFirst,
-  ...(hasPoster?{posterUrl:'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
+ const localPath=asset=>'/api/resources/'+encodeURIComponent(file.id)+'/video-local?scope='+scope+
+  '&version='+file.md5Checksum+'&view='+encodeURIComponent(viewId)+'&asset='+asset;
+ const directWatchUrl=playback.local?localPath('video'):relative(playback.id,'watch');
+ const compatibility={compatible:Boolean(playback.local||playback.id!==file.id),prepareFirst,
+  ...(hasPoster?{posterUrl:playback.local?localPath('poster'):'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
  if(!VIDEO_WORKER_AUTH_KEY)
   return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
@@ -1375,6 +1378,10 @@ function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='
 }
 const requestVideoPreparation=createVideoPreparationQueue();
 const videoViews=createVideoViewRegistry();
+const localVideos=createLocalVideoStore();
+const localViewStores=Object.fromEntries(Object.keys(resourceDrives).map(scope=>[scope,{
+ deletePreparedVideoAssets:source=>localVideos.remove(scope,source)
+}]));
 let orphanPurgeAt=0;
 async function purgeOldVideoAssets(){
  const now=Date.now();
@@ -1393,9 +1400,10 @@ app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,ne
  const viewId=validViewId(req.query.view);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
- const {source,playback,poster,preferCompatible}=await drive.videoPreviewInfo(req.params.id);
+ const {source,preferCompatible}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- await videoViews.remember(scope,drive,source,req.user.sid,viewId);
+ await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
+ const {playback,poster}=localVideos.get(scope,source);
  // A prior server crash can leave orphaned copies. Clean them opportunistically.
  void purgeOldVideoAssets();
  issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&!playback,viewId,Boolean(poster));
@@ -1405,17 +1413,19 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  const viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
- const {source,playback,poster}=await drive.videoPreviewInfo(req.params.id,true);
+ const {source}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- const key=await videoViews.remember(scope,drive,source,req.user.sid,viewId);
- if(playback&&poster)return issueVideoLinks(req,res,scope,source,playback,false,viewId,true);
+ const key=await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
+ const {playback,poster}=localVideos.get(scope,source);
+ if(playback)return issueVideoLinks(req,res,scope,source,playback,false,viewId,Boolean(poster));
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
  const state=requestVideoPreparation(key,String(req.user.personId),
-  ()=>drive.prepareVideoCopy(source),()=>videoViews.finishWork(key));
+  async()=>drive.prepareVideoCopy(source,{
+   workspace:await localVideos.reserve(),
+   publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
+  }),()=>videoViews.finishWork(key));
  if(state==='queued')videoViews.startWork(key);
- // A poster is optional; never delay an already available playable MP4.
- if(playback)return issueVideoLinks(req,res,scope,source,playback,false,viewId,Boolean(poster));
  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
   .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
@@ -1434,6 +1444,19 @@ app.post('/api/resources/:id/video-close',session,requireMember,(req,res)=>{try{
  videoViews.close(scope,req.params.id,req.user.sid,viewId);
  res.json({ok:true});
 }catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
+
+app.get('/api/resources/:id/video-local',session,requireMember,async(req,res,next)=>{try{
+ const {scope,drive}=resourceContext(req);
+ const {asset,version,view}=req.query;
+ if(!['video','poster'].includes(asset)||typeof version!=='string'||!/^[a-f0-9]{32}$/.test(version)||!validViewId(view))
+  return res.status(400).json({error:'Invalid video preview.'});
+ const {source}=await drive.videoSourceInfo(req.params.id);
+ if(!isVideo(source)||source.md5Checksum!==version||
+  !videoViews.touch(scope,source.id,version,req.user.sid,view))
+  return res.status(404).json({error:'This temporary video preview has expired.'});
+ const assets=localVideos.get(scope,source);
+ await sendLocalVideo(req,res,asset==='video'?assets.playback:assets.poster);
+}catch(error){if(res.headersSent)res.destroy();else next(error);}});
 
 app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
