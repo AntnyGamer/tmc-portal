@@ -127,3 +127,24 @@ Diagnostics distinguishes estimated host memory, allocated buffers and the worke
 - https://www.postgresql.org/docs/18/app-pgdump.html
 - https://www.postgresql.org/docs/18/app-pgrestore.html
 - https://developers.google.com/drive/api/reference/rest/v3/files/delete
+
+## Oracle release and recovery
+
+The main-branch CI release job signs the exact tested commit SHA and publishes
+a small manifest on the oracle-release branch. Oracle polls every five minutes
+with a repository-scoped read-only deploy key and verifies the signature using
+a root-owned allowed-signers file. It accepts only current main, builds without
+production credentials under the non-login deploy account, takes a database
+backup, switches the release pointer and rolls back on failed health checks.
+No inbound deployment SSH connection or GitHub write credential is needed on
+Oracle. Database schema changes must be backward-compatible. Cloudflare Worker
+and installed infrastructure-script changes still require operator review.
+
+Database and configuration archives use distinct private Drive backup tags,
+encrypted to the offline recovery key every three hours, with 15-day retention.
+Configuration backup includes the explicit service and credential allowlist,
+not private SSH or recovery keys. Store the recovery key and passphrase
+separately from the server. Rebuild the recorded Git commit before restoring
+the archived service pointer. Verify a scratch database and service
+configuration before starting production synchronization. Recreate deployment
+keys and database roles on a replacement host.

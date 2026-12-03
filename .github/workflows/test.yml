@@ -58,3 +58,37 @@ jobs:
           }
           NODE
       - run: git diff --exit-code -- public
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: tmc-oracle-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Sign and publish verified main release
+        env:
+          SIGNING_KEY: ${{ secrets.ORACLE_RELEASE_SIGNING_KEY }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SIGNING_KEY" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$RELEASE_SHA" ]] || exit 0
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$work/key"
+          printf '%s\n' "$RELEASE_SHA" > "$work/release.sha"
+          ssh-keygen -Y sign -f "$work/key" -n tmc-oracle-release "$work/release.sha"
+          a=$(git hash-object -w "$work/release.sha")
+          b=$(git hash-object -w "$work/release.sha.sig")
+          tree=$(printf '100644 blob %s\trelease.sha\n100644 blob %s\trelease.sha.sig\n' "$a" "$b" | git mktree)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(printf 'CI-approved release %s\n' "$RELEASE_SHA" | git commit-tree "$tree")
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$RELEASE_SHA" ]] || exit 0
+          git push --force origin "$commit:refs/heads/oracle-release"

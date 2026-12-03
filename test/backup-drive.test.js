@@ -47,3 +47,15 @@ test('a rehearsal backup cannot expire a production backup',async()=>{
  const m=mock({items:[artifact('expiredArchive123')]});
  await run(m,'tmc_portal_rehearsal');assert.deepEqual(m.deleted,[]);
 });
+
+test('config archives use separate tags and retention, never deleting database backups',async()=>{
+ const db=artifact('expiredDatabase123');
+ const cfg=artifact('expiredConfig123',{name:'tmc-tmc_portal_config-2026-11-01-example.tar.gz.gpg',appProperties:{tmcBackup:'tmc-config-v1',database:'tmc_portal_config'}});
+ const mislabeled=artifact('mislabeledConfig123',{name:cfg.name,appProperties:{tmcBackup:'tmc-postgres-v1',database:'tmc_portal_config'}});
+ const m=mock({items:[db,cfg,mislabeled]});
+ const result=await run(m,'tmc_portal_config');
+ assert.match(result.name,/^tmc-tmc_portal_config-.*\.tar\.gz\.gpg$/);
+ assert.deepEqual(m.deleted,[cfg.id]);
+ const other=mock({items:[db,cfg]});
+ await run(other);assert.deepEqual(other.deleted,[db.id]);
+});
