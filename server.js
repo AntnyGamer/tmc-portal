@@ -1634,8 +1634,12 @@ if(require.main===module)initDb().then(()=>{
    }
   }finally{resourceScanRunning=false;}
  }
- const resourceScanTimer=setInterval(resourceScanTick,5*60_000);resourceScanTimer.unref();
- const initialResourceScan=setTimeout(resourceScanTick,10000);initialResourceScan.unref();
+ let resourceScanTimer;
+ async function scheduleResourceScan(){
+  await resourceScanTick();
+  if(!stopping){resourceScanTimer=setTimeout(scheduleResourceScan,5*60_000);resourceScanTimer.unref();}
+ }
+ resourceScanTimer=setTimeout(scheduleResourceScan,10000);resourceScanTimer.unref();
  let remindersRunning=false;
  async function reminderTick(){
   if(remindersRunning||stopping)return;
@@ -1658,7 +1662,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(resourceScanTimer);clearTimeout(initialResourceScan);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopWixMembershipSync();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
