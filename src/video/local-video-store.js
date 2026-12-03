@@ -58,7 +58,7 @@ function createLocalVideoStore(){
   if(!['mp4','jpg'].includes(extension))throw unavailable('Invalid preview type.');
   const id=key(scope,source),kind=extension==='mp4'?'playback':'poster';
   const existing=entries.get(id)||{};
-  if(existing[kind])return;
+  if(existing[kind])return existing[kind].path;
   const {size}=await stat(localPath);
   if(!size||size>(extension==='jpg'?MAX_POSTER_BYTES:MAX_BYTES)||bytes+size>MAX_BYTES)
    throw unavailable('Temporary video storage is full.');
@@ -69,6 +69,7 @@ function createLocalVideoStore(){
   existing[kind]={id:source.id,local:true,path:file,size,mimeType:extension==='mp4'?'video/mp4':'image/jpeg'};
   entries.set(id,existing);
   bytes+=size;
+  return file;
  }
  async function remove(scope,source){
   const id=key(scope,source),entry=entries.get(id);
