@@ -1659,14 +1659,25 @@
  content.addEventListener('input',event=>{
   if(view==='roster'&&event.target.name==='rosterSearch'){
    const query=event.target.value.trim().toLowerCase();
-   const rows=[...content.querySelectorAll('[data-roster-member]')];
-   for(const row of rows)row.hidden=![...row.querySelector('.hub-roster-name').children].map(node=>node.textContent).join(' ').toLowerCase().includes(query);
-   const count=rows.filter(row=>!row.hidden).length;
-   for(const group of content.querySelectorAll('[data-roster-group]'))group.hidden=!group.querySelector('[data-roster-member]:not([hidden])');
+   let count=0,total=0;
+   for(const group of content.querySelectorAll('[data-roster-group]')){
+    let visible=0;
+    for(const row of group.querySelectorAll('[data-roster-member]')){
+     let hidden=false;
+     if(query){
+      const [name,description]=row.querySelector('.hub-roster-name').children;
+      hidden=!(name.textContent+' '+description.textContent).toLowerCase().includes(query);
+     }
+     if(row.hidden!==hidden)row.hidden=hidden;
+     total++;
+     if(!hidden)visible++;
+    }
+    group.hidden=visible===0;count+=visible;
+   }
    const noMatches=content.querySelector('[data-roster-empty]');
    if(noMatches)noMatches.hidden=count!==0;
    const label=state.admin?'account':'active member';
-   content.querySelector('[data-roster-count]').textContent=query?count+' of '+rows.length+' '+label+'s':rows.length+' '+label+(rows.length===1?'':'s');
+   content.querySelector('[data-roster-count]').textContent=query?count+' of '+total+' '+label+'s':total+' '+label+(total===1?'':'s');
   }
   const element=event.target.form;
   if(element?.dataset.hubForm==='find-member'&&event.target.name==='name')lookupMembers(element);

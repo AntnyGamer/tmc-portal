@@ -137,4 +137,4 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
  return {setEnabled,tick,snapshot,stop(){stopped=true;enabled=false;release();}};
 }
 if(require.main===module&&process.argv[2]==='--worker')worker();
-module.exports={createMemoryReservation,nextStep,supportedHost,hostMemory,memoryPressure,CHUNK,MAX};
+module.exports={createMemoryReservation,nextStep,memoryPressure,CHUNK,MAX};

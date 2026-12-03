@@ -4746,6 +4746,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ search.value='REMOTE';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
+ assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
  search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,0);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,false);
