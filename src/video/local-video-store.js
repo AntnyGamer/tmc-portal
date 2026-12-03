@@ -30,11 +30,12 @@ function createLocalVideoStore(){
  const entries=new Map();
  let rootPromise,bytes=0;
  const key=(scope,source)=>scope+':'+source.id+':'+source.md5Checksum;
+ const reapAbandoned=()=>clearAbandoned(tmpdir());
  async function workspace(){
   if(!rootPromise){
    rootPromise=(async()=>{
     const base=tmpdir();
-    await clearAbandoned(base);
+    await reapAbandoned();
     const root=await mkdtemp(join(base,PREFIX+process.pid+'-'));
     process.once('exit',()=>{try{rmSync(root,{recursive:true,force:true});}catch{}});
     return root;
@@ -83,7 +84,7 @@ function createLocalVideoStore(){
   }
   entries.delete(id);
  }
- return {get,publish,remove,reserve};
+ return {get,publish,remove,reserve,reapAbandoned};
 }
 
 async function sendLocalVideo(req,res,asset){
