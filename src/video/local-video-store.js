@@ -8,7 +8,7 @@ const {pipeline}=require('node:stream/promises');
 const {parseRange}=require('../../video-worker/index.mjs');
 const {MAX_PREVIEW_BYTES}=require('./video-preparation');
 
-const PREFIX='tmc-local-video-';
+const PREFIX='.tmc-local-video-';
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
 function processAlive(pid){
@@ -17,7 +17,7 @@ function processAlive(pid){
 }
 async function clearAbandoned(base){
  for(const entry of await readdir(base,{withFileTypes:true})){
-  const match=/^tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name);
+  const match=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name);
   if(!entry.isDirectory()||!match||processAlive(Number(match[1])))continue;
   const dir=join(base,entry.name),info=await stat(dir).catch(()=>null);
   if(!info||process.getuid&&info.uid!==process.getuid())continue;
@@ -43,13 +43,13 @@ function createLocalVideoStore(){
   }
   return rootPromise;
  }
- async function reserve(){
+ async function reserve(sourceSize=0){
   const root=await workspace();
   const disk=await statfs(root);
-  if(disk.bavail*disk.bsize<MAX_PREVIEW_BYTES+3*1024**3)
+  const maxOutputBytes=Math.min(MAX_PREVIEW_BYTES-bytes,disk.bavail*disk.bsize-Number(sourceSize)-1024**3);
+  if(!Number.isSafeInteger(maxOutputBytes)||maxOutputBytes<=0)
    throw unavailable('Not enough temporary video storage.');
-  if(bytes>=MAX_PREVIEW_BYTES)throw unavailable('Temporary video storage is busy.');
-  return {workspace:root,maxOutputBytes:MAX_PREVIEW_BYTES-bytes};
+  return {workspace:root,maxOutputBytes};
  }
  function get(scope,source){
   return entries.get(key(scope,source))||{};
