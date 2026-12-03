@@ -60,7 +60,7 @@ closed if the limit is reached; monitor size and adjust after review.
 Run systemctl daemon-reload and manually start tmc-db-backup.service before
 enabling tmc-db-backup.timer. A successful service exit verifies the encrypted
 upload, not decryptability; rehearse recovery separately. The timer runs every
-six hours with 15-day retention (roughly 30 MB at the observed archive size).
+three hours with 15-day retention (roughly 52 MB at the observed encrypted archive size).
 Monitor timer failures and backup freshness externally. Keep the existing
 Neon source intact until the independent recovery and migration gates pass.
 
