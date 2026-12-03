@@ -2,6 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const {releaseCommit}=require('../src/portal/deployment-env');
 const publicDir=path.join(__dirname,'..','public');
 fs.mkdirSync(path.join(publicDir,'assets'),{recursive:true});
 const pages=['index.html','roles.html'].filter(name=>fs.existsSync(path.join(publicDir,name)));
@@ -25,6 +26,7 @@ for(const module of ['content-features','member-hub']){
 for(const [page,html] of markup)fs.writeFileSync(path.join(publicDir,page),html);
 
 // Keep the release timestamp stable across process restarts and free-tier wakeups.
-if(/^[a-f0-9]{40}$/i.test(process.env.RENDER_GIT_COMMIT||'')){
- fs.writeFileSync(path.join(publicDir,'..','.portal-release.json'),JSON.stringify({commit:process.env.RENDER_GIT_COMMIT,builtAt:new Date().toISOString()}));
+const commit=releaseCommit();
+if(/^[a-f0-9]{40}$/i.test(commit)){
+ fs.writeFileSync(path.join(publicDir,'..','.portal-release.json'),JSON.stringify({commit,builtAt:new Date().toISOString()}));
 }

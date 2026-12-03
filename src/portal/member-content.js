@@ -1,4 +1,5 @@
 'use strict';
+const {deploymentBranch,isPreview}=require('./deployment-env');
 const path=require('node:path');
 const {isDeepStrictEqual}=require('node:util');
 const express=require('express');
@@ -18,8 +19,8 @@ const schema=`
 `;
 const MAX_OFFERS=10,MAX_IMAGE=4*1024*1024;
 function contentScope(){
- const branch=process.env.RENDER_GIT_BRANCH;
- return (process.env.RENDER_IS_PULL_REQUEST==='true'||(branch&&branch!=='main'))?
+ const branch=deploymentBranch();
+ return (isPreview()||(branch&&branch!=='main'))?
   'preview-'+crypto.createHash('sha256').update(branch||'preview').digest('hex').slice(0,16):'production';
 }
 function rulesVersion(token=''){

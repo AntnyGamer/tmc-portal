@@ -1,4 +1,5 @@
 'use strict';
+const {productionMain}=require('./deployment-env');
 const crypto=require('node:crypto');
 const {emailAvailable,emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 
@@ -135,7 +136,7 @@ function startWixMembershipSync(pool,key){
  // Explicit opt-in, forward-only cutoff, and main branch only. Preview
  // environments must never provision actual members or send activation emails.
  const apiKey=process.env.WIX_MEMBERSHIP_API_KEY,from=process.env.WIX_MEMBERSHIP_SYNC_FROM;
- if(process.env.RENDER_GIT_BRANCH!=='main'||process.env.RENDER_IS_PULL_REQUEST==='true'||!apiKey||!from||!Number.isFinite(Date.parse(from))||!emailAvailable())return ()=>{};
+ if(!productionMain()||!apiKey||!from||!Number.isFinite(Date.parse(from))||!emailAvailable())return ()=>{};
  let running=false,stopped=false;
  const tick=async()=>{
   if(running||stopped)return;

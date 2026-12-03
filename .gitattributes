@@ -6,3 +6,7 @@ public/content-features.js text eol=lf
 public/member-hub.js text eol=lf
 public/assets/app.*.js text eol=lf
 public/assets/style.*.css text eol=lf
+
+*.sh text eol=lf
+ops/systemd/* text eol=lf
+ops/caddy/Caddyfile text eol=lf

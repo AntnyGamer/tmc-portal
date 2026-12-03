@@ -50,14 +50,14 @@ test('approval and blocking only act on a currently pending member',async()=>{
  await assert.rejects(decideApplication('key',id,'delete',async()=>{throw Error('Unexpected call');}),{status:400});
 });
 test('review credentials are disabled outside production main',()=>{
- const keys=['RENDER_GIT_BRANCH','RENDER_IS_PULL_REQUEST','WIX_MEMBERSHIP_API_KEY','WIX_APPLICATION_REVIEW_API_KEY'];
+ const keys=['TMC_DEPLOYMENT_BRANCH','TMC_DEPLOYMENT_PREVIEW','WIX_MEMBERSHIP_API_KEY','WIX_APPLICATION_REVIEW_API_KEY'];
  const before=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
  try{
-  Object.assign(process.env,{RENDER_GIT_BRANCH:'main',RENDER_IS_PULL_REQUEST:'true',WIX_MEMBERSHIP_API_KEY:'read',WIX_APPLICATION_REVIEW_API_KEY:'write'});
+  Object.assign(process.env,{TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'true',WIX_MEMBERSHIP_API_KEY:'read',WIX_APPLICATION_REVIEW_API_KEY:'write'});
   assert.deepEqual(reviewConfig(),{});
-  process.env.RENDER_IS_PULL_REQUEST='false';process.env.RENDER_GIT_BRANCH='preview';
+  process.env.TMC_DEPLOYMENT_PREVIEW='false';process.env.TMC_DEPLOYMENT_BRANCH='preview';
   assert.deepEqual(reviewConfig(),{});
-  process.env.RENDER_GIT_BRANCH='main';
+  process.env.TMC_DEPLOYMENT_BRANCH='main';
   assert.deepEqual(reviewConfig(),{readKey:'read',writeKey:'write'});
   delete process.env.WIX_APPLICATION_REVIEW_API_KEY;
   assert.deepEqual(reviewConfig(),{readKey:'read',writeKey:undefined});

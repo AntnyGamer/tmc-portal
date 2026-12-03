@@ -33,9 +33,9 @@ test('creates, updates and cancels only portal-owned Google events',async()=>{
  const request=async(method,id,body,etag)=>{
   calls.push(method);
   if(method==='GET'){if(!stored)throw error(404);return stored;}
-  if(method==='POST'){stored={...body,etag:'v1'};return stored;}
+  if(method==='POST'){assert.notEqual(body.endTimeUnspecified,true);stored={...body,etag:'v1'};return stored;}
   assert.equal(id,stored.id);assert.equal(etag,stored.etag);
-  if(method==='PATCH'){stored={...stored,...body,etag:'v2'};return stored;}
+  if(method==='PATCH'){assert.notEqual(body.endTimeUnspecified,true);stored={...stored,...body,etag:'v2'};return stored;}
   if(method==='DELETE')stored=null;
  };
  await syncEvent(request,calendar,row);
@@ -44,12 +44,16 @@ test('creates, updates and cancels only portal-owned Google events',async()=>{
  assert.equal(stored.summary,'Updated event');
  assert.deepEqual(calls.slice(-2),['GET','PATCH']);
  await syncEvent(request,calendar,{...row,ends_at:null});
- assert.equal(stored.endTimeUnspecified,true);
+ assert.equal(stored.extendedProperties.private.tmcPortalEndUnspecified,'true');
+ assert.match(stored.description,/placeholder/);
  assert.equal(stored.end.dateTime,'2026-12-02T00:30:00.000Z');
  await syncEvent(request,calendar,{...row,ends_at:null});
  assert.equal(calls.at(-1),'GET');
+ stored.description='Existing calendar editor note\n\n'+stored.description;
  await syncEvent(request,calendar,row);
  assert.equal(stored.endTimeUnspecified,false);
+ assert.equal(stored.extendedProperties.private.tmcPortalEndUnspecified,null);
+ assert.equal(stored.description,'Existing calendar editor note');
  assert.equal(stored.end.dateTime,'2026-12-02T01:00:00.000Z');
  await syncEvent(request,calendar,{...row,active:false,desired_revision:3,title:'Private'});
  assert.equal(stored,null);
@@ -131,7 +135,8 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  await tick();
  const oldId=[...remote.keys()][0];
  assert.equal(remote.get(oldId).summary,'Public original');
- assert.equal(remote.get(oldId).endTimeUnspecified,true);
+ assert.equal(remote.get(oldId).extendedProperties.private.tmcPortalEndUnspecified,'true');
+ assert.match(remote.get(oldId).description,/placeholder/);
  assert.equal(remote.get(oldId).location,'');
  const writesBefore=calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length;
  await db.exec("UPDATE hub_activities SET revision=2 WHERE id=1");
