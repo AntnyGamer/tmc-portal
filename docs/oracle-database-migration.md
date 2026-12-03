@@ -64,6 +64,29 @@ three hours with 15-day retention (roughly 52 MB at the observed encrypted archi
 Monitor timer failures and backup freshness externally. Keep the existing
 Neon source intact until the independent recovery and migration gates pass.
 
+## Host diagnostics and optional owner control
+
+The backup service writes a timestamp to /var/lib/tmc-backup-status/last-success
+only after a verified production backup. Administrator Diagnostics reports
+Current, Overdue (more than four hours), or Unknown. The timestamp contains no
+database contents. This is local visibility, not independent failure alerting.
+
+Set TMC_OWNER_PERSON_ID in the trusted deployment environment to the fixed
+active administrator account ID authorized to control the host. With no ID,
+the control is unavailable. The optional artificial RAM reservation starts
+disabled and its owner-only preference is persisted in the database. It is
+not a performance optimization or an assurance against provider reclamation.
+Check the provider's terms and official metrics before enabling it.
+
+The separate child process targets 30% estimated host memory utilization,
+allocates at most 3 GiB in 64 MiB increments, refuses unsupported/cgroup-limited
+hosts, and exits to return memory when real demand grows or available memory
+falls below the safeguard. It retries no sooner than five minutes after
+exit/failure, only while enabled. Disabling the preference, revoking owner
+authorization, database verification failure, or portal shutdown stops the
+reservation. The portal receives no elevated operating-system privileges.
+Diagnostics distinguishes estimated host memory from reserved memory.
+
 ## Restore rehearsal and cutover
 1. Confirm actual instance identity, SSH host key, operating system, free disk,
    portal service/unit and application environment path. Verify PostgreSQL 18
