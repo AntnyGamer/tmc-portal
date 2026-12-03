@@ -97,7 +97,8 @@ Files are deleted when the last preview closes, or after five minutes without
 a viewer heartbeat; active conversions finish before cleanup. Startup and
 periodic cleanup remove abandoned process directories after crashes. The store
 caps published previews at 4 GiB in total and checks available space before
-starting a conversion. The system temporary directory must reside on a volume
+starting a conversion. An output-size/free-space watchdog aborts an encode if
+it exceeds reserved capacity or disk headroom becomes too small. The system temporary directory must reside on a volume
 with sufficient space; set TMPDIR to a private local-disk location if necessary.
 Existing legacy Drive preview files are still handled by the old orphan cleanup.
 
