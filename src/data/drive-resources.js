@@ -347,7 +347,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
   if(bytesRead!==chunk.length)throw failure('The file could not be read.');
  }
- async function prepareVideoCopy(original,{publish,workspace}){
+ async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes}){
   async function currentSource(){
    const source=await checkedMetadata(original.id,',md5Checksum');
    if(!isVideo(source)||source.md5Checksum!==original.md5Checksum||source.parents[0]!==original.parents[0])
@@ -362,7 +362,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   const source=await currentSource();
   await prepareVideo(source,{
-   workspace,
+   workspace,maxOutputBytes,
    download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
    publish:async(localPath,extension,signal)=>{
     await currentSource();
