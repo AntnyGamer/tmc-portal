@@ -30,7 +30,7 @@ const schema=`
  ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS legacy_wix_id UUID UNIQUE;
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
-  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact')),
+  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
   generation UUID NOT NULL,
   run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   expires_at TIMESTAMPTZ,
@@ -41,6 +41,9 @@ const schema=`
   last_error TEXT,
   PRIMARY KEY(application_id,kind)
  );
+ ALTER TABLE membership_delivery DROP CONSTRAINT IF EXISTS membership_delivery_kind_check;
+ ALTER TABLE membership_delivery ADD CONSTRAINT membership_delivery_kind_check
+  CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter'));
 `;
 
 function settings(){
@@ -134,13 +137,14 @@ async function saveApplication(pool,{email,details}){
 async function verifyApplication(pool,key,token){
  if(typeof token!=='string'||token.length!==101||!UUID.test(token.slice(0,36))||!/^\.[0-9a-f]{64}$/.test(token.slice(36)))return false;
  return transact(pool,async db=>{
-  const {rows:[item]}=await db.query(`SELECT id,status,verify_expires_at,verify_expires_at>NOW() AS current
+  const {rows:[item]}=await db.query(`SELECT id,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
   if(!item?.current||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
   if(item.status==='unverified'){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
    await queue(db,item.id,'contact');
+   if(item.details.newsletter===true)await queue(db,item.id,'newsletter',0,3600);
   }
   return true;
  });

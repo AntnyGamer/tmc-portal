@@ -5,7 +5,7 @@ const crypto=require('node:crypto');
 const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
-const {processMembershipDelivery,syncContact}=require('../src/portal/membership-delivery');
+const {processMembershipDelivery,syncContact,syncNewsletter}=require('../src/portal/membership-delivery');
 const {approvedWixMembership,findWixMember}=require('../src/portal/wix-applications');
 const {schema:legacySchema}=require('../src/portal/wix-membership-sync');
 const SITE='https://www.themoralcoalition.org';
@@ -93,6 +93,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
+ assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
  const input={id:application.id,key:KEY,body:{decision:'approve'},user:{personId:null},
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{},readLegacy:async()=>null};
  const oldWixMember={id:'c2cea73c-e45e-4c8c-b272-29b388df24ee',contactId:CONTACT,loginEmail:'another@example.invalid'};
@@ -179,6 +180,37 @@ test('contact sync adopts the existing Wix ID and changes only membership labels
  assert.deepEqual(calls[2][2],{labelKeys:['custom.tmc-member-mM2sS']});
  assert.match(calls[3][1],/labels\?labelKeys=custom\.tmc-membership-application-jCMMp$/);
  assert.equal(contact.info.extendedFields.items['emailSubscriptions.subscriptionStatus'],'UNSUBSCRIBED');
+});
+
+test('newsletter delivers only explicit fresh verified opt-in and never replays an uncertain request',async()=>{
+ const email='example@example.invalid',formId='95f40b82-2583-4126-878c-25cf28b7573a';
+ const item={email,details:{newsletter:true},verified_at:new Date(),submitted_at:new Date('2026-12-03T12:00:00Z'),attempts:1};
+ const calls=[];
+ const contact=(status,updatedDate)=>({id:CONTACT,updatedDate,info:{emails:{items:[{email}]},
+  extendedFields:{items:{'emailSubscriptions.subscriptionStatus':status}}}});
+ const send=(contacts=[],fail=false)=>async(url,options)=>{
+  calls.push([url,JSON.parse(options.body)]);
+  if(url.endsWith('/query'))return ok({contacts,pagingMetadata:{total:contacts.length}});
+  if(fail)throw Error('ambiguous network failure');
+  return ok({submission:{id:CONTACT,formId}});
+ };
+ await syncNewsletter(null,{...item,details:{newsletter:false}},'test',send());
+ assert.equal(calls.length,0);
+ await syncNewsletter(null,item,'test',send());
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[1][1],{submission:{formId,submissions:{email_18d21:email,subscribe_873f2:true}}});
+ calls.length=0;
+ await syncNewsletter(null,item,'test',send([contact('SUBSCRIBED')]));
+ await syncNewsletter(null,item,'test',send([contact('UNSUBSCRIBED','2026-12-03T13:00:00Z')]));
+ await syncNewsletter(null,item,'test',send([contact('UNSUBSCRIBED')]));
+ assert.equal(calls.length,3);
+ calls.length=0;
+ await syncNewsletter(null,item,'test',send([contact('UNSUBSCRIBED','2026-12-02T12:00:00Z')]));
+ assert.equal(calls.length,2);
+ await assert.rejects(syncNewsletter(null,item,'test',send([],true)),{code:'newsletter_delivery_uncertain',permanent:true});
+ calls.length=0;
+ await assert.rejects(syncNewsletter(null,{...item,attempts:2},'test',send()),{code:'newsletter_delivery_uncertain',permanent:true});
+ assert.equal(calls.length,0);
 });
 
 test('legacy lookup treats any exact Wix match as already registered',async()=>{

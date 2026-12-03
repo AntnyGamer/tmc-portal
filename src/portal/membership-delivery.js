@@ -6,6 +6,8 @@ const {reviewConfig,findWixMember}=require('./wix-applications');
 const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
 const CONTACTS='https://www.wixapis.com/contacts/v4/contacts';
+const NEWSLETTER_FORM='https://www.wixapis.com/form-submission-service/v4/submissions';
+const NEWSLETTER_FORM_ID='95f40b82-2583-4126-878c-25cf28b7573a';
 const APPLICATION_LABEL='custom.tmc-membership-application-jCMMp';
 const MEMBER_LABEL='custom.tmc-member-mM2sS';
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -53,6 +55,43 @@ async function syncContact(pool,item,key,request){
  if(approved)await call(path+'?labelKeys='+encodeURIComponent(APPLICATION_LABEL),'DELETE');
 }
 
+// A fresh, verified checkbox is the only source of newsletter consent. Never replay
+// an ambiguous submission: Wix may already have accepted it, and an unsubscribe
+// may have occurred since the original request.
+async function syncNewsletter(pool,item,key,request){
+ if(item.details.newsletter!==true||!item.verified_at)return;
+ if(item.attempts>1)throw new DeliveryError('newsletter_delivery_uncertain',true);
+ const {contacts,pagingMetadata}=await wixContactRequest(request,key,'/query','POST',{
+  query:{filter:{'info.emails.email':{$eq:item.email}},paging:{limit:2,offset:0}}
+ });
+ if(!Array.isArray(contacts)||pagingMetadata?.total!==contacts.length||contacts.length>1)
+  throw new DeliveryError('newsletter_contact_lookup',true);
+ const contact=contacts[0];
+ if(contact&&!contact.info?.emails?.items?.some(e=>emailAddress(e.email)===item.email))
+  throw new DeliveryError('newsletter_contact_mismatch',true);
+ const status=contact?.info?.extendedFields?.items?.['emailSubscriptions.subscriptionStatus'];
+ if(status==='SUBSCRIBED')return;
+ // A newer or undated unsubscribe takes precedence over the recorded opt-in.
+ if(status==='UNSUBSCRIBED'&&(!contact.updatedDate||!Number.isFinite(Date.parse(contact.updatedDate))||
+   Date.parse(contact.updatedDate)>=new Date(item.submitted_at).getTime()))return;
+ try{
+  const response=await request(NEWSLETTER_FORM,{method:'POST',headers:{
+   Authorization:key,'wix-site-id':SITE,'Content-Type':'application/json'
+  },body:JSON.stringify({submission:{formId:NEWSLETTER_FORM_ID,
+   submissions:{email_18d21:item.email,subscribe_873f2:true}}}),redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok){
+   if(response.body)void response.body.cancel().catch(()=>{});
+   throw new DeliveryError('newsletter_http_'+response.status,true);
+  }
+  const result=await response.json();
+  if(!UUID.test(result.submission?.id||'')||result.submission.formId!==NEWSLETTER_FORM_ID)
+   throw new DeliveryError('newsletter_unexpected_response',true);
+ }catch(error){
+  if(error instanceof DeliveryError)throw error;
+  throw new DeliveryError('newsletter_delivery_uncertain',true);
+ }
+}
+
 function applicationEmail(item,key,origin){
  const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
  switch(item.kind){
@@ -77,7 +116,7 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
   const {rows:[item]}=await pool.query(`WITH next AS (
    SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
     AND (expires_at IS NULL OR expires_at>NOW()) AND (claimed_until IS NULL OR claimed_until<=NOW())
-    AND (CASE WHEN kind='contact' THEN $1::boolean ELSE $2::boolean END)
+    AND (CASE WHEN kind IN ('contact','newsletter') THEN $1::boolean ELSE $2::boolean END)
    ORDER BY run_at,application_id,kind LIMIT 1 FOR UPDATE SKIP LOCKED
   ), claimed AS (
    UPDATE membership_delivery j SET claimed_until=NOW()+INTERVAL '90 seconds',attempts=j.attempts+1
@@ -91,6 +130,8 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
   try{
    if(item.kind==='contact'){
     if(item.status==='approved'||!await findWixMember(readKey,item.email,request))await syncContact(pool,item,wixKey,request);
+   }else if(item.kind==='newsletter'){
+    await syncNewsletter(pool,item,wixKey,request);
    }else{
     const matchesAccount=item.person_active&&item.person_email===item.email;
     const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===
@@ -104,7 +145,7 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
     WHERE application_id=$1 AND kind=$2 AND generation=$3`,identity);
   }catch(error){
    const code=error instanceof DeliveryError?error.code:'delivery_failed';
-   const terminal=Boolean(error.permanent)||item.attempts>=12;
+   const terminal=Boolean(error.permanent)||item.kind==='newsletter'||item.attempts>=12;
    console.error('Membership delivery failed:',item.kind,code,terminal?'terminal':'retrying');
    await pool.query(`UPDATE membership_delivery SET claimed_until=NULL,failed_at=CASE WHEN $4 THEN NOW() ELSE NULL END,
      last_error=$5,run_at=NOW()+LEAST(21600,POWER(2,LEAST(attempts,10))*60)*INTERVAL '1 second'
@@ -130,4 +171,4 @@ function startMembershipDelivery(pool,key){
  return ()=>{clearInterval(timer);clearTimeout(initial);};
 }
 
-module.exports={processMembershipDelivery,startMembershipDelivery,syncContact};
+module.exports={processMembershipDelivery,startMembershipDelivery,syncContact,syncNewsletter};
