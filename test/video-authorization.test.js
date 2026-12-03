@@ -229,100 +229,84 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal(await replay.text(),'test');
  });
 
- await t.test('compatible playback uses the current original and downloads keep the original file',async()=>{
-  const source=files.get(sharedId),copyId='compatible_video_12345',checksum='a'.repeat(32);
-  source.md5Checksum=checksum;
-  preparedCopy={id:copyId,name:previewAssetName(sharedId,checksum,'mp4'),mimeType:'video/mp4',size:'21000',parents:[shared]};
-  preparedPoster={id:'compatible_poster_1234',name:previewAssetName(sharedId,checksum,'jpg'),
-   mimeType:'image/jpeg',size:'200',parents:[shared]};
-  files.set(copyId,preparedCopy);files.set(preparedPoster.id,preparedPoster);
-  const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
-  try{
-   // A high-bitrate original with a ready MP4 must not wait on its optional poster.
-   const poster=preparedPoster;
-   preparedPoster=undefined;
-   source.videoMediaMetadata={durationMillis:1};
-   try{
-    const ready=await issue();
-    assert.equal(ready.status,200);
-    assert.equal(ready.body.prepareFirst,false);
-    assert.equal(ready.body.compatible,true);
-    assert.equal(ready.body.posterUrl,undefined);
-    assert.equal(ready.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
-   }finally{
-    preparedPoster=poster;
-    delete source.videoMediaMetadata;
-   }
-   const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
-   assert.equal(alternate.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
-   assert.equal(new URL(alternate.body.downloadUrl).pathname,'/video/'+sharedId);
-   const readCopy=()=>fetch(base+alternate.body.watchUrl,{method:'HEAD',headers:{Cookie:cookie('member')}});
-   const preview=await readCopy();assert.equal(preview.status,200);assert.equal(preview.headers.get('content-length'),'21000');
-   assert.equal((await issue('member','member',copyId)).status,404);
-   assert.equal((await request('/api/resources?scope=member',{cookie:cookie('member')})).body.files.length,1);
-   source.md5Checksum='b'.repeat(32);assert.equal((await readCopy()).status,404);
-   source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await readCopy()).status,404);
-   source.parents=[shared];source.trashed=true;assert.equal((await readCopy()).status,404);
-  }finally{
-   source.parents=[shared];source.trashed=false;delete source.md5Checksum;
-   files.delete(copyId);files.delete(preparedPoster?.id);preparedCopy=undefined;preparedPoster=undefined;
-  }
- });
-
- await t.test('the first compatibility request converts and saves a private playback copy and poster',{
+ await t.test('local conversion streams a private MP4 and poster without uploading to Drive',{
   skip:spawnSync('ffmpeg',['-version'],{stdio:'ignore'}).status!==0
  },async t=>{
   const directory=await mkdtemp(join(tmpdir(),'test-tmc-video-'));
   const source=files.get(sharedId),originalSize=source.size,originalFetch=global.fetch;
-  const posterId='prepared_poster_12345',copyId='prepared_video_12345';
   const originals=[];
-  const metadata=new Map();
+  const firstView='aaaaaaaaaaaa',secondView='bbbbbbbbbbbb';
+  const viewLinks=(view,role='member')=>request('/api/resources/'+sharedId+'/video-ticket?scope=member&view='+view,{cookie:cookie(role)});
+  const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{
+   body:{view_id:firstView},cookie:cookie('member')});
+  const close=view=>request('/api/resources/'+sharedId+'/video-close?scope=member',{
+   body:{view_id:view},cookie:cookie('member')});
   try{
    const input=join(directory,'sample.mp4');
    execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=64x48:r=10',
     '-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','libx264','-threads','1','-c:a','aac',input]);
    const original=await readFile(input);
-   source.md5Checksum=createHash('md5').update(original).digest('hex');source.size=String(original.length);
+   const checksum=createHash('md5').update(original).digest('hex');
+   source.md5Checksum=checksum;source.size=String(original.length);
    source.videoMediaMetadata={durationMillis:'1'};
    t.mock.method(global,'fetch',async(input,options)=>{
     if(String(input)!=='https://www.googleapis.com/drive/v3/files/'+sharedId+'?alt=media')return originalFetch(input,options);
     originals.push(input);
     return new Response(original,{headers:{'Content-Length':String(original.length)}});
    });
-   uploadForTest=opts=>{
-    if(opts.method==='POST'){
-     const {name,mimeType,parents}=opts.data,id=mimeType==='video/mp4'?copyId:posterId;
-     assert.deepEqual(parents,[shared]);
-     assert.equal(name,previewAssetName(sharedId,source.md5Checksum,mimeType==='video/mp4'?'mp4':'jpg'));
-     metadata.set(id,{id,name,mimeType,parents,size:opts.headers['X-Upload-Content-Length']});
-     return {status:200,headers:new Headers({Location:'https://www.googleapis.com/upload/drive/v3/files?upload_id='+id})};
-    }
-    assert.equal(opts.method,'PUT');
-    const id=new URL(opts.url).searchParams.get('upload_id'),file=metadata.get(id);
-    assert.equal(opts.headers['Content-Range'],`bytes 0-${Number(file.size)-1}/${file.size}`);
-    assert.equal(opts.data.length,Number(file.size));
-    if(id===copyId)preparedCopy=file;
-    else{preparedPoster=file;assert.equal(opts.data.subarray(0,2).toString('hex'),'ffd8');}
-    files.set(id,file);
-    return {status:201,data:file};
-   };
-   const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
-   const originalLinks=await issue();assert.equal(originalLinks.body.prepareFirst,true);
+   uploadForTest=()=>assert.fail('Conversion must not upload anything to Google Drive');
+   const originalLinks=await viewLinks(firstView);assert.equal(originalLinks.body.prepareFirst,true);
    const first=await fallback();assert.equal(first.status,202);assert.equal(first.body.preparing,true);
    let ready;
-   for(let i=0;i<60;i++){
+   for(let i=0;i<100;i++){
     await delay(100);ready=await fallback();
-    if(ready.status!==202&&files.has(posterId))break;
+    if(ready.status!==202)break;
    }
-   assert.equal(ready?.status,200);
-   assert.equal(ready.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
+   assert.equal(ready?.status,200,JSON.stringify(ready?.body));
+   assert.equal(ready.body.compatible,true);assert.equal(ready.body.prepareFirst,false);noSecrets(ready);
+   const watch=ready.body.watchUrl;
+   assert.equal(new URL(watch,base).pathname,'/api/resources/'+sharedId+'/video-local');
    assert.equal(new URL(ready.body.downloadUrl).pathname,'/video/'+sharedId);
-   const cached=await issue();assert.equal(cached.body.prepareFirst,false);assert.equal(cached.body.compatible,true);
-   assert.equal(cached.body.watchUrl,ready.body.watchUrl);
-   assert.ok(files.has(posterId));assert.equal(originals.length,1,'polling does not enqueue another conversion');
+   const media=(url=watch,role='member',headers={},method='GET')=>fetch(base+url,{method,headers:{...headers,...(role?{Cookie:cookie(role)}:{})}});
+   const head=await media(watch,'member',{},'HEAD');assert.equal(head.status,200);
+   const size=Number(head.headers.get('content-length'));assert.ok(size>100);
+   const full=await media();assert.equal(full.status,200);
+   assert.match(full.headers.get('cache-control'),/no-store/);
+   const bytes=Buffer.from(await full.arrayBuffer());assert.equal(bytes.length,size);
+   assert.equal(bytes.subarray(4,8).toString(),'ftyp');
+   const part=await media(watch,'member',{Range:'bytes=10-29'});
+   assert.equal(part.status,206);assert.equal(part.headers.get('content-range'),'bytes 10-29/'+size);
+   assert.deepEqual(Buffer.from(await part.arrayBuffer()),bytes.subarray(10,30));
+   const suffix=await media(watch,'member',{Range:'bytes=-10'});
+   assert.equal(suffix.status,206);assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),bytes.subarray(-10));
+   const bad=await media(watch,'member',{Range:'bytes='+size+'-'});
+   assert.equal(bad.status,416);assert.equal(bad.headers.get('content-range'),'bytes */'+size);
+   assert.equal((await media(watch,null)).status,401);
+   assert.equal((await media(watch,'regular')).status,404);
+   assert.equal((await media(watch.replace('scope=member','scope=admin'))).status,403);
+   source.md5Checksum='b'.repeat(32);assert.equal((await media()).status,404);
+   source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await media()).status,404);
+   source.parents=[shared];source.trashed=true;assert.equal((await media()).status,404);source.trashed=false;
+   let cached;
+   for(let i=0;i<100;i++){
+    cached=await viewLinks(secondView);
+    if(cached.body.posterUrl)break;
+    await delay(50);
+   }
+   assert.equal(cached.body.prepareFirst,false);assert.equal(cached.body.compatible,true);
+   assert.ok(cached.body.posterUrl,'local poster is eventually published');
+   const poster=await media(cached.body.posterUrl);
+   assert.equal(poster.status,200);assert.equal(poster.headers.get('content-type'),'image/jpeg');
+   assert.equal(Buffer.from(await poster.arrayBuffer()).subarray(0,2).toString('hex'),'ffd8');
+   assert.equal(originals.length,1,'polling and other viewers do not convert again');
+   await close(firstView);assert.equal((await media()).status,404);
+   const other=await media(cached.body.watchUrl);assert.equal(other.status,200);await other.body.cancel();
+   await close(secondView);assert.equal((await media(cached.body.watchUrl)).status,404);
+   const fresh=await viewLinks('cccccccccccc');assert.equal(fresh.body.prepareFirst,true);assert.equal(fresh.body.compatible,false);
+   await close('cccccccccccc');
   }finally{
-   uploadForTest=undefined;preparedCopy=undefined;preparedPoster=undefined;files.delete(posterId);files.delete(copyId);
-   source.size=originalSize;delete source.md5Checksum;delete source.videoMediaMetadata;
+   uploadForTest=undefined;
+   source.parents=[shared];source.trashed=false;source.size=originalSize;delete source.md5Checksum;delete source.videoMediaMetadata;
    await rm(directory,{recursive:true,force:true});
   }
  });
