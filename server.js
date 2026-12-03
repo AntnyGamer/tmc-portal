@@ -1398,7 +1398,7 @@ app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,ne
  await videoViews.remember(scope,drive,source,req.user.sid,viewId);
  // A prior server crash can leave orphaned copies. Clean them opportunistically.
  void purgeOldVideoAssets();
- issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&(!playback||!poster),viewId,Boolean(poster));
+ issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&!playback,viewId,Boolean(poster));
 }catch(error){next(error);}});
 
 app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res,next)=>{try{
@@ -1414,6 +1414,8 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  const state=requestVideoPreparation(key,String(req.user.personId),
   ()=>drive.prepareVideoCopy(source),()=>videoViews.finishWork(key));
  if(state==='queued')videoViews.startWork(key);
+ // A poster is optional; never delay an already available playable MP4.
+ if(playback)return issueVideoLinks(req,res,scope,source,playback,false,viewId,Boolean(poster));
  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
   .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
@@ -1453,7 +1455,7 @@ app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,ne
  if(media.body)await pipeline(media.body,res);
  else res.end();
 }catch(error){if(res.headersSent)res.destroy();else next(error);}});
-// This endpoint accepts only authenticated Worker-to-Render requests. It
+// This endpoint accepts only authenticated Worker-to-portal requests. It
 // rechecks the original portal session and Drive folder for every new range.
 app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
  const actual=Buffer.from(req.get('x-tmc-worker-secret')||'');
