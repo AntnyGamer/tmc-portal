@@ -48,7 +48,7 @@ async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now
  // Recheck metadata immediately before deletion; never delete other Drive files.
  const cutoff=new Date(now.getTime()-15*86400000).toISOString();
  const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
- const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&item.mimeType==='application/octet-stream'&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith('.dump.gpg')&&Date.parse(item.createdTime)<Date.parse(cutoff);
+ const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith('.dump.gpg')&&Date.parse(item.createdTime)<Date.parse(cutoff);
  const fields='id,name,parents,appProperties,createdTime,ownedByMe,shared,trashed,mimeType';
  let pageToken,expired=new Set();
  do{
