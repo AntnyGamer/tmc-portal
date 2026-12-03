@@ -1024,6 +1024,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 }
 :is(.small-btn,.settings-link,.activation-cta){border-color:var(--control-edge)}
 .resources-path button.text-btn{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px;padding-inline:4px}
+.resources-path button.text-btn:disabled{pointer-events:none}
 #app button:is(.notification-button,.account-menu-button){width:44px;height:44px;border:2px solid var(--control-edge);border-radius:8px}
 #portalNotificationAnchor>.notifications-panel{top:calc(100% + 8px)}
 #app :is(.dashboard-metric,.hub-tool-card,.portal-more-grid .portal-nav-item),

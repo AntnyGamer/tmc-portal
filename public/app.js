@@ -1350,11 +1350,11 @@ function renderResourcePath(){
    const separator=document.createElement('span');separator.className='separator';
    separator.innerHTML='<svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>';separator.setAttribute('aria-hidden','true');nav.append(separator);
   }
-  const current=index===path.length-1;
-  const item=document.createElement(current?'span':'button');
+  const item=document.createElement('button');
+  item.type='button';item.className='text-btn';
   item.textContent=index?folder.name:resources.scope==='admin'?'Admin-only resources':'Shared resources';
-  if(current)item.setAttribute('aria-current','location');
-  else{item.type='button';item.className='text-btn';item.dataset.resourceFolder=index?folder.id:'';}
+  if(index===path.length-1){item.disabled=true;item.setAttribute('aria-current','location');}
+  else item.dataset.resourceFolder=index?folder.id:'';
   nav.append(item);
  });
 }
