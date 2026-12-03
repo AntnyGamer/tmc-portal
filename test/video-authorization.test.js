@@ -279,10 +279,17 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    assert.deepEqual(Buffer.from(await part.arrayBuffer()),bytes.subarray(10,30));
    const suffix=await media(watch,'member',{Range:'bytes=-10'});
    assert.equal(suffix.status,206);assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),bytes.subarray(-10));
+   const ifRange=await media(watch,'member',{Range:'bytes=10-29','If-Range':'"old-version"'});
+   assert.equal(ifRange.status,200);assert.deepEqual(Buffer.from(await ifRange.arrayBuffer()),bytes);
+   const oversized=await media(watch,'member',{Range:'bytes='+('0'.repeat(130))+'-1'});
+   assert.equal(oversized.status,416);
    const bad=await media(watch,'member',{Range:'bytes='+size+'-'});
    assert.equal(bad.status,416);assert.equal(bad.headers.get('content-range'),'bytes */'+size);
    assert.equal((await media(watch,null)).status,401);
    assert.equal((await media(watch,'regular')).status,404);
+   await database.query('UPDATE people SET is_active=FALSE WHERE id=1');
+   try{assert.ok([401,403].includes((await media()).status));}
+   finally{await database.query('UPDATE people SET is_active=TRUE WHERE id=1');}
    assert.equal((await media(watch.replace('scope=member','scope=admin'))).status,403);
    source.md5Checksum='b'.repeat(32);assert.equal((await media()).status,404);
    source.md5Checksum=checksum;source.parents=[adminFolder];assert.equal((await media()).status,404);
