@@ -130,15 +130,18 @@ Diagnostics distinguishes estimated host memory, allocated buffers and the worke
 
 ## Oracle release and recovery
 
-The main-branch CI release job signs the exact tested commit SHA and publishes
-a small manifest on the oracle-release branch. Oracle polls every five minutes
-with a repository-scoped read-only deploy key and verifies the signature using
-a root-owned allowed-signers file. It accepts only current main, builds without
-production credentials under the non-login deploy account, takes a database
-backup, switches the release pointer and rolls back on failed health checks.
-No inbound deployment SSH connection or GitHub write credential is needed on
-Oracle. Database schema changes must be backward-compatible. Cloudflare Worker
-and installed infrastructure-script changes still require operator review.
+Oracle polls main every five minutes with a repository-scoped read-only
+deploy key. A separate fine-grained GitHub credential with Actions and Metadata
+read-only permissions checks the designated workflow for the exact current main
+SHA. Only the latest matching push run with a successful completed result is
+accepted. Missing, failed or in-progress CI blocks deployment; API errors fail
+closed. No GitHub write credential, deployment branch, signing key or inbound
+SSH connection is required. The deployer builds unprivileged, takes a database
+backup, verifies main has not advanced, switches the release pointer and rolls
+back on failed health checks. Recreate the API credential on recovery; it is
+not included in backups. Database schema changes must be backward-compatible.
+Cloudflare Worker and installed infrastructure-script changes still require
+operator review.
 
 Database and configuration archives use distinct private Drive backup tags,
 encrypted to the offline recovery key every three hours, with 15-day retention.

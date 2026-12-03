@@ -1,5 +1,5 @@
 [Unit]
-Description=Install CI-approved TMC portal release
+Description=Install CI-verified TMC portal release
 After=network-online.target postgresql@18-main.service
 Wants=network-online.target
 

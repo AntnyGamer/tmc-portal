@@ -28,7 +28,7 @@ files=(
  opt/tmc-backup/backup-postgres.sh opt/tmc-backup/backup-drive.cjs opt/tmc-backup/backup-config.sh
 )
 # Deployment private credentials are excluded; the read-only key can be recreated.
-for f in etc/systemd/system/tmc-portal-deploy.service etc/systemd/system/tmc-portal-deploy.timer etc/tmc-deploy/allowed-signers opt/tmc-deploy/deploy.sh; do
+for f in etc/systemd/system/tmc-portal-deploy.service etc/systemd/system/tmc-portal-deploy.timer opt/tmc-deploy/deploy.sh opt/tmc-deploy/check-ci.py; do
  if [[ -f "/$f" ]]; then files+=("$f"); fi
 done
 for f in "${files[@]}"; do [[ -f "/$f" && ! -L "/$f" ]] || { echo "Required recovery file missing: $f"; exit 1; }; done
