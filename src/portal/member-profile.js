@@ -153,6 +153,21 @@ function contributionHistory(db,personId,limit){
   SELECT 'referral','Approved referral',created_at,NULL FROM hub_referrals WHERE referrer_id=$1 AND status<>'rejected'
  ) contributions ORDER BY at DESC,kind,title LIMIT $2`,[personId,limit]);
 }
+function membershipChanges(body){
+ const rawDate=body?.member_since;
+ const date=rawDate===undefined||rawDate===''?null:isoDate(rawDate,'membership start date');
+ const recognition=Object.hasOwn(body||{},'recognition_note')?field(body.recognition_note,'a recognition note',400):null;
+ if(!date&&recognition===null)throw problem('Enter a membership start date or recognition note.');
+ if(date&&date>new Date().toISOString().slice(0,10))throw problem('The membership start date cannot be in the future.');
+ return {date,recognition};
+}
+async function saveMembershipDetails(db,id,{date,recognition},actor,recordActivity){
+ const {rows:[person]}=await db.query('UPDATE people SET member_since=COALESCE($2,member_since) WHERE id=$1 AND is_active RETURNING name',[id,date]);
+ if(!person)throw problem('Active member not found.',404);
+ if(recognition!==null)await db.query(`INSERT INTO hub_profiles(person_id,recognition_note) VALUES($1,$2)
+  ON CONFLICT(person_id) DO UPDATE SET recognition_note=EXCLUDED.recognition_note`,[id,recognition]);
+ await recordActivity(db,actor,'membership_profile_updated',person.name);
+}
 function registerMemberProfile(app, {pool, session, requireMember, requireAdmin, safeId, signingKey, recordActivity}) {
  const member = [session,requireMember];
  const manager = [...member,requireManager('membership')];
@@ -250,22 +265,18 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
    WHERE p.is_active AND position(lower($1) in lower(p.name))>0 ORDER BY p.name LIMIT 20`,[query]);
   res.json({items:rows});
  });
+ app.get('/api/hub/members/:id', ...manager, async(req,res)=>{
+  const id=requiredId(req.params.id,safeId);
+  const {rows:[item]}=await pool.query(`SELECT p.id::text,p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,
+   COALESCE(h.recognition_note,'') AS recognition_note FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id
+   WHERE p.id=$1 AND p.is_active`,[id]);
+  if(!item)throw problem('Active member not found.',404);
+  res.json(item);
+ });
  app.patch('/api/hub/members/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
-  const rawDate = req.body?.member_since;
-  const date = rawDate === undefined || rawDate === '' ? null : isoDate(rawDate,'membership start date');
-  const recognition = Object.hasOwn(req.body || {},'recognition_note') ? field(req.body.recognition_note,'a recognition note',400) : null;
-  if (!date && recognition === null) throw problem('Enter a membership start date or recognition note.');
-  if (date && date > new Date().toISOString().slice(0,10)) throw problem('The membership start date cannot be in the future.');
-  await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[person]} = await db.query('UPDATE people SET member_since=COALESCE($2,member_since) WHERE id=$1 AND is_active RETURNING name',[id,date]);
-   if (!person) throw problem('Active member not found.',404);
-   if (recognition !== null) {
-    await db.query(`INSERT INTO hub_profiles(person_id,recognition_note) VALUES($1,$2)
-     ON CONFLICT(person_id) DO UPDATE SET recognition_note=EXCLUDED.recognition_note`,[id,recognition]);
-   }
-   await recordActivity(db,actor,'membership_profile_updated',person.name);
-  },'membership');
+  const changes=membershipChanges(req.body);
+  await transaction(pool,req.user,(db,actor)=>saveMembershipDetails(db,id,changes,actor,recordActivity),'membership');
   res.json({ok:true});
  });
  app.get('/api/hub/recruitment', ...member, async (req,res) => {
@@ -367,4 +378,4 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
  app.patch('/api/hub/recruitment/campaigns/:id', ...manager, saveCampaign);
 }
 
-module.exports = {schema,registerMemberProfile,cardToken,verifyCard,onboardingSteps,recordActivationReferral};
+module.exports = {schema,registerMemberProfile,cardToken,verifyCard,onboardingSteps,recordActivationReferral,membershipChanges,saveMembershipDetails};

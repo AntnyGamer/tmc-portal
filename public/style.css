@@ -22,6 +22,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-details summary .muted{float:right;font-size:11px;font-weight:400}
 .person-details[open] summary{margin-bottom:12px}
 .person-details-content{display:grid;gap:12px}
+.person-account-fields{display:contents}
 .person-name-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .person-name-fields>div{min-width:0;display:flex;flex-direction:column;gap:6px}
 .person-name-fields input{min-width:0;width:100%;box-sizing:border-box}
@@ -411,12 +412,11 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-form {margin:10px 0;font-size:13px}
 .hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
-.hub-member-suggestions,.hub-location-suggestions {border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden}
-#hubMemberSuggestions,#hubLocationSuggestions {max-height:240px;overflow:auto;overscroll-behavior:contain}
-#hubMemberSuggestions button,#hubLocationSuggestions button {display:block;width:100%;min-height:42px;text-align:left;padding:10px 12px;background:transparent;color:inherit;border:0;border-radius:0}
-#hubMemberSuggestions button+button,#hubLocationSuggestions button+button {border-top:1px solid var(--portal-line,var(--hub-border))}
-#hubMemberSuggestions button:is(:hover,[aria-selected=true]),#hubLocationSuggestions button:is(:hover,[aria-selected=true]) {background:var(--portal-soft,var(--hub-soft));color:var(--portal-accent,var(--hub-accent))}
-#hubMemberSuggestions small {color:var(--portal-muted,var(--hub-muted))}
+.hub-location-suggestions {border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden}
+#hubLocationSuggestions {max-height:240px;overflow:auto;overscroll-behavior:contain}
+#hubLocationSuggestions button {display:block;width:100%;min-height:42px;text-align:left;padding:10px 12px;background:transparent;color:inherit;border:0;border-radius:0}
+#hubLocationSuggestions button+button {border-top:1px solid var(--portal-line,var(--hub-border))}
+#hubLocationSuggestions button:is(:hover,[aria-selected=true]) {background:var(--portal-soft,var(--hub-soft));color:var(--portal-accent,var(--hub-accent))}
 .hub-member-search-status {margin:0;padding:10px 12px}
 .hub-member-search-status:empty {display:none}
 .hub-location-field {position:relative;min-width:0}

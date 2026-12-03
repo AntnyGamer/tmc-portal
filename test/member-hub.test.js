@@ -177,6 +177,34 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('applications','admin')).status,404);
  });
 
+ await t.test('membership editor protects private fields and combines administrator changes atomically',async()=>{
+  assert.equal((await hub('members/4')).status,401);
+  for(const account of ['member','peer','events','volunteer','engagement'])assert.equal((await hub('members/4',account)).status,403);
+  const original=(await hub('members/4','membership')).body;
+  assert.deepEqual(Object.keys(original).sort(),['id','member_since','name','recognition_note']);
+  assert.equal(original.name,'Member A');
+  assert.equal((await hub('members/4','admin')).body.id,'4');
+  assert.equal((await hub('members/999','membership')).status,404);
+  const body={name:'Member A Edited',roles:[],is_admin:false,portal_type:'other',other_label:'member',participation_mode:null,membership:{member_since:'2026-01-01',recognition_note:'Private test recognition'}};
+  assert.equal((await call('/api/people/4','membership','PATCH',body)).status,403);
+  assert.equal((await call('/api/people/4','admin','PATCH',{...body,membership:{member_since:'2099-01-01'}})).status,400);
+  assert.deepEqual((await hub('members/4','admin')).body,original);
+  assert.equal((await call('/api/people/4','admin','PATCH',body)).status,200);
+  assert.deepEqual((await hub('members/4','membership')).body,{id:'4',name:body.name,...body.membership});
+  assert.equal((await hub('members/4','membership','PATCH',{recognition_note:'',name:'Unauthorized rename',is_admin:true})).status,200);
+  assert.equal((await hub('members/4','admin')).body.name,body.name);
+  assert.equal((await hub('members/4','admin')).body.recognition_note,'');
+  const {rows:[person]}=await database.query('SELECT is_admin FROM people WHERE id=4');
+  assert.equal(person.is_admin,false);
+  await database.query('UPDATE people SET is_active=false WHERE id=4');
+  try{
+   assert.equal((await hub('members/4','membership')).status,404);
+   assert.equal((await call('/api/people/4','admin','PATCH',{...body,name:'Must roll back'})).status,404);
+   assert.equal((await database.query('SELECT name FROM people WHERE id=4')).rows[0].name,body.name);
+  }finally{await database.query('UPDATE people SET is_active=true WHERE id=4');}
+  assert.equal((await call('/api/people/4','admin','PATCH',{...body,name:original.name,membership:{member_since:original.member_since,recognition_note:original.recognition_note}})).status,200);
+ });
+
  await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
   const previousId=process.env.GOOGLE_CALENDAR_ID,previousCredentials=process.env.GOOGLE_CALENDAR_CREDENTIALS;
   process.env.GOOGLE_CALENDAR_ID='test@group.calendar.google.com';

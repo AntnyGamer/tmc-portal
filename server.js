@@ -15,7 +15,7 @@ const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./sr
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage,withTransaction}=require('./src/portal/member-hub-common');
-const {recordActivationReferral}=require('./src/portal/member-profile');
+const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
 const {schema:WIX_MEMBERSHIP_SCHEMA}=require('./src/portal/wix-membership-sync');
 const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
@@ -793,6 +793,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
  if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
  if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
+ const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
  const result=await adminWrite(req.user,async client=>{
@@ -824,6 +825,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
   if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
+  if(membership)await saveMembershipDetails(client,id,membership,req.user,recordActivity);
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
