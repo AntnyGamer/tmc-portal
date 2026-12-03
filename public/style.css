@@ -1082,3 +1082,7 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .settings-group h3{font-size:16px;margin:0 0 3px}
 .settings-group .settings-link{margin:0}
 .settings-group .form-actions{justify-content:flex-start}
+
+.sign-in-service-status{align-self:center;margin-top:0;text-decoration:underline;animation:sign-in-status-reveal .25s ease-out}
+@keyframes sign-in-status-reveal{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.sign-in-service-status{animation:none}}

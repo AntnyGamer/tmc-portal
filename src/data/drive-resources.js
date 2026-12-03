@@ -269,8 +269,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    for(const file of data.files){
     const index=names.indexOf(file?.name);
     if(index<0||found[index]||file.mimeType!==types[index]||
-     file.parents?.length!==1||file.parents[0]!==parent||
-     !validId(file.id)||!Number.isFinite(Number(file.size))||Number(file.size)<=0)continue;
+     file.parents?.length!==1||file.parents[0]!==parent||!validId(file.id))continue;
+    const size=Number(file.size);
+    if(!Number.isFinite(size)||size<=0)continue;
     found[index]=safeFile(file);
    }
    pageToken=data.nextPageToken||null;
@@ -429,7 +430,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   // For raster images, serve the verified file itself as a last resort,
   // without exposing private Google URLs to the browser.
   const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
-  const video=isVideo(meta);
+  const video=isVideo(meta),size=Number(meta.size);
   const original=async()=>{
    if(video){
     const poster=await findVideoAsset(meta,'jpg');
@@ -441,7 +442,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     }
     return {stream:response.data,mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES};
    }
-   if(!image||Number(meta.size)>MAX_ORIGINAL_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
+   if(!image||size>MAX_ORIGINAL_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
    const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
     params:{alt:'media'},responseType:'stream'});
    // Google Drive sometimes responds with application/octet-stream (or omits
@@ -484,7 +485,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   // Drive-generated thumbnails may flatten a PNG or WebP's transparent
   // pixels against white. Prefer verified original bytes so alpha survives.
   // The existing 25 MB image limit avoids turning huge files into thumbnails.
-  if(['image/png','image/webp'].includes(meta.mimeType)&&Number(meta.size)>0&&Number(meta.size)<=MAX_ORIGINAL_THUMBNAIL_BYTES)
+  if(['image/png','image/webp'].includes(meta.mimeType)&&size>0&&size<=MAX_ORIGINAL_THUMBNAIL_BYTES)
    return original();
   if(!meta.thumbnailLink)return original();
   let url;

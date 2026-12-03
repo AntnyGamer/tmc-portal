@@ -1,3 +1,5 @@
+import {configuredWorkerOrigin,isVideoMime} from './shared.mjs';
+
 const BASE_HEADERS={
  'Cache-Control':'private, no-store, max-age=0',
  'Referrer-Policy':'no-referrer',
@@ -40,23 +42,26 @@ function filenameHeader(name,mode){
  return (mode==='download'?'attachment':'inline')+"; filename*=UTF-8''"+
   encodeURIComponent(safe).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 }
-function origin(raw){
- try{
-  const url=new URL(raw);
-  return url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/'?url.origin:null;
- }catch{return null;}
+function configuredOrigin(env){
+ return configuredWorkerOrigin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN,env.VIDEO_WORKER_SHARED_SECRET);
 }
 async function handle(request,env){
  if(!['GET','HEAD'].includes(request.method))return response('Method not allowed.',405,{'Allow':'GET, HEAD'});
  const url=new URL(request.url);
+ if(url.pathname==='/health'){
+  const ok=Boolean(configuredOrigin(env));
+  return new Response(request.method==='HEAD'?null:JSON.stringify({ok}),{
+   status:ok?200:503,
+   headers:{...BASE_HEADERS,'Content-Type':'application/json; charset=utf-8'}
+  });
+ }
  const match=/^\/video\/([A-Za-z0-9_-]{10,120})$/.exec(url.pathname);
  const ticket=url.searchParams.get('ticket');
  const mode=url.searchParams.get('mode');
  if(!match||!ticket||ticket.length>2000||!['watch','download'].includes(mode)||url.searchParams.size!==2)
   return response('Invalid video link.',400);
- const base=origin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN);
- if(!base||!env.VIDEO_WORKER_SHARED_SECRET||env.VIDEO_WORKER_SHARED_SECRET.length<32)
-  return response('Video streaming is not configured.',503);
+ const base=configuredOrigin(env);
+ if(!base)return response('Video streaming is not configured.',503);
  // Range applies only to GET. Without a matching validator, If-Range must
  // fall back to a complete representation rather than splice changed bytes.
  const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
@@ -86,7 +91,7 @@ async function serveVideo(request,id,mode,grant){
  const rangeHeader=request.method==='GET'&&!request.headers.has('If-Range')?request.headers.get('Range'):null;
  if(rangeHeader&&rangeHeader.length>128)return response('Invalid byte range.',416);
  const size=Number(grant?.size),mime=grant?.mimeType,token=grant?.accessToken;
- if(!Number.isSafeInteger(size)||size<1||!['video/mp4','video/webm','video/quicktime'].includes(mime)||
+ if(!Number.isSafeInteger(size)||size<1||!isVideoMime(mime)||
   typeof token!=='string'||token.length<10)return response('Video authorization failed.',502);
  const parsed=parseRange(rangeHeader,size);
  if(!parsed)return response('Requested range is unavailable.',416,{'Content-Range':'bytes */'+size});

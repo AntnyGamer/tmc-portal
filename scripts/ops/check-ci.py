@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
@@ -55,7 +55,7 @@ def main():
         return 3
     except HTTPError as error:
         print("CI API HTTP error:", error.code, file=sys.stderr)
-    except (OSError, URLError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         print("CI verification failed; deployment blocked", file=sys.stderr)
     return 1
 

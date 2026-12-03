@@ -167,7 +167,11 @@ document.addEventListener('click',event=>{
 });
 
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
-let signInPeople=null,renderedSignInMatches=null;
+let signInPeople=null,renderedSignInMatches=null,failedSignIns=0;
+function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.add('hidden');}
+function signInControls(){
+ return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberSelect','memberNameRange','memberPassword','retryNames'].map($)];
+}
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
@@ -417,7 +421,8 @@ function clearPrivateData(){
  $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','memberSelect','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
- signInPeople=null;renderedSignInMatches=null;
+ signInPeople=null;renderedSignInMatches=null;resetSignInStatus();
+ for(const control of signInControls())control.disabled=false;
  $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
@@ -444,6 +449,7 @@ function screen(stage){
  toggleAccountMenu(false);
  const firstPersonalLogin=isSignedInStage(stage)&&!authenticated();
  if(stage==='locked'||(authenticated()&&!isSignedInStage(stage)))clearPrivateData();
+ if(firstPersonalLogin)resetSignInStatus();
  state.stage=stage;
  if(firstPersonalLogin){state.mineOnly=stage==='member';state.view='current';state.overdueOnly=false;state.upcomingOnly=false;}
  for(const name of ['loading','login','identity','activation','app'])$(name).classList.add('hidden');
@@ -1147,7 +1153,7 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('memberNameRange').focus();void loadNames();
 });
 $('memberNameRange').addEventListener('change',renderSignInNames);
-$('memberSelect').addEventListener('change',()=>{setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
+$('memberSelect').addEventListener('change',()=>{$('memberPassword').value='';setPasswordVisible($('memberPassword'),false);updateActivationPrompt();$('memberError').textContent='';});
 $('retryNames').addEventListener('click',loadNames);
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;
@@ -1198,15 +1204,30 @@ $('memberForm').addEventListener('submit',async event=>{
  const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
  const personId=$('memberSelect').value;
  if(button.disabled||state.stage!=='identity'||!personId)return;
- button.disabled=true;$('identityBack').disabled=true;$('showActivation').disabled=true;
+ const version=sessionVersion,controls=signInControls(),disabled=controls.map(control=>control.disabled);
+ let rejected=false;
+ for(const control of controls)control.disabled=true;
  $('memberError').textContent='';
  try{
-  await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
-  $('memberPassword').value='';await refreshSession();
+  try{
+   await api('/api/member',{method:'POST',body:JSON.stringify({entry_type:state.gateType,person_id:personId,password:$('memberPassword').value})});
+  }catch(error){
+   if(error.status===401&&version===sessionVersion&&state.stage==='identity'){
+    if(++failedSignIns>=3)$('signInServiceStatus').classList.remove('hidden');
+    $('memberPassword').value='';rejected=true;
+   }
+   throw error;
+  }
+  resetSignInStatus();$('memberPassword').value='';await refreshSession();
   if(!authenticated())throw Error('Personal sign-in did not establish a session.');
   await reload();
- }catch(error){showError('memberError',error);}
- finally{button.disabled=false;$('identityBack').disabled=false;$('showActivation').disabled=false;}
+ }catch(error){if(version===sessionVersion)showError('memberError',error);}
+ finally{
+  if(version===sessionVersion){
+   controls.forEach((control,index)=>{control.disabled=disabled[index];});
+   if(rejected&&state.stage==='identity')$('memberPassword').focus();
+  }
+ }
 });
 for(const [button,target] of [
  ['profileEditSettings','openSettings'],['profileAnnouncements','shortcutUpdates'],

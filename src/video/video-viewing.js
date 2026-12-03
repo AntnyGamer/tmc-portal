@@ -95,7 +95,7 @@ function createVideoViewRegistry(){
  // Queued work is useful only while at least one unexpired viewer remains.
  function hasViewers(idKey){
   const slot=entries.get(idKey),now=Date.now();
-  return Boolean(slot&&[...slot.viewers.values()].some(expiry=>expiry>now));
+  return slot?.viewers.values().some(expiry=>expiry>now)??false;
  }
  function isActive(scope,id,checksum){
   const slot=entries.get(key(scope,id,checksum));
