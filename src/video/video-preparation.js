@@ -2,13 +2,14 @@
 const {spawn}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {createWriteStream}=require('node:fs');
-const {mkdtemp,rm}=require('node:fs/promises');
+const {mkdtemp,rm,stat,statfs}=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 
 const MAX_SOURCE_BYTES=2*1024**3;
+const MAX_PREVIEW_BYTES=4*1024**3;
 const PREPARATION_TIMEOUT=20*60_000;
 const RETRY_DELAY=60_000;
 // Bound encoder parallelism to the available CPUs; keep the single-job queue.
@@ -19,8 +20,10 @@ function ffmpeg(args,signal){
   const child=spawn('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-n',...args],{
    signal,windowsHide:true,stdio:'ignore'
   });
-  child.once('error',reject);
-  child.once('close',code=>code===0?resolve():reject(Error('FFmpeg could not prepare a playable video.')));
+  let failure;
+  child.once('error',error=>{failure=error;});
+  // Wait for actual process closure before deleting its temporary files.
+  child.once('close',code=>failure?reject(failure):code===0?resolve():reject(Error('FFmpeg could not prepare a playable video.')));
  });
 }
 
@@ -29,7 +32,7 @@ function extractPoster(input,poster,signal){
   '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
 }
 
-async function prepareVideo(source,{download,publish,workspace=os.tmpdir()}){
+async function prepareVideo(source,{download,publish,workspace=os.tmpdir(),maxOutputBytes=MAX_PREVIEW_BYTES}){
  const directory=await mkdtemp(path.join(workspace,'tmc-video-'));
  const input=path.join(directory,'original'),video=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
  const signal=AbortSignal.timeout(PREPARATION_TIMEOUT);
@@ -46,11 +49,30 @@ async function prepareVideo(source,{download,publish,workspace=os.tmpdir()}){
    throw Error('The original video changed during preparation.');
   const downloaded=performance.now();
   const inputFormat=source.mimeType==='video/webm'?['-f','matroska']:['-f','mov','-enable_drefs','0'];
-  await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1',...inputFormat,'-threads','1','-i',input,
+  // Stop an unexpectedly large encode instead of publishing a truncated MP4
+  // or letting it consume the disk needed by the rest of the portal.
+  const capacity=new AbortController();
+  let checking=false;
+  const checkSpace=async()=>{
+   if(checking)return;
+   checking=true;
+   try{
+    const output=await stat(video).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    const disk=await statfs(directory);
+    if((output&&output.size>maxOutputBytes)||disk.bavail*disk.bsize<1024**3)
+     capacity.abort();
+   }catch{capacity.abort();}
+   finally{checking=false;}
+  };
+  const watchdog=setInterval(()=>{void checkSpace();},1000);
+  try{
+   await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1',...inputFormat,'-threads','1','-i',input,
    '-map','0:v:0','-map','0:a:0?',
    '-vf','scale=w=min(iw\\,1280):h=min(ih\\,1280):force_original_aspect_ratio=decrease:force_divisible_by=2',
    '-c:v','libx264','-threads',ENCODER_THREADS,'-preset','veryfast','-crf','21','-fpsmax','30','-maxrate','2500k','-bufsize','5M','-pix_fmt','yuv420p',
-   '-c:a','aac','-b:a','128k','-movflags','+faststart',video],signal);
+   '-c:a','aac','-b:a','128k','-movflags','+faststart',video],AbortSignal.any([signal,capacity.signal]));
+  }finally{clearInterval(watchdog);}
+  if((await stat(video)).size>maxOutputBytes)throw Error('The playable video exceeds temporary storage capacity.');
   const encoded=performance.now();
   const playablePath=await publish(video,'mp4',signal)||video;
   const published=performance.now();
@@ -114,4 +136,4 @@ function createVideoPreparationQueue(){
  };
 }
 
-module.exports={MAX_SOURCE_BYTES,prepareVideo,preparePoster,createVideoPreparationQueue};
+module.exports={MAX_SOURCE_BYTES,MAX_PREVIEW_BYTES,prepareVideo,preparePoster,createVideoPreparationQueue};
