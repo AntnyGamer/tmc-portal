@@ -54,7 +54,7 @@ function settings(){
  const readKey=live&&reviewConfig().readKey;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
  const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&readKey&&emailAvailable());
- return {secret,siteKey,wixKey,readKey,review:live,requested,enabled};
+ return {secret,siteKey,wixKey,readKey,review:live,enabled};
 }
 
 function parseApplication(body,now=new Date()){

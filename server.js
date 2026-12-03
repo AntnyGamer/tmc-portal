@@ -675,56 +675,43 @@ app.post('/api/account/password',session,requireMember,throttle('password-change
  if(!account||account.credential_version!==req.user.version)return res.status(401).json({error:'Session expired.'});
  if(!await verifyPassword(currentPassword,account.password_hash))return res.status(403).json({error:'Incorrect personal password.'});
  const hash=await encodePassword(newPassword);
- const client=await pool.connect();
- let updated=false;
- try{
-  await client.query('BEGIN');
+ const updated=await withTransaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const result=await client.query(`UPDATE people SET password_hash=$2,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL WHERE id=$1 AND is_active=TRUE AND credential_version=$3
    AND password_hash=$4 AND EXISTS(SELECT 1 FROM portal_sessions WHERE id=$5 AND person_id=$1 AND expires_at>NOW())
    RETURNING name`,[req.user.personId,hash,req.user.version,account.password_hash,req.user.sid]);
-  if(result.rowCount){
-   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
-   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
-   await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
-   updated=true;
-  }
-  await client.query('COMMIT');
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  if(!result.rowCount)return false;
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+  await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
+  return true;
+ });
  if(!updated)return res.status(401).json({error:'Session expired. Sign in again.'});
  correctLogin(req);clearSession(res);res.json({ok:true});
 }catch(error){next(error);}});
 app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res,next)=>{try{
  if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
- const client=await pool.connect();
- let response;
- try{
-  await client.query('BEGIN');
+ const response=await withTransaction(pool,async client=>{
   // Match administrator changes, preventing two admins from retiring together.
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
   const {rows}=await client.query('SELECT name,is_admin,is_active,password_hash FROM people WHERE id=$1 FOR UPDATE',[req.user.personId]);
   const account=rows[0];
-  if(!account?.is_active)response={status:401,error:'Account is no longer active.'};
-  else if(!await verifyPassword(req.body.password,account.password_hash))response={status:403,error:'Incorrect personal password.'};
-  else{
-   if(account.is_admin){
-    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
-    if(!other.rowCount)response={status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
-   }
-   if(!response){
-    await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
-      email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
-      activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
-      WHERE id=$1`,[req.user.personId]);
-    await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
-    await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
-    await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
-   }
+  if(!account?.is_active)return {status:401,error:'Account is no longer active.'};
+  if(!await verifyPassword(req.body.password,account.password_hash))return {status:403,error:'Incorrect personal password.'};
+  if(account.is_admin){
+   const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
+   if(!other.rowCount)return {status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
   }
-  await client.query('COMMIT');
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
+    email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
+    activation_hash=NULL,activation_expires_at=NULL,credential_version=credential_version+1
+    WHERE id=$1`,[req.user.personId]);
+  await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
+  await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
+ });
  if(response)return res.status(response.status).json({error:response.error});
  correctLogin(req);
  clearSession(res);
@@ -904,14 +891,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
   }
   return rows[0];
  };
- let person;
- const db=await pool.connect();
- try{
-  await db.query('BEGIN');
-  person=await activate(db);
-  await db.query('COMMIT');
- }catch(error){await db.query('ROLLBACK');throw error;}
- finally{db.release();}
+ const person=await withTransaction(pool,activate);
  if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also select your account from the name list.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);

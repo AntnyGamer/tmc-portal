@@ -151,8 +151,10 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
    ORDER BY run_at,application_id,(kind='contact'),kind LIMIT 1 FOR UPDATE SKIP LOCKED
   ), claimed AS (
    UPDATE membership_delivery j SET claimed_until=NOW()+INTERVAL '90 seconds',attempts=j.attempts+1
-   FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind RETURNING j.*
-  ) SELECT a.*,c.kind,c.generation,c.attempts,p.activation_expires_at,p.is_active AS person_active,
+   FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind
+   RETURNING j.application_id,j.kind,j.generation,j.attempts
+  ) SELECT a.id,a.email,a.details,a.status,a.submitted_at,a.verify_expires_at,a.verified_at,a.person_id,a.wix_contact_id,
+    c.kind,c.generation,c.attempts,p.activation_expires_at,p.is_active AS person_active,
     p.email_address AS person_email,p.password_hash IS NOT NULL AS activated,p.activation_hash
    FROM claimed c JOIN membership_applications a ON a.id=c.application_id LEFT JOIN people p ON p.id=a.person_id`,
   [Boolean(wixKey&&readKey),Boolean(deliver)]);

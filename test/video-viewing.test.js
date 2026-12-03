@@ -2,10 +2,11 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createVideoViewRegistry}=require('../src/video/video-viewing');
-const {createVideoPreparationQueue,preparePoster}=require('../src/video/video-preparation');
+const {createVideoPreparationQueue,prepareVideo}=require('../src/video/video-preparation');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {mkdtemp,readFile,rm}=require('node:fs/promises');
 const {Readable}=require('node:stream');
+const {createHash}=require('node:crypto');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 
@@ -77,26 +78,28 @@ test('video conversion queue limits per-user concurrency and total pending jobs'
  await tick();
 });
 
-test('missing video posters can be regenerated from the existing playable copy', {
+test('video preparation publishes a playable copy and JPEG poster', {
  skip:spawnSync('ffmpeg',['-version'],{stdio:'ignore'}).status!==0
 },async()=>{
- const directory=await mkdtemp(join(tmpdir(),'tmc-poster-retry-test-'));
+ const directory=await mkdtemp(join(tmpdir(),'tmc-video-preparation-test-'));
  try{
-  const input=join(directory,'playback.mp4');
+  const input=join(directory,'original.mp4');
   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=64x48:r=10',
    '-t','1','-c:v','libx264','-threads','1',input]);
   const bytes=await readFile(input);
-  let published=false;
-  await preparePoster({size:bytes.length},{
+  const published=[];
+  await prepareVideo({size:bytes.length,mimeType:'video/mp4',md5Checksum:createHash('md5').update(bytes).digest('hex')},{
+   workspace:directory,
    download:async()=>Readable.toWeb(Readable.from([bytes])),
    publish:async(path,extension)=>{
-    assert.equal(extension,'jpg');
-    const image=await readFile(path);
-    assert.equal(image.subarray(0,2).toString('hex'),'ffd8');
-    published=true;
+    const content=await readFile(path);
+    if(extension==='mp4')assert.equal(content.subarray(4,8).toString(),'ftyp');
+    else{assert.equal(extension,'jpg');assert.equal(content.subarray(0,2).toString('hex'),'ffd8');}
+    published.push(extension);
+    return path;
    }
   });
-  assert.equal(published,true);
+  assert.deepEqual(published,['mp4','jpg']);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 

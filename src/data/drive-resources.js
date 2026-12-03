@@ -330,10 +330,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    offset=next;
   }
  }
- async function readFileChunk(input,chunk,offset){
-  const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
-  if(bytesRead!==chunk.length)throw failure('The file could not be read.');
- }
  async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes}){
   async function currentSource(){
    const source=await checkedMetadata(original.id,',md5Checksum');
@@ -517,7 +513,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   try{
    const {size}=await input.stat();
    checkUploadSize(size,maxBytes);
-   const readChunk=(chunk,offset)=>readFileChunk(input,chunk,offset);
+   const readChunk=async(chunk,offset)=>{
+    const {bytesRead}=await input.read(chunk,0,chunk.length,offset);
+    if(bytesRead!==chunk.length)throw failure('The file could not be read.');
+   };
    if(metadata.mimeType.startsWith('video/')){
     const header=Buffer.alloc(Math.min(size,4096));
     await readChunk(header,0);
