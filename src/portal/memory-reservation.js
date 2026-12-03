@@ -77,7 +77,7 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
     child=null;reserved=0;retryAt=now()+5*60_000;
    };
    worker.once('exit',reset);
-   worker.once('error',reset);
+   worker.once('error',()=>{try{worker.kill('SIGKILL');}catch{}reset();});
   }catch{retryAt=now()+5*60_000;}
  }
  function release(){
@@ -92,7 +92,7 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
  function snapshot(){
   const available=supported();
   return {supported:available,enabled,reservedBytes:reserved,targetPercent:30,maxBytes:MAX,
-   state:!enabled?'Off':!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
+   state:!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
  }
  return {setEnabled,tick,snapshot,stop(){stopped=true;enabled=false;release();}};
 }
