@@ -937,7 +937,7 @@ function render(){
   const tasks=state.overdueOnly?tasksFor(p,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p,state.view);
   const collapsed=!profileOnly&&collapsedAssignments.has(String(p.id));
   const toggle=!profileOnly&&tasks.length?`<button type="button" class="inline-button assignment-collapse" data-action="toggleassignments" data-id="${p.id}" aria-controls="person-assignments-${p.id}" aria-expanded="${!collapsed}" aria-label="${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} for ${escapeHtml(p.name)}">${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'} ${controlIcon('right')}</button>`:'';
-  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${state.admin?'<button type="button" class="person-dashboard-link" data-action="memberdashboard" data-id="'+escapeHtml(p.id)+'" aria-label="View dashboard for '+escapeHtml(p.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+escapeHtml(p.name)+'</button>':escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button>`:''}</div>`:''}</div>
+  return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${state.admin&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${state.admin||toggle?`<div class="person-actions">${toggle}${state.admin?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button>`:''}</div>`:''}</div>
  ${tasks.length?`<ul id="person-assignments-${p.id}" class="task-list${collapsed?' hidden':''}">${tasks.map(t=>taskRow(t,p,isOverdue)).join('')}</ul>`:`<p class="empty portal-empty-state">No ${state.view} assignments</p>`}</section>`;
  }).join(''):`<p class="no-people${emptyPeopleMessage==='Loading tasks…'?'':' portal-empty-state'}">${emptyPeopleMessage}</p>`;
  if(histories.size){
@@ -2615,7 +2615,7 @@ $('leaders').addEventListener('change',async event=>{
  }catch(error){if(version===sessionVersion){select.value=t.response_status||'accepted';notice(error.message);}}
  finally{finishTaskAction(id,version);}
 });
-$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='toggleassignments'&&authenticated())return setPersonAssignmentsCollapsed(id,b.getAttribute('aria-expanded')==='true');if(action==='memberdashboard'&&state.admin)return openAdminMemberDashboard(id);if(action==='newtask'&&state.admin)return openTask(null,id);const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
+$('leaders').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const {id,action}=b.dataset;if(action==='toggleassignments'&&authenticated())return setPersonAssignmentsCollapsed(id,b.getAttribute('aria-expanded')==='true');if(action==='newtask'&&state.admin)return openTask(null,id);const t=state.tasks.find(t=>same(t.id,id));if(!t)return;if(action==='edit'&&state.admin)return openTask(t);
  if(action==='progress')return openProgress(t);
  if(action==='response-note'){
   if(!same(t.person_id,state.personId)||taskActions.has(String(t.id)))return;
@@ -3190,7 +3190,7 @@ async function loadAdminContributionHistory(){
 function openAdminMemberDashboard(id){
  if(!state.admin||!authenticated()||adminDashboard.open)return;
  const person=state.people.find(p=>same(p.id,id));
- if(!person){notice('This person is unavailable in Assignments. Refresh the portal and try again.');return;}
+ if(!person){notice('This account is unavailable. Refresh the portal and try again.');return;}
  adminDashboardPerson=person.id;adminDashboardTrigger=document.activeElement;
  $('adminMemberHeading').textContent=person.name+' — dashboard';
  adminDashboard.showModal();renderAdminMemberSummary();$('adminMemberHeading').focus({preventScroll:true});
@@ -3202,7 +3202,7 @@ adminDashboard.addEventListener('close',()=>{
  clearAdminMemberDashboard();
  if(document.querySelector(portalModalSelector))return;
  if(trigger?.isConnected){trigger.focus();return;}
- const replacement=Array.from($('leaders').querySelectorAll('[data-action=memberdashboard]')).find(button=>same(button.dataset.id,id));
+ const replacement=Array.from(document.querySelectorAll('[data-hub=roster-dashboard]')).find(button=>same(button.dataset.item,id));
  replacement?.focus();
 });
 for(const [id,action] of [

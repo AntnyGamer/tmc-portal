@@ -1207,7 +1207,8 @@
    const role=item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':item.other_label==='volunteer'?'Volunteer':'Member';
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=state.admin?iconButton('roster-edit','Edit '+item.name,'edit',item.id):'';
-   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name"><strong>'+esc(item.name)+'</strong><span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
+   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+'<span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   return '<div class="hub-roster-toolbar"><label class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"></label><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
@@ -1413,14 +1414,14 @@
  }
 
  async function action({hub:code,item:id,value},target) {
-  if(view==='roster'&&state.admin&&['roster-add','roster-edit'].includes(code)){
+  if(view==='roster'&&state.admin&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
    if(code==='roster-add')return openPerson();
    if(![...(data?.items||[]),...(data?.otherAccounts||[])].some(p=>same(p.id,id)))return;
    const version=sessionVersion,token=revision;
    let person=state.people.find(p=>same(p.id,id));
    if(!person){await reload();if(!state.admin||!fresh(token,version)||view!=='roster')return;person=state.people.find(p=>same(p.id,id));}
    if(!person)throw Error('This account is unavailable. Refresh the roster.');
-   return openPerson(person);
+   return code==='roster-dashboard'?openAdminMemberDashboard(person.id):openPerson(person);
   }
   if (code==='participation-preferences') return open('onboarding','',false,true);
   if(code==='event-recap'&&validId(id)&&view==='events'&&data?.canManage){

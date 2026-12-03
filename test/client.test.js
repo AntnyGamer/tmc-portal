@@ -4732,6 +4732,7 @@ test('member roster is accessible to membership managers and search filters visi
  assert.equal(nav.closest('[data-management-group]').nextElementSibling.hasAttribute('data-membership-group'),true);
  content.querySelector('[data-hub=roster-add]').click();assert.equal(p.$('personDialog').open,true);p.$('personDialog').close();
  content.querySelector('[data-hub=roster-edit][data-item="2"]').click();assert.equal(p.$('personId').value,'2');p.$('personDialog').close();
+ content.querySelector('[data-hub=roster-dashboard][data-item="2"]').click();assert.equal(p.$('adminMemberDashboard').open,true);assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);p.$('adminMemberDashboard').close();
  assert.equal(content.querySelector('.hub-roster-date time').getAttribute('datetime'),'2026-01-01');
  assert.match(content.querySelector('.hub-roster-date').textContent,/Not recorded/);
  assert.match(content.querySelectorAll('[data-roster-member]')[1].textContent,/Remote · Awaiting activation/);
@@ -4759,6 +4760,7 @@ test('member roster is accessible to membership managers and search filters visi
  nav.click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub=roster-add]'),null);
  assert.equal(content.querySelector('[data-hub=roster-edit]'),null);
+ assert.equal(content.querySelector('[data-hub=roster-dashboard]'),null);
 });
 
 test('roster account edits refresh the list and preserve search including inactive volunteers',async t=>{
@@ -5123,12 +5125,15 @@ test('retrying an event edit retains the expanded editor',async t=>{
  assert.equal(requests,2);assert.equal(p.$('hubDialogContent').querySelector('.hub-edit-event').open,true);
 });
 
-test('admins can open another member dashboard without switching identity',async t=>{
- const p=await portal(t);p.activate();
+test('admins can open another member dashboard from the roster without switching identity',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[{id:'2',name:'Synthetic Member',roles:[],portal_type:'other'}]}):undefined,{withHub:true});p.activate();
  p.client.state.tasks=[{id:'101',person_id:'1',title:'Private admin task',status:'current'},{id:'102',person_id:'2',title:'Member current task',status:'current',goal_count:3,progress_count:1},{id:'103',person_id:'2',title:'Member future task',status:'future'}];
  p.client.render();p.$('leaders').querySelector('[data-action="toggleassignments"][data-id="2"]').click();
  assert.equal(p.$('person-assignments-2').classList.contains('hidden'),true);
- p.$('leaders').querySelector('[data-action="memberdashboard"][data-id="2"]').click();
+ assert.equal(p.$('leaders').querySelector('[data-action="memberdashboard"]'),null);
+ assert.equal(p.$('leaders').querySelector('[data-person-id="2"] h2 button'),null);
+ p.w.document.querySelector('[data-page-link=roster]').click();await turn();await turn();
+ p.$('hubDialogContent').querySelector('[data-hub=roster-dashboard][data-item="2"]').click();
  assert.equal(p.$('adminMemberDashboard').open,true);
  assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);
  assert.match(p.$('adminMemberBody').textContent,/Member current task/);
