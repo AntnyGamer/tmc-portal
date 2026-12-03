@@ -366,7 +366,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
    publish:async(localPath,extension,signal)=>{
     await currentSource();
-    await publish(localPath,extension,signal);
+    return publish(localPath,extension,signal);
    }
   });
  }
