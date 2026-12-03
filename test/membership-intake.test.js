@@ -53,6 +53,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(posted.email,'example@example.invalid');
  assert.equal(posted.details.referral,'ABCDEFGH');
  assert.equal(posted.details.newsletter,true);
+ assert.equal(posted.details.privacyPolicyVersion,'2026-11-27');
  await intake.saveApplication(pool,posted);
  await intake.saveApplication(pool,intake.parseApplication({...candidate,reason:'A duplicate must not replace the first submission.'}));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);

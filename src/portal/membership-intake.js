@@ -8,6 +8,7 @@ const {reviewConfig,findWixMember}=require('./wix-applications');
 const APPLY='/api/public/membership-application';
 const CONFIRM='/membership-application/verify';
 const TERMS='2026-11-27';
+const PRIVACY_POLICY='2026-11-27';
 const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE_SIZE=10;
@@ -69,7 +70,7 @@ function parseApplication(body,now=new Date()){
  const address=field(body.address,'your address',500),reason=field(body.reason,'your reason for applying',4900,true);
  if((address+reason).includes('\0'))throw problem('Enter a valid address and reason.');
  return {email,details:{first,last,birthdate,phone,referral,address,reason,termsVersion:TERMS,
-  privacyAcknowledged:true,minor:birthdate>cutoff(18),newsletter:body.subscribe===true}};
+  privacyAcknowledged:true,privacyPolicyVersion:PRIVACY_POLICY,minor:birthdate>cutoff(18),newsletter:body.subscribe===true}};
 }
 
 function keyed(key,purpose,value){
@@ -138,7 +139,8 @@ async function listPortalApplications(pool,offset){
   const d=row.details;
   return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
    address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
-   consent:'Terms '+d.termsVersion+(d.minor?' · parental permission and media consent unverified':' · adult applicant'),
+   consent:'Terms '+d.termsVersion+(d.privacyPolicyVersion?' · Privacy Policy '+d.privacyPolicyVersion:'')+
+    (d.minor?' · parental permission and media consent unverified':' · adult applicant'),
    subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
  })};
 }
