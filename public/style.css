@@ -807,6 +807,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .hub-social-link span{margin-top:4px;font-size:12px}
 .hub-diagnostics-list{margin:0 0 12px;display:grid;gap:0}
 .hub-diagnostics-list>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--portal-line)}
+.hub-diagnostics-list>div:first-child{padding-top:6px}
 .hub-diagnostics-list dt{color:var(--portal-muted);font-size:13px}
 .hub-diagnostics-list dd{margin:0;overflow-wrap:anywhere;font-size:13px}
 
