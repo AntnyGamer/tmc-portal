@@ -6,7 +6,8 @@ const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
 const {processMembershipDelivery,syncContact}=require('../src/portal/membership-delivery');
-const {findWixMember}=require('../src/portal/wix-applications');
+const {approvedWixMembership,findWixMember}=require('../src/portal/wix-applications');
+const {schema:legacySchema}=require('../src/portal/wix-membership-sync');
 const SITE='https://www.themoralcoalition.org';
 const KEY='synthetic-membership-integration-secret';
 const CONTACT='d380eeac-cbb7-4828-a25f-e4bdf822ccfb';
@@ -47,6 +48,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT);
   ${intake.schema}
+  ${legacySchema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
  const posted=intake.parseApplication(candidate);
@@ -66,12 +68,23 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(application.details.reason,candidate.reason);
  const mails=[];
  await processMembershipDelivery(pool,{key:KEY,deliver:async()=>{throw Error('Synthetic provider outage');}});
- const {rows:[retry]}=await db.query("SELECT attempts,last_error,sent_at,run_at FROM membership_delivery WHERE kind='verify'");
+ const {rows:[retry]}=await db.query("SELECT attempts,last_error,sent_at,run_at,generation FROM membership_delivery WHERE kind='verify'");
  assert.equal(retry.attempts,1);
  assert.equal(retry.last_error,'delivery_failed');
  assert.equal(retry.sent_at,null);
  assert.ok(retry.run_at>Date.now());
- await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='verify'");
+ await db.query("UPDATE membership_delivery SET failed_at=NOW() WHERE kind='verify'");
+ const repeated=intake.parseApplication({...candidate,reason:'A retry must not replace the application.'});
+ await intake.saveApplication(pool,repeated);
+ const {rows:[recentFailure]}=await db.query("SELECT failed_at FROM membership_delivery WHERE kind='verify'");
+ assert.ok(recentFailure.failed_at);
+ await db.query("UPDATE membership_delivery SET failed_at=NOW()-INTERVAL '11 minutes' WHERE kind='verify'");
+ await intake.saveApplication(pool,repeated);
+ const {rows:[rescheduled]}=await db.query(`SELECT a.details,d.failed_at,d.generation FROM membership_delivery d
+  JOIN membership_applications a ON a.id=d.application_id WHERE d.kind='verify'`);
+ assert.equal(rescheduled.failed_at,null);
+ assert.equal(rescheduled.generation,retry.generation);
+ assert.equal(rescheduled.details.reason,candidate.reason);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,1);
  const token=intake.verificationToken(KEY,application.id,application.verify_expires_at);
@@ -81,8 +94,13 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
  const input={id:application.id,key:KEY,body:{decision:'approve'},user:{personId:null},
-  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{},findLegacy:async()=>false};
- await assert.rejects(intake.decidePortalApplication(pool,{...input,findLegacy:async()=>true}),{status:409});
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{},readLegacy:async()=>null};
+ const oldWixMember={id:'c2cea73c-e45e-4c8c-b272-29b388df24ee',contactId:CONTACT,loginEmail:'another@example.invalid'};
+ const wixLookup=(status)=>async(url,options)=>options.method==='POST'
+  ?ok({members:[{...oldWixMember,status}],metadata:{total:1}})
+  :ok({contact:{id:CONTACT,info:{extendedFields:{items:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':'ZBCDEFGH'}}}}});
+ for(const status of ['PENDING','BLOCKED'])
+  await assert.rejects(approvedWixMembership('read-only',oldWixMember.loginEmail,wixLookup(status)),{status:409});
  assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
  await assert.rejects(intake.decidePortalApplication(pool,input),{status:400});
@@ -106,7 +124,10 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await intake.saveApplication(pool,{email,details});
  const {rows:[sameName]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
  assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,sameName.id,sameName.verify_expires_at)),true);
- assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id})).status,200);
+ const readLegacy=email=>approvedWixMembership('read-only',email,wixLookup('APPROVED'));
+ assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id,readLegacy})).status,200);
+ const {rows:[restored]}=await db.query("SELECT legacy_wix_id,wix_contact_id,details->>'referral' AS referral FROM membership_applications WHERE id=$1",[sameName.id]);
+ assert.deepEqual(restored,{legacy_wix_id:oldWixMember.id,wix_contact_id:CONTACT,referral:'ZBCDEFGH'});
  const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
  assert.deepEqual(matching.rows.map(row=>row.email_address),[posted.email,email]);
  assert.equal(new Set(matching.rows.map(row=>row.id)).size,2);

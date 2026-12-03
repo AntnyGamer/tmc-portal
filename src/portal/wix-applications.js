@@ -45,14 +45,30 @@ async function checkApplicationAccess(key,request=fetch){
  if(!members.length)return 'Configured';
  await applicationContact(key,members[0],request);
 }
-async function findWixMember(key,email,request=fetch){
+async function matchingWixMembers(key,email,request){
  const {members,metadata}=await wixRequest(key,'/members/v1/members/query',{
   query:{filter:{loginEmail:{$eq:email}},paging:{limit:2,offset:0}},fieldsets:['EXTENDED']
  },request);
  if(!Array.isArray(members)||metadata?.total!==members.length||
   members.some(m=>typeof m.loginEmail!=='string'||m.loginEmail.trim().toLowerCase()!==email))
   throw problem('Wix could not verify whether this email has an existing membership.',503);
- return members.length>0;
+ return members;
+}
+async function findWixMember(key,email,request=fetch){
+ return (await matchingWixMembers(key,email,request)).length>0;
+}
+async function approvedWixMembership(key,email,request=fetch){
+ const members=await matchingWixMembers(key,email,request);
+ if(!members.length)return null;
+ const [member]=members;
+ if(members.length!==1||member.status!=='APPROVED')
+  throw problem('This email has a Wix membership that requires review in the legacy queue.',409);
+ if(!UUID.test(member.id||'')||!UUID.test(member.contactId||''))
+  throw problem('Wix returned an incomplete membership association.',503);
+ const {contact}=await wixRequest(key,'/contacts/v4/contacts/'+member.contactId+'?fields=info.extendedFields',undefined,request);
+ if(contact?.id!==member.contactId)throw problem('Wix returned an unexpected contact.',503);
+ const value=contact.info?.extendedFields?.items?.[REFERRAL];
+ return {id:member.id,contactId:contact.id,referral:typeof value==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(value)?value.toUpperCase():null};
 }
 async function listApplications(key,offset,request=fetch){
  const result=await queryPendingMembers(key,offset,PAGE_SIZE,request);
@@ -91,4 +107,4 @@ function registerWixApplications(app,{session,requireMember,requireAdmin,config=
   finally{deciding.delete(id);}
  });
 }
-module.exports={registerWixApplications,applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig,findWixMember};
+module.exports={registerWixApplications,applicant,checkApplicationAccess,listApplications,decideApplication,reviewConfig,findWixMember,approvedWixMembership};

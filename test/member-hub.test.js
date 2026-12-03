@@ -361,6 +361,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const cancelled=(await call('/tmc-events.ics')).body;
   assert.ok(cancelled.includes('UID:'+uid));
   assert.match(cancelled,/STATUS:CANCELLED/);
+  const cancelledEvent=cancelled.split('BEGIN:VEVENT').find(item=>item.includes('UID:'+uid));
+  assert.match(cancelledEvent,/SUMMARY:TMC event removed from public calendar/);
+  assert.doesNotMatch(cancelledEvent,/Public again|LOCATION:Meeting hall/);
    assert.ok(!(await call('/tmc-events.json')).body.items.some(x=>x.id===id));
    assert.equal((await call('/tmc-event-photo/'+id)).status,404);
  });

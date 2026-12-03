@@ -100,7 +100,8 @@ async function provision(pool,applicant,key,now=Date.now()){
     pending={name:existing.name,code,expires};
    }
   }else{
-   const conflict=await db.query('SELECT 1 FROM people WHERE lower(name)=lower($1) OR lower(email_address)=lower($2) LIMIT 1',[applicant.name,applicant.email]);
+   const conflict=await db.query(`SELECT 1 FROM people WHERE lower(name)=lower($1) OR lower(email_address)=lower($2)
+    UNION ALL SELECT 1 FROM membership_applications WHERE legacy_wix_id=$3 LIMIT 1`,[applicant.name,applicant.email,applicant.id]);
    if(!conflict.rowCount){
     const expires=new Date(now+86400000),code=activationCode(key,applicant.id,expires);
     const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at)

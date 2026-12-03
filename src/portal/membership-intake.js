@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const {productionMain}=require('./deployment-env');
 const {problem,field,isoDate}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
-const {reviewConfig,findWixMember}=require('./wix-applications');
+const {reviewConfig,approvedWixMembership}=require('./wix-applications');
 
 const APPLY='/api/public/membership-application';
 const CONFIRM='/membership-application/verify';
@@ -27,6 +27,7 @@ const schema=`
   parental_permission_confirmed_at TIMESTAMPTZ,
   wix_contact_id UUID
  );
+ ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS legacy_wix_id UUID UNIQUE;
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
   kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact')),
@@ -115,7 +116,18 @@ async function saveApplication(pool,{email,details}){
     verify_expires_at=EXCLUDED.verify_expires_at
    WHERE membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW()
    RETURNING id`,[crypto.randomUUID(),email,details]);
-  if(item)await queue(db,item.id,'verify',0,23*3600);
+  if(item){
+   await queue(db,item.id,'verify',0,23*3600);
+   return;
+  }
+  // Reuse the same verification link and provider idempotency key on a retry.
+  // A repeated submit cannot replace the application or restart a live delivery.
+  await db.query(`UPDATE membership_delivery d
+   SET run_at=NOW(),attempts=0,claimed_until=NULL,failed_at=NULL,last_error=NULL
+   FROM membership_applications a
+   WHERE d.application_id=a.id AND a.email=$1 AND a.status='unverified'
+    AND d.kind='verify' AND d.sent_at IS NULL AND d.expires_at>NOW()
+    AND d.failed_at<=NOW()-INTERVAL '10 minutes'`,[email]);
  });
 }
 
@@ -148,12 +160,13 @@ async function listPortalApplications(pool,offset){
  })};
 }
 
-async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity,findLegacy}){
+async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity,readLegacy}){
  if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
+ let legacy=null;
  if(body.decision==='approve'){
   const {rows:[pending]}=await pool.query("SELECT email FROM membership_applications WHERE id=$1 AND status='pending'",[id]);
   if(!pending)throw problem('This application is no longer pending. Refresh the list.',409);
-  if(await findLegacy(pending.email))throw problem('This email already has a Wix membership record. Resolve the decision through the legacy flow.',409);
+  legacy=await readLegacy(pending.email);
  }
  return adminWrite(user,async db=>{
   const {rows:[item]}=await db.query("SELECT * FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
@@ -166,6 +179,14 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
     throw problem('Confirm that the parent or legal guardian gave permission for membership.');
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
    if(conflict.rowCount)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
+   if(legacy){
+    const linked=await db.query(`SELECT wix_id FROM wix_member_provisioning WHERE wix_id=$1
+     UNION ALL SELECT legacy_wix_id FROM membership_applications WHERE legacy_wix_id=$1`,[legacy.id]);
+    if(linked.rowCount)throw problem('This Wix membership already has a portal association. Review the existing account.',409);
+    await db.query(`UPDATE membership_applications SET legacy_wix_id=$2,wix_contact_id=$3,
+     details=CASE WHEN $4::text IS NULL THEN details ELSE jsonb_set(details,'{referral}',to_jsonb($4::text)) END
+     WHERE id=$1`,[id,legacy.id,legacy.contactId,legacy.referral]);
+   }
    const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at)
     VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours') RETURNING id`,
    [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
@@ -251,7 +272,7 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
   const {review,readKey}=config();
   if(!review||!readKey)throw problem('Portal application decisions are temporarily unavailable.',503);
   const result=await decidePortalApplication(pool,{id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity,
-   findLegacy:email=>findWixMember(readKey,email,request)});
+   readLegacy:email=>approvedWixMembership(readKey,email,request)});
   res.status(result.status).json(result.body);
  });
 }
