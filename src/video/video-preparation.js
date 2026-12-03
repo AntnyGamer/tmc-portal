@@ -11,6 +11,8 @@ const {pipeline}=require('node:stream/promises');
 const MAX_SOURCE_BYTES=2*1024**3;
 const PREPARATION_TIMEOUT=20*60_000;
 const RETRY_DELAY=60_000;
+// Bound encoder parallelism to the available CPUs; keep the single-job queue.
+const ENCODER_THREADS=String(Math.max(1,Math.min(2,os.availableParallelism())));
 
 function ffmpeg(args,signal){
  return new Promise((resolve,reject)=>{
@@ -32,6 +34,7 @@ async function prepareVideo(source,{download,publish}){
  const input=path.join(directory,'original'),video=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
  const signal=AbortSignal.timeout(PREPARATION_TIMEOUT);
  try{
+  const started=performance.now();
   const stream=await download(signal),hash=createHash('md5');
   let bytes=0;
   await pipeline(stream,new Transform({transform(chunk,encoding,done){
@@ -41,13 +44,21 @@ async function prepareVideo(source,{download,publish}){
   }}),createWriteStream(input,{flags:'wx'}),{signal});
   if(bytes!==Number(source.size)||hash.digest('hex')!==source.md5Checksum)
    throw Error('The original video changed during preparation.');
+  const downloaded=performance.now();
   const inputFormat=source.mimeType==='video/webm'?['-f','matroska']:['-f','mov','-enable_drefs','0'];
   await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1',...inputFormat,'-threads','1','-i',input,
    '-map','0:v:0','-map','0:a:0?',
    '-vf','scale=w=min(iw\\,1280):h=min(ih\\,1280):force_original_aspect_ratio=decrease:force_divisible_by=2',
-   '-c:v','libx264','-threads','1','-preset','veryfast','-crf','21','-fpsmax','30','-maxrate','2500k','-bufsize','5M','-pix_fmt','yuv420p',
+   '-c:v','libx264','-threads',ENCODER_THREADS,'-preset','veryfast','-crf','21','-fpsmax','30','-maxrate','2500k','-bufsize','5M','-pix_fmt','yuv420p',
    '-c:a','aac','-b:a','128k','-movflags','+faststart',video],signal);
+  const encoded=performance.now();
   await publish(video,'mp4',signal);
+  const published=performance.now();
+  // Aggregate stage durations only: no file names, IDs, URLs or credentials.
+  console.info('Video preparation timing (ms):',{
+   download:Math.round(downloaded-started),encode:Math.round(encoded-downloaded),
+   upload:Math.round(published-encoded),threads:Number(ENCODER_THREADS)
+  });
   try{
    await extractPoster(video,poster,signal);
    await publish(poster,'jpg',signal);
