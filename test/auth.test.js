@@ -559,3 +559,14 @@ test('private video endpoints do not expose data when Drive and the Worker are u
   assert.equal(JSON.stringify(broker.json).includes('accessToken'),false);
  }finally{people.pop();}
 }));
+
+test('server utilization calculations use elapsed CPU and network counters',()=>{
+ const {cpuPercent,percentile,networkRate}=require('../src/portal/server-metrics');
+ assert.equal(cpuPercent({total:100,idle:50},{total:200,idle:125}),25);
+ assert.equal(cpuPercent({total:100,idle:50},{total:100,idle:50}),null);
+ assert.equal(cpuPercent({total:100,idle:50},{total:200,idle:170}),null);
+ assert.equal(percentile([],0.95),null);
+ assert.equal(percentile([...Array(94).fill(0),...Array(6).fill(21)],0.95),21);
+ assert.deepEqual(networkRate({received:100,sent:100,at:1000},{received:125100,sent:25100,at:2000}),{receiveMbps:1,sendMbps:0.2});
+ assert.equal(networkRate({received:100,sent:100,at:1000},{received:0,sent:0,at:2000}),null);
+});
