@@ -1001,7 +1001,7 @@
   if(!Array.isArray(rows)||!rows.length)return '<p class="muted">QR code unavailable. Use your referral link instead.</p>';
   const size=rows.length+8,path=[];
   forEachQRRun(rows,(x,y,width)=>path.push(`M${x} ${y}h${width}v1h-${width}z`));
-  return `<div class="hub-tools hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn download-button" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
+  return `<div class="hub-qr-tools"><svg class="hub-referral-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="Your personal recruitment QR code" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="white"/><path d="${path.join('')}" fill="black"/></svg><button type="button" class="small-btn download-button" data-hub="download-qr" aria-label="Download QR code" title="Download QR code">${controlIcon('download')}<span>Download</span></button></div>`;
  }
 
  function downloadReferralQR(rows) {
@@ -1038,11 +1038,15 @@
     ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     ${actions?'<div class="hub-tools">'+actions+'</div>':''}</article>`;
   }).join('');
-  return `<div class="hub-entry"><h3>Invite someone to The Moral Coalition</h3>
-   <div class="hub-tools">${button('copy-link','Copy invite link','','','primary')}</div>
-   <div class="hub-referral-code"><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
-   <p class="muted">Someone can enter this code when they activate their portal account.</p>
-   <h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
+  return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
+   <div class="hub-invite-grid">
+    <div class="hub-invite-methods">
+     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share your personal application link.</p>${button('copy-link','Copy invite link','','','primary')}</div>
+     <div class="hub-invite-code"><h4>Referral code</h4><div class="hub-referral-code"><output class="hub-code" aria-label="Referral code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
+      <p class="muted">They can enter this code when they activate their portal account.</p></div>
+    </div>
+    <div class="hub-invite-qr"><h4>Recruitment QR code</h4><p class="muted">Scan to open your personal invite link.</p>${referralQR(data.qr)}</div>
+   </div></section>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }

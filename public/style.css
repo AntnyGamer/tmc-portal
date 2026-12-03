@@ -490,7 +490,16 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
  background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:24px;padding:4px}
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
 .hub-code {display:block;margin:8px 0;font-size:clamp(25px,5vw,32px);font-weight:700;line-height:1.3;letter-spacing:.07em;overflow-wrap:anywhere;font-family:monospace}
-.hub-qr-tools {gap:12px;margin-top:12px}
+.hub-qr-tools {display:grid;justify-items:center;gap:12px}
+.hub-invite-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:16px;margin-top:14px;align-items:stretch}
+.hub-invite-methods,.hub-invite-qr{display:grid;gap:16px;min-width:0;border:1px solid var(--portal-line);border-radius:12px;padding:16px;background:var(--portal-bg)}
+.hub-invite-methods{align-content:start}
+.hub-invite-link,.hub-invite-code{display:grid;justify-items:start;gap:9px;min-width:0}
+.hub-invite-code{border-top:1px solid var(--portal-line);padding-top:16px}
+.hub-invite-qr{align-content:start;justify-items:center;text-align:center;gap:9px}
+.hub-invite :is(h4,p),.hub-invite .muted{margin:0}
+.hub-invite h4{font-size:15px;font-weight:650}
+.hub-invite :is(.primary,.download-button){min-height:44px}
 .download-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;text-decoration:none}
 .download-button .ui-arrow{width:18px;height:18px;flex-shrink:0}
 @media(pointer:coarse){#resourcePreviewDownload{min-height:44px}}
@@ -634,7 +643,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #app .portal-panel .resources-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));max-height:none}
 #app .portal-panel .resources-toolbar{gap:10px}
 #app .portal-panel .hub-digital-card{max-width:540px;padding:28px}
-#app .portal-panel .hub-code{font-size:clamp(26px,5vw,35px)}
+#app .portal-panel .hub-code{font-size:clamp(20px,4vw,26px)}
 #app .portal-panel input:not([type=checkbox]),#app .portal-panel select{min-height:42px}
 .portal-more h1{margin:0;font-size:26px;letter-spacing:-.03em}
 .portal-more-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:0}
@@ -1064,9 +1073,9 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .hub-event-response button[aria-disabled=true]{opacity:.65;cursor:wait}
 .error.hub-rsvp-feedback{display:block}
 :root[data-theme="dark"] .hub-rsvp-feedback{color:#ffa9b5}
-.hub-referral-code{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:center;justify-content:start;column-gap:12px;margin-top:10px}
-.hub-referral-code>.muted{grid-column:1/-1}
-.hub-referral-code .hub-code{margin:0;min-width:0}
+.hub-referral-code{box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%;padding:9px 10px;border:1px solid var(--portal-line);border-radius:9px;background:var(--portal-surface)}
+.hub-referral-code .hub-code{margin:0;min-width:0;line-height:1.2}
+.hub-referral-code .icon-control{flex:none}
 @media(max-width:440px){
  .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:#fff;flex-wrap:wrap}
  .admin-member-actions>button{flex:1 1 auto}

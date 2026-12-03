@@ -46,7 +46,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  t.after(()=>db.close());
  await db.exec(`
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
-   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT);
+   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
   ${intake.schema}
   ${legacySchema}
  `);
@@ -111,6 +111,9 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[person]}=await db.query('SELECT * FROM people');
  assert.equal(person.email_address,posted.email);
  assert.equal(person.password_hash,null);
+ const {rows:[membership]}=await db.query(`SELECT p.member_since=(a.decided_at AT TIME ZONE 'America/New_York')::date AS correct
+  FROM people p JOIN membership_applications a ON a.person_id=p.id WHERE a.id=$1`,[application.id]);
+ assert.equal(membership.correct,true);
  assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
