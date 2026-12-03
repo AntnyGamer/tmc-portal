@@ -642,21 +642,13 @@
   const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to our public events',`
-   <p class="muted hub-tools-description">See public events from The Moral Coalition in your calendar.</p>
-   <div class="hub-tools" role="group" aria-label="Calendar subscription options">
-    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="google" aria-controls="hubCalendarOptions" aria-expanded="false">Google Calendar</button>
-    <button type="button" class="small-btn" data-hub="calendar-subscription" data-value="other" aria-controls="hubCalendarOptions" aria-expanded="false">Other calendars</button>
-   </div>
-   <div id="hubCalendarOptions" class="hidden">
-    <p id="hubGoogleCalendarHelp" class="muted hidden">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone.</p>
-    <p id="hubOtherCalendarHelp" class="muted hidden">Use this URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
-    <label class="hub-feed-label">Calendar subscription URL
-     <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
-    </label>
-    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
-     <span id="hubGoogleCalendarLink" class="hidden"><a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a></span>
-     <span id="hubOtherCalendarLink" class="hidden">${link(feedPath,'Download ICS')}</span>
-    </div>
+   <p class="muted">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone. Use the same URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
+   <label class="hub-feed-label">Calendar subscription URL
+    <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
+   </label>
+   <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
+    <a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a>
+    ${link(feedPath,'Download ICS')}
    </div>`):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
@@ -1037,13 +1029,13 @@
    const label=item.referred_name?item.referred_name+' · Referred by '+item.referrer_name:item.campaign||'Membership referral';
    return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='rejected'?'Disqualified':'Approved')} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
     ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
-    <div class="hub-tools">${actions}</div></article>`;
+    ${actions?'<div class="hub-tools">'+actions+'</div>':''}</article>`;
   }).join('');
   return `<div class="hub-entry"><h3>Invite someone to The Moral Coalition</h3>
    <div class="hub-tools">${button('copy-link','Copy invite link','','','primary')}</div>
    <div class="hub-referral-code"><span class="muted">Referral code</span><output class="hub-code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
-   <p class="muted">Someone can enter this code when they activate their portal account.</p></div>
-   <div class="hub-entry"><h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
+   <p class="muted">Someone can enter this code when they activate their portal account.</p>
+   <h3>Your recruitment QR code</h3><p class="muted">Have someone scan your QR code to open your personal referral link.</p>${referralQR(data.qr)}</div>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
  }
@@ -1056,11 +1048,11 @@
    const controls=poll.closed?'':poll.option_index===null?
     form('vote',select('option','Your choice',poll.options,''),'Vote',poll.id):
     `<p class="muted">Your vote: ${esc(poll.options[poll.option_index])}</p>`;
+   const actions=(data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):'')+
+    (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
-    ${controls}${results}<div class="hub-tools">
-    ${data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):''}
-    ${data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):''}</div>
+    ${controls}${results}${actions?'<div class="hub-tools">'+actions+'</div>':''}
     <div id="hub-poll-${esc(poll.id)}"></div></article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};
@@ -1505,18 +1497,6 @@
   if (['activity-list','event-archive','opportunity-past'].includes(code)) {
    month=null;past=code!=='activity-list';
    return open(view,'',true);
-  }
-  if (code==='calendar-subscription') {
-   const wasExpanded=target.getAttribute('aria-expanded')==='true';
-   const show=!wasExpanded,google=value==='google';
-   for(const control of content.querySelectorAll('[data-hub="calendar-subscription"]'))
-    control.setAttribute('aria-expanded',String(show&&control===target));
-   $('hubCalendarOptions').classList.toggle('hidden',!show);
-   $('hubGoogleCalendarHelp').classList.toggle('hidden',!google);
-   $('hubGoogleCalendarLink').classList.toggle('hidden',!google);
-   $('hubOtherCalendarHelp').classList.toggle('hidden',google);
-   $('hubOtherCalendarLink').classList.toggle('hidden',google);
-   return;
   }
   if (code==='participants') return participants(id,target);
   if (code==='download-qr') return downloadReferralQR(data.qr);

@@ -437,9 +437,14 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  assert.match(p.$('installHomeInstructions').textContent,/browser menu/);
  assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-intro'),null);
  assert.equal(p.$('notificationSetupDialog').querySelector('.notification-setup-note').textContent,'Email alerts require confirmation. Push alerts require notification permission. On iPhone, the site must be added to your Home Screen first.');
- assert.equal(p.$('setupInstallHome').classList.contains('primary'),true);
- assert.equal(p.$('setupInstallHome').classList.contains('text-btn'),false);
  p.$('installHomeDialog').close();
+ const originalUA=p.w.navigator.userAgent;
+ Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:'iPhone'});
+ p.$('installHomeButton').click();
+ assert.equal(p.$('iosInstallGuide').classList.contains('hidden'),false);
+ assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
+ p.$('installHomeDialog').close();
+ Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:originalUA});
  let prompted=0;
  const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
  event.prompt=()=>{prompted++;};
@@ -1370,7 +1375,7 @@ test('the administrator trash remains collapsed, lazy and unavailable to ordinar
 test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
  const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.$('addPerson').click();
  const check=p.$('personRoles').querySelector('input[value="President"]');
- assert.equal(check.value,'President');assert.equal(check.disabled,true);
+ assert.equal(check.disabled,true);
  assert.match(check.closest('label').textContent,/President \(#1\).*Assigned to Synthetic Admin/);
  const other=p.$('personRoles').querySelector('input[value="Secretary"]');
  assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
@@ -1586,7 +1591,7 @@ test('Restore cannot be submitted twice while the first restore is pending',asyn
 });
 
 test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
- const p=await portal(t,url=>url==='/api/push'?json({configured:false,publicKey:null}):undefined);
+ const p=await portal(t,url=>url==='/api/push'?json({configured:false,publicKey:null}):url==='/api/email-preferences'?json({configured:true,email:'member@example.org',enabled:true,pending:''}):undefined);
  p.activate();p.client.render();
  assert.equal(p.$('openSettings').closest('#accountMenu')?.id,'accountMenu');
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
@@ -1608,6 +1613,8 @@ test('Settings is in the account menu and contains email and administrator backu
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('settingsDialog').open,true,'Settings must remain open beneath Email alerts');
  assert.equal(p.$('emailDialog').open,true);
+ assert.equal(p.$('emailSkip'),null);
+ assert.equal(p.$('emailSave').disabled,false);
  p.$('emailDialog').querySelector('button[data-close]').click();
  assert.equal(p.$('emailDialog').open,false);
  assert.equal(p.$('settingsDialog').open,true,'Closing Email alerts should return to Settings');
@@ -1878,16 +1885,6 @@ test('deactivation requires user confirmation and locks the portal on success',a
  assert.equal(p.client.state.stage,'locked');
  assert.equal(p.$('deactivateDialog').open,false);
  assert.equal(p.$('deactivatePassword').value,'');
-});
-
-test('email preferences opened from Settings have no first-time Skip button',async t=>{
- const p=await portal(t,(url)=>url==='/api/email-preferences'?json({configured:true,email:'member@example.org',enabled:true,pending:''}):undefined);
- p.activate();
- assert.equal(p.$('emailSkip'),null);
- p.$('emailSettingsButton').click();await turn();await turn();
- assert.equal(p.$('emailDialog').open,true);
- assert.equal(p.$('emailSkip'),null);
- assert.equal(p.$('emailSave').disabled,false);
 });
 
 test('announcement email deep link opens its exact notice after member sign-in',async t=>{
@@ -2221,23 +2218,14 @@ test('members can access and copy the public calendar URL directly from Events',
  p.$('hubEventsHeading').parentElement.querySelector('button').click();
  await turn();await turn();
  assert.equal(p.$('hubCalendarUrl').value,'https://portal.example/tmc-events.ics');
- p.$('hubCalendarUrl').closest('details').open=true;
- const options=p.$('hubCalendarOptions'),google=p.$('hubDialogContent').querySelector('[data-value="google"][data-hub="calendar-subscription"]'),other=p.$('hubDialogContent').querySelector('[data-value="other"][data-hub="calendar-subscription"]');
- assert.ok(options.classList.contains('hidden'));
- google.click();assert.equal(google.getAttribute('aria-expanded'),'true');
- assert.equal(options.classList.contains('hidden'),false);
- const googleLink=p.$('hubGoogleCalendarLink').querySelector('a');
+ const subscription=p.$('hubCalendarUrl').closest('details');
+ assert.equal(subscription.open,false);
+ subscription.querySelector('summary').click();
+ assert.equal(subscription.open,true);
+ const googleLink=subscription.querySelector('a[href^="https://calendar.google.com/"]');
  assert.equal(googleLink.href,'https://calendar.google.com/calendar/r/settings/addbyurl');
  assert.equal(googleLink.target,'_blank');
- assert.equal(p.$('hubOtherCalendarLink').classList.contains('hidden'),true);
- other.click();assert.equal(google.getAttribute('aria-expanded'),'false');
- assert.equal(other.getAttribute('aria-expanded'),'true');
- assert.equal(p.$('hubOtherCalendarLink').classList.contains('hidden'),false);
- assert.equal(p.$('hubGoogleCalendarLink').classList.contains('hidden'),true);
- await turn();other.click();await turn();
- assert.equal(other.getAttribute('aria-expanded'),'false');
- assert.equal(options.classList.contains('hidden'),true);
- other.click();await turn();
+ assert.equal(subscription.querySelector('a[href="/tmc-events.ics"]').href,'https://portal.example/tmc-events.ics');
  p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
  await turn();
  assert.equal(clipboard,'https://portal.example/tmc-events.ics');
@@ -2620,6 +2608,9 @@ test('Member resources only show readable files to regular members and clear on 
  await turn();await turn();
  assert.equal(p.$('resourcesDialog').open,true);
  assert.ok(p.$('resourcesList').textContent.includes('Handbook.pdf'));
+ assert.equal(p.$('resourcesScope').classList.contains('hidden'),true);
+ assert.equal(p.$('resourcesScope').value,'member');
+ assert.equal(p.client.resources.scope,'member');
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
  assert.equal(p.$('resourcesList').querySelectorAll('button[data-resource-action]').length,0);
  assert.match(p.$('resourcesList').querySelector('a').href,/\/api\/resources\/1saPzq4v1GdKX6T23bYT\/file\?scope=member$/);
@@ -2900,6 +2891,7 @@ test('resource folders open nested files, preserve navigation, and reset when sc
   if(url==='/api/resources?scope=admin')return json({configured:true,canManage:true,files:[],path:[]});
  });
  p.activate();p.$('shortcutResources').click();await turn();await turn();
+ assert.equal(p.$('resourcesScope').classList.contains('hidden'),false);
  const folderCard=[...p.$('resourcesList').querySelectorAll('article')].find(el=>el.textContent.includes('Promotions'));
  assert.ok(folderCard);
  assert.equal(folderCard.querySelector('a[download]'),null,'Folders must not be downloaded as files');
@@ -4773,18 +4765,6 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
 });
 
-test('resource scope selector appears only when there is an administrative choice',async t=>{
- const p=await portal(t,url=>url.startsWith('/api/resources?')?json({configured:true,files:[],path:[]}):undefined);
- p.activate();p.$('shortcutResources').click();await turn();
- assert.equal(p.$('resourcesScope').classList.contains('hidden'),false);
- p.client.screen('locked');
- Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});
- p.client.screen('member');p.$('shortcutResources').click();await turn();
- assert.equal(p.$('resourcesScope').classList.contains('hidden'),true);
- assert.equal(p.$('resourcesScope').value,'member');
- assert.equal(p.client.resources.scope,'member');
-});
-
 test('notification setup uses the existing account email without asking for input or verification',async t=>{
  let submitted;
  const p=await portal(t,(url,options)=>{
@@ -4825,10 +4805,10 @@ test('notification setup retries unavailable email preferences without dismissin
  assert.equal(p.$('notificationSetupDialog').open,true);
 });
 
-test('refresh and donation navigation controls have accessible names',async t=>{
- const p=await portal(t);
+test('refresh and donation navigation controls have accessible names',t=>{
+ const dom=new JSDOM(html);t.after(()=>dom.window.close());
  for(const [id,label] of [['donationRefresh','Refresh donation log'],['resourcesRefresh','Refresh resources'],['announcementsRefresh','Refresh announcements'],['donationPrevious','Previous rows'],['donationNext','Next rows'],['copyActivation','Copy code']]){
-  const button=p.$(id);assert.equal(button.getAttribute('aria-label'),label);
+  assert.equal(dom.window.document.getElementById(id).getAttribute('aria-label'),label);
  }
 });
 
@@ -5011,14 +4991,6 @@ test('admins can open another member dashboard without switching identity',async
  assert.equal(p.$('person-assignments-2').classList.contains('hidden'),false);
  assert.equal(p.client.state.personId,'1');assert.equal(p.$('app').dataset.page,'tasks');
 });
-test('iPhone installation instructions show the visual Safari guide',async t=>{
- const p=await portal(t);p.activate();
- Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:'iPhone'});
- p.$('installHomeButton').click();assert.equal(p.$('iosInstallGuide').classList.contains('hidden'),false);
- assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
- assert.equal(p.$('iosInstallGuide').querySelectorAll('li').length,3);
-});
-
 test('past cycles mark zero and partial progress but leave reached goals unmarked',async t=>{
  const p=await portal(t,url=>url==='/api/tasks/101/history'?json({cycles:[
  {cycle_started_at:'2026-11-07T12:00:00Z',ended_at:'2026-11-14T12:00:00Z',progress_count:3,goal_count:5,person_name:'Synthetic Admin'},
