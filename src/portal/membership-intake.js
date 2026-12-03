@@ -35,9 +35,9 @@ const schema=`
   decided_at TIMESTAMPTZ,
   decided_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
   parental_permission_confirmed_at TIMESTAMPTZ,
-  wix_contact_id UUID
+  wix_contact_id UUID,
+  legacy_wix_id UUID UNIQUE
  );
- ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS legacy_wix_id UUID UNIQUE;
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
   kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
@@ -51,9 +51,6 @@ const schema=`
   last_error TEXT,
   PRIMARY KEY(application_id,kind)
  );
- ALTER TABLE membership_delivery DROP CONSTRAINT IF EXISTS membership_delivery_kind_check;
- ALTER TABLE membership_delivery ADD CONSTRAINT membership_delivery_kind_check
-  CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter'));
 `;
 
 function settings(){

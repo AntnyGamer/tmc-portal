@@ -26,20 +26,21 @@ const schema = `
   creator_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  photo_data TEXT NOT NULL DEFAULT '',
+  recap_description VARCHAR(120) NOT NULL DEFAULT '',
+  recap_photo_data TEXT NOT NULL DEFAULT '',
+  event_tag TEXT,
   CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
     OR (kind='opportunity' AND deadline IS NOT NULL)),
-  CHECK (NOT published OR (kind='event' AND audience='all'))
+  CHECK (NOT published OR (kind='event' AND audience='all')),
+  CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS photo_data TEXT NOT NULL DEFAULT '';
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_description VARCHAR(120) NOT NULL DEFAULT '';
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_photo_data TEXT NOT NULL DEFAULT '';
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
   remind_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(item_id,person_id)
  );
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS event_tag TEXT CHECK(event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'));
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
@@ -47,7 +48,6 @@ const schema = `
   withdrawn_at TIMESTAMPTZ NOT NULL,
   revision INTEGER NOT NULL
  );
- ALTER TABLE hub_calendar_withdrawals ALTER COLUMN ends_at DROP NOT NULL;
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
  CREATE TABLE IF NOT EXISTS hub_participation (

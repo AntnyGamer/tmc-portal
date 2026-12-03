@@ -151,3 +151,8 @@ separately from the server. Rebuild the recorded Git commit before restoring
 the archived service pointer. Verify a scratch database and service
 configuration before starting production synchronization. Recreate deployment
 keys and database roles on a replacement host.
+
+For a database backup predating release `126df03152fb4006b1ccb71f3d1ae73e8351482c`,
+initialize the restored database with that release before upgrading. Its startup
+applies the older account, event, and membership schema changes. Perform this
+step with external integrations disabled before restoring production credentials.

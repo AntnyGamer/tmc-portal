@@ -31,8 +31,6 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
  const activate=(code,area='other')=>request('/api/activate','POST',{entry_type:area,person_id:'2',code,password:'NEW_MEMBER_PASSWORD'});
  try{
   await initializeDatabase();
-  await database.query('ALTER TABLE people ADD CONSTRAINT people_name_rank_key UNIQUE(name,rank)');
-  await initializeDatabase();
   const adminHash=hashPassword('ADMIN_PASSWORD');
   await database.query(`INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash)
    VALUES('Test Admin','President',ARRAY['President'],TRUE,'leadership',$1),
