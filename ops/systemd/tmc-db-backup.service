@@ -1,16 +1,16 @@
 [Unit]
-Description=TMC encrypted PostgreSQL backup to independent object storage
+Description=TMC encrypted PostgreSQL backup to private Google Drive
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=tmc-backup
-Group=tmc-backup
+User=tmc_backup
+Group=tmc_backup
 EnvironmentFile=/etc/tmc-backup/backup.env
 Environment=GNUPGHOME=/var/lib/tmc-backup/gnupg
-StateDirectory=tmc-backup
-StateDirectoryMode=0700
+Environment=PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LoadCredential=drive-auth:/etc/tmc-backup/drive-auth.json
 RuntimeDirectory=tmc-backup
 RuntimeDirectoryMode=0700
 UMask=0077
@@ -20,6 +20,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=/var/lib/tmc-backup/gnupg
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
