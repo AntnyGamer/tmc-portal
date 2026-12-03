@@ -46,7 +46,7 @@ async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now
  if(!copy.equals(bytes))throw Error('Encrypted backup readback mismatch');
  // Only after verified upload: trash our own expired artifacts in the private folder.
  // Drive empties trash after 30 days; no permanent deletion here.
- const cutoff=new Date(now.getTime()-30*86400000).toISOString();
+ const cutoff=new Date(now.getTime()-15*86400000).toISOString();
  const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
  let pageToken,expired=[];
  do{
