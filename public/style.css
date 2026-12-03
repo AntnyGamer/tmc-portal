@@ -1046,7 +1046,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=hidden]),select,textarea:not(.hub-recap-description textarea),
  .primary,.small-btn,.settings-link,.portal-link,.activation-cta,.overdue-filter,.profile-action,.dashboard-metric,.hub-tool-card,
  .hub-card-button,.hub-view-button,.hub-event-edit-button,.download-button,.notification-button,.account-menu-button,
- button.text-btn:not(:where(.resources-path button)),button.inline-button,button.danger,dialog button.close,.hub-event-actions>a):focus-visible{
+ button.text-btn,button.inline-button,button.danger,dialog button.close,.hub-event-actions>a):focus-visible{
  outline:3px solid var(--focus-edge,var(--control-focus));
  outline-offset:-3px;
 }
