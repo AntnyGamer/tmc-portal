@@ -29,8 +29,8 @@ function extractPoster(input,poster,signal){
   '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
 }
 
-async function prepareVideo(source,{download,publish}){
- const directory=await mkdtemp(path.join(os.tmpdir(),'tmc-video-'));
+async function prepareVideo(source,{download,publish,workspace=os.tmpdir()}){
+ const directory=await mkdtemp(path.join(workspace,'tmc-video-'));
  const input=path.join(directory,'original'),video=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
  const signal=AbortSignal.timeout(PREPARATION_TIMEOUT);
  try{
@@ -57,7 +57,7 @@ async function prepareVideo(source,{download,publish}){
   // Aggregate stage durations only: no file names, IDs, URLs or credentials.
   console.info('Video preparation timing (ms):',{
    download:Math.round(downloaded-started),encode:Math.round(encoded-downloaded),
-   upload:Math.round(published-encoded),threads:Number(ENCODER_THREADS)
+   publish:Math.round(published-encoded),threads:Number(ENCODER_THREADS)
   });
   try{
    await extractPoster(video,poster,signal);
