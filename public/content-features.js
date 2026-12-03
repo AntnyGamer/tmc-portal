@@ -37,7 +37,8 @@
   const bits=[];
   if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
-  setDashboardText('dashboardNotice',bits.join(' · ')||'Your assigned tasks and important updates at a glance.');
+  setDashboardText('dashboardNotice',bits.join(' · '));
+  $('dashboardNotice').hidden=!bits.length;
   window.TMCHub?.announcements(f.items);
  }
  function recalc(){

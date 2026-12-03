@@ -2366,7 +2366,11 @@ test('recruitment displays and downloads a personal QR code and supports copying
  },{withHub:true});
  p.activate();await turn();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
- assert.equal(p.$('hubDialogContent').querySelector('output.hub-code').textContent,'ABCDEF23');
+ const invite=p.$('hubDialogContent').querySelector('.hub-invite');
+ assert.ok(invite.querySelector('.hub-invite-methods [data-hub=copy-link]'));
+ assert.ok(invite.querySelector('.hub-invite-code [data-hub=copy-referral]'));
+ assert.ok(invite.querySelector('.hub-invite-qr [data-hub=download-qr]'));
+ assert.equal(invite.querySelector('output.hub-code').textContent,'ABCDEF23');
  const qr=p.$('hubDialogContent').querySelector('svg.hub-referral-qr');
  assert.ok(qr);
  assert.equal(qr.getAttribute('viewBox'),'0 0 11 11');

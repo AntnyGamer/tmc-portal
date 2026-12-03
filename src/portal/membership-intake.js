@@ -191,8 +191,8 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
      details=CASE WHEN $4::text IS NULL THEN details ELSE jsonb_set(details,'{referral}',to_jsonb($4::text)) END
      WHERE id=$1`,[id,legacy.id,legacy.contactId,legacy.referral]);
    }
-   const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at)
-    VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours') RETURNING id`,
+   const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since)
+    VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date) RETURNING id`,
    [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
    personId=person.id;
    await queue(db,id,'activate',0,23*3600);
