@@ -34,7 +34,9 @@ test('background conversions finish before temporary copies are deleted',async()
  const registry=createVideoViewRegistry();
  const key=await registry.remember('admin',drive,source,'admin-session','cccccccccccc');
  registry.startWork(key);
+ assert.equal(registry.hasViewers(key),true);
  registry.close('admin',source.id,'admin-session','cccccccccccc');
+ assert.equal(registry.hasViewers(key),false,'queued work has no viewers remaining');
  await tick();assert.deepEqual(removed,[]);
  registry.finishWork(key);
  await tick();assert.deepEqual(removed,[source.id]);
