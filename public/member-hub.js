@@ -285,10 +285,7 @@
    // render timestamps or new editors in the wrong time zone.
    const [result] = await Promise.all([request(path),['socials','rules','offers'].includes(section)?null:loadAccountSettings()]);
    if (!fresh(token,version)) return;
-   data=month && result.items?{...result,items:result.items.filter(item=>{
-    const starts=displayDateParts(new Date(item.starts_at));
-    return starts.year===month.getUTCFullYear() && starts.month===month.getUTCMonth()+1;
-   })}:result;
+   data=month && result.items?{...result,items:result.items.filter(item=>calendarDayRange(item,month))}:result;
    renderView();
    if(section==='onboarding'&&expandForm){
     const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
@@ -317,6 +314,22 @@
 
  function adjacentMonth(date,delta) {
   return new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+delta,1));
+ }
+
+ // Use local calendar dates mapped to UTC day numbers to avoid DST-length assumptions.
+ function calendarDayRange(item,calendarMonth) {
+  const dayNumber=instant=>{
+   const {year,month,day}=displayDateParts(new Date(instant));
+   return Date.UTC(year,month-1,day)/86400000;
+  };
+  const starts=+new Date(item.starts_at);
+  // An event ending exactly at midnight does not occupy the next day.
+  const lastInstant=item.ends_at?Math.max(starts,+new Date(item.ends_at)-1):starts;
+  const firstDay=+calendarMonth/86400000;
+  const lastDay=+adjacentMonth(calendarMonth,1)/86400000-1;
+  const first=Math.max(dayNumber(starts),firstDay);
+  const last=Math.min(dayNumber(lastInstant),lastDay);
+  return first<=last?[first-firstDay+1,last-firstDay+1]:null;
  }
 
  function clockChoice(date, wallTime) {
@@ -663,9 +676,12 @@
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
   const byDay=new Map();
   for(const item of items){
-   const day=displayDateParts(new Date(item.starts_at)).day;
-   if(!byDay.has(day))byDay.set(day,[]);
-   byDay.get(day).push(item);
+   const range=calendarDayRange(item,month);
+   if(!range)continue;
+   for(let day=range[0];day<=range[1];day++){
+    if(!byDay.has(day))byDay.set(day,[]);
+    byDay.get(day).push(item);
+   }
   }
   const days=Array.from({length:count},(_,i)=>{
    const day=i+1,matches=byDay.get(day)||[];
@@ -695,7 +711,7 @@
    ['pending','approved'].includes(item.response)?(item.task_id?'':button('signup','Withdraw',item.id,'withdrawn')):
    item.response==='denied'?'':button('signup',item.approval_required?'Request to join':'Sign up',item.id,'join','primary');
   const calendar=event&&expanded&&!archived?
-   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>'):'';
+   details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>',false,'hub-add-calendar'):'';
   const tools=event&&!expanded?'':responses+calendar;
   const manage=expanded&&data.canManage?
    details(event?'Manage event':'Manage opportunity',
@@ -1123,7 +1139,7 @@
    '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'')+
    (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate; network throughput is summed across non-loopback interfaces, and CPU history is held in memory since the last process restart.</p>':'')+
-   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours. Overdue means no verified backup for more than four hours.</p>':'')+
+   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
    (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">This host does not support the reservation.</p>'):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
