@@ -44,20 +44,28 @@ async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now
  const downloaded=await request(query(BASE+'/files/'+uploaded.id,{alt:'media'}));
  const copy=Buffer.from(await downloaded.arrayBuffer());
  if(!copy.equals(bytes))throw Error('Encrypted backup readback mismatch');
- // Only after verified upload: trash our own expired artifacts in the private folder.
- // Drive empties trash after 30 days; no permanent deletion here.
+ // Only after verified upload: permanently delete our own expired artifacts.
+ // Recheck metadata immediately before deletion; never delete other Drive files.
  const cutoff=new Date(now.getTime()-15*86400000).toISOString();
  const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
- let pageToken,expired=[];
+ const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&item.mimeType==='application/octet-stream'&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith('.dump.gpg')&&Date.parse(item.createdTime)<Date.parse(cutoff);
+ const fields='id,name,parents,appProperties,createdTime,ownedByMe,shared,trashed,mimeType';
+ let pageToken,expired=new Set();
  do{
-  const result=await (await request(query(BASE+'/files',{q,fields:'nextPageToken,files(id,parents,appProperties,createdTime,ownedByMe)',pageSize:'100',...(pageToken?{pageToken}:{})}))).json();
+  const result=await (await request(query(BASE+'/files',{q,fields:'nextPageToken,files('+fields+')',pageSize:'100',...(pageToken?{pageToken}:{})}))).json();
   for(const item of result.files||[]){
-   if(/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.parents?.length===1&&item.parents[0]===folder&&item.appProperties?.tmcBackup===TAG&&Date.parse(item.createdTime)<Date.parse(cutoff))expired.push(item.id);
+   if(eligible(item))expired.add(item.id);
   }
   pageToken=result.nextPageToken;
  }while(pageToken);
- for(const id of expired)await request(BASE+'/files/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});
- return {name,id:uploaded.id,bytes:bytes.length,expired:expired.length};
+ let deleted=0;
+ for(const id of expired){
+  const current=await (await request(query(BASE+'/files/'+id,{fields}))).json();
+  if(current.id!==id||!eligible(current))continue;
+  await request(BASE+'/files/'+id,{method:'DELETE'});
+  deleted++;
+ }
+ return {name,id:uploaded.id,bytes:bytes.length,expired:deleted};
 }
 async function main(){
  const [file,database]=process.argv.slice(2);
@@ -65,7 +73,7 @@ async function main(){
  const stat=await fs.stat(file);
  if(stat.size>MAX)throw Error('Backup exceeds size limit');
  const result=await uploadBackup({folder:process.env.BACKUP_DRIVE_FOLDER,credentials,bytes:await fs.readFile(file),database});
- console.info('Verified encrypted Drive backup:',result.name,result.bytes+' bytes; expired archives trashed:',result.expired);
+ console.info('Verified encrypted Drive backup:',result.name,result.bytes+' bytes; expired archives permanently deleted:',result.expired);
 }
 if(require.main===module)main().catch(error=>{console.error('Database backup failed:',/^(Drive request failed|Drive authorization failed): \d+$/.test(error.message)?error.message:'configuration, encryption, network or verification error');process.exitCode=1;});
 module.exports={uploadBackup};
