@@ -238,6 +238,21 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   files.set(copyId,preparedCopy);files.set(preparedPoster.id,preparedPoster);
   const fallback=()=>request('/api/resources/'+sharedId+'/video-compatible?scope=member',{method:'POST',cookie:cookie('member')});
   try{
+   // A high-bitrate original with a ready MP4 must not wait on its optional poster.
+   const poster=preparedPoster;
+   preparedPoster=undefined;
+   source.videoMediaMetadata={durationMillis:1};
+   try{
+    const ready=await issue();
+    assert.equal(ready.status,200);
+    assert.equal(ready.body.prepareFirst,false);
+    assert.equal(ready.body.compatible,true);
+    assert.equal(ready.body.posterUrl,undefined);
+    assert.equal(ready.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
+   }finally{
+    preparedPoster=poster;
+    delete source.videoMediaMetadata;
+   }
    const alternate=await fallback();assert.equal(alternate.status,200);noSecrets(alternate);
    assert.equal(alternate.body.watchUrl,'/api/resources/'+copyId+'/video-stream?scope=member&mode=watch');
    assert.equal(new URL(alternate.body.downloadUrl).pathname,'/video/'+sharedId);
