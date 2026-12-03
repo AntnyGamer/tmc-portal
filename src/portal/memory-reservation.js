@@ -85,7 +85,7 @@ function worker(){
 function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(__filename,['--worker'],{
  execArgv:['--max-old-space-size=64'],env:{PATH:process.env.PATH||'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']
  }),now=Date.now}={}){
- let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,lastReport=0;
+ let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,watchdog=null,lastReport=0;
  function tick(){
   if(child){if(!enabled||stopped||now()-lastReport>15_000)release();return;}
   if(!enabled||stopped||now()<retryAt||!supported())return;
@@ -101,11 +101,16 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
    const reset=()=>{
     if(child!==worker)return;
     clearTimeout(releaseTimer);releaseTimer=null;
+    clearInterval(watchdog);watchdog=null;
     child=null;reserved=0;residentBytes=null;retryAt=now()+5*60_000;
    };
    worker.once('exit',reset);
    worker.once('close',reset);
    worker.once('error',()=>{if(child===worker)release();});
+   // Do not depend on the once-per-minute database preference refresh to
+   // enforce the worker's 15-second report deadline.
+   watchdog=setInterval(()=>{if(child===worker)tick();},5000);
+   watchdog.unref();
   }catch{retryAt=now()+5*60_000;}
  }
  function release(){
@@ -127,7 +132,7 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
  function snapshot(){
   const available=supported();
   return {supported:available,enabled,reservedBytes:reserved,residentBytes,targetPercent:30,maxBytes:MAX,
-   state:!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
+   state:releaseTimer?'Releasing memory':!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
  }
  return {setEnabled,tick,snapshot,stop(){stopped=true;enabled=false;release();}};
 }
