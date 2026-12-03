@@ -18,7 +18,7 @@ const ENCODER_THREADS=String(Math.max(1,Math.min(2,os.availableParallelism())));
 function ffmpeg(args,signal){
  return new Promise((resolve,reject)=>{
   const child=spawn('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-n',...args],{
-   signal,windowsHide:true,stdio:'ignore'
+   signal,killSignal:'SIGKILL',windowsHide:true,stdio:'ignore'
   });
   let failure;
   child.once('error',error=>{failure=error;});
@@ -74,6 +74,7 @@ async function prepareVideo(source,{download,publish,workspace=os.tmpdir(),maxOu
   }finally{clearInterval(watchdog);}
   if((await stat(video)).size>maxOutputBytes)throw Error('The playable video exceeds temporary storage capacity.');
   const encoded=performance.now();
+  await rm(input,{force:true});
   const playablePath=await publish(video,'mp4',signal)||video;
   const published=performance.now();
   // Aggregate stage durations only: no file names, IDs, URLs or credentials.
