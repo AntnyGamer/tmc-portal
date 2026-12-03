@@ -7,8 +7,8 @@ const {reviewConfig,findWixMember}=require('./wix-applications');
 
 const APPLY='/api/public/membership-application';
 const CONFIRM='/membership-application/verify';
-const TERMS='2026-11-27';
-const PRIVACY_POLICY='2026-11-27';
+const TERMS='2026-11-28-v8';
+const PRIVACY_POLICY='2026-11-28';
 const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE_SIZE=10;
@@ -64,13 +64,15 @@ function parseApplication(body,now=new Date()){
  const cutoff=age=>String(Number(today.slice(0,4))-age)+today.slice(4);
  if(birthdate>cutoff(13))throw problem('You must be at least 13 years old to apply.');
  if(body.acceptTerms!==TERMS)throw problem('Read and accept the current Terms & Conditions and Privacy Policy.');
+ const minor=birthdate>cutoff(18);
+ if(minor&&body.parentalPermissionAttested!==true)throw problem('Confirm that you have permission from your parent or guardian.');
  const phone=field(body.phone,'a phone number',16);
  if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw problem('Enter a valid international phone number.');
  const referral=typeof body.referral==='string'&&/^[2-9A-HJ-NP-Z]{8}$/i.test(body.referral)?body.referral.toUpperCase():null;
  const address=field(body.address,'your address',500),reason=field(body.reason,'your reason for applying',4900,true);
  if((address+reason).includes('\0'))throw problem('Enter a valid address and reason.');
  return {email,details:{first,last,birthdate,phone,referral,address,reason,termsVersion:TERMS,
-  privacyAcknowledged:true,privacyPolicyVersion:PRIVACY_POLICY,minor:birthdate>cutoff(18),newsletter:body.subscribe===true}};
+  privacyAcknowledged:true,privacyPolicyVersion:PRIVACY_POLICY,minor,parentalPermissionAttested:minor,newsletter:body.subscribe===true}};
 }
 
 function keyed(key,purpose,value){
@@ -140,7 +142,8 @@ async function listPortalApplications(pool,offset){
   return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
    address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
    consent:'Terms '+d.termsVersion+(d.privacyPolicyVersion?' · Privacy Policy '+d.privacyPolicyVersion:'')+
-    (d.minor?' · parental permission and media consent unverified':' · adult applicant'),
+    (d.minor?(d.parentalPermissionAttested?' · applicant attests parental permission':'')+
+     ' · parental permission and media consent unverified':' · adult applicant'),
    subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
  })};
 }

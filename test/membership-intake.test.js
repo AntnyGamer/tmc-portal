@@ -11,7 +11,7 @@ const SITE='https://www.themoralcoalition.org';
 const KEY='synthetic-membership-integration-secret';
 const CONTACT='d380eeac-cbb7-4828-a25f-e4bdf822ccfb';
 const candidate={firstName:'Example',lastName:'Member',email:' Example@Example.invalid ',
- birthdate:'2000-10-11',reason:'I would like to volunteer.',acceptTerms:'2026-11-27',
+ birthdate:'2000-10-11',reason:'I would like to volunteer.',acceptTerms:'2026-11-28-v8',
  subscribe:true,referral:'abcdefgh',captcha:'synthetic-token'};
 const ok=data=>({ok:true,json:async()=>data});
 
@@ -53,7 +53,12 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(posted.email,'example@example.invalid');
  assert.equal(posted.details.referral,'ABCDEFGH');
  assert.equal(posted.details.newsletter,true);
- assert.equal(posted.details.privacyPolicyVersion,'2026-11-27');
+ assert.equal(posted.details.privacyPolicyVersion,'2026-11-28');
+ assert.throws(()=>intake.parseApplication({...candidate,acceptTerms:'2026-11-27'}),/current Terms/);
+ const minor={...candidate,birthdate:'2010-12-15'};
+ const reviewedAt=new Date('2026-12-03T18:00:00Z');
+ assert.throws(()=>intake.parseApplication(minor,reviewedAt),/parent or guardian/);
+ assert.equal(intake.parseApplication({...minor,parentalPermissionAttested:true},reviewedAt).details.parentalPermissionAttested,true);
  await intake.saveApplication(pool,posted);
  await intake.saveApplication(pool,intake.parseApplication({...candidate,reason:'A duplicate must not replace the first submission.'}));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
