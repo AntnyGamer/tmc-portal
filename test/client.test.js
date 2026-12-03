@@ -2888,6 +2888,84 @@ test('announcement submit button distinguishes new and edited announcements',asy
  assert.equal(p.$('announcementSave').disabled,false);
 });
 
+test('a completed announcement save does not reset or unlock a newer editor',async t=>{
+ const item={id:'7',title:'Original announcement',body:'Original message',audience:'all',
+  requires_ack:false,pinned:false,is_read:true,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'};
+ const saves=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements'&&!options?.method)return json({items:[item]});
+  if((url==='/api/announcements'&&options?.method==='POST')||
+     (url==='/api/announcements/7'&&options?.method==='PATCH')){
+   return new Promise(resolve=>saves.push(resolve));
+  }
+ },{withContent:true});
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const submit=()=>p.$('announcementsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ p.$('announcementsNew').click();
+ p.$('announcementTitle').value='First draft';p.$('announcementBody').value='First message';
+ submit();
+ assert.equal(p.$('announcementTitle').disabled,true);
+ p.$('announcementsList').querySelector('[data-ann-action="edit"]').click();
+ assert.equal(p.$('announcementTitle').disabled,false);
+ p.$('announcementTitle').value='Second draft';
+ submit();
+ assert.equal(saves.length,2);
+ saves[0](json({item},201));await turn();await turn();
+ assert.equal(p.$('announcementsEditor').classList.contains('hidden'),false);
+ assert.equal(p.$('announcementTitle').value,'Second draft');
+ assert.equal(p.$('announcementSave').disabled,true);
+ saves[1](json({item}));await turn();await turn();
+ assert.equal(p.$('announcementsEditor').classList.contains('hidden'),true);
+});
+
+test('a confirmed announcement read survives a failed or stale refresh',async t=>{
+ const item={id:'7',title:'Unread announcement',body:'Text',audience:'all',requires_ack:false,
+  is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'};
+ let fail=false;
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return fail?json({error:'Refresh unavailable.'},503):json({items:[item]});
+  if(url==='/api/announcements/7/read'){fail=true;return json({ok:true});}
+ },{withContent:true});
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const mark=()=>p.$('announcementsList').querySelector('[data-ann-action="read"]');
+ mark().focus();
+ mark().click();await turn();await turn();
+ assert.equal(mark(),null);
+ assert.equal(p.w.document.activeElement,p.$('announcement-7'));
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+ assert.match(p.$('announcementsMessage').textContent,/Refresh unavailable/);
+ fail=false;
+ await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(mark(),null);
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+});
+
+test('an edited announcement must be reviewed before acknowledging its new revision',async t=>{
+ let revision=1,acknowledged=false;
+ const posts=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return json({items:[{id:'7',title:'Announcement',body:'Revision '+revision,
+   revision,audience:'all',requires_ack:true,is_read:true,is_acknowledged:acknowledged,created_at:'2026-11-15T12:00:00Z'}]});
+  if(url==='/api/announcements/7/acknowledge'){
+   const body=JSON.parse(options.body);
+   posts.push(body.revision);
+   if(body.revision!==revision)return json({error:'Review the updated announcement.'},409);
+   acknowledged=true;return json({ok:true});
+  }
+ },{withContent:true});
+ p.activate();p.$('shortcutUpdates').click();await turn();await turn();
+ const ack=()=>p.$('announcementsList').querySelector('[data-ann-action="ack"]');
+ revision=2;
+ ack().click();await turn();await turn();
+ assert.deepEqual(posts,[1]);
+ assert.match(p.$('announcementsList').textContent,/Revision 2/);
+ assert.match(p.$('announcementsMessage').textContent,/Review the updated announcement/);
+ assert.equal(ack().disabled,false);
+ ack().click();await turn();await turn();
+ assert.deepEqual(posts,[1,2]);
+ assert.equal(ack(),null);
+});
+
 
 test('dashboard, announcements, rules and recently added Drive files stay personal',async t=>{
  const id='11';
@@ -2916,6 +2994,7 @@ test('dashboard, announcements, rules and recently added Drive files stay person
  assert.equal(state.ack,true);
  assert.equal(state.read,true);
  assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/acknowledge').length,1);
+ assert.deepEqual(JSON.parse(p.requests.find(x=>x.url==='/api/announcements/'+id+'/acknowledge').options.body),{revision:1});
  assert.equal(p.requests.filter(x=>x.url==='/api/announcements/'+id+'/read').length,0);
  assert.equal(p.$('dashboardUnread').textContent,'0');
  p.client.screen('locked');

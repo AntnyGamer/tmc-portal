@@ -83,10 +83,15 @@ test('announcements enforce audience, admin writes, and revocable acknowledgment
  const revised=await req('/api/announcements','leader');
  assert.equal(revised.body.items[0].is_acknowledged,false);
  assert.equal(revised.body.items[0].is_read,true,'editing must not make a previously read announcement unread');
+ const acknowledge='/api/announcements/'+id+'/acknowledge';
+ assert.equal((await req(acknowledge,'leader','POST',{revision:listed.body.items[0].revision})).status,409);
+ assert.equal((await req(acknowledge,'leader','POST',{revision:'2'})).status,400);
  assert.equal((await req('/api/announcements/'+id+'/read','leader','POST')).status,200);
  const readOnly=await req('/api/announcements','leader');
  assert.equal(readOnly.body.items[0].is_read,true);
  assert.equal(readOnly.body.items[0].is_acknowledged,false);
+ assert.equal((await req(acknowledge,'leader','POST',{revision:revised.body.items[0].revision})).status,200);
+ assert.equal((await req('/api/announcements','leader')).body.items[0].is_acknowledged,true);
  assert.equal((await req('/api/announcements/'+id,'leader','DELETE')).status,403);
  assert.equal((await req('/api/announcements/'+id,'admin','DELETE')).status,200);
  assert.equal((await req('/api/announcements','leader')).body.items.length,0);

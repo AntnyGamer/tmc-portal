@@ -152,20 +152,31 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
  });
  app.post('/api/announcements/:id/acknowledge',...member,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const item=await findVisibleAnnouncement(req.user,id);
-  if(!item.requires_ack)throw bad('This announcement does not require acknowledgment.');
-  await pool.query(`WITH acknowledgment AS (
+  const revision=req.body?.revision;
+  if(revision!==undefined&&(!Number.isInteger(revision)||revision<1||revision>2147483647))
+   throw bad('Invalid announcement revision.');
+  const {rowCount}=await pool.query(`WITH target AS (
+   SELECT id,revision FROM portal_announcements WHERE id=$1 AND NOT archived AND requires_ack
+    AND ($2::boolean OR audience='all' OR audience=$3::text) AND ($5::integer IS NULL OR revision=$5)
+   FOR SHARE
+  ), acknowledgment AS (
    INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'announcement',$2,$3::text)
+   SELECT $4,'announcement',id::text,revision::text FROM target
    ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()
-   RETURNING person_id
+   RETURNING person_id,item_id,revision
   )
   INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
-  SELECT person_id,$2::bigint,$3::integer FROM acknowledgment
+  SELECT person_id,item_id::bigint,revision::integer FROM acknowledgment
   ON CONFLICT(person_id,announcement_id)
   DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,
-   [req.user.personId,id,item.revision]);
+   [id,req.user.level==='admin',req.user.gateType,req.user.personId,revision??null]);
+  if(!rowCount){
+   const item=await findVisibleAnnouncement(req.user,id);
+   if(!item.requires_ack&&(revision===undefined||revision===item.revision))
+    throw bad('This announcement does not require acknowledgment.');
+   throw bad('This announcement changed. Review it before acknowledging.',409);
+  }
   res.json({ok:true});
  });
  app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res)=>{
