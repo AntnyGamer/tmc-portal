@@ -121,6 +121,7 @@ function updatePortalIdentity(){
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
  for(const item of $('app').querySelectorAll('[data-admin-only]'))item.hidden=!state.admin;
  const rosterAllowed=Boolean(canAccessRoster());
+ if(!rosterAllowed&&$('personDialog').open){clearPersonMembership();$('personDialog').close();}
  for(const group of $('app').querySelectorAll('[data-management-group]')){
   const membership=group.parentElement.querySelector('[data-membership-group]');
   if(rosterAllowed||state.admin){if(group.nextElementSibling!==membership)membership.before(group);}
@@ -442,7 +443,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- personMembershipOriginal=null;clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -1072,6 +1073,7 @@ function updatePersonVisitStats(p){
  if(stats.textContent!==text)stats.textContent=text;
 }
 let personEditorRevision=0,personMembershipOriginal=null;
+function clearPersonMembership(){personMembershipOriginal=null;$('personMemberSince').value='';$('personRecognition').value='';}
 function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
 }
@@ -1186,7 +1188,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
  const bounds=d.getBoundingClientRect();
  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
- $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;personMembershipOriginal=null;$('personMemberSince').value='';$('personRecognition').value='';clearActivationCode();$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;

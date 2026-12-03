@@ -4177,6 +4177,11 @@ test('membership management moves from profile to the roster editor and saves re
  assert.equal(p.$('personDialog').open,false);
  assert.match(p.$('hubDialogContent').querySelector('time').getAttribute('datetime'),/2026-01-01/);
  assert.equal(p.requests.some(r=>r.url==='/api/people/2'),false);
+ p.$('hubDialogContent').querySelector('[data-hub=roster-edit]').click();await turn();await turn();
+ assert.equal(p.$('personRecognition').value,'Updated note');
+ p.client.state.people[0].roles=['Secretary'];p.client.render();
+ assert.equal(p.$('personDialog').open,false);assert.equal(p.$('personRecognition').value,'');
+ assert.equal(p.$('personMemberSince').value,'');
 });
 test('roster member details ignore stale lookups and clear private notes on lock',async t=>{
  let finishOld,finishLocked,holdLocked=false;
