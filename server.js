@@ -17,7 +17,6 @@ const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/p
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
-const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
 const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
@@ -513,14 +512,13 @@ function syncMemoryReservation(){
 }
 
 const integrationHealth=createIntegrationHealth(()=>{
- const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
  return [
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix contact integration',Boolean(wix.readKey&&process.env.WIX_CONTACT_SYNC_API_KEY)],
+  ['Wix contact integration',Boolean(process.env.WIX_CONTACT_SYNC_API_KEY)],
   ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
@@ -873,8 +871,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   const activatedId=rows[0].id;
   if(hasReferral)await recordActivationReferral(db,activatedId,referral);
   else{
-   const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1
-    UNION ALL SELECT referral_code FROM wix_member_provisioning WHERE person_id=$1 LIMIT 1`,[activatedId]);
+   const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1`,[activatedId]);
    if(application?.referral_code)await recordActivationReferral(db,activatedId,application.referral_code,true);
   }
   return rows[0];

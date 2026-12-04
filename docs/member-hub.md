@@ -29,7 +29,7 @@ Accounts can share a referral code, link or locally generated QR code. Referrals
 
 ### Membership onboarding
 
-New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal retains historical Wix associations for account matching and referral recovery; automatic Wix member provisioning has been retired.
+New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal manages its own accounts and referrals independently of Wix Contacts.
 
 ## Calendars
 
