@@ -78,10 +78,10 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    [user.personId,user.version]);
   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
  }
+ const visibleAnnouncement="id=$1 AND NOT archived AND ($2::boolean OR audience='all' OR audience=$3::text)";
  async function findVisibleAnnouncement(user,id){
   const {rows}=await pool.query(`SELECT requires_ack,revision
-   FROM portal_announcements WHERE id=$1 AND archived=FALSE
-   AND ($2::boolean OR audience='all' OR audience=$3::text)`,[id,user.level==='admin',user.gateType]);
+   FROM portal_announcements WHERE ${visibleAnnouncement}`,[id,user.level==='admin',user.gateType]);
   if(!rows.length)throw bad('Announcement not found.',404);
   return rows[0];
  }
@@ -94,7 +94,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    (r.announcement_id IS NOT NULL) AS is_read,
    COALESCE(k.revision=a.revision::text,FALSE) AS is_acknowledged
    FROM portal_announcements a
-   LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1
+   LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1 AND r.revision=a.revision
    LEFT JOIN portal_acknowledgments k ON k.kind='announcement' AND k.item_id=a.id::text AND k.person_id=$1
    WHERE a.archived=FALSE AND ($2::boolean OR a.audience='all' OR a.audience=$3::text)
    ORDER BY ${order}a.pinned DESC,a.id DESC LIMIT 100`,
@@ -130,7 +130,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
-  await changes(req.user,'announcement_updated',a.title,'Read status preserved; acknowledgments reset after editing');
+  await changes(req.user,'announcement_updated',a.title,'Read status and acknowledgments reset after editing');
   res.json({item:rows[0]});
  });
  app.delete('/api/announcements/:id',...admin,async(req,res)=>{
@@ -142,43 +142,41 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   await changes(req.user,'announcement_archived',rows[0].title,'Kept in database for audit');
   res.json({ok:true});
  });
- app.post('/api/announcements/:id/read',...member,async(req,res)=>{
-  const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const item=await findVisibleAnnouncement(req.user,id);
-  await pool.query(`INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
-   VALUES($1,$2,$3) ON CONFLICT(person_id,announcement_id)
-   DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,[req.user.personId,id,item.revision]);
-  res.json({ok:true});
- });
- app.post('/api/announcements/:id/acknowledge',...member,async(req,res)=>{
-  const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const revision=req.body?.revision;
-  if(revision!==undefined&&(!Number.isInteger(revision)||revision<1||revision>2147483647))
-   throw bad('Invalid announcement revision.');
-  const {rowCount}=await pool.query(`WITH target AS (
-   SELECT id,revision FROM portal_announcements WHERE id=$1 AND NOT archived AND requires_ack
-    AND ($2::boolean OR audience='all' OR audience=$3::text) AND ($5::integer IS NULL OR revision=$5)
-   FOR SHARE
-  ), acknowledgment AS (
+ function recordAnnouncementRead(acknowledge=false){
+  const acknowledgment=acknowledge?`, acknowledgment AS (
    INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
    SELECT $4,'announcement',id::text,revision::text FROM target
    ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()
-   RETURNING person_id,item_id,revision
-  )
-  INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
-  SELECT person_id,item_id::bigint,revision::integer FROM acknowledgment
-  ON CONFLICT(person_id,announcement_id)
-  DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,
-   [id,req.user.level==='admin',req.user.gateType,req.user.personId,revision??null]);
-  if(!rowCount){
-   const item=await findVisibleAnnouncement(req.user,id);
-   if(!item.requires_ack&&(revision===undefined||revision===item.revision))
-    throw bad('This announcement does not require acknowledgment.');
-   throw bad('This announcement changed. Review it before acknowledging.',409);
-  }
-  res.json({ok:true});
- });
+  )`:'';
+  const requiresAck=acknowledge?' AND requires_ack':'';
+  return async(req,res)=>{
+   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
+   // Older tabs did not send a revision. They can confirm only the original.
+   const revision=req.body?.revision===undefined?1:req.body.revision;
+   if(!Number.isInteger(revision)||revision<1||revision>2147483647)throw bad('Invalid announcement revision.');
+   const {rowCount}=await pool.query(`WITH target AS (
+    SELECT id,revision FROM portal_announcements WHERE ${visibleAnnouncement} AND revision=$5${requiresAck}
+    FOR SHARE
+   )${acknowledgment}
+   INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
+   SELECT $4,id,revision FROM target
+   ON CONFLICT(person_id,announcement_id)
+   DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()
+   WHERE portal_announcement_reads.revision<=EXCLUDED.revision`,
+    [id,req.user.level==='admin',req.user.gateType,req.user.personId,revision]);
+   if(!rowCount){
+    const item=await findVisibleAnnouncement(req.user,id);
+    if(acknowledge&&!item.requires_ack&&revision===item.revision)
+     throw bad('This announcement does not require acknowledgment.');
+    throw bad(acknowledge?'This announcement changed. Review it before acknowledging.'
+     :'This announcement changed. Review it before marking it read.',409);
+   }
+   res.json({ok:true});
+  };
+ }
+ app.post('/api/announcements/:id/read',...member,recordAnnouncementRead());
+ app.post('/api/announcements/:id/acknowledge',...member,recordAnnouncementRead(true));
  app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`SELECT a.title,a.requires_ack,p.id::text,p.name,p.portal_type,k.acknowledged_at

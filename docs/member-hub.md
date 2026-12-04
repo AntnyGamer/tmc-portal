@@ -51,7 +51,7 @@ The worker checks every 30 seconds while awake, retries failures and synchronize
 
 ## Notifications
 
-Opening a notification marks it read and navigates to the relevant item. Mark all read covers assignments, announcements and membership updates. Announcement acknowledgment is separate; edits preserve read state. Rescheduling and cancellation notify relevant respondents. Going RSVPs receive reminders within 24 hours while the portal runs; ICS exports also contain a 24-hour reminder.
+Opening a notification marks it read and navigates to the relevant item. Mark all read covers assignments, announcements and membership updates. An edited announcement becomes unread again and requires a new acknowledgment if the announcement calls for one. Rescheduling and cancellation notify relevant respondents. Going RSVPs receive reminders within 24 hours while the portal runs; ICS exports also contain a 24-hour reminder.
 
 Email and encrypted push notifications support direct links. Older endpoint-only push subscriptions receive generic alerts; members can resave their push settings to enable supported features. Event and membership updates have a separate push opt-in.
 

@@ -2133,13 +2133,11 @@ test('announcement email deep link opens its exact notice after member sign-in',
 test('announcement opened from portal notifications does not rebuild or jump on the read refresh',async t=>{
  let read=false,holdRefresh=false,finishRead,finishRefresh;
  const linked={id:'5',title:'Notification announcement',body:'Please review.',audience:'all',requires_ack:true,
-  pinned:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'};
+  pinned:false,revision:1,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/announcements/5/read'&&options?.method==='POST')return new Promise(resolve=>{finishRead=()=>{read=true;resolve(json({ok:true}));};});
-  if(url==='/api/announcements?focus=5'&&holdRefresh){
-   const snapshot=read;
-   return new Promise(resolve=>{finishRefresh=()=>resolve(json({items:[{...linked,is_read:snapshot}]}));});
-  }
+  if(url==='/api/announcements?focus=5'&&holdRefresh&&!read)
+   return new Promise(resolve=>{finishRefresh=()=>resolve(json({items:[{...linked,is_read:false}]}));});
   if(url.startsWith('/api/announcements'))return json({items:[{...linked,is_read:read}]});
   if(url==='/api/notifications')return json({notifications:[],unread_count:read?0:1,announcement_unread:read?0:1});
   if(url==='/api/rules')return json({acknowledged:true});
@@ -2918,13 +2916,17 @@ test('a completed announcement save does not reset or unlock a newer editor',asy
  assert.equal(p.$('announcementsEditor').classList.contains('hidden'),true);
 });
 
-test('a confirmed announcement read survives a failed or stale refresh',async t=>{
+test('a confirmed announcement read survives a stale refresh but only for the revision read',async t=>{
  const item={id:'7',title:'Unread announcement',body:'Text',audience:'all',requires_ack:false,
   is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'};
- let fail=false;
- const p=await portal(t,url=>{
-  if(url==='/api/announcements')return fail?json({error:'Refresh unavailable.'},503):json({items:[item]});
-  if(url==='/api/announcements/7/read'){fail=true;return json({ok:true});}
+ let fail=false,revision=1;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/announcements')return fail?json({error:'Refresh unavailable.'},503):json({items:[{...item,revision}]});
+  if(url==='/api/announcements/7/read'){
+   fail=true;
+   assert.deepEqual(JSON.parse(options.body),{revision});
+   return json({ok:true});
+  }
  },{withContent:true});
  p.activate();p.$('shortcutUpdates').click();await turn();await turn();
  const mark=()=>p.$('announcementsList').querySelector('[data-ann-action="read"]');
@@ -2936,6 +2938,13 @@ test('a confirmed announcement read survives a failed or stale refresh',async t=
  assert.match(p.$('announcementsMessage').textContent,/Refresh unavailable/);
  fail=false;
  await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.equal(mark(),null);
+ assert.equal(p.$('dashboardUnread').textContent,'0');
+ revision=2;
+ await p.w.TMCContent.refreshAnnouncementList(true);
+ assert.ok(mark());
+ assert.equal(p.$('dashboardUnread').textContent,'1');
+ mark().click();await turn();await turn();
  assert.equal(mark(),null);
  assert.equal(p.$('dashboardUnread').textContent,'0');
 });
@@ -3516,6 +3525,32 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  announcementReplies[2](json({items:[item('Newest announcement')]}));
  rulesReplies[2](json({acknowledged:true}));
  await turn();await turn();
+});
+
+test('a changed announcement count refreshes the list past an older in-flight request',async t=>{
+ const replies=[];
+ let unread=0;
+ const p=await portal(t,url=>{
+  if(url==='/api/announcements')return new Promise(resolve=>replies.push(resolve));
+  if(url==='/api/notifications')return json({notifications:[],unread_count:unread,announcement_unread:unread});
+  if(url==='/api/rules')return json({acknowledged:true});
+  if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
+ },{withContent:true,withHub:true});
+ const item={id:'15',title:'Original text',body:'Text',audience:'all',requires_ack:false,pinned:false,
+  revision:1,is_read:true,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'};
+ p.activate();
+ await p.client.refreshNotifications({force:true});
+ assert.equal(replies.length,1);
+ unread=1;
+ await p.client.refreshNotifications({force:true});
+ assert.equal(replies.length,2);
+ replies[1](json({items:[{...item,title:'Edited text',revision:2,is_read:false}]}));
+ await turn();await turn();
+ replies[0](json({items:[item]}));
+ await turn();await turn();
+ assert.match(p.$('announcementsList').textContent,/Edited text/);
+ assert.equal(p.$('dashboardUnread').textContent,'1');
+ assert.match(p.$('notificationsPanel').textContent,/Edited text/);
 });
 
 

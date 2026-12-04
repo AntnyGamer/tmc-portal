@@ -1319,7 +1319,7 @@
    invalidateNoticeList();
   }
   if (announcementCount!==unreadAnnouncements) {
-   if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList();
+   if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList(true);
    unreadAnnouncements=announcementCount;
   }
   if (hubNeedsRefresh && !$('notificationsPanel').classList.contains('hidden')) void loadNotices();

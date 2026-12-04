@@ -47,9 +47,9 @@
   f.unread=unread;f.pending=pending;
   renderDashboard();
  }
- function markAnnouncementRead(id){
+ function markAnnouncementRead(id,revision){
   const item=f.items.find(entry=>entry.id===id);
-  if(!item||item.is_read)return false;
+  if(!item||item.revision!==revision||item.is_read)return false;
   const signature=announcementSignature();
   item.is_read=true;
   const row=$('announcement-'+id);
@@ -60,6 +60,10 @@
   if(f.renderedAnnouncements===signature)f.renderedAnnouncements=announcementSignature();
   recalc();
   return true;
+ }
+ function confirmAnnouncement(item,action){
+  return api('/api/announcements/'+encodeURIComponent(item.id)+'/'+action,
+   {method:'POST',body:JSON.stringify({revision:item.revision})});
  }
  async function refreshAnnouncementList(force=false){
   if(!authenticated())return;
@@ -74,12 +78,13 @@
    try{
     const result=await api('/api/announcements'+(focus?'?focus='+focus:''));
     if(version!==sessionVersion||revision!==f.announcementRevision)return;
-    // Reads are permanent for this account, even when an announcement is
-    // edited. An older GET may finish after a successful read POST.
-    const alreadyRead=new Set();
-    for(const item of f.items)if(item.is_read)alreadyRead.add(item.id);
-    f.items=Array.isArray(result.items)?result.items.map(item=>
-     !item.is_read&&alreadyRead.has(item.id)?{...item,is_read:true}:item):[];
+    // An older GET may finish after a successful read of the same revision.
+    const alreadyRead=new Map();
+    for(const item of f.items)if(item.is_read)alreadyRead.set(item.id,item);
+    f.items=Array.isArray(result.items)?result.items.map(item=>{
+     const previous=alreadyRead.get(item.id);
+     return !item.is_read&&previous&&previous.revision===item.revision?{...item,is_read:true}:item;
+    }):[];
     recalc();
     renderAnnouncements();
     $('announcementsList').hidden=false;
@@ -96,12 +101,16 @@
       const item=f.items.find(entry=>entry.id===id);
       if(item&&!item.is_read){
        try{
-        await api('/api/announcements/'+id+'/read',{method:'POST'});
+        await confirmAnnouncement(item,'read');
         if(version!==sessionVersion)return;
         // A refresh or another notification may have replaced the list while
         // the read request was pending. Update the current row, not a stale one.
-        if(markAnnouncementRead(id))window.TMCHub?.noticeRead();
-       }catch(error){if(version===sessionVersion&&revision===f.announcementRevision&&alertDialog.open)$('announcementsMessage').textContent=error.message;}
+        if(markAnnouncementRead(id,item.revision))window.TMCHub?.noticeRead();
+       }catch(error){
+        if(version!==sessionVersion||revision!==f.announcementRevision||!alertDialog.open)return;
+        if(error.status===409)void refreshAnnouncementList(true);
+        else $('announcementsMessage').textContent=error.message;
+       }
       }
      }
      else $('announcementsMessage').textContent='This announcement is not available to your account.';
@@ -320,19 +329,18 @@
   if(action==='archive'&&(!state.admin||!window.confirm('Archive this announcement?')))return;
   const version=sessionVersion,navigation=portalNavigationRevision;button.disabled=true;
   try{
-   if(action==='read')await api('/api/announcements/'+id+'/read',{method:'POST'});
-   else if(action==='ack')await api('/api/announcements/'+id+'/acknowledge',{method:'POST',body:JSON.stringify({revision:item.revision})});
+   if(action==='read'||action==='ack')await confirmAnnouncement(item,action==='ack'?'acknowledge':'read');
    else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
    else return;
    if(version===sessionVersion){
-    if(action==='read'||action==='ack')markAnnouncementRead(decodedId);
+    if(action==='read'||action==='ack')markAnnouncementRead(decodedId,item.revision);
     await refreshAnnouncementList(true);
     if(version===sessionVersion)void refreshNotifications({force:true});
    }
   }catch(error){
    const current=()=>version===sessionVersion&&navigation===portalNavigationRevision&&alertDialog.open;
    if(!current())return;
-   if(action==='ack'&&[404,409].includes(error.status))await refreshAnnouncementList(true);
+   if((action==='read'||action==='ack')&&[404,409].includes(error.status))await refreshAnnouncementList(true);
    if(current())$('announcementsMessage').textContent=error.message;
   }
   finally{button.disabled=false;}

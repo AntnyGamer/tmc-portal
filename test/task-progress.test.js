@@ -187,6 +187,30 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    assert.equal(read.unread_count,0);assert.ok(read.notifications[0].read_at);assert.ok(unread.unread_count>0);assert.equal(unread.notifications[0].read_at,null);
    assert.equal((await request('/api/notifications')).status,401);assert.equal((await request('/api/notifications/read','POST')).status,401);
   });
+  await t.test('edited announcements return to the unread badge and can be marked read in bulk',async()=>{
+   const bulletin={title:'Team bulletin',body:'Original guidance.',audience:'all',pinned:false,requires_ack:true};
+   const created=await request('/api/announcements','POST',bulletin,admin);
+   assert.equal(created.status,201);
+   const {id,revision}=created.body.item;
+   const announcementPath='/api/announcements/'+id;
+   const announceCount=async cookie=>(await request('/api/notifications','GET',undefined,cookie)).body.announcement_unread??0;
+   assert.equal(await announceCount(member),1);
+   assert.equal((await request('/api/notifications/read','POST',undefined,member)).status,200);
+   assert.equal(await announceCount(member),0);
+   const updated=await request(announcementPath,'PATCH',{...bulletin,body:'Updated guidance.'},admin);
+   assert.equal(updated.status,200);
+   assert.equal(await announceCount(member),1);
+   assert.equal((await request(announcementPath+'/read','POST',{revision},member)).status,409);
+   assert.equal(await announceCount(member),1);
+   assert.equal((await request('/api/notifications/read','POST',undefined,member)).status,200);
+   assert.equal(await announceCount(member),0);
+   assert.equal(await announceCount(admin),1);
+   const latest=(await request('/api/announcements','GET',undefined,member)).body.items.find(item=>item.id===id);
+   assert.equal(latest.is_read,true);
+   assert.equal(latest.is_acknowledged,false);
+   assert.equal((await database.query('SELECT revision FROM portal_announcement_reads WHERE announcement_id=$1 AND person_id=2',[id])).rows[0].revision,updated.body.item.revision);
+   assert.equal((await request(announcementPath,'DELETE',undefined,admin)).status,200);
+  });
   await t.test('a repeating goal notifies once per cycle even with corrections and concurrent writes',async()=>{
    const created=await request('/api/tasks','POST',{person_id:'2',title:'Weekly notification target',status:'current',goal_count:35,repeat_days:7},admin);const nextId=created.body.id;
    async function countNotices(){return Number((await database.query('SELECT COUNT(*) AS total FROM task_notifications WHERE task_id=$1',[nextId])).rows[0].total);}
