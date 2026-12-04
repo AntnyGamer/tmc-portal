@@ -604,7 +604,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
    process.env.TMC_MEMBERSHIP_APPLICATION_URL='http://invalid.example';
    const fallback=(await hub('recruitment','member')).body;
    assert.equal(new URL(fallback.link).origin,'https://www.themoralcoalition.org');
-   assert.equal(new URL(fallback.link).pathname,'/apply-to-join');
+   assert.equal(new URL(fallback.link).pathname,'/apply');
    assert.equal(new URL(fallback.link).searchParams.get('ref'),fallback.code);
    process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/join?source=campaign&ref=old#form';
    const custom=(await hub('recruitment','member')).body;

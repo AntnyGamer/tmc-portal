@@ -215,7 +215,7 @@ function verificationPage(state){
   done:'<p>Your application is ready for review. If approved, you’ll receive an email with instructions to activate your TMC Portal account.</p>',
   invalid:'<p>Check the most recent message or return to the application form to request a new link.</p>'
  }[state];
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · TMC</title><link rel="stylesheet" href="/verify-email.css">${state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':''}</head><body><main><h1>${title}</h1>${content}<a class="return-link" href="https://www.themoralcoalition.org/apply-to-join">Back to the application</a></main></body></html>`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · TMC</title><link rel="stylesheet" href="/verify-email.css">${state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':''}</head><body><main><h1>${title}</h1>${content}<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a></main></body></html>`;
 }
 
 function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,requireMember,requireAdmin,

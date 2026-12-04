@@ -291,7 +291,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
     JOIN people p ON p.id=r.referred_id JOIN people sponsor ON sponsor.id=r.referrer_id
     WHERE r.referrer_id=$1 OR $2 ORDER BY r.created_at DESC LIMIT 100`,[id,manages])
   ]);
-  let application = 'https://www.themoralcoalition.org/apply-to-join';
+  let application = 'https://www.themoralcoalition.org/apply';
   try { application = webUrl(process.env.TMC_MEMBERSHIP_APPLICATION_URL, 'application link') || application; } catch {}
   const share = new URL(application);
   share.searchParams.set('ref',codes.referral_code);

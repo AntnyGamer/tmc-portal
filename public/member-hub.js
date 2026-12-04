@@ -121,7 +121,7 @@
  const hasReferral = /^[2-9A-HJ-NP-Z]{8}$/i.test(refCode);
  if (hasReferral) {
   $('hubReferralCode').textContent=refCode;
-  $('hubReferralApply').href='https://www.themoralcoalition.org/apply-to-join?ref='+encodeURIComponent(refCode.toUpperCase());
+  $('hubReferralApply').href='https://www.themoralcoalition.org/apply?ref='+encodeURIComponent(refCode.toUpperCase());
   $('hubReferralEntry').classList.remove('hidden');
  }
  let view = '', focused = '', data = null, revision = 0, month = null, past = false;
