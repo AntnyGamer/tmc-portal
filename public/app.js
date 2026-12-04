@@ -1112,7 +1112,9 @@ function openPerson(p=null,membership=null){
  personEditorRevision++;
  $('personForm').reset();
  const account=$('personAccountFields'),details=$('personMembershipFields');
- account.disabled=!state.admin;account.classList.toggle('hidden',!state.admin);
+ for(const fields of [account,$('personAccessFields')]){
+  fields.disabled=!state.admin;fields.classList.toggle('hidden',!state.admin);
+ }
  personMembershipOriginal=membership;
  $('personForm').querySelector('button[type=submit]').disabled=false;
  details.classList.toggle('hidden',!membership);details.open=Boolean(membership&&!state.admin);
@@ -2882,9 +2884,12 @@ function showMyTasks(upcoming=false){
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
 $('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
-$('clearPeopleSearch').addEventListener('click',()=>{
- if(!authenticated())return;
- const search=$('peopleSearch');search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-clear-search]');
+ if(!button||!authenticated())return;
+ const search=button.previousElementSibling;
+ if(!search?.matches('input[type=search]'))return;
+ search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();
 });
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
@@ -3002,21 +3007,21 @@ async function restorePortal(){
 }
 const tourDialog=$('portalTourDialog');
 const tourSteps=[
- {id:'welcome',title:'Welcome to The Moral Coalition',copy:'The Moral Coalition is a youth-led organization grounded in Christian faith, fidelity and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
+ {id:'welcome',title:'Welcome to The Moral Coalition',copy:'The Moral Coalition is a youth-led organization grounded in Christian faith, fidelity, and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
  {id:'organization',title:'Meet your organization',copy:'The Board governs The Moral Coalition. Officers lead their teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
  {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar to see the month at a glance. Open an event for its details and RSVP options.'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part.'},
  {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and acknowledge announcements when requested.'},
- {id:'library',target:'#resourcesSearch',fallback:'#resourcesHeading',title:'Resources',copy:'Try searching for a file by name. Open Saved files to return to favorites and recently viewed documents.'},
+ {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse available graphics. Open Saved files to return to favorites and recently viewed documents.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'This is your inbox for portal updates. You can choose which email and device alerts you receive in Settings.'},
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},
  {id:'card',target:'#hubDialogContent .hub-print-actions button',fallback:'#hubDialogTitle',title:'Membership card',copy:'Keep your digital membership card handy. You can also print it or save a PDF.'},
  {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review membership applications here.'},
  {id:'onboarding',target:'#hubSetupChecklist [data-hub="rules"]',fallback:'#hubDialogTitle',title:'Your setup checklist',copy:'Use Getting started to review the member rules, connect with the community and set your preferences. You can reopen this tour here or in Settings.'},
- {id:'install',title:'Take TMC Portal with you',copy:'Add TMC Portal to your Home Screen or app launcher so assignments, events and updates are one tap away.'}
+ {id:'install',title:'Take the TMC Portal with you',copy:'Add TMC Portal to your Home Screen or app launcher so assignments, events and updates are one tap away.'}
 ];
 let portalTourStep=null,tourSavePending=null,tourStepUnsynced=false,tourPreferenceRevision=0;
 let tourIndex=0,activeTourSteps=[],tourTarget=null,tourFrame=null;
@@ -3109,10 +3114,10 @@ function syncTourTarget(){
  const viewport=window.visualViewport;
  const top=viewport?.offsetTop??0,left=viewport?.offsetLeft??0;
  const right=left+(viewport?.width??window.innerWidth),bottom=top+(viewport?.height??window.innerHeight);
- const x=Math.max(left,bounds.left-5),y=Math.max(top,bounds.top-5);
- const endX=Math.min(right,bounds.right+5),endY=Math.min(bottom,bounds.bottom+5);
+ const x=Math.max(left,bounds.left),y=Math.max(top,bounds.top);
+ const endX=Math.min(right,bounds.right),endY=Math.min(bottom,bounds.bottom);
  if(endX<=x||endY<=y){hideTourSpotlight();return;}
- Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px'});
+ Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px',borderRadius:getComputedStyle(target).borderRadius});
  const above=y-top,below=bottom-endY,roomLeft=x-left,roomRight=right-endX;
  const sideRoom=Math.max(roomLeft,roomRight);
  const side=sideRoom>=320;

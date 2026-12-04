@@ -193,6 +193,7 @@ test('activating an account opens the welcome tour before notification setup eve
  assert.equal(p.$('portalTourDialog').open,true);
  assert.equal(p.$('notificationSetupDialog').open,false);
  assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
+ assert.match(p.$('tourDescription').textContent,/Christian faith, fidelity, and personal responsibility/);
  p.$('tourNext').click();assert.match(p.$('tourTitle').textContent,/Meet your organization/);
  p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
  p.$('tourNext').click();p.$('tourNext').click();
@@ -3263,6 +3264,10 @@ test('Resources show visual thumbnails and preview images, PDFs, and Office thum
   json({configured:true,files:items,canManage:true}):undefined);
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesList').querySelectorAll('article.resource-row').length,3);
+ const search=p.$('resourcesSearch');search.value='Newsletter';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,1);
+ p.$('clearResourcesSearch').click();assert.equal(search.value,'');assert.equal(p.w.document.activeElement,search);
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,3);
  assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail[loading="lazy"]').length,3);
  assert.match(p.$('resourcesList').querySelector('img').getAttribute('src'),
   /^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/thumbnail\?scope=member$/);
@@ -4462,6 +4467,10 @@ test('membership management moves from profile to the roster editor and saves re
  assert.equal(p.$('personDialog').open,true);
  assert.equal(p.$('personAccountFields').disabled,true);
  assert.equal(p.$('personAccountFields').classList.contains('hidden'),true);
+ assert.equal(p.$('personAccessFields').disabled,true);
+ assert.equal(p.$('personAccessFields').classList.contains('hidden'),true);
+ assert.equal(p.$('personMembershipFields').nextElementSibling,p.$('personAccessFields'));
+ assert.equal(p.$('personAdvanced').querySelector('summary').textContent,'Account & access');
  assert.equal(p.$('personMembershipFields').open,true);
  assert.equal(p.$('personMemberSince').value,'2026-04-27');
  assert.equal(p.$('personRecognition').value,'Private note');
@@ -5104,7 +5113,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,0);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,false);
- search.value='';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ search.nextElementSibling.click();
+ assert.equal(search.value,'');
+ assert.equal(p.w.document.activeElement,search);
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,2);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,true);
  p.client.screen('locked');
