@@ -2026,6 +2026,29 @@ test('password visibility controls remain present and remask on resets, submissi
  assert.equal(current.type,'password');assert.equal(current.value,'');
 });
 
+test('poll and feedback management controls stay collapsed until needed without hiding voting',async t=>{
+ const poll={id:'15',question:'Choose a day',options:['Saturday','Sunday'],anonymous:false,closed:false,option_index:null};
+ const suggestion={id:'16',kind:'feedback',title:'Suggestion',body:'Plan another event',status:'submitted'};
+ let manages=true,moderated=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/engagement')return json({polls:[poll],suggestions:[suggestion],canManage:manages});
+  if(url==='/api/hub/polls/15/responses')return json({items:[{name:'Synthetic Member',option_index:0}]});
+  if(url==='/api/hub/suggestions/16'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{status:'planned'});moderated=true;return json({ok:true});}
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ const c=p.$('hubDialogContent'),vote=c.querySelector('form[data-hub-form="vote"]'),responses=c.querySelector('[data-hub="poll-responses"]');
+ assert.equal(vote.closest('details'),null);assert.equal(responses.closest('details').open,false);
+ responses.closest('details').open=true;responses.click();await turn();await turn();
+ assert.match(c.querySelector('#hub-poll-15').textContent,/Synthetic Member: Saturday/);
+ const moderate=c.querySelector('form[data-hub-form="moderate"]');assert.equal(moderate.closest('details').open,false);
+ moderate.closest('details').open=true;moderate.elements.status.value='planned';moderate.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();assert.equal(moderated,true);
+ manages=false;p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ assert.equal(c.querySelector('[data-hub="poll-responses"]'),null);assert.equal(c.querySelector('form[data-hub-form="moderate"]'),null);
+ assert.ok(c.querySelector('form[data-hub-form="vote"]'));
+});
+
 test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
  const writes=[];
  const existing={id:'15',question:'Existing poll',options:['Yes','No'],anonymous:true,closes_at:'2027-02-01T18:00:00Z',closed:false,option_index:null};
@@ -3261,8 +3284,10 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(folderCard.querySelector('.resource-actions [data-resource-open]'),null);
  assert.equal(folderCard.querySelectorAll('.resource-actions [data-resource-action]').length,2,'Admin folder management remains available');
  assert.equal(folderCard.querySelectorAll('button[data-resource-open]').length,1);
+ p.$('resourcesUploadPanel').open=true;
  folderCard.querySelector('button[data-resource-open]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,folder);
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
@@ -3280,8 +3305,10 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Shared resources');
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').disabled,true);
  p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
+ p.$('resourcesUploadPanel').open=true;
  p.$('resourcesScope').value='admin';p.$('resourcesScope').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.equal(p.client.resources.folderId,null);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Admin-only resources');
@@ -5003,16 +5030,16 @@ test('volunteer opportunity location accepts typing without event autocomplete o
 });
 
 test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
- let manages=false,reviewed=false;
+ let manages=false,reviewed=false,expired=false,finishReview;
  const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
   audience:'all',time_zone:'UTC',deadline:new Date(Date.now()+86400000).toISOString(),capacity:null,
   review_status:'pending',creator_name:'Synthetic Member',revision:1,approval_required:true,make_assignment:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/opportunities'&&options?.method==='POST')return json({item:{id:item.id,review_status:'pending'}},201);
-  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return json({ok:true});}
+  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return new Promise(resolve=>{finishReview=resolve;});}
   if(url==='/api/hub/opportunities')return json({items:[],submissions:[reviewed?{...item,id:'43',title:'Another submission'}:item],canManage:manages});
-  if(url==='/api/hub/opportunities/42')return json({item,canManage:manages});
+  if(url==='/api/hub/opportunities/42')return json({item:expired?{...item,deadline:'2000-01-01T00:00:00Z'}:item,canManage:manages});
  },{withHub:true});
  p.activate();
  p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
@@ -5030,15 +5057,20 @@ test('ordinary accounts can submit opportunities and only managers see review co
  await turn();await turn();
  assert.match(p.$('hubStatus').textContent,/Submitted for approval/);
  assert.equal(content.querySelector('[data-hub="review-opportunity"]'),null);
- manages=true;
+ manages=true;expired=true;
  content.querySelector('[data-hub="back"]').click();await turn();await turn();
  content.querySelector('.hub-submissions').open=true;
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ assert.match(content.textContent,/deadline has passed/);assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]'),null);
+ expired=false;content.querySelector('[data-hub="back"]').click();await turn();await turn();
  content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').textContent,'Approve and publish');
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').textContent,'Decline');
  assert.equal(content.querySelector('[data-hub="signup"]'),null);
  const summary=content.querySelector('.hub-review-summary');assert.match(summary.textContent,/Audience/);assert.match(summary.textContent,/Require approval/);assert.match(summary.textContent,/Created on confirmation/);
- content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();await turn();
+ content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').disabled,true);
+ finishReview(json({ok:true}));await turn();await turn();
  assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);assert.match(p.$('hubStatus').textContent,/Opportunity published/);
 });
 

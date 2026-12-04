@@ -719,8 +719,10 @@
   const calendar=event&&expanded&&!archived?
    details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>',false,'hub-add-calendar'):'';
   const tools=event&&!expanded?'':responses+calendar;
+  const expiredSubmission=review&&+new Date(time)<=Date.now();
   const reviewTools=expanded&&data.canManage&&review&&item.review_status==='pending'?
-   '<div class="hub-tools">'+button('review-opportunity','Approve and publish',item.id,'approved','primary')+
+   (expiredSubmission?'<p class="muted">The signup deadline has passed. Edit it before approving.</p>':'')+
+   '<div class="hub-tools">'+(expiredSubmission?'':button('review-opportunity','Approve and publish',item.id,'approved','primary'))+
     button('review-opportunity','Decline',item.id,'denied')+'</div>'+
     details('Edit opportunity',activityEditor(item)):'';
   const manage=expanded&&data.canManage&&!review?
@@ -1614,8 +1616,12 @@
   const token=revision,version=sessionVersion,section=view,focus=focused;
   if (code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
-  else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id)
-   await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});
+  else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id){
+   const other=[...target.parentElement.querySelectorAll('[data-hub="review-opportunity"]')].filter(button=>button!==target&&!button.disabled);
+   for(const button of other)button.disabled=true;
+   try{await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});}
+   finally{for(const button of other)button.disabled=false;}
+  }
   else if (code==='attendance'||code==='decision') {
    const [activity,person]=id.split('/');
    await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});

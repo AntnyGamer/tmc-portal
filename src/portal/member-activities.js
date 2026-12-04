@@ -2,6 +2,8 @@
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
  publicCalendarFeed, managerRoles} = require('./member-hub-common');
 
+const DAILY_OPPORTUNITY_LIMIT = 10;
+
 const schema = `
  CREATE TABLE IF NOT EXISTS hub_activities (
   id BIGSERIAL PRIMARY KEY,
@@ -52,6 +54,7 @@ const schema = `
  );
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
+ CREATE INDEX IF NOT EXISTS hub_opportunity_submissions ON hub_activities(creator_id,created_at DESC) WHERE kind='opportunity';
  CREATE TABLE IF NOT EXISTS hub_participation (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -287,7 +290,15 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const values = activityInput(req.body || {}, kind);
    const item = await transaction(pool, req.user, async (db, actor) => {
     const reviewStatus=canManage(actor,area)?'approved':'pending';
-    if(reviewStatus==='pending'&&values[9]<=new Date())throw problem('The signup deadline must be in the future.');
+    if(reviewStatus==='pending'){
+     if(values[9]<=new Date())throw problem('The signup deadline must be in the future.');
+     await db.query('SELECT pg_advisory_xact_lock(218,hashtext($1))',[actor.personId]);
+     const {rows:[recent]}=await db.query(`SELECT count(*)::int AS count FROM (
+      SELECT 1 FROM hub_activities WHERE kind='opportunity' AND creator_id=$1
+       AND created_at>=NOW()-INTERVAL '24 hours' LIMIT $2
+     ) recent`,[actor.personId,DAILY_OPPORTUNITY_LIMIT]);
+     if(recent.count>=DAILY_OPPORTUNITY_LIMIT)throw problem('You can submit up to ten opportunities every 24 hours.',429);
+    }
     const {rows:[created]} = await db.query(`INSERT INTO hub_activities
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
       deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,review_status)

@@ -1480,7 +1480,11 @@ function renderResourcePath(){
   nav.append(item);
  });
 }
+function resetResourceUpload(){
+ $('resourcesUploadPanel').open=false;$('resourcesFile').value='';
+}
 function openResourceFolder(folderId){
+ resetResourceUpload();
  resources.folderId=folderId||null;
  $('resourcesSearch').value='';
  return loadResources();
@@ -1932,6 +1936,7 @@ $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
  if($('app').dataset.page!=='resources'){
+  resetResourceUpload();
   resources.scope='member';resources.folderId=null;resources.path=[];
   $('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
  }
@@ -1942,6 +1947,7 @@ $('shortcutResources').addEventListener('click',()=>{
 });
 $('resourcesScope').addEventListener('change',()=>{
  if(!state.admin&&$('resourcesScope').value==='admin'){$('resourcesScope').value='member';return;}
+ resetResourceUpload();
  resources.scope=$('resourcesScope').value;
  resources.folderId=null;resources.path=[];renderResourcePath();
  $('resourcesSearch').value='';loadResources();
@@ -1980,7 +1986,12 @@ $('resourcesUpload').addEventListener('click',async()=>{
   if(scope==='member'&&(folderId||!sameFolder()))window.TMCContent?.onResources();
   if(sameFolder()){
    await loadResources();
-   if(sameFolder()){$('resourcesUploadPanel').open=false;$('resourcesMessage').textContent='Uploaded '+file.name+'.';}
+   if(sameFolder()){
+    const panel=$('resourcesUploadPanel'),restoreFocus=panel.contains(document.activeElement);
+    panel.open=false;
+    if(restoreFocus&&!panel.classList.contains('hidden'))$('resourcesUploadLabel').focus();
+    $('resourcesMessage').textContent='Uploaded '+file.name+'.';
+   }
   }
   if(resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
  }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}

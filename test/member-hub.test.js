@@ -565,7 +565,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub(base,'member','PATCH',{...payload,revision:1})).status,403);
   assert.ok((await hub('notices','volunteer')).body.items.some(item=>item.reason==='submission_pending'));
   assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:0})).status,409);
-  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:1})).status,200);
+  assert.equal((await hub(base,'volunteer','PATCH',{...payload,deadline:'2000-01-01T00:00',revision:1})).status,200);
+  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:2})).status,409);
+  assert.equal((await hub(base,'volunteer','PATCH',{...payload,revision:2})).status,200);
+  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:2})).status,409);
+  const decisions=await Promise.all([hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:3}),hub(base+'/review','admin','PATCH',{decision:'approved',revision:3})]);
+  assert.deepEqual(decisions.map(result=>result.status).sort(),[200,409]);
   assert.equal((await hub(base,'peer')).body.item.review_status,'approved');
   const notices=(await database.query("SELECT read_at FROM hub_notices WHERE kind='opportunity' AND target_id=$1 AND reason='submission_pending'",[id])).rows;
   assert.ok(notices.length>0&&notices.every(notice=>notice.read_at));
@@ -592,6 +597,18 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const leadership=await hub('opportunities','events','POST',payload);
   assert.equal(leadership.body.item.review_status,'pending');
   t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[leadership.body.item.id]));
+  // Fill the remaining daily allowance without notifying actual portal users.
+  const {rows:seeded}=await database.query(`INSERT INTO hub_activities(kind,title,description,audience,mode,time_zone,deadline,creator_id,review_status)
+   SELECT 'opportunity','Synthetic quota item','Test only','all','remote','UTC',$1,4,'denied' FROM generate_series(1,7) RETURNING id::text`,[tomorrow+'Z']);
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=ANY($1::bigint[])',[seeded.map(row=>row.id)]));
+  const last=await hub('opportunities','member','POST',payload);
+  assert.equal(last.status,201);
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[last.body.item.id]));
+  assert.equal((await hub('opportunities','member','POST',payload)).status,429);
+  const independent=await hub('opportunities','peer','POST',payload);
+  assert.equal(independent.status,201);
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[independent.body.item.id]));
+
  });
 
  await t.test('volunteer approvals enforce capacity, generate one assignment and verify time',async()=>{
