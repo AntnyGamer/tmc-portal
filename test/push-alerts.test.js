@@ -5,7 +5,7 @@ const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const path=require('node:path');
 const {PGlite}=require('@electric-sql/pglite');
-const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPush,sendPendingPushes}=require('../src/notifications/push-alerts');
+const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
 const CLAIM='2026-12-02 12:00:00.123456+00';
@@ -82,14 +82,25 @@ test('push VAPID validation follows credential changes',()=>{
  }
 });
 
-test('VAPID signs a valid empty push request without sending private content',async()=>{
+test('push queue signs an empty VAPID request and advances both cursors only after delivery',async()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY],oldFetch=global.fetch;
  const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;
  process.env.VAPID_PRIVATE_KEY=pair.privateKey;
+ let sent=0,taskCursor='4',announcementCursor='2';
+ const queries=[];
+ const pool={query:async(sql,params=[])=>{
+  queries.push({sql,params});
+  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
+  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null}]};
+  if(sql.includes('task_cursor=GREATEST(')){
+   taskCursor=params[2];announcementCursor=params[3];return {rowCount:1,rows:[]};
+  }
+  return {rowCount:1,rows:[]};
+ }};
  try{
-  let seen=0;
   global.fetch=async(url,options)=>{
-   seen++;
+   sent++;
    assert.equal(url,ENDPOINT);
    assert.equal(options.method,'POST');
    assert.equal(options.body,undefined);
@@ -109,31 +120,6 @@ test('VAPID signs a valid empty push request without sending private content',as
     {key:publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url')),true);
    return {ok:true,status:201};
   };
-  await sendPush(ENDPOINT);
-  assert.equal(seen,1);
- }finally{
-  global.fetch=oldFetch;
-  restoreVapidKeys(previous);
- }
-});
-test('push queue advances both event cursors only after accepted delivery',async()=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY],oldFetch=global.fetch;
- const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;
- process.env.VAPID_PRIVATE_KEY=pair.privateKey;
- let sent=0,taskCursor='4',announcementCursor='2';
- const queries=[];
- const pool={query:async(sql,params=[])=>{
-  queries.push({sql,params});
-  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
-  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
-  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null}]};
-  if(sql.includes('task_cursor=GREATEST(')){
-   taskCursor=params[2];announcementCursor=params[3];return {rowCount:1,rows:[]};
-  }
-  return {rowCount:1,rows:[]};
- }};
- try{
-  global.fetch=async()=>{sent++;return {ok:true,status:201};};
   await sendPendingPushes(pool);
   assert.equal(sent,1,'Both pending categories should produce only one generic device alert');
   assert.equal(taskCursor,'5');
@@ -148,22 +134,32 @@ test('push queue advances both event cursors only after accepted delivery',async
  }
 });
 
-test('encrypted push delivers an opaque deep link using the registered browser keys',async t=>{
+test('encrypted push hides notice content, prefers membership notices and advances enabled cursors',async t=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  t.after(()=>restoreVapidKeys(previous));
- const vapid=generateKeys();
- process.env.VAPID_PUBLIC_KEY=vapid.publicKey;
- process.env.VAPID_PRIVATE_KEY=vapid.privateKey;
- const receiver=crypto.createECDH('prime256v1');
- const publicKey=receiver.generateKeys();
- const auth=crypto.randomBytes(16);
- const keys={p256dh:publicKey.toString('base64url'),auth:auth.toString('base64url')};
+ const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
+ const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
+ const keys={p256dh:pub.toString('base64url'),auth:auth.toString('base64url')};
  assert.ok(validEncryptionKeys(keys));
  assert.equal(validEncryptionKeys({...keys,p256dh:Buffer.alloc(65).toString('base64url')}),false);
  assert.equal(validEncryptionKeys({...keys,auth:'invalid'}),false);
  assert.equal(validEncryptionKeys({...keys,auth:[keys.auth]}),false);
  assert.equal(validEncryptionKeys({...keys,p256dh:[keys.p256dh]}),false);
- const destination='/#hub-notice-128';
+ const destination='/#hub-notice-9';
+ let cursor;
+ const pool={query:async(sql,params=[])=>{
+  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
+  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
+  if(sql.includes('END AS task_id')){
+   assert.match(sql,/read_at IS NULL/i);
+   assert.deepEqual(params,['1',CLAIM]);
+   return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9',
+    push_p256dh:keys.p256dh,push_auth:keys.auth}]};
+  }
+  if(sql.includes('FROM hub_notices'))throw Error('Unexpected second notice lookup');
+  if(sql.includes('task_cursor=GREATEST('))cursor=params;
+  return {rowCount:1,rows:[]};
+ }};
  const mock=t.mock.method(global,'fetch',async (url,options)=>{
   assert.equal(url,ENDPOINT);
   assert.equal(options.headers['Content-Encoding'],'aes128gcm');
@@ -173,7 +169,7 @@ test('encrypted push delivers an opaque deep link using the registered browser k
   const size=payload[20],sender=payload.subarray(21,21+size),salt=payload.subarray(0,16);
   assert.equal(size,65);
   const derive=(secret,key,info,size)=>crypto.hkdfSync('sha256',secret,key,info,size);
-  const shared=derive(receiver.computeSecret(sender),auth,Buffer.concat([Buffer.from('WebPush: info\0'),publicKey,sender]),32);
+  const shared=derive(receiver.computeSecret(sender),auth,Buffer.concat([Buffer.from('WebPush: info\0'),pub,sender]),32);
   const key=derive(shared,salt,'Content-Encoding: aes128gcm\0',16);
   const nonce=derive(shared,salt,'Content-Encoding: nonce\0',12);
   const decipher=crypto.createDecipheriv('aes-128-gcm',key,nonce);
@@ -181,41 +177,6 @@ test('encrypted push delivers an opaque deep link using the registered browser k
   const plain=Buffer.concat([decipher.update(payload.subarray(21+size,-16)),decipher.final()]);
   assert.equal(plain.at(-1),2);
   assert.deepEqual(JSON.parse(plain.subarray(0,-1)),{url:destination});
-  return {ok:true,status:201};
- });
- await sendPush(ENDPOINT,destination,keys);
- assert.equal(mock.mock.callCount(),1);
-});
-
-test('push worker advances enabled cursors and prefers a membership notice',async t=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
- const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
- let cursor;
- const pool={query:async(sql,params=[])=>{
-  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
-  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
-  if(sql.includes('END AS task_id')){
-   assert.match(sql,/read_at IS NULL/i);
-   assert.deepEqual(params,['1',CLAIM]);
-   return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9',
-    push_p256dh:pub.toString('base64url'),push_auth:auth.toString('base64url')}]};
-  }
-  if(sql.includes('FROM hub_notices'))throw Error('Unexpected second notice lookup');
-  if(sql.includes('task_cursor=GREATEST('))cursor=params;
-  return {rowCount:1,rows:[]};
- }};
- const mock=t.mock.method(global,'fetch',async(_url,options)=>{
-  const body=options.body,size=body[20],sender=body.subarray(21,21+size),salt=body.subarray(0,16);
-  const derive=(secret,key,info,size)=>crypto.hkdfSync('sha256',secret,key,info,size);
-  const shared=derive(receiver.computeSecret(sender),auth,Buffer.concat([Buffer.from('WebPush: info\0'),pub,sender]),32);
-  const key=derive(shared,salt,'Content-Encoding: aes128gcm\0',16);
-  const nonce=derive(shared,salt,'Content-Encoding: nonce\0',12);
-  const decipher=crypto.createDecipheriv('aes-128-gcm',key,nonce);
-  decipher.setAuthTag(body.subarray(-16));
-  const plain=Buffer.concat([decipher.update(body.subarray(21+size,-16)),decipher.final()]);
-  assert.deepEqual(JSON.parse(plain.subarray(0,-1)),{url:'/#hub-notice-9'});
   return {ok:true,status:201};
  });
  await sendPendingPushes(pool);

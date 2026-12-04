@@ -156,4 +156,4 @@ async function sendPendingPushes(pool){
  }catch(error){console.error('Push queue processing failed:',error.code||error.name||'Error');}
  finally{processing=false;}
 }
-module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPush,sendPendingPushes};
+module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes};

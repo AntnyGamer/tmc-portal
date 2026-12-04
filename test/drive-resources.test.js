@@ -5,7 +5,7 @@ const {Readable}=require('node:stream');
 const {mkdtemp,rm,writeFile}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
-const {createResourceDrive,safeName}=require('../src/data/drive-resources');
+const {createResourceDrive}=require('../src/data/drive-resources');
 const {previewAssetName,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const FOLDER='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39';
 const FILE='1saPzq4v1GdKX6T23bYT';
@@ -23,9 +23,6 @@ test('resources are unavailable without authorized Google credentials',async()=>
  const drive=createResourceDrive({});
  assert.equal(drive.enabled(),false);
  await assert.rejects(()=>drive.browse(),{status:503});
- assert.equal(safeName('../private'),null);
- assert.equal(safeName('x\nfile'),null);
- assert.equal(safeName('quarterly-report.pdf'),'quarterly-report.pdf');
 });
 
 test('large folders expose bounded pages without an item limit, including empty continuation pages',async()=>{
@@ -322,6 +319,8 @@ test('renames and deletions remain soft changes only',async()=>{
   if(opts.method==='PATCH'&&opts.data.name)return {data:{id:FILE,name:opts.data.name,mimeType:'application/pdf'}};
   return {data:{}};
  }});
+ await assert.rejects(drive.rename(FILE,'../private'),{status:400});
+ await assert.rejects(drive.rename(FILE,'x\nfile'),{status:400});
  const renamed=await drive.rename(FILE,'Guide updated.pdf');
  assert.equal(renamed.name,'Guide updated.pdf');
  assert.equal(renamed.previousName,'Guide.pdf');

@@ -576,4 +576,4 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoSourceInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
-module.exports={createResourceDrive,resourceUploadMetadata,safeName};
+module.exports={createResourceDrive,resourceUploadMetadata};
