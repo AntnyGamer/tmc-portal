@@ -282,7 +282,8 @@
   try {
    const target = section==='onboarding'?'profile':section==='applications'?'portal-applications':section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
-   const range = month ? '?start='+dateOnly(+month-86400000)+'&end='+dateOnly(+adjacentMonth(month,1)+86400000) : '';
+   const next=month&&adjacentMonth(month,1);
+   const range = month ? '?start='+dateOnly(+month-(month.getUTCDay()+1)*86400000)+'&end='+dateOnly(+next+((7-next.getUTCDay())%7+1)*86400000) : '';
    const path = target==='resources' ? 'resources?scope='+resources.scope :
     id ? target+'/'+id : target+(range || (past?'?past=1&archived=1':''));
    // Load account display preferences alongside the page so deep links never
@@ -667,31 +668,32 @@
    const {year,month:localMonth,day}=displayDateParts(new Date(instant));
    return (Date.UTC(year,localMonth-1,day)-month)/86400000;
   };
-  const byDay=Array.from({length:count},()=>[]), visibleItems=[];
+  const trailingCount=(7-(start+count)%7)%7;
+  const byDay=Array.from({length:start+count+trailingCount},()=>[]), visibleItems=[];
   for(const item of items){
    const starts=+new Date(item.starts_at), first=dayIndex(starts);
    // An event ending exactly at midnight does not occupy the next day.
    const last=item.ends_at?dayIndex(Math.max(starts,+new Date(item.ends_at)-1)):first;
-   const from=Math.max(0,first), to=Math.min(count-1,last);
+   const from=Math.max(-start,first), to=Math.min(count+trailingCount-1,last);
    if(from>to)continue;
-   visibleItems.push(item);
-   for(let i=from;i<=to;i++)byDay[i].push(item);
+   if(first<count&&last>=0)visibleItems.push(item);
+   for(let i=from;i<=to;i++)byDay[i+start].push(item);
   }
-  const days=byDay.map((matches,i)=>
-   `<li class="hub-calendar-day"><time>${i+1}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`
-  ).join('');
-  const outsideDay=day=>{
-   const date=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),day));
-   return `<li class="hub-calendar-day hub-calendar-outside"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(new Intl.DateTimeFormat(undefined,{dateStyle:'long',timeZone:'UTC'}).format(date))}">${date.getUTCDate()}</time></li>`;
-  };
-  const leading=Array.from({length:start},(_,i)=>outsideDay(i-start+1)).join('');
-  const trailing=Array.from({length:(7-(start+count)%7)%7},(_,i)=>outsideDay(count+i+1)).join('');
+  const dateLabel=new Intl.DateTimeFormat(undefined,{dateStyle:'long',timeZone:'UTC'});
+  const days=byDay.map((matches,i)=>{
+   const day=i-start, outside=day<0||day>=count;
+   const date=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),day+1));
+   const events=matches.map(item=>outside?
+    `<span class="hub-cal-event hub-cal-event-preview" title="${esc(item.title)}">${esc(item.title)}</span>`:
+    button('events',item.title,item.id,'','hub-cal-event')).join('');
+   return `<li class="hub-calendar-day${outside?' hub-calendar-outside':''}"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(dateLabel.format(date))}">${date.getUTCDate()}</time>${events}</li>`;
+  }).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
-    ${leading}${days}${trailing}</ol>
+    ${days}</ol>
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 

@@ -499,6 +499,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-calendar {list-style:none;margin-top:6px}
 .hub-calendar-day {min-width:0;min-height:42px;border:1px solid var(--hub-border);border-radius:5px;padding:3px;font-size:12px}
 .hub-calendar-outside {color:var(--portal-muted);background:var(--portal-bg);border-color:transparent}
+.hub-calendar-outside .hub-cal-event-preview{color:inherit;cursor:default;opacity:.8}
 .hub-cal-event {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-radius:4px;
  background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:24px;padding:4px}
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
@@ -956,7 +957,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .safari-sheet,.safari-confirm{display:grid;gap:5px;padding:6px}
 .safari-sheet>span{padding:2px 6px;color:#515964}
 .safari-sheet strong,.safari-confirm>span:last-child{background:#fff;border-radius:5px;padding:4px 6px}
-.safari-sheet strong{border:1px solid #92aee2;font-size:11px}
+.safari-sheet strong{border:1px solid #92aee2;font-size:11px;display:flex;align-items:center;gap:4px}
+.safari-sheet strong svg{flex:none}
 .safari-confirm .safari-control{justify-self:end;padding-inline:4px}
 .safari-confirm div,.safari-confirm>span:last-child{display:flex;gap:5px;align-items:center}
 .safari-confirm>span:last-child{justify-content:space-between;font-size:10px}

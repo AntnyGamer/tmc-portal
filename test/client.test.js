@@ -443,6 +443,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  p.$('installHomeButton').click();
  assert.equal(p.$('iosInstallGuide').classList.contains('hidden'),false);
  assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
+ assert.ok(p.$('iosInstallGuide').querySelector('.safari-sheet strong svg rect'));
  p.$('installHomeDialog').close();
  Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:originalUA});
  let prompted=0;
@@ -1882,11 +1883,19 @@ test('calendar includes every occupied date, including events spanning months',a
    assert.equal(cell.classList.contains('hub-calendar-outside'),outside);
    if(outside){
     assert.equal(cell.querySelector('time').dateTime,date.toISOString().slice(0,10));
-    assert.equal(cell.querySelector('.hub-cal-event'),null);
+    assert.equal(cell.querySelector('button,a,[data-hub]'),null);
+    assert.ok([...cell.querySelectorAll('.hub-cal-event')].every(event=>event.matches('span.hub-cal-event-preview')));
    }
   }
  };
  verifyGrid(year,month);
+ const firstWeekday=new Date(Date.UTC(year,month,1)).getUTCDay();
+ const nextWeekday=new Date(Date.UTC(year,month+1,1)).getUTCDay();
+ const previews=title=>[...content.querySelectorAll('.hub-cal-event-preview')].filter(event=>event.textContent===title).length;
+ assert.equal(previews('Carryover'),firstWeekday?1:0);
+ assert.equal(previews('Next month carryover'),Math.min(2,(7-nextWeekday)%7));
+ const dateOnly=day=>new Date(Date.UTC(year,month,day)).toISOString().slice(0,10);
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/events?start='+dateOnly(-firstWeekday)+'&end='+dateOnly(lastDay+2+(7-nextWeekday)%7)));
  const dates=id=>[...content.querySelectorAll('.hub-cal-event[data-item="'+id+'"]')].map(button=>Number(button.closest('li').querySelector('time').textContent));
  assert.deepEqual(dates('71'),[1,2]);
  assert.deepEqual(dates('72'),[4,5,6]);
