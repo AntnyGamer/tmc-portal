@@ -504,20 +504,20 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
-  ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
+  ['Membership applications',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
     FROM membership_delivery WHERE sent_at IS NULL`);
    const {failed,delayed}=result.rows[0];
    if(Number(failed)||Number(delayed))throw Error('Membership delivery needs attention.');
   }],
-  ['Email alerts',emailAvailable()],
-  ['Push alerts',pushAvailable()],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
    if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
-  },'Configured']
+  }],
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
+  ['Email alerts',emailAvailable()],
+  ['Push alerts',pushAvailable()]
  ];
 });
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
@@ -525,8 +525,6 @@ app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  if(req.user.level==='admin'){
   [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
   if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
-  // Preserve the configuration-only response for already-open, older portal tabs.
-  body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
  }
  res.json(body);
 });

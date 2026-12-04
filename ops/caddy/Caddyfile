@@ -2,7 +2,7 @@ portal.themoralcoalition.org {
 	# Only public static files. Do not compress authenticated API responses,
 	# private resources, byte ranges or video streams.
 	@publicAssets {
-		path /app.js /member-hub.js /content-features.js /style.css /verify-email.css /sw.js /app-icon.svg /manifest.webmanifest /assets/*
+		path /app.js /member-hub.js /content-features.js /style.css /verify-email.css /sw.js /manifest.webmanifest /assets/*
 		not header Range *
 	}
 	encode @publicAssets zstd gzip
