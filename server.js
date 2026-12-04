@@ -1701,8 +1701,9 @@ if(require.main===module)initDb().then(()=>{
   remindersRunning=true;
   try{
    await advanceTaskCycles(pool);
-   if(pushAvailable()||emailAvailable()){
-    await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
+   const push=pushAvailable();
+   if(push||emailAvailable()){
+    await Promise.all([queueDeadlineReminders(pool),...(push?[queueEventReminders(pool)]:[])]);
    }
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
