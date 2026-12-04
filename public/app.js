@@ -184,7 +184,7 @@ const entryButtons=document.querySelectorAll('#login [data-entry-type]');
 let signInPeople=[],signInMatches=[],signInSelected=null,signInActive=-1,failedSignIns=0;
 function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.add('hidden');}
 function signInControls(){
- return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','retryNames','signInFullName'].map($)];
+ return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','retryNames','signInFullName','clearSignInSearch'].map($)];
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
@@ -595,8 +595,13 @@ function closeSignInSuggestions(){
  input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
  const list=$('signInSuggestions');list.classList.add('hidden');list.replaceChildren();
 }
+function selectedSignInPerson(){
+ if(signInSelected&&$('signInFullName').value!==signInSelected.name)signInSelected=null;
+ return signInSelected;
+}
 function signInIdentity(nameField,numberField){
- if(signInSelected)return {person_id:signInSelected.id};
+ const selected=selectedSignInPerson();
+ if(selected)return {person_id:selected.id};
  const accountNumber=numberField?$(numberField).value.trim().replace(/^#/,''):'';
  return {name:$(nameField).value.trim(),...(accountNumber?{account_number:accountNumber}:{})};
 }
@@ -629,10 +634,11 @@ function nameMatchScore(query,name,tokens){
 function renderSignInSuggestions(){
  closeSignInSuggestions();
  const input=$('signInFullName'),query=personSearchText(input.value);
- if(!query||signInSelected||input.disabled||state.stage!=='identity'||document.activeElement!==input)return;
+ if(!query||input.disabled||state.stage!=='identity'||document.activeElement!==input)return;
  const tokens=query.split(' ');
  signInMatches=signInPeople.map(person=>({person,score:nameMatchScore(query,searchablePersonName(person),tokens)}))
-  .filter(match=>Number.isFinite(match.score)).sort((a,b)=>a.score-b.score).slice(0,8).map(match=>match.person);
+  .filter(match=>Number.isFinite(match.score)).sort((a,b)=>a.score-b.score)
+  .filter((match,i)=>i<8||match.score===0).map(match=>match.person);
  if(!signInMatches.length)return;
  const list=$('signInSuggestions');
  for(const [i,person] of signInMatches.entries()){
@@ -652,6 +658,7 @@ function highlightSignInSuggestion(index){
 function chooseSignInSuggestion(index){
  const person=signInMatches[index];
  if(!person||$('signInFullName').disabled)return;
+ if(selectedSignInPerson()?.id!==person.id)resetSignInPassword();
  signInSelected=person;$('signInFullName').value=person.name;
  closeSignInSuggestions();$('memberPassword').focus();
 }
@@ -1283,7 +1290,7 @@ $('identityBack').addEventListener('click',()=>{
  for(const button of entryButtons)if(button.dataset.entryType===area)button.focus();
 });
 $('showActivation').addEventListener('click',()=>{
- const typed=!signInSelected;
+ const typed=!selectedSignInPerson();
  if(!$('signInFullName').value.trim()){showError('memberError',Error('Enter your name first.'));return;}
  closeSignInSuggestions();
  $('activationName').textContent=typed?'':signInSelected.name+' · #'+signInSelected.id;
@@ -2930,7 +2937,7 @@ $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();}
 $('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
 document.addEventListener('click',event=>{
  const button=event.target.closest('[data-clear-search]');
- if(!button)return;
+ if(!button||button.disabled)return;
  const search=button.previousElementSibling;
  if(!authenticated()&&(state.stage!=='identity'||search?.id!=='signInFullName'||search.disabled))return;
  if(!search?.matches('input[type=search]'))return;
