@@ -1707,7 +1707,11 @@ if(require.main===module)initDb().then(()=>{
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
  }
- const reminderTimer=setInterval(reminderTick,60_000);
+ const notificationTick=()=>{
+  if(stopping)return;
+  void reminderTick();void sendPendingPushes(pool);
+ };
+ const reminderTimer=setInterval(notificationTick,60_000);
  reminderTimer.unref();
  const initialReminder=setTimeout(notificationTick,5000);initialReminder.unref();
  emailTimer?.unref();

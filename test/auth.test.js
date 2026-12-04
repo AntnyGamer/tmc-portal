@@ -624,6 +624,45 @@ test('private video endpoints do not expose data when Drive and the Worker are u
  }finally{people.pop();}
 }));
 
+test('production entry point starts push delivery even if reminder generation fails',()=>{
+ const {spawnSync}=require('node:child_process');
+ const cwd=require('node:path').resolve(__dirname,'..');
+ const preload=`
+  import {createRequire} from 'node:module';
+  const require=createRequire(process.cwd()+'/package.json');
+  const {Pool}=require('pg');
+  const {generateKeys}=require('./src/notifications/push-alerts');
+  const keys=generateKeys();
+  process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+  process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+  const http=require('node:http'),listen=http.Server.prototype.listen;
+  http.Server.prototype.listen=function(port,...args){return listen.call(this,0,...args);};
+  let reminderRan=false,pushRan=false;
+  Pool.prototype.query=async function(sql){
+   if(sql.startsWith('WITH due AS MATERIALIZED')){
+    reminderRan=true;
+    throw Error('Synthetic reminder failure');
+   }
+   if(sql.includes('ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100')){
+    pushRan=true;
+    setImmediate(()=>{
+     if(reminderRan&&pushRan){console.log('Verified independent push sweep');process.exit(0);}
+     process.exit(1);
+    });
+   }
+   return {rows:[],rowCount:0};
+  };
+ `;
+ const result=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),'server.js'],{
+  cwd,env:{NODE_ENV:'test',SESSION_KEY:'synthetic-startup-test',DATABASE_URL:'postgres://test:test@localhost:5432/mock'},
+  encoding:'utf8',timeout:15000
+ });
+ assert.equal(result.error,undefined);
+ assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/Verified independent push sweep/);
+ assert.match(result.stderr,/Notification reminder check failed/);
+});
+
 test('server utilization calculations use elapsed CPU and network counters',()=>{
  const {cpuPercent,percentile,networkRate}=require('../src/portal/server-metrics');
  assert.equal(cpuPercent({total:100,idle:50},{total:200,idle:125}),25);
