@@ -436,7 +436,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
       throw problem('This signup cannot move to that status.', 409);
      let taskId = p.task_id;
      if (response === 'approved') {
-      if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('The member is ineligible.', 409);
+      if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('This account is inactive or outside the opportunity’s audience.', 409);
       await guardCapacity(db, item, person);
       taskId = await assignOpportunity(db, item, person, p.task_id, actor, assignmentHooks);
      }

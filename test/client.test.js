@@ -752,7 +752,8 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('personAdmin').checked,false);
- assert.match(p.$('personPasswordHelp').textContent,/only if a reset is needed; this signs the person out/);
+ assert.match(p.$('personPasswordHelp').textContent,/keep the current password/);
+ assert.match(p.$('personPasswordHelp').textContent,/signs the person out/);
  p.$('personDialog').close();
  p.client.openPerson();
  assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
@@ -770,7 +771,8 @@ test('person editor keeps common fields visible and groups optional account cont
  p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
- assert.match(p.$('personStatus').textContent,/only if needed; it replaces any previous code/);
+ assert.match(p.$('personStatus').textContent,/Awaiting activation/);
+ assert.match(p.$('personStatus').textContent,/replaces any previous code/);
 });
 
 test('person label saves with account type and displays consistently after refresh',async t=>{
