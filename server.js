@@ -518,7 +518,7 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix contact integration',Boolean(process.env.WIX_CONTACT_SYNC_API_KEY)],
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
   ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed

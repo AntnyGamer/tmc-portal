@@ -63,6 +63,7 @@ async function saveContent(pool,scope,kind,current,body,token,user){
  if(!result.rowCount)throw problem('The page changed or your administrator access was revoked. Refresh and try again.',409);
 }
 function registerMemberContent(app,{pool,member,admin,changes}){
+ // Keep the existing acknowledgment identifier so stored reading confirmations remain valid.
  const scope=contentScope(),ackId=scope==='production'?'wix-member-rules':'wix-member-rules-'+scope;
  app.get('/api/rules/acknowledgments',...admin,async(req,res)=>{
   const version=rulesVersion(await getRulesToken(pool,scope));

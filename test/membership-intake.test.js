@@ -159,6 +159,18 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
  assert.deepEqual(matching.rows.map(row=>row.email_address),[posted.email,email]);
  assert.equal(new Set(matching.rows.map(row=>row.id)).size,2);
+ const existing=intake.parseApplication({...candidate,email:'existing@example.invalid'});
+ await db.query('INSERT INTO people(name,email_address) VALUES($1,$2)',['Existing account','EXISTING@EXAMPLE.INVALID']);
+ await intake.saveApplication(pool,existing);
+ assert.equal((await db.query('SELECT id FROM membership_applications WHERE email=$1',[existing.email])).rows.length,0);
+ const conflicting=intake.parseApplication({...candidate,email:'conflict@example.invalid'});
+ await intake.saveApplication(pool,conflicting);
+ const {rows:[pending]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[conflicting.email]);
+ assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,pending.id,pending.verify_expires_at)),true);
+ await db.query('INSERT INTO people(name,email_address) VALUES($1,$2)',['New portal account','CONFLICT@EXAMPLE.INVALID']);
+ await assert.rejects(intake.decidePortalApplication(pool,{...approval,id:pending.id}),{status:409});
+ assert.equal((await db.query('SELECT status FROM membership_applications WHERE id=$1',[pending.id])).rows[0].status,'pending');
+ assert.equal((await db.query('SELECT id FROM people WHERE lower(email_address)=$1',[conflicting.email])).rows.length,1);
 });
 
 test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{
