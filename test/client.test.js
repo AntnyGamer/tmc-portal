@@ -11,6 +11,10 @@ const contentSource=fs.readFileSync(path.join(root,'public/content-features.js')
 const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
+function typeSignInName(p,name){
+ const input=p.$('signInFullName');input.focus();input.value=name;input.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+}
+
 async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia,initialUrl='https://portal.example/'}={}){
  const dom=new JSDOM(html,{url:initialUrl,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
@@ -53,12 +57,10 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.match(button.closest('.activation-prompt').textContent,/six-digit activation code/);
  assert.equal(button.textContent.trim(),'Activate your account');
  button.click();
- assert.match(p.$('memberError').textContent,/Select your name first/);
- p.$('memberSelect').value='3';
- p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.match(p.$('memberError').textContent,/Enter your name first/);
+ typeSignInName(p,'Existing');p.$('signInSuggestions').firstElementChild.click();
  assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
- p.$('memberSelect').value='2';
- p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ typeSignInName(p,'New');p.$('signInSuggestions').firstElementChild.click();
  assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
  button.click();
  assert.equal(p.client.state.stage,'activation');
@@ -90,8 +92,8 @@ test('service status appears only after three rejected password attempts and cle
  let responseStatus=401;
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
- const field=p.$('memberPassword'),select=p.$('memberSelect'),link=p.$('signInServiceStatus');
- select.value='2';field.value='old password';select.value='3';select.dispatchEvent(new p.w.Event('change'));assert.equal(field.value,'');
+ const field=p.$('memberPassword'),link=p.$('signInServiceStatus');
+ typeSignInName(p,'One');field.value='old password';typeSignInName(p,'Two');assert.equal(field.value,'');
  const attempt=async()=>{field.value='wrong password';p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();};
  assert.ok(link.classList.contains('hidden'));
  await attempt();assert.equal(field.value,'');assert.ok(link.classList.contains('hidden'));
@@ -105,12 +107,12 @@ test('pending sign-in prevents account switching and restores controls after rej
  let finish;
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
- p.$('memberSelect').value='2';p.$('memberPassword').value='wrong password';
+ typeSignInName(p,'One');p.$('memberPassword').value='wrong password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();
- for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,true,id);
+ for(const id of ['signInFullName','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,true,id);
  finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
- for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,false,id);
+ for(const id of ['signInFullName','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,false,id);
  assert.equal(p.w.document.activeElement,p.$('memberPassword'));
  assert.equal(p.$('memberPassword').value,'');
  p.$('memberPassword').value='another password';
@@ -119,7 +121,7 @@ test('pending sign-in prevents account switching and restores controls after rej
  p.client.screen('locked');
  finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
  assert.equal(p.$('memberError').textContent,'');
- assert.equal(p.$('memberSelect').disabled,false);
+ assert.equal(p.$('signInFullName').disabled,false);
  assert.ok(p.$('signInServiceStatus').classList.contains('hidden'));
 });
 
@@ -138,8 +140,7 @@ test('personal sign-in loads notification setup eligibility from the session',as
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
  p.client.screen('identity');
- p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
- p.$('memberSelect').value='2';
+ typeSignInName(p,'Fresh Member');
  p.$('memberPassword').value='testpassword';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
@@ -164,8 +165,7 @@ test('personal sign-in does not reopen dismissed notification setup',async t=>{
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
  });
  p.client.screen('identity');
- p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
- p.$('memberSelect').value='2';
+ typeSignInName(p,'Returning Member');
  p.$('memberPassword').value='testpassword';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
@@ -183,7 +183,7 @@ test('activating an account opens the welcome tour before notification setup eve
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
  p.client.screen('activation');
- p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.$('activationFullName').value='New Member';
  p.$('activationCode').value='123456';
  p.$('activationPassword').value='mypassword1';
  p.$('activationConfirm').value='mypassword1';
@@ -543,38 +543,33 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').disabled,false);
 });
 
-test('the member and volunteer sign-in filters names by letter',async t=>{
- const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
-  {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
+test('sign-in suggests exact, partial and close mistyped names in order',async t=>{
+ const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},{id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'},{id:'10',name:'Alva Rice'}];
  const p=await portal(t,url=>{
   if(url==='/api/people-options?entry_type=other')return json({people});
   if(url==='/api/member')return json({error:'Incorrect personal password.'},401);
  });
- assert.equal(p.$('login').querySelector('input[type="password"]'),null);
- p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
- assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
- assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
- const letterLabel=p.$('memberNameRange').labels[0];
- assert.equal(letterLabel.firstElementChild.textContent,'Letter');
- const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent.split(' · #')[0]);
- const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
- assert.deepEqual(listed(),people.map(person=>person.name));
- filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
- const firstOption=p.$('memberSelect').options[1];
- p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
- filter('a-c');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
- assert.equal(p.$('memberSelect').value,'4');
- filter('d-f');assert.deepEqual(listed(),['Drew Álvaro']);
- assert.equal(p.$('memberSelect').value,'');assert.equal(p.$('memberPassword').value,'');
- filter('g-i');assert.deepEqual(listed(),['Grace Lee']);
- filter('j-l');assert.match(p.$('memberSelect').textContent,/No matching names/);
- filter('other');assert.deepEqual(listed(),['李明']);
- filter('y-z');assert.deepEqual(listed(),['Zoe Reed']);
- p.$('memberSelect').value='8';p.$('memberPassword').value='synthetic-password';
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ const input=p.$('signInFullName'),list=p.$('signInSuggestions');
+ assert.equal(p.w.document.activeElement,input);
+ assert.equal(p.w.document.querySelector('#identity select'),null);
+ assert.equal(list.classList.contains('hidden'),true);
+ const listed=()=>[...list.children].map(option=>option.textContent);
+ typeSignInName(p,'alva');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Drew Álvaro · #6'));
+ typeSignInName(p,'alvaro');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Alva Rice · #10'));
+ typeSignInName(p,'alavro');assert.equal(listed()[0],'Álvaro Rice · #4');
+ typeSignInName(p,'李明');assert.deepEqual(listed(),['李明 · #9']);
+ typeSignInName(p,'zoe');input.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ assert.equal(input.getAttribute('aria-activedescendant'),list.firstElementChild.id);
+ input.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(input.value,'Zoe Reed');assert.equal(p.w.document.activeElement,p.$('memberPassword'));
+ p.$('memberPassword').value='synthetic-password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  const attempt=p.requests.find(request=>request.url==='/api/member');
  assert.deepEqual(JSON.parse(attempt.options.body),{entry_type:'other',person_id:'8',password:'synthetic-password'});
- assert.equal(p.client.state.stage,'identity');assert.match(p.$('memberError').textContent,/Incorrect personal password/);
+ typeSignInName(p,'Zoe Reeed');p.$('memberPassword').value='synthetic-password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ assert.equal(JSON.parse(p.requests.filter(request=>request.url==='/api/member').at(-1).options.body).name,'Zoe Reeed');
 });
 
 test('going back clears the filter and ignores a late name list from the previous area',async t=>{
@@ -586,15 +581,15 @@ test('going back clears the filter and ignores a late name list from the previou
  });
  const leadership=p.$('login').querySelector('[data-entry-type="leadership"]');
  leadership.click();assert.equal(p.$('identityHeading').textContent,'Leadership sign-in');
- p.$('memberNameRange').value='j-l';
+ typeSignInName(p,'Late');
  p.$('identityBack').click();assert.equal(p.w.document.activeElement,leadership);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
- assert.equal(p.$('memberNameRange').value,'');
+ assert.equal(p.$('signInFullName').value,'');
  assert.match(p.$('memberError').textContent,/temporarily unavailable/);
  p.$('retryNames').click();await turn();
  finishLeadership(json({people:[{id:'1',name:'Late Leader'}]}));await turn();
- assert.match(p.$('memberSelect').textContent,/Other Volunteer/);
- assert.doesNotMatch(p.$('memberSelect').textContent,/Late Leader/);
+ typeSignInName(p,'Other');assert.match(p.$('signInSuggestions').textContent,/Other Volunteer/);
+ typeSignInName(p,'Late');assert.doesNotMatch(p.$('signInSuggestions').textContent,/Late Leader/);
  assert.equal(p.requests.some(request=>request.url==='/api/lock'),false);
 });
 
@@ -3417,12 +3412,11 @@ test('first-time member can activate account using a one-time code without an ad
   return undefined;
  },{initialUrl:'https://portal.example/?ref=abcdef23'});
  p.client.state.gateType='other';
- p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
- p.client.screen('identity');p.$('showActivation').click();
+ p.client.screen('identity');typeSignInName(p,'New Member');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
  assert.equal(p.$('activationReferral').value,'ABCDEF23');
  assert.equal(p.$('activationReferral').required,false);
- assert.ok(p.$('activationName').textContent.includes('New Member'));
+ assert.equal(p.$('activationFullName').value,'New Member');
  p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
  p.$('activationConfirm').value='PASSWORD_DIFFERENT';
@@ -5198,23 +5192,18 @@ test('the picker distinguishes identical names and accepts a typed name and numb
   }
  });
  p.w.document.querySelector('#login [data-entry-type="other"]').click();await turn();await turn();
- assert.deepEqual([...p.$('memberSelect').options].slice(1).map(option=>option.textContent),
-  ['Portal Applicant · #27','Portal Applicant · #28']);
- p.$('signInSwitch').click();
- assert.equal(p.$('memberSelect').disabled,true);
- assert.equal(p.$('signInFullName').disabled,false);
- p.$('signInFullName').value='Portal Applicant';
- p.$('signInAccountNumber').value='#28';
+ typeSignInName(p,'Portal Applicant');
+ assert.deepEqual([...p.$('signInSuggestions').children].map(option=>option.textContent),['Portal Applicant · #27','Portal Applicant · #28']);
+ p.$('signInSuggestions').lastElementChild.click();
  p.$('showActivation').click();
- assert.equal(p.$('activationFullName').value,'Portal Applicant');
- assert.equal(p.$('activationAccountNumber').value,'#28');
- assert.equal(p.$('activationFullName').disabled,false);
+ assert.equal(p.$('activationName').textContent,'Portal Applicant · #28');
+ assert.equal(p.$('activationFullName').disabled,true);
  p.$('activationCode').value='123456';
  p.$('activationPassword').value='Sole-Portal-Password';
  p.$('activationConfirm').value='Sole-Portal-Password';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(activation,{entry_type:'other',name:'Portal Applicant',account_number:'28',code:'123456',password:'Sole-Portal-Password'});
+ assert.deepEqual(activation,{entry_type:'other',person_id:'28',code:'123456',password:'Sole-Portal-Password'});
 });
 
 test('rules and offers open from existing links and both navigation menus',async t=>{
