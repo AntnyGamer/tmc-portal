@@ -2567,7 +2567,7 @@ test('Getting started saves checklist progress independently of participation pr
  const recognition=preferences.querySelector('input[name="recognition_enabled"]');
  assert.equal(recognition.type,'checkbox');
  assert.match(recognition.nextElementSibling.textContent,/Show anniversary and contribution recognition/);
- assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/after 30 days or when you finish the checklist/);
+ assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days, until you complete it/);
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="dismiss"]').textContent,'Hide setup reminder');
  const resourcesCheckbox=p.w.document.querySelector('[data-onboarding-step="resources"]');
  resourcesCheckbox.click();await turn();await turn();
@@ -5048,7 +5048,7 @@ test('ordinary accounts can submit opportunities and only managers see review co
  const content=p.$('hubDialogContent');
  const editor=content.querySelector('form[data-hub-form="activity"]');
  assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
- assert.match(content.textContent,/Your submission must be approved before other members can see it/);
+ assert.match(content.textContent,/Your opportunity will be reviewed before it appears to others/);
  assert.match(editor.textContent,/Who can see this in the portal/);
  const advanced=editor.elements.approval_required.closest('details');
  assert.equal(advanced.open,false);

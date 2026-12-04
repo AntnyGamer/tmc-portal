@@ -422,7 +422,7 @@
    occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
    (event?occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
     '<div class="hub-opportunity-options">'+check('approval_required','Review volunteer signups before confirming',item?.approval_required)+
-    check('make_assignment','Create a personal assignment for each confirmed signup',item?.make_assignment)+'</div>');
+    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)+'</div>');
   return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
    textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
    select('audience','Who can see this in the portal?',audience,item?.audience)+select('mode','How to take part',modes,item?.mode)+
@@ -659,13 +659,13 @@
    (data.item.restricted?'<article id="hub-item-'+esc(data.item.id)+'" tabindex="-1" class="hub-entry"><p class="hub-state">Approved</p><p>Your opportunity was approved, but it is shared with a different audience.</p></article>':activityCard(data.item,true));
   const items=data.items;
   const editor=(!event||data.canManage)?details(event?'Create an event':data.canManage?'Post an opportunity':'Submit an opportunity',
-   (!event&&!data.canManage?'<p class="muted">Your submission must be approved before other members can see it.</p>':'')+activityEditor(null)):'';
+   (!event&&!data.canManage?'<p class="muted">Your opportunity will be reviewed before it appears to others.</p>':'')+activityEditor(null)):'';
   const submissions=!event&&!past&&data.submissions?.length?
    details((data.canManage?'Review submissions':'Your submissions')+' ('+data.submissions.length+(data.submissions.length===100?' shown':'')+')',
     data.submissions.map(item=>activityCard(item,false)).join(''),false,'hub-submissions'):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to our public events',`
-   <p class="muted">Copy the calendar URL below. On a computer, paste it into Google Calendar's From URL settings to sync it to your phone. You can also use the URL in Apple Calendar, Outlook, or other calendar apps.</p>
+   <p class="muted">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone. Use the same URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
    <label class="hub-feed-label">Calendar subscription URL
     <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
    </label>
@@ -991,14 +991,14 @@
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul id="hubSetupChecklist" class="hub-setup-list">${checklist}</ul></div>
-   <section class="install-promo" aria-label="Portal tour"><strong>Interactive portal tour</strong><p>Explore the main portal tools step by step.</p>
+   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Learn to use the portal by trying its tools in an interactive tour.</p>
     <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
     <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
    </aside>
     ${details('Participation preferences',preferences)}
-   <p class="hub-setup-reminder muted">The dashboard reminder disappears after 30 days or when you finish the checklist.</p>
+   <p class="hub-setup-reminder muted">Your dashboard reminds you to finish the checklist during your first 30 days, until you complete it.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
  }
@@ -1093,7 +1093,7 @@
   return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
    <div class="hub-invite-grid">
     <div class="hub-invite-methods">
-     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share this link so new applicants can use your referral code.</p>${button('copy-link','Copy invite link','','','primary')}</div>
+     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share your personal link to invite new applicants. It includes your referral code.</p>${button('copy-link','Copy invite link','','','primary')}</div>
      <div class="hub-invite-code"><h4>Referral code</h4><div class="hub-referral-code"><output class="hub-code" aria-label="Referral code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
       <p class="muted">New members can enter this code when activating their portal account.</p></div>
     </div>
@@ -1182,9 +1182,9 @@
   const backup=data.databaseBackup,reservation=data.memoryReservation;
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    '<h3>Portal</h3>'+rows(release)+
-   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device readings are for troubleshooting only and may be approximate or unavailable. They are not sent to or stored by The Moral Coalition.</p>'+
+   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>'+
    (state.admin&&data.integrationHealth?'<h3>Integrations</h3>'+rows(Object.entries(data.integrationHealth)):'')+
-   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Readings are approximate. Network throughput excludes loopback traffic. CPU history resets when the portal process restarts.</p>':'')+
+   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>':'')+
    (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
    (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">RAM reservation is unavailable on this server.</p>'):'');
  }
