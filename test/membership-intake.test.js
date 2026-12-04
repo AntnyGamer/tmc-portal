@@ -91,6 +91,26 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
+ const crmCalls=[];
+ const contact={id:CONTACT,info:{name:{first:posted.details.first,last:posted.details.last},
+  emails:{items:[{email:posted.email}]},birthdate:posted.details.birthdate,extendedFields:{items:{
+   'emailSubscriptions.subscriptionStatus':'SUBSCRIBED',
+   'custom.membership-application-reaso-qaxmne':posted.details.reason,
+   'custom.tmc-referral-code-ycwpgzebelmbqrizy':posted.details.referral
+  }}}};
+ const request=async(url,options)=>{
+  assert.ok(url.startsWith('https://www.wixapis.com/contacts/v4/contacts'),'delivery uses only Contacts for this applicant');
+  crmCalls.push([options.method,url,options.body&&JSON.parse(options.body)]);
+  if(url.endsWith('/query'))return ok({contacts:[contact],pagingMetadata:{total:1}});
+  if(options.method==='GET')return ok({contact});
+  return ok({});
+ };
+ await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
+ const {rows:pendingJobs}=await db.query("SELECT kind,sent_at FROM membership_delivery WHERE kind IN ('contact','newsletter')");
+ assert.equal(pendingJobs.length,2);
+ assert.ok(pendingJobs.every(job=>job.sent_at));
+ assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-membership-application-jCMMp')));
+ assert.equal((await db.query('SELECT wix_contact_id FROM membership_applications WHERE id=$1',[application.id])).rows[0].wix_contact_id,CONTACT);
  const input={id:application.id,key:KEY,body:{decision:'approve'},user:{personId:null},
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
  assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
@@ -123,6 +143,11 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
+ crmCalls.length=0;
+ await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
+ assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
+ assert.ok(crmCalls.some(([method,url])=>method==='DELETE'&&url.includes('custom.tmc-membership-application-jCMMp')));
+ assert.ok((await db.query("SELECT sent_at FROM membership_delivery WHERE application_id=$1 AND kind='contact'",[application.id])).rows[0].sent_at);
 
  const {email,details}=intake.parseApplication({...candidate,email:'another@example.invalid'});
  await intake.saveApplication(pool,{email,details});

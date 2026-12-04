@@ -6,7 +6,7 @@ Approval creates a portal account and sends a 24-hour activation code; the membe
 
 ## Configuration
 
-- `TMC_PORTAL_APPLICATIONS_ENABLED=true` enables the production application. A disabled or unavailable portal returns HTTP 503 and never activates the retired Wix signup.
+- `TMC_PORTAL_APPLICATIONS_ENABLED=true` enables the production application. A disabled or unavailable portal returns HTTP 503.
 - `TMC_APPLICATION_TURNSTILE_SITE_KEY` and `TMC_APPLICATION_TURNSTILE_SECRET` configure the public-domain Turnstile widget; the secret remains server-side.
 - `WIX_CONTACT_SYNC_API_KEY` manages contacts and submits the backend-only Wix form **Member Submission** for an explicit newsletter opt-in. The form uses single confirmation and does not require a separate Wix account or popup. Contact creation and labels are independent of subscription status. Missing contact fields are filled without replacing populated contact information or writing system subscription fields. Terms and decision records remain in the portal. Unchecked boxes leave marketing preferences unchanged.
 - Keep the existing Resend sender, `PUBLIC_BASE_URL` and `SESSION_KEY`. Preview and nonproduction environments cannot send real application deliveries or modify Wix records.
