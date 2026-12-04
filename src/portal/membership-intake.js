@@ -166,7 +166,7 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
    if(item.details.minor&&item.details.parentalPermissionAttested!==true)
     throw problem('This application does not include the required parental permission attestation.');
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
-   if(conflict.rowCount)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
+   if(conflict.rows.length)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
    const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since)
     VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date) RETURNING id`,
    [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
