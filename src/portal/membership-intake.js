@@ -154,7 +154,7 @@ async function listPortalApplications(pool,offset,before=null){
  return {items,nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?items.at(-1).id:null};
 }
 
-async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity}){
+async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
  if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
   const {rows:[item]}=await db.query("SELECT email,details FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
@@ -251,7 +251,7 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  app.post('/api/hub/portal-applications/:id',...admin,async(req,res)=>{
   const {review}=config();
   if(!review)throw problem('Portal application decisions are temporarily unavailable.',503);
-  const result=await decidePortalApplication(pool,{id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity});
+  const result=await decidePortalApplication({id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity});
   res.status(result.status).json(result.body);
  });
 }

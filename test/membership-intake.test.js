@@ -115,14 +115,14 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
  assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
- await assert.rejects(intake.decidePortalApplication(pool,input),{status:400});
+ await assert.rejects(intake.decidePortalApplication(input),{status:400});
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{parentalPermissionAttested}','true') WHERE id=$1",[application.id]);
  const pendingConsent=(await intake.listPortalApplications(pool,0)).items[0].consent;
  assert.match(pendingConsent,/applicant attests parental permission/);
  assert.doesNotMatch(pendingConsent,/unverified/);
  const approval=input;
- assert.deepEqual(await intake.decidePortalApplication(pool,approval),{status:200,body:{ok:true}});
- await assert.rejects(intake.decidePortalApplication(pool,approval),{status:409});
+ assert.deepEqual(await intake.decidePortalApplication(approval),{status:200,body:{ok:true}});
+ await assert.rejects(intake.decidePortalApplication(approval),{status:409});
  const {rows:[person]}=await db.query('SELECT * FROM people');
  assert.equal(person.email_address,posted.email);
  assert.equal(person.password_hash,null);
@@ -153,7 +153,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await intake.saveApplication(pool,{email,details});
  const {rows:[sameName]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
  assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,sameName.id,sameName.verify_expires_at)),true);
- assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id})).status,200);
+ assert.equal((await intake.decidePortalApplication({...approval,id:sameName.id})).status,200);
  const {rows:[native]}=await db.query("SELECT wix_contact_id,details->>'referral' AS referral FROM membership_applications WHERE id=$1",[sameName.id]);
  assert.deepEqual(native,{wix_contact_id:null,referral:'ABCDEFGH'});
  const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
@@ -168,7 +168,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[pending]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[conflicting.email]);
  assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,pending.id,pending.verify_expires_at)),true);
  await db.query('INSERT INTO people(name,email_address) VALUES($1,$2)',['New portal account','CONFLICT@EXAMPLE.INVALID']);
- await assert.rejects(intake.decidePortalApplication(pool,{...approval,id:pending.id}),{status:409});
+ await assert.rejects(intake.decidePortalApplication({...approval,id:pending.id}),{status:409});
  assert.equal((await db.query('SELECT status FROM membership_applications WHERE id=$1',[pending.id])).rows[0].status,'pending');
  assert.equal((await db.query('SELECT id FROM people WHERE lower(email_address)=$1',[conflicting.email])).rows.length,1);
 });

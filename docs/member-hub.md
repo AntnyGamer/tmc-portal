@@ -57,7 +57,7 @@ Email and encrypted push notifications support direct links. Older endpoint-only
 
 ## Custom domain
 
-Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Old Render-host links only work if that host remains independently available; migrate saved subscription URLs.
+Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Use the custom domain exclusively; migrate any saved subscription URLs from the retired host.
 
 Members must sign in again on the new domain and re-enable push notifications or reinstall home-screen shortcuts.
 

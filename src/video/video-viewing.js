@@ -5,8 +5,7 @@
 const VIEW_IDLE_MS=5*60_000;
 const ORPHAN_AGE_MS=2*60*60_000;
 function validViewId(value){
- return value===undefined||value===null||value===''||value==='legacy'?'legacy':
-  typeof value==='string'&&/^[a-f0-9-]{12,64}$/i.test(value)?value:null;
+ return typeof value==='string'&&/^[a-f0-9-]{12,64}$/i.test(value)?value:null;
 }
 function createVideoViewRegistry(){
  const entries=new Map();

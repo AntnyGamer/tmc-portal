@@ -262,7 +262,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
  const http=require('node:http');
  const endpoint=new URL(base+'/email/verify');
  const post=(origin,token)=>new Promise((resolve,reject)=>{
-  const headers={Host:'tmc-leadership-portal.onrender.com','Content-Type':'application/x-www-form-urlencoded'};
+  const headers={Host:'portal.example.org','Content-Type':'application/x-www-form-urlencoded'};
   if(origin)headers.Origin=origin;
   const req=http.request({hostname:endpoint.hostname,port:endpoint.port,path:endpoint.pathname,method:'POST',headers},response=>{
    let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);
@@ -290,7 +290,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
   assert.equal(person.email_enabled,true);
   assert.equal(person.email_announcements_enabled,false);
   assert.equal(person.email_pending,null);
-  const replay=await post('https://tmc-leadership-portal.onrender.com',token);
+  const replay=await post('https://portal.example.org',token);
   assert.equal(replay.status,400,'A used verification token must not be accepted twice');
   assert.match(replay.body,/Confirmation link unavailable/);
   const malformed=await post('https://another.example','not-a-real-token');
@@ -307,41 +307,13 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
  }
 }));
 
-test('legacy portal page links redirect only after the canonical custom origin is configured',()=>withServer(async base=>{
- const previous=process.env.PUBLIC_BASE_URL,host='tmc-leadership-portal.onrender.com';
- const get=(path,method='GET',override=host)=>new Promise((resolve,reject)=>{
-  const request=require('node:http').request(base+path,{method,headers:{Host:override}},response=>{
-   response.resume();response.on('end',()=>resolve({status:response.statusCode,headers:new Headers(response.headers)}));
-  });
-  request.on('error',reject);request.end();
- });
- try{
-  delete process.env.PUBLIC_BASE_URL;
-  assert.equal((await get('/?ref=ABCDEF23')).status,200);
-  process.env.PUBLIC_BASE_URL='https://portal.themoralcoalition.org';
-  for(const path of ['/?ref=ABCDEF23&x=1','/events?ref=ABCDEF23','/assignments','/resources','/roles','/roles.html','/index.html','/email/verify?token=abc','/verify-membership?card=abc']){
-   const result=await get(path);
-   assert.equal(result.status,302);
-   assert.equal(result.headers.get('location'),process.env.PUBLIC_BASE_URL+path);
-   assert.equal(result.headers.get('cache-control'),'no-store');
-  }
-  assert.equal((await get('/','HEAD')).status,302);
-  assert.equal((await get('/health')).status,200);
-  assert.equal((await get('/sw.js')).status,200);
-  assert.notEqual((await get('/tmc-events.ics')).status,302);
-  assert.notEqual((await get('/api/session')).status,302);
-  for(const path of ['/','/assignments','/announcements','/events','/opportunities','/resources','/saved-files','/recruitment','/polls-feedback','/membership','/membership-card','/getting-started','/account','/settings','/donations','/notifications','/more','/events/']){
-   const result=await get(path,'GET','portal.themoralcoalition.org');
-   assert.equal(result.status,200,path);
-   assert.equal(result.headers.get('cache-control'),'no-cache');
-  }
-  assert.equal((await get('/not-a-workspace','GET','portal.themoralcoalition.org')).status,404);
-  assert.equal((await get('/','GET','tmc-leadership-portal-pr-55.onrender.com')).status,200);
-  assert.notEqual((await get('/email/verify','POST')).status,302);
- }finally{
-  if(previous===undefined)delete process.env.PUBLIC_BASE_URL;
-  else process.env.PUBLIC_BASE_URL=previous;
+test('canonical portal pages preserve routing and cache policy',()=>withServer(async base=>{
+ for(const path of ['/','/assignments','/announcements','/events','/opportunities','/resources','/saved-files','/recruitment','/polls-feedback','/membership','/membership-card','/getting-started','/account','/settings','/donations','/notifications','/more','/events/']){
+  const result=await fetch(base+path);
+  assert.equal(result.status,200,path);
+  assert.equal(result.headers.get('cache-control'),'no-cache');
  }
+ assert.equal((await fetch(base+'/not-a-workspace')).status,404);
 }));
 
 test('rank hierarchy, multiple roles and hashing',async()=>{
@@ -640,7 +612,8 @@ test('private video endpoints do not expose data when Drive and the Worker are u
  try{
   const member=await login(base,testPerson.id,'USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.199'});
   assert.equal(member.status,200,'Expected an authenticated video test member');
-  const disabled=await request(base,'/api/resources/'+id+'/video-ticket','GET',null,member.cookie);
+  for(const query of ['', '?view=legacy', '?view=bad'])assert.equal((await request(base,'/api/resources/'+id+'/video-ticket'+query,'GET',null,member.cookie)).status,400);
+  const disabled=await request(base,'/api/resources/'+id+'/video-ticket?view=aaaaaaaaaaaa','GET',null,member.cookie);
   assert.equal(disabled.status,503);
   assert.match(disabled.json.error,/not connected/);
   assert.equal((await request(base,'/api/resources/'+id+'/video-stream?mode=watch','GET',null,member.cookie)).status,503);

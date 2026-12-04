@@ -43,7 +43,7 @@ function filenameHeader(name,mode){
   encodeURIComponent(safe).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 }
 function configuredOrigin(env){
- return configuredWorkerOrigin(env.PORTAL_ORIGIN??env.RENDER_ORIGIN,env.VIDEO_WORKER_SHARED_SECRET);
+ return configuredWorkerOrigin(env.PORTAL_ORIGIN,env.VIDEO_WORKER_SHARED_SECRET);
 }
 async function handle(request,env){
  if(!['GET','HEAD'].includes(request.method))return response('Method not allowed.',405,{'Allow':'GET, HEAD'});
