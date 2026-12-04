@@ -414,7 +414,7 @@
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public website and calendar',item?.published??true)+
-    '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are not included in the public feed.</p>'+
+    '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
     details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':'Post opportunity',item?.id);
@@ -422,8 +422,8 @@
  function showRecap(item) {
   if(recapDialog.open)return;
   recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2></div><p><strong>'+esc(item.title)+'</strong></p>'+
-   '<p class="muted">Tell us what happened at this event. Use a photo taken at the event, rather than the promotional image. Recaps for public events appear on the website.</p>'+
-   form('recap','<label for="recapDescription">End description</label><div class="hub-recap-description">'+
+   '<p class="muted">Briefly describe what happened and use a photo taken at the event, not its promotional image. Public event recaps appear on the website.</p>'+
+   form('recap','<label for="recapDescription">Recap description</label><div class="hub-recap-description">'+
     '<textarea id="recapDescription" name="description" maxlength="120" rows="3" required aria-describedby="recapCount">'+esc(item.recap_description)+'</textarea>'+
     '<output id="recapCount" for="recapDescription" class="hub-character-count" data-recap-count aria-live="off"></output></div>'+
     photoEditor({id:item.id,has_photo:item.has_recap_photo},true)+hidden('revision',item.revision)+
@@ -650,7 +650,7 @@
    </label>
    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
     <a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a>
-    ${link(feedPath,'Download ICS')}
+    ${link(feedPath,'Download calendar file (.ics)')}
    </div>`):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
@@ -768,7 +768,7 @@
  }
  function calendarLinks(kind,id) {
   const endpoint=apiRoot+'calendar/'+kind+'/'+id;
-  return link(endpoint+'?format=google','Add to Google Calendar')+link(endpoint,'Download ICS');
+  return link(endpoint+'?format=google','Add to Google Calendar')+link(endpoint,'Download calendar file (.ics)');
  }
 
  async function openTask(id) {
@@ -945,14 +945,14 @@
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul id="hubSetupChecklist" class="hub-setup-list">${checklist}</ul></div>
-   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Follow a guided walkthrough and try the tools directly on each page.</p>
+   <section class="install-promo" aria-label="Portal tour"><strong>Explore the portal</strong><p>Learn to use the portal by trying its tools in an interactive tour.</p>
     <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
     <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
    </aside>
     ${details('Participation preferences',preferences)}
-   <p class="hub-setup-reminder muted">The setup checklist reminder appears on your dashboard during your first 30 days, until you finish the checklist.</p>
+   <p class="hub-setup-reminder muted">Your dashboard reminds you to finish the checklist during your first 30 days, until you complete it.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
  }
@@ -987,8 +987,8 @@
    textarea('reward','Reward and qualifying criteria',item?.reward,500)+'<div class="hub-fields">'+
    input('starts_on','Starts',item?.starts_on,'type="date" required')+input('ends_on','Ends',item?.ends_on,'type="date" required')+'</div><div class="hub-fields">'+
    input('minimum_days','Minimum days after activation',item?.minimum_days??0,'type="number" min="0" max="3650" step="1" required')+
-   input('minimum_visits','Minimum separate visit days',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
-   '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit; later visits count once per UTC day.</p>'+
+   input('minimum_visits','Minimum days with a portal visit',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
+   '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit. After that, at most one visit counts per UTC day.</p>'+
    check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
  }
 
@@ -1047,11 +1047,11 @@
   return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
    <div class="hub-invite-grid">
     <div class="hub-invite-methods">
-     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share your personal application link.</p>${button('copy-link','Copy invite link','','','primary')}</div>
+     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share your personal link to invite new applicants.</p>${button('copy-link','Copy invite link','','','primary')}</div>
      <div class="hub-invite-code"><h4>Referral code</h4><div class="hub-referral-code"><output class="hub-code" aria-label="Referral code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
-      <p class="muted">They can enter this code when they activate their portal account.</p></div>
+      <p class="muted">New members can enter this code when activating their portal account.</p></div>
     </div>
-    <div class="hub-invite-qr"><h4>Recruitment QR code</h4><p class="muted">Scan to open your personal invite link.</p>${referralQR(data.qr)}</div>
+    <div class="hub-invite-qr"><h4>Invite QR code</h4><p class="muted">Scan to open your invite link.</p>${referralQR(data.qr)}</div>
    </div></section>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;
@@ -1137,11 +1137,11 @@
   const backup=data.databaseBackup,reservation=data.memoryReservation;
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    '<h3>Portal</h3>'+rows(release)+
-   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are displayed solely for troubleshooting purposes and are not transmitted to or stored by The Moral Coalition. Your browser may report approximate or unavailable specifications.</p>'+
+   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>'+
    (state.admin&&(data.integrationHealth||data.integrations)?'<h3>Integrations</h3>'+rows(data.integrationHealth?Object.entries(data.integrationHealth):Object.entries(data.integrations).map(([name,configured])=>[name,configured?'Configured':'Not configured'])):'')+
-   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate; network throughput is summed across non-loopback interfaces, and CPU history is held in memory since the last process restart.</p>':'')+
+   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>':'')+
    (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
-   (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">This host does not support the reservation.</p>'):'');
+   (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">RAM reservation is unavailable on this server.</p>'):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
@@ -1165,7 +1165,7 @@
    '<div data-rule-rows>'+r.items.map(ruleEditorRow).join('')+'</div>'+button('rule-add','Add rule')+
    textarea('closing','Closing text',r.closing,2000)+textarea('note','Note',r.note,1500)+
    check('requireAcknowledgment','Require members to acknowledge the rules again',false)+
-   '<p class="muted">Leave unchecked to preserve existing acknowledgments.</p><p class="hub-form-error error" role="status"></p>','Save rules'));
+   '<p class="muted">Leave unchecked to keep members’ existing reading confirmations.</p><p class="hub-form-error error" role="status"></p>','Save rules'));
  }
  function memberRules() {
   const r=data.rules;
@@ -1218,11 +1218,11 @@
  }
  function applications() {
   if(!state.admin)return '';
-  if(!data.configured)return applicationControls()+empty('This application source is unavailable in this environment.');
+  if(!data.configured)return applicationControls()+empty('Membership applications are currently unavailable.');
   const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   return applicationControls()+
-   (!data.canDecide?'<p class="muted">Read-only access. Review credentials are required to make decisions.</p>':'')+
+   (!data.canDecide?'<p class="muted">Read-only access. Review credentials are needed to approve or reject applications.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'');

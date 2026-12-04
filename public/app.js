@@ -783,7 +783,7 @@ function renderNotifications(){
  $('notificationsHistoryError').classList.toggle('hidden',!errors);
  $('notificationsFooter').classList.toggle('hidden',!notifications.nextCursor&&!errors);
  const content=JSON.stringify(notifications.items);
- if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><button type="button" class="hub-notice" data-hub="notice" data-item="${escapeHtml(item.id)}"><span>${escapeHtml(notificationMessage(item))}</span><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></button></article>`).join(''):'<p class="notifications-empty portal-empty-state">No notifications for assignments.</p>';notifications.rendered=content;}
+ if(content!==notifications.rendered){$('notificationsList').innerHTML=notifications.items.length?notifications.items.map(item=>`<article class="notification-item${item.read_at?'':' unread'}"><button type="button" class="hub-notice" data-hub="notice" data-item="${escapeHtml(item.id)}"><span>${escapeHtml(notificationMessage(item))}</span><time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></button></article>`).join(''):'<p class="notifications-empty portal-empty-state">No notifications yet.</p>';notifications.rendered=content;}
 }
 async function refreshNotifications({force=false}={}){
  if(!authenticated()||(notifications.loading&&!force)||document.visibilityState==='hidden')return;
@@ -3063,14 +3063,14 @@ const tourSteps=[
  {id:'organization',title:'Meet your organization',copy:'The Board governs The Moral Coalition. Officers lead their teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
  {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
- {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar to see the month at a glance. Open an event for its details and RSVP options.'},
+ {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part.'},
- {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and acknowledge announcements when requested.'},
- {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse available graphics. Open Saved files to return to favorites and recently viewed documents.'},
- {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'This is your inbox for portal updates. You can choose which email and device alerts you receive in Settings.'},
+ {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and confirm you’ve read them when requested.'},
+ {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find favorites and recently viewed files.'},
+ {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'View portal updates. Choose which email and device alerts you receive in Settings.'},
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},
- {id:'card',target:'#hubDialogContent .hub-print-actions button',fallback:'#hubDialogTitle',title:'Membership card',copy:'Keep your digital membership card handy. You can also print it or save a PDF.'},
+ {id:'card',target:'#hubDialogContent .hub-print-actions button',fallback:'#hubDialogTitle',title:'Membership card',copy:'View your digital membership card, print it, or save it as a PDF.'},
  {id:'applications',target:'#hubDialogContent [data-hub="applications"]',fallback:'#hubDialogTitle',title:'Membership applications',copy:'Administrators can review membership applications here.'},
  {id:'onboarding',target:'#hubSetupChecklist [data-hub="rules"]',fallback:'#hubDialogTitle',title:'Your setup checklist',copy:'Use Getting started to review the member rules, connect with the community and set your preferences. You can reopen this tour here or in Settings.'},
  {id:'install',title:'Take the TMC Portal with you',copy:'Add TMC Portal to your Home Screen or app launcher so assignments, events and updates are one tap away.'}

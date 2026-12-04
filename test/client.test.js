@@ -2724,8 +2724,8 @@ test('email preferences can enable announcement-only delivery and default it off
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('emailEnabled').checked,true);
  assert.equal(p.$('emailAnnouncementsEnabled').checked,false,'announcements are opted out by default');
- assert.match(p.$('emailDialog').textContent,/Send me email alerts for tasks and deadlines/);
- assert.match(p.$('emailDialog').textContent,/Send me email alerts for announcements/);
+ assert.match(p.$('emailEnabled').closest('label').textContent,/Assignments and deadlines/);
+ assert.match(p.$('emailAnnouncementsEnabled').closest('label').textContent,/Announcements/);
  assert.match(p.$('emailMessage').textContent,/Alerts are enabled for your email\./);
  p.$('emailEnabled').checked=false;
  p.$('emailAnnouncementsEnabled').checked=true;
@@ -4867,7 +4867,7 @@ test('event list cards keep actions in event details',async t=>{
  const calendar=[...expanded.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
  assert.ok(calendar);assert.equal(calendar.open,false);
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
- assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download calendar file (.ics)'));
 });
 
 test('the later repeated DST time remains selectable only when the clock repeats',async t=>{
@@ -5402,7 +5402,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.ok(serviceStatus.relList.contains('noopener'));assert.ok(serviceStatus.relList.contains('noreferrer'));
  assert.equal(content.querySelector('[data-hub="diagnostics"]').getAttribute('aria-label'),'Refresh diagnostics');
  assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device','Integrations','Server resources','Database backups','Owner controls']);
- assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
+ assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/for troubleshooting only/);assert.match(content.textContent,/not sent to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
