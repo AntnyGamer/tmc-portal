@@ -543,6 +543,55 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').disabled,false);
 });
 
+test('push repair replaces mismatched or missing registrations only after an explicit click',async t=>{
+ const publicKey='AQID',oldEndpoint='https://fcm.googleapis.com/fcm/send/old-device';
+ let subscribed=true,removed=[],saved=[],replacements=0;
+ let current={endpoint:oldEndpoint,options:{applicationServerKey:new Uint8Array([3,2,1]).buffer},
+  unsubscribe:async()=>{current=null;return true;}};
+ const registration={pushManager:{
+  getSubscription:async()=>current,
+  subscribe:async options=>{
+   assert.deepEqual([...options.applicationServerKey],[1,2,3]);
+   current={endpoint:'https://fcm.googleapis.com/fcm/send/replacement-'+(++replacements),
+    options:{applicationServerKey:new Uint8Array([1,2,3]).buffer},
+    unsubscribe:async()=>{current=null;return true;}};
+   return current;
+  }
+ }};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/push')return json({configured:true,publicKey});
+  if(url==='/api/push/status')return json({configured:true,subscribed,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
+  if(url==='/api/push/subscription'&&options.method==='DELETE'){
+   removed.push(JSON.parse(options.body).endpoint);subscribed=false;return json({ok:true});
+  }
+  if(url==='/api/push/subscription'&&options.method==='POST'){
+   saved.push(JSON.parse(options.body));subscribed=true;return json({subscribed:true});
+  }
+ });
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'granted'};
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration)}});
+ p.activate();
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
+ assert.equal(replacements,0);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.deepEqual(removed,[oldEndpoint]);
+ assert.equal(replacements,1);
+ assert.equal(saved[0].endpoint,current.endpoint);
+ assert.equal(saved[0].announcementsEnabled,true);
+ assert.equal(saved[0].hubEnabled,true);
+ p.$('pushDialog').close();
+ subscribed=false;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Enable notifications');
+ assert.equal(replacements,1);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.equal(replacements,2);
+ assert.equal(removed.length,1);
+ assert.equal(saved[1].endpoint,current.endpoint);
+});
+
 test('sign-in suggests exact, partial and close mistyped names in order',async t=>{
  const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},{id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'},{id:'10',name:'Alva Rice'}];
  const p=await portal(t,url=>{
@@ -5145,6 +5194,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ search.value='Exampel Membre';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
+ assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
  search.value='REMOTE';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
