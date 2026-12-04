@@ -511,13 +511,13 @@ const integrationHealth=createIntegrationHealth(()=>{
    const {failed,delayed}=result.rows[0];
    if(Number(failed)||Number(delayed))throw Error('Membership delivery needs attention.');
   }],
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
-  ['Email alerts',emailAvailable()],
-  ['Push alerts',pushAvailable()],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
    if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
-  },'Configured']
+  }],
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
+  ['Email alerts',emailAvailable()],
+  ['Push alerts',pushAvailable()]
  ];
 });
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
