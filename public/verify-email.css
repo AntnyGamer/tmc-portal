@@ -9,7 +9,7 @@ h1{font-size:clamp(25px,5vw,32px);font-weight:720;letter-spacing:-.035em;line-he
 p{font-size:15px;line-height:1.65;color:#66596b;margin:0 0 18px}
 .note{padding:12px 14px;border:1px solid #e8e0ec;border-radius:9px;background:#faf7fb;font-size:13px;line-height:1.5;margin:17px 0 23px}
 .button{appearance:none;display:block;width:100%;padding:13px 18px;border:1px solid #563164;border-radius:9px;background:#563164;color:#fff;font:650 15px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;text-decoration:none;cursor:pointer}
-.button:hover{background:#45234e;border-color:#45234e}
+.button:where(:not(:disabled)):hover{background:#45234e;border-color:#45234e}
 .button:focus-visible{outline:3px solid #f2ccff;outline-offset:-3px}
 .return-link:focus-visible{outline:3px solid #be8ecd;outline-offset:3px}
 .return-link{display:block;width:fit-content;margin:20px auto 0;font-size:13px;color:#65436f;text-decoration:none}
