@@ -11,6 +11,10 @@ const contentSource=fs.readFileSync(path.join(root,'public/content-features.js')
 const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
+function typeSignInName(p,name){
+ const input=p.$('signInFullName');input.focus();input.value=name;input.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+}
+
 async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia,initialUrl='https://portal.example/'}={}){
  const dom=new JSDOM(html,{url:initialUrl,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
@@ -53,12 +57,10 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.match(button.closest('.activation-prompt').textContent,/six-digit activation code/);
  assert.equal(button.textContent.trim(),'Activate your account');
  button.click();
- assert.match(p.$('memberError').textContent,/Select your name first/);
- p.$('memberSelect').value='3';
- p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ assert.match(p.$('memberError').textContent,/Enter your name first/);
+ typeSignInName(p,'Existing');p.$('signInSuggestions').firstElementChild.click();
  assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
- p.$('memberSelect').value='2';
- p.$('memberSelect').dispatchEvent(new p.w.Event('change'));
+ typeSignInName(p,'New');p.$('signInSuggestions').firstElementChild.click();
  assert.equal(button.closest('.activation-prompt').classList.contains('hidden'),false);
  button.click();
  assert.equal(p.client.state.stage,'activation');
@@ -90,8 +92,8 @@ test('service status appears only after three rejected password attempts and cle
  let responseStatus=401;
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
- const field=p.$('memberPassword'),select=p.$('memberSelect'),link=p.$('signInServiceStatus');
- select.value='2';field.value='old password';select.value='3';select.dispatchEvent(new p.w.Event('change'));assert.equal(field.value,'');
+ const field=p.$('memberPassword'),link=p.$('signInServiceStatus');
+ typeSignInName(p,'One');field.value='old password';typeSignInName(p,'Two');assert.equal(field.value,'');
  const attempt=async()=>{field.value='wrong password';p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();};
  assert.ok(link.classList.contains('hidden'));
  await attempt();assert.equal(field.value,'');assert.ok(link.classList.contains('hidden'));
@@ -105,12 +107,12 @@ test('pending sign-in prevents account switching and restores controls after rej
  let finish;
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
- p.$('memberSelect').value='2';p.$('memberPassword').value='wrong password';
+ typeSignInName(p,'One');p.$('memberPassword').value='wrong password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();
- for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,true,id);
+ for(const id of ['signInFullName','clearSignInSearch','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,true,id);
  finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
- for(const id of ['memberSelect','memberNameRange','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,false,id);
+ for(const id of ['signInFullName','clearSignInSearch','memberPassword','identityBack','retryNames'])assert.equal(p.$(id).disabled,false,id);
  assert.equal(p.w.document.activeElement,p.$('memberPassword'));
  assert.equal(p.$('memberPassword').value,'');
  p.$('memberPassword').value='another password';
@@ -119,7 +121,7 @@ test('pending sign-in prevents account switching and restores controls after rej
  p.client.screen('locked');
  finish(json({error:'Incorrect personal password.'},401));await turn();await turn();
  assert.equal(p.$('memberError').textContent,'');
- assert.equal(p.$('memberSelect').disabled,false);
+ assert.equal(p.$('signInFullName').disabled,false);
  assert.ok(p.$('signInServiceStatus').classList.contains('hidden'));
 });
 
@@ -138,8 +140,7 @@ test('personal sign-in loads notification setup eligibility from the session',as
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
  p.client.screen('identity');
- p.$('memberSelect').innerHTML='<option value="2">Fresh Member</option>';
- p.$('memberSelect').value='2';
+ typeSignInName(p,'Fresh Member');
  p.$('memberPassword').value='testpassword';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
@@ -164,8 +165,7 @@ test('personal sign-in does not reopen dismissed notification setup',async t=>{
   if(url==='/api/email-preferences')return json({configured:false,email:'',enabled:false,pending:''});
  });
  p.client.screen('identity');
- p.$('memberSelect').innerHTML='<option value="2">Returning Member</option>';
- p.$('memberSelect').value='2';
+ typeSignInName(p,'Returning Member');
  p.$('memberPassword').value='testpassword';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();await turn();await turn();
@@ -183,7 +183,7 @@ test('activating an account opens the welcome tour before notification setup eve
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
  p.client.screen('activation');
- p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
+ p.$('activationFullName').value='New Member';
  p.$('activationCode').value='123456';
  p.$('activationPassword').value='mypassword1';
  p.$('activationConfirm').value='mypassword1';
@@ -193,6 +193,7 @@ test('activating an account opens the welcome tour before notification setup eve
  assert.equal(p.$('portalTourDialog').open,true);
  assert.equal(p.$('notificationSetupDialog').open,false);
  assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
+ assert.match(p.$('tourDescription').textContent,/Christian faith, fidelity, and personal responsibility/);
  p.$('tourNext').click();assert.match(p.$('tourTitle').textContent,/Meet your organization/);
  p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
  p.$('tourNext').click();p.$('tourNext').click();
@@ -442,6 +443,7 @@ test('Home Screen button uses a native install prompt or gives device-specific i
  p.$('installHomeButton').click();
  assert.equal(p.$('iosInstallGuide').classList.contains('hidden'),false);
  assert.match(p.$('iosInstallGuide').textContent,/Add to Home Screen/);
+ assert.ok(p.$('iosInstallGuide').querySelector('.safari-sheet strong svg rect'));
  p.$('installHomeDialog').close();
  Object.defineProperty(p.w.navigator,'userAgent',{configurable:true,value:originalUA});
  let prompted=0;
@@ -541,38 +543,33 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(p.$('pushEnable').disabled,false);
 });
 
-test('the member and volunteer sign-in filters names by letter',async t=>{
- const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},
-  {id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'}];
+test('sign-in suggests exact, partial and close mistyped names in order',async t=>{
+ const people=[{id:'4',name:'Álvaro Rice'},{id:'5',name:'Cora Smith'},{id:'6',name:'Drew Álvaro'},{id:'7',name:'Grace Lee'},{id:'8',name:'Zoe Reed'},{id:'9',name:'李明'},{id:'10',name:'Alva Rice'}];
  const p=await portal(t,url=>{
   if(url==='/api/people-options?entry_type=other')return json({people});
   if(url==='/api/member')return json({error:'Incorrect personal password.'},401);
  });
- assert.equal(p.$('login').querySelector('input[type="password"]'),null);
- p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
- assert.equal(p.$('identityHeading').textContent,'Members & volunteers sign-in');
- assert.equal(p.w.document.activeElement,p.$('memberNameRange'));
- const letterLabel=p.$('memberNameRange').labels[0];
- assert.equal(letterLabel.firstElementChild.textContent,'Letter');
- const listed=()=>[...p.$('memberSelect').options].slice(1).map(o=>o.textContent.split(' · #')[0]);
- const filter=range=>{p.$('memberNameRange').value=range;p.$('memberNameRange').dispatchEvent(new p.w.Event('change'));};
- assert.deepEqual(listed(),people.map(person=>person.name));
- filter('a-c');assert.deepEqual(listed(),['Álvaro Rice','Cora Smith']);
- const firstOption=p.$('memberSelect').options[1];
- p.$('memberSelect').value='4';p.$('memberPassword').value='my-password';
- filter('a-c');assert.equal(p.$('memberSelect').options[1],firstOption,'unchanged matches keep their existing options');
- assert.equal(p.$('memberSelect').value,'4');
- filter('d-f');assert.deepEqual(listed(),['Drew Álvaro']);
- assert.equal(p.$('memberSelect').value,'');assert.equal(p.$('memberPassword').value,'');
- filter('g-i');assert.deepEqual(listed(),['Grace Lee']);
- filter('j-l');assert.match(p.$('memberSelect').textContent,/No matching names/);
- filter('other');assert.deepEqual(listed(),['李明']);
- filter('y-z');assert.deepEqual(listed(),['Zoe Reed']);
- p.$('memberSelect').value='8';p.$('memberPassword').value='synthetic-password';
+ p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
+ const input=p.$('signInFullName'),list=p.$('signInSuggestions');
+ assert.equal(p.w.document.activeElement,input);
+ assert.equal(p.w.document.querySelector('#identity select'),null);
+ assert.equal(list.classList.contains('hidden'),true);
+ const listed=()=>[...list.children].map(option=>option.textContent);
+ typeSignInName(p,'alva');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Drew Álvaro · #6'));
+ typeSignInName(p,'alvaro');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Alva Rice · #10'));
+ typeSignInName(p,'alavro');assert.equal(listed()[0],'Álvaro Rice · #4');
+ typeSignInName(p,'李明');assert.deepEqual(listed(),['李明 · #9']);
+ typeSignInName(p,'zoe');input.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+ assert.equal(input.getAttribute('aria-activedescendant'),list.firstElementChild.id);
+ input.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ assert.equal(input.value,'Zoe Reed');assert.equal(p.w.document.activeElement,p.$('memberPassword'));
+ p.$('memberPassword').value='synthetic-password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  const attempt=p.requests.find(request=>request.url==='/api/member');
  assert.deepEqual(JSON.parse(attempt.options.body),{entry_type:'other',person_id:'8',password:'synthetic-password'});
- assert.equal(p.client.state.stage,'identity');assert.match(p.$('memberError').textContent,/Incorrect personal password/);
+ p.$('signInFullName').value='Zoe Reeed';p.$('memberPassword').value='synthetic-password';
+ p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ assert.equal(JSON.parse(p.requests.filter(request=>request.url==='/api/member').at(-1).options.body).name,'Zoe Reeed');
 });
 
 test('going back clears the filter and ignores a late name list from the previous area',async t=>{
@@ -584,15 +581,15 @@ test('going back clears the filter and ignores a late name list from the previou
  });
  const leadership=p.$('login').querySelector('[data-entry-type="leadership"]');
  leadership.click();assert.equal(p.$('identityHeading').textContent,'Leadership sign-in');
- p.$('memberNameRange').value='j-l';
+ typeSignInName(p,'Late');
  p.$('identityBack').click();assert.equal(p.w.document.activeElement,leadership);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();
- assert.equal(p.$('memberNameRange').value,'');
+ assert.equal(p.$('signInFullName').value,'');
  assert.match(p.$('memberError').textContent,/temporarily unavailable/);
  p.$('retryNames').click();await turn();
  finishLeadership(json({people:[{id:'1',name:'Late Leader'}]}));await turn();
- assert.match(p.$('memberSelect').textContent,/Other Volunteer/);
- assert.doesNotMatch(p.$('memberSelect').textContent,/Late Leader/);
+ typeSignInName(p,'Other');assert.match(p.$('signInSuggestions').textContent,/Other Volunteer/);
+ typeSignInName(p,'Late');assert.doesNotMatch(p.$('signInSuggestions').textContent,/Late Leader/);
  assert.equal(p.requests.some(request=>request.url==='/api/lock'),false);
 });
 
@@ -723,13 +720,13 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('personAdmin').checked,false);
- assert.equal(p.$('personPasswordHelp').textContent.includes('Changing it signs the person out'),true);
+ assert.match(p.$('personPasswordHelp').textContent,/only if a reset is needed; this signs the person out/);
  p.$('personDialog').close();
  p.client.openPerson();
  assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
  assert.equal(p.$('personAdvanced').open,false);
  assert.equal(p.$('leadershipRoleFields').open,false);
- assert.match(p.$('personPasswordHelp').textContent,/one-time code later/);
+ assert.match(p.$('personPasswordHelp').textContent,/create their own password using an activation code/);
  p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
  const role=p.$('personRoles').querySelector('input[value="Secretary"]');
@@ -741,6 +738,7 @@ test('person editor keeps common fields visible and groups optional account cont
  p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+ assert.match(p.$('personStatus').textContent,/only if needed; it replaces any previous code/);
 });
 
 test('person label saves with account type and displays consistently after refresh',async t=>{
@@ -1869,6 +1867,31 @@ test('calendar includes every occupied date, including events spanning months',a
  p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
+ const verifyGrid=(year,month)=>{
+  const cells=[...content.querySelectorAll('.hub-calendar-day')];
+  const first=new Date(Date.UTC(year,month,1)).getUTCDay();
+  const count=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  assert.equal(cells.length,Math.ceil((first+count)/7)*7);
+  for(const [i,cell] of cells.entries()){
+   const date=new Date(Date.UTC(year,month,i-first+1));
+   const outside=i<first||i>=first+count;
+   assert.equal(Number(cell.querySelector('time').textContent),date.getUTCDate());
+   assert.equal(cell.classList.contains('hub-calendar-outside'),outside);
+   if(outside){
+    assert.equal(cell.querySelector('time').dateTime,date.toISOString().slice(0,10));
+    assert.equal(cell.querySelector('button,a,[data-hub]'),null);
+    assert.ok([...cell.querySelectorAll('.hub-cal-event')].every(event=>event.matches('span.hub-cal-event-preview')));
+   }
+  }
+ };
+ verifyGrid(year,month);
+ const firstWeekday=new Date(Date.UTC(year,month,1)).getUTCDay();
+ const nextWeekday=new Date(Date.UTC(year,month+1,1)).getUTCDay();
+ const previews=title=>[...content.querySelectorAll('.hub-cal-event-preview')].filter(event=>event.textContent===title).length;
+ assert.equal(previews('Carryover'),firstWeekday?1:0);
+ assert.equal(previews('Next month carryover'),Math.min(2,(7-nextWeekday)%7));
+ const dateOnly=day=>new Date(Date.UTC(year,month,day)).toISOString().slice(0,10);
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/events?start='+dateOnly(-firstWeekday)+'&end='+dateOnly(lastDay+2+(7-nextWeekday)%7)));
  const dates=id=>[...content.querySelectorAll('.hub-cal-event[data-item="'+id+'"]')].map(button=>Number(button.closest('li').querySelector('time').textContent));
  assert.deepEqual(dates('71'),[1,2]);
  assert.deepEqual(dates('72'),[4,5,6]);
@@ -1879,6 +1902,7 @@ test('calendar includes every occupied date, including events spanning months',a
  assert.equal(content.querySelectorAll('.hub-calendar-list #hub-item-72').length,1);
  assert.equal(content.querySelector('.hub-calendar-list #hub-item-76'),null);
  content.querySelector('[data-hub="month"][data-value="1"]').click();await turn();await turn();
+ verifyGrid(year,month+1);
  assert.deepEqual(dates('75'),[1,2]);
  assert.deepEqual(dates('72'),[]);
 });
@@ -2700,8 +2724,8 @@ test('email preferences can enable announcement-only delivery and default it off
  p.$('emailSettingsButton').click();await turn();await turn();
  assert.equal(p.$('emailEnabled').checked,true);
  assert.equal(p.$('emailAnnouncementsEnabled').checked,false,'announcements are opted out by default');
- assert.match(p.$('emailDialog').textContent,/Send me email alerts for tasks and deadlines/);
- assert.match(p.$('emailDialog').textContent,/Send me email alerts for announcements/);
+ assert.match(p.$('emailEnabled').closest('label').textContent,/Assignments and deadlines/);
+ assert.match(p.$('emailAnnouncementsEnabled').closest('label').textContent,/Announcements/);
  assert.match(p.$('emailMessage').textContent,/Alerts are enabled for your email\./);
  p.$('emailEnabled').checked=false;
  p.$('emailAnnouncementsEnabled').checked=true;
@@ -2846,7 +2870,10 @@ test('Drive administrator controls are visible only when a connection is availab
  p.$('shortcutResources').click();
  await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
- assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+ assert.match(p.$('resourcesMessage').textContent,/Google Drive is not connected.*Diagnostics/);
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.render();p.$('resourcesRefresh').click();await turn();await turn();
+ assert.equal(p.$('resourcesMessage').textContent,'Resources are temporarily unavailable. Please try again later.');
 });
 
 
@@ -3263,6 +3290,10 @@ test('Resources show visual thumbnails and preview images, PDFs, and Office thum
   json({configured:true,files:items,canManage:true}):undefined);
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesList').querySelectorAll('article.resource-row').length,3);
+ const search=p.$('resourcesSearch');search.value='Newsletter';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,1);
+ p.$('clearResourcesSearch').click();assert.equal(search.value,'');assert.equal(p.w.document.activeElement,search);
+ assert.equal(p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])').length,3);
  assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail[loading="lazy"]').length,3);
  assert.match(p.$('resourcesList').querySelector('img').getAttribute('src'),
   /^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/thumbnail\?scope=member$/);
@@ -3385,12 +3416,11 @@ test('first-time member can activate account using a one-time code without an ad
   return undefined;
  },{initialUrl:'https://portal.example/?ref=abcdef23'});
  p.client.state.gateType='other';
- p.$('memberSelect').innerHTML='<option value="2">New Member</option>';
- p.client.screen('identity');p.$('showActivation').click();
+ p.client.screen('identity');typeSignInName(p,'New Member');p.$('showActivation').click();
  assert.equal(p.client.state.stage,'activation');
  assert.equal(p.$('activationReferral').value,'ABCDEF23');
  assert.equal(p.$('activationReferral').required,false);
- assert.ok(p.$('activationName').textContent.includes('New Member'));
+ assert.equal(p.$('activationFullName').value,'New Member');
  p.$('activationCode').value='000000';
  p.$('activationPassword').value='PASSWORD_ONE';
  p.$('activationConfirm').value='PASSWORD_DIFFERENT';
@@ -4462,6 +4492,10 @@ test('membership management moves from profile to the roster editor and saves re
  assert.equal(p.$('personDialog').open,true);
  assert.equal(p.$('personAccountFields').disabled,true);
  assert.equal(p.$('personAccountFields').classList.contains('hidden'),true);
+ assert.equal(p.$('personAccessFields').disabled,true);
+ assert.equal(p.$('personAccessFields').classList.contains('hidden'),true);
+ assert.equal(p.$('personMembershipFields').nextElementSibling,p.$('personAccessFields'));
+ assert.equal(p.$('personAdvanced').querySelector('summary').textContent,'Account & access');
  assert.equal(p.$('personMembershipFields').open,true);
  assert.equal(p.$('personMemberSince').value,'2026-04-27');
  assert.equal(p.$('personRecognition').value,'Private note');
@@ -4833,7 +4867,7 @@ test('event list cards keep actions in event details',async t=>{
  const calendar=[...expanded.querySelectorAll('details')].find(item=>item.querySelector('summary')?.textContent==='Add to calendar');
  assert.ok(calendar);assert.equal(calendar.open,false);
  assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Add to Google Calendar'));
- assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download ICS'));
+ assert.ok([...calendar.querySelectorAll('a')].some(link=>link.textContent==='Download calendar file (.ics)'));
 });
 
 test('the later repeated DST time remains selectable only when the clock repeats',async t=>{
@@ -5104,7 +5138,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='No matching name';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,0);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,false);
- search.value='';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ search.nextElementSibling.click();
+ assert.equal(search.value,'');
+ assert.equal(p.w.document.activeElement,search);
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,2);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,true);
  p.client.screen('locked');
@@ -5150,7 +5186,7 @@ test('roster account edits refresh the list and preserve search including inacti
  assert.equal(content.querySelector('ul[aria-label="Active members"]').closest('[data-roster-group]').hidden,true);
 });
 
-test('the picker distinguishes identical names and accepts a typed name and number for activation',async t=>{
+test('the name suggestions allow switching between identical names before activation',async t=>{
  let activation;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/people-options?entry_type=other')return json({people:[{id:'27',name:'Portal Applicant'},{id:'28',name:'Portal Applicant'}]});
@@ -5160,23 +5196,22 @@ test('the picker distinguishes identical names and accepts a typed name and numb
   }
  });
  p.w.document.querySelector('#login [data-entry-type="other"]').click();await turn();await turn();
- assert.deepEqual([...p.$('memberSelect').options].slice(1).map(option=>option.textContent),
-  ['Portal Applicant · #27','Portal Applicant · #28']);
- p.$('signInSwitch').click();
- assert.equal(p.$('memberSelect').disabled,true);
- assert.equal(p.$('signInFullName').disabled,false);
- p.$('signInFullName').value='Portal Applicant';
- p.$('signInAccountNumber').value='#28';
+ typeSignInName(p,'Portal Applicant');
+ assert.deepEqual([...p.$('signInSuggestions').children].map(option=>option.textContent),['Portal Applicant · #27','Portal Applicant · #28']);
+ p.$('signInSuggestions').firstElementChild.click();
+ p.$('memberPassword').value='old account password';
+ p.$('signInFullName').focus();
+ p.$('signInSuggestions').lastElementChild.click();
+ assert.equal(p.$('memberPassword').value,'');
  p.$('showActivation').click();
- assert.equal(p.$('activationFullName').value,'Portal Applicant');
- assert.equal(p.$('activationAccountNumber').value,'#28');
- assert.equal(p.$('activationFullName').disabled,false);
+ assert.equal(p.$('activationName').textContent,'Portal Applicant · #28');
+ assert.equal(p.$('activationFullName').disabled,true);
  p.$('activationCode').value='123456';
  p.$('activationPassword').value='Sole-Portal-Password';
  p.$('activationConfirm').value='Sole-Portal-Password';
  p.$('activationForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
- assert.deepEqual(activation,{entry_type:'other',name:'Portal Applicant',account_number:'28',code:'123456',password:'Sole-Portal-Password'});
+ assert.deepEqual(activation,{entry_type:'other',person_id:'28',code:'123456',password:'Sole-Portal-Password'});
 });
 
 test('rules and offers open from existing links and both navigation menus',async t=>{
@@ -5367,7 +5402,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.ok(serviceStatus.relList.contains('noopener'));assert.ok(serviceStatus.relList.contains('noreferrer'));
  assert.equal(content.querySelector('[data-hub="diagnostics"]').getAttribute('aria-label'),'Refresh diagnostics');
  assert.deepEqual([...content.querySelectorAll('h3')].map(heading=>heading.textContent),['Portal','This device','Integrations','Server resources','Database backups','Owner controls']);
- assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/solely for troubleshooting purposes/);assert.match(content.textContent,/not transmitted to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
+ assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/Logical CPU cores/);assert.match(content.textContent,/for troubleshooting only/);assert.match(content.textContent,/not sent to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));assert.doesNotMatch(content.textContent,/Optional artificial allocation|Oracle Cloud metrics are authoritative/);
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);

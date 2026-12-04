@@ -41,7 +41,6 @@ jobs:
           VIDEO_WORKER_SHARED_SECRET: synthetic-video-worker-key-for-install-tests
           TMC_DEPLOYMENT_BRANCH: main
           TMC_DEPLOYMENT_PREVIEW: "false"
-          WIX_MEMBERSHIP_API_KEY: synthetic-wix-read-key-for-install-tests
       - name: Verify immutable frontend assets
         run: |
           node - <<'NODE'

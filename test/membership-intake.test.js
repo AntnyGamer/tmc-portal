@@ -6,7 +6,6 @@ const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
 const {processMembershipDelivery,syncContact,syncNewsletter}=require('../src/portal/membership-delivery');
-const {approvedWixMembership,findWixMember}=require('../src/portal/wix-applications');
 const SITE='https://www.themoralcoalition.org';
 const KEY='synthetic-membership-integration-secret';
 const CONTACT='d380eeac-cbb7-4828-a25f-e4bdf822ccfb';
@@ -17,7 +16,7 @@ const ok=data=>({ok:true,json:async()=>data});
 
 test('preview and nonproduction processes cannot enable public membership intake',()=>{
  const fixture={TMC_DEPLOYMENT_BRANCH:'main',NODE_ENV:'production',TMC_PORTAL_APPLICATIONS_ENABLED:'true',
-  TMC_APPLICATION_TURNSTILE_SITE_KEY:'site',TMC_APPLICATION_TURNSTILE_SECRET:'turnstile',WIX_MEMBERSHIP_API_KEY:'members',
+  TMC_APPLICATION_TURNSTILE_SITE_KEY:'site',TMC_APPLICATION_TURNSTILE_SECRET:'turnstile',
   WIX_CONTACT_SYNC_API_KEY:'contacts',RESEND_API_KEY:'resend',EMAIL_FROM:'test@example.invalid',TMC_DEPLOYMENT_PREVIEW:'false'};
  const previous=Object.fromEntries(Object.keys(fixture).map(k=>[k,process.env[k]]));
  try{
@@ -92,14 +91,28 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
+ const crmCalls=[];
+ const contact={id:CONTACT,info:{name:{first:posted.details.first,last:posted.details.last},
+  emails:{items:[{email:posted.email}]},birthdate:posted.details.birthdate,extendedFields:{items:{
+   'emailSubscriptions.subscriptionStatus':'SUBSCRIBED',
+   'custom.membership-application-reaso-qaxmne':posted.details.reason,
+   'custom.tmc-referral-code-ycwpgzebelmbqrizy':posted.details.referral
+  }}}};
+ const request=async(url,options)=>{
+  assert.ok(url.startsWith('https://www.wixapis.com/contacts/v4/contacts'),'delivery uses only Contacts for this applicant');
+  crmCalls.push([options.method,url,options.body&&JSON.parse(options.body)]);
+  if(url.endsWith('/query'))return ok({contacts:[contact],pagingMetadata:{total:1}});
+  if(options.method==='GET')return ok({contact});
+  return ok({});
+ };
+ await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
+ const {rows:pendingJobs}=await db.query("SELECT kind,sent_at FROM membership_delivery WHERE kind IN ('contact','newsletter')");
+ assert.equal(pendingJobs.length,2);
+ assert.ok(pendingJobs.every(job=>job.sent_at));
+ assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-membership-application-jCMMp')));
+ assert.equal((await db.query('SELECT wix_contact_id FROM membership_applications WHERE id=$1',[application.id])).rows[0].wix_contact_id,CONTACT);
  const input={id:application.id,key:KEY,body:{decision:'approve'},user:{personId:null},
-  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{},readLegacy:async()=>null};
- const oldWixMember={id:'c2cea73c-e45e-4c8c-b272-29b388df24ee',contactId:CONTACT,loginEmail:'another@example.invalid'};
- const wixLookup=(status)=>async(url,options)=>options.method==='POST'
-  ?ok({members:[{...oldWixMember,status}],metadata:{total:1}})
-  :ok({contact:{id:CONTACT,info:{extendedFields:{items:{'custom.tmc-referral-code-ycwpgzebelmbqrizy':'ZBCDEFGH'}}}}});
- for(const status of ['PENDING','BLOCKED'])
-  await assert.rejects(approvedWixMembership('read-only',oldWixMember.loginEmail,wixLookup(status)),{status:409});
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
  assert.equal((await db.query('SELECT * FROM people')).rows.length,0);
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
  await assert.rejects(intake.decidePortalApplication(pool,input),{status:400});
@@ -123,21 +136,41 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Activate your TMC Portal account']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
  assert.ok(mails[2].text.includes(`#${person.id}`));
+ assert.match(mails[2].text,/Type your name, then choose your account/);
+ assert.match(mails[2].text,/matching names/);
+ assert.match(mails[2].text,/six-digit code/);
+ assert.doesNotMatch(mails[2].text,/from the list|type your full name and account number/);
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
+ crmCalls.length=0;
+ await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
+ assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
+ assert.ok(crmCalls.some(([method,url])=>method==='DELETE'&&url.includes('custom.tmc-membership-application-jCMMp')));
+ assert.ok((await db.query("SELECT sent_at FROM membership_delivery WHERE application_id=$1 AND kind='contact'",[application.id])).rows[0].sent_at);
 
  const {email,details}=intake.parseApplication({...candidate,email:'another@example.invalid'});
  await intake.saveApplication(pool,{email,details});
  const {rows:[sameName]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
  assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,sameName.id,sameName.verify_expires_at)),true);
- const readLegacy=email=>approvedWixMembership('read-only',email,wixLookup('APPROVED'));
- assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id,readLegacy})).status,200);
- const {rows:[restored]}=await db.query("SELECT legacy_wix_id,wix_contact_id,details->>'referral' AS referral FROM membership_applications WHERE id=$1",[sameName.id]);
- assert.deepEqual(restored,{legacy_wix_id:oldWixMember.id,wix_contact_id:CONTACT,referral:'ZBCDEFGH'});
+ assert.equal((await intake.decidePortalApplication(pool,{...approval,id:sameName.id})).status,200);
+ const {rows:[native]}=await db.query("SELECT wix_contact_id,details->>'referral' AS referral FROM membership_applications WHERE id=$1",[sameName.id]);
+ assert.deepEqual(native,{wix_contact_id:null,referral:'ABCDEFGH'});
  const matching=await db.query('SELECT id,email_address FROM people WHERE name=$1 ORDER BY id',[person.name]);
  assert.deepEqual(matching.rows.map(row=>row.email_address),[posted.email,email]);
  assert.equal(new Set(matching.rows.map(row=>row.id)).size,2);
+ const existing=intake.parseApplication({...candidate,email:'existing@example.invalid'});
+ await db.query('INSERT INTO people(name,email_address) VALUES($1,$2)',['Existing account','EXISTING@EXAMPLE.INVALID']);
+ await intake.saveApplication(pool,existing);
+ assert.equal((await db.query('SELECT id FROM membership_applications WHERE email=$1',[existing.email])).rows.length,0);
+ const conflicting=intake.parseApplication({...candidate,email:'conflict@example.invalid'});
+ await intake.saveApplication(pool,conflicting);
+ const {rows:[pending]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[conflicting.email]);
+ assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,pending.id,pending.verify_expires_at)),true);
+ await db.query('INSERT INTO people(name,email_address) VALUES($1,$2)',['New portal account','CONFLICT@EXAMPLE.INVALID']);
+ await assert.rejects(intake.decidePortalApplication(pool,{...approval,id:pending.id}),{status:409});
+ assert.equal((await db.query('SELECT status FROM membership_applications WHERE id=$1',[pending.id])).rows[0].status,'pending');
+ assert.equal((await db.query('SELECT id FROM people WHERE lower(email_address)=$1',[conflicting.email])).rows.length,1);
 });
 
 test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{
@@ -187,7 +220,7 @@ test('application review keeps its place when another reviewer clears earlier ap
  const app=express(),pass=(req,res,next)=>next();
  intake.registerMembershipIntake(app,{pool:{query:db.query.bind(db)},key:KEY,ensureDatabase:pass,
   throttle:()=>pass,session:pass,requireMember:pass,requireAdmin:pass,urlencoded:express.urlencoded({extended:false}),
-  config:()=>({review:true,readKey:'synthetic-key'})});
+  config:()=>({review:true})});
  app.use((error,req,res,next)=>res.sendStatus(error.status||500));
  const server=app.listen(0,'127.0.0.1');
  await new Promise(resolve=>server.once('listening',resolve));
@@ -197,6 +230,7 @@ test('application review keeps its place when another reviewer clears earlier ap
  const lastNumber=({id})=>Number(id.slice(-12));
  const first=await (await request('')).json();
  assert.deepEqual(first.items.map(lastNumber),Array.from({length:10},(_,i)=>i+1));
+ assert.equal(first.canDecide,true);
  assert.equal(first.nextOffset,10,'older clients can continue to use offsets');
  assert.equal(first.nextCursor,first.items.at(-1).id);
  const legacyPage=await (await request('?offset='+first.nextOffset)).json();
@@ -280,12 +314,3 @@ test('newsletter delivers only explicit fresh verified opt-in and never replays 
  assert.equal(calls.length,0);
 });
 
-test('legacy lookup treats any exact Wix match as already registered',async()=>{
- for(const status of ['PENDING','APPROVED','BLOCKED'])assert.equal(await findWixMember('test','applicant@example.invalid',
-  async(url,options)=>{
-   assert.deepEqual(JSON.parse(options.body).query.filter,{loginEmail:{$eq:'applicant@example.invalid'}});
-   return ok({members:[{loginEmail:'Applicant@Example.invalid',status}],metadata:{total:1}});
-  }),true);
- await assert.rejects(findWixMember('test','applicant@example.invalid',
-  async()=>ok({members:[{loginEmail:'somebody@example.invalid'}],metadata:{total:1}})),{status:503});
-});

@@ -2,7 +2,6 @@
 const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
 const {productionMain}=require('./deployment-env');
-const {reviewConfig,findWixMember}=require('./wix-applications');
 const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
 const CONTACTS='https://www.wixapis.com/contacts/v4/contacts';
@@ -132,13 +131,13 @@ function applicationEmail(item,key,origin){
   case 'acknowledge': return {subject:'TMC membership application received',text:
    'Your email is verified and your TMC application is ready for review. If approved, we’ll email instructions to activate your TMC Portal account.'};
   case 'activate': return {subject:'Activate your TMC Portal account',text:
-   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers. Select your name and account number #${item.person_id} from the list, or type your full name and account number. Choose “Activate your account”, then enter the one-time code ${activationCode(key,item.id)} and create your membership password. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
+   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers. Type your name, then choose your account (#${item.person_id}) from the matching names. Choose “Activate your account”, then enter the six-digit code ${activationCode(key,item.id)} and create your membership password. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
   case 'onboarding': return {subject:'Getting started with The Moral Coalition',text:
    `Welcome to The Moral Coalition. Sign in to find member rules, offers, upcoming events, and your onboarding checklist.\n\n${origin}/getting-started\n\nNeed help accessing your account? Contact themoralcoalition@gmail.com.`};
  }
 }
 
-async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,deliver=sendEmail}){
+async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=sendEmail}){
  const expired=await pool.query(`UPDATE membership_delivery SET failed_at=NOW(),last_error='expired'
   WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at<=NOW()
   AND (claimed_until IS NULL OR claimed_until<=NOW())`);
@@ -157,12 +156,12 @@ async function processMembershipDelivery(pool,{key,wixKey,readKey,request=fetch,
     c.kind,c.generation,c.attempts,p.activation_expires_at,p.is_active AS person_active,
     p.email_address AS person_email,p.password_hash IS NOT NULL AS activated,p.activation_hash
    FROM claimed c JOIN membership_applications a ON a.id=c.application_id LEFT JOIN people p ON p.id=a.person_id`,
-  [Boolean(wixKey&&readKey),Boolean(deliver)]);
+  [Boolean(wixKey),Boolean(deliver)]);
   if(!item)break;
   const identity=[item.id,item.kind,item.generation];
   try{
    if(item.kind==='contact'){
-    if(item.status==='approved'||!await findWixMember(readKey,item.email,request))await syncContact(pool,item,wixKey,request);
+    await syncContact(pool,item,wixKey,request);
    }else if(item.kind==='newsletter'){
     await syncNewsletter(item,wixKey,request);
    }else{
@@ -195,7 +194,7 @@ function startMembershipDelivery(pool,key){
   busy=true;
   try{
    await processMembershipDelivery(pool,{key,wixKey:process.env.WIX_CONTACT_SYNC_API_KEY,
-    readKey:reviewConfig().readKey,deliver:emailAvailable()?sendEmail:null});
+    deliver:emailAvailable()?sendEmail:null});
   }catch(error){console.error('Membership queue processing failed:',error.code||error.name);}
   finally{busy=false;}
  };

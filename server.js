@@ -17,7 +17,6 @@ const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/p
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
-const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
 const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
@@ -417,7 +416,7 @@ async function session(req,res,next){
  }catch(e){console.error('Session validation failed:',e.code||e.name);res.status(503).json({error:'Unable to validate login.'});}
 }
 function requireMember(req,res,next){
- if(!req.user)return res.status(401).json({error:'Please select your name and sign in.'});
+ if(!req.user)return res.status(401).json({error:'Please sign in to continue.'});
  const expected=req.get('X-TMC-Expected-Account');
  if(expected!==undefined&&expected!==req.user.personId)
   return res.status(409).json({code:'account_changed',error:'The signed-in account changed. Review your choices and try again.'});
@@ -513,14 +512,13 @@ function syncMemoryReservation(){
 }
 
 const integrationHealth=createIntegrationHealth(()=>{
- const wix=reviewConfig();
  const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
  return [
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix contact integration',Boolean(wix.readKey&&process.env.WIX_CONTACT_SYNC_API_KEY)],
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
   ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
@@ -589,7 +587,7 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const identity=signInIdentity(req.body),password=req.body?.password;
- if(!identity||typeof password!=='string')return res.status(400).json({error:'Enter or select your name, then enter your personal password.'});
+ if(!identity||typeof password!=='string')return res.status(400).json({error:'Enter your name and personal password.'});
  const {name}=identity,id=name?await findTypedAccount(area,identity):identity.id;
  if(name&&!throttleTypedAccount('member',req,res,id))return;
  const {rows}=id?await pool.query(`SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1
@@ -598,11 +596,11 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
  if(name){
   const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
-  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your password and account number, or select your account from the name list.'});
+  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password, or choose your account from the matching names. If this is your first time, use Activate your account.'});
  }else if(!eligible){
   return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  }else if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
-  return res.status(401).json({error:'Incorrect personal password, or your password has not been set by an administrator.'});
+  return res.status(401).json({error:'Incorrect personal password. If this is your first time signing in, use Activate your account.'});
  }
  await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
@@ -755,7 +753,7 @@ app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{
  const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
- if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for accounts in Members & volunteers.'});
  if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
  const savedLabel=portalType==='other'?otherLabel??'member':null;
  const ranks=sortedRoles(roles);
@@ -777,7 +775,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
  if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
- if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for Other accounts only.'});
+ if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for accounts in Members & volunteers.'});
  if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
  const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
  const ranks=sortedRoles(roles);
@@ -800,7 +798,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
   }
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
-  if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only Other accounts can have a Member or Volunteer label.'}};
+  if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only accounts in Members & volunteers can have a Member or Volunteer label.'}};
   const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
   const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode]);
   const changes=[];
@@ -845,7 +843,7 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(r
   const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
-  if(!rows.length)return {status:409,body:{error:'Only active accounts without a personal password can be activated this way.'}};
+  if(!rows.length)return {status:409,body:{error:'Activation codes can only be generated for active accounts that have not been activated.'}};
   await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for 24 hours');
   return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
  });
@@ -873,14 +871,13 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   const activatedId=rows[0].id;
   if(hasReferral)await recordActivationReferral(db,activatedId,referral);
   else{
-   const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1
-    UNION ALL SELECT referral_code FROM wix_member_provisioning WHERE person_id=$1 LIMIT 1`,[activatedId]);
+   const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1`,[activatedId]);
    if(application?.referral_code)await recordActivationReferral(db,activatedId,application.referral_code,true);
   }
   return rows[0];
  };
  const person=await withTransaction(pool,activate);
- if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also select your account from the name list.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
+ if(!person)return res.status(401).json({error:name?'Check your name and activation code. If names match, go back and choose your account from the suggestions or enter your account number here. If the code expired, contact The Moral Coalition.':'This activation code is invalid or expired. Check your most recent activation message or contact The Moral Coalition for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
@@ -1301,7 +1298,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
   inactivityEnabled=Boolean(current.email_pending&&current.email_pending===address?current.email_pending_inactivity:current.email_inactivity_enabled);
  }
  const disabled=!enabled&&!announcementsEnabled&&!inactivityEnabled;
- if(!disabled&&!emailAvailable())return res.status(503).json({error:'Email alerts are not configured yet. Ask an administrator to set up email delivery.'});
+ if(!disabled&&!emailAvailable())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
  if(!disabled&&!address)return res.status(400).json({error:'Enter a valid email address.'});
  if(disabled||current.email_address===address){
   await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_inactivity_enabled=$4,email_pending_inactivity=FALSE,portal_last_visit_at=CASE WHEN $4 THEN COALESCE(portal_last_visit_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled,inactivityEnabled]);

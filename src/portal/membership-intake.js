@@ -4,7 +4,6 @@ const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {problem,field,isoDate}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
-const {reviewConfig,approvedWixMembership}=require('./wix-applications');
 
 const APPLY='/api/public/membership-application';
 const CONFIRM='/membership-application/verify';
@@ -13,16 +12,7 @@ const PRIVACY_POLICY='2026-11-28';
 const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE_SIZE=10;
-// Retain historical Wix associations for account and referral recovery.
 const schema=`
- CREATE TABLE IF NOT EXISTS wix_member_provisioning (
-  wix_id UUID PRIMARY KEY,
-  person_id BIGINT UNIQUE REFERENCES people(id) ON DELETE SET NULL,
-  referral_code VARCHAR(8),
-  email VARCHAR(254) NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  sent_at TIMESTAMPTZ
- );
  CREATE TABLE IF NOT EXISTS membership_applications (
   id UUID PRIMARY KEY,
   email VARCHAR(254) UNIQUE NOT NULL,
@@ -35,8 +25,7 @@ const schema=`
   decided_at TIMESTAMPTZ,
   decided_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
   parental_permission_confirmed_at TIMESTAMPTZ,
-  wix_contact_id UUID,
-  legacy_wix_id UUID UNIQUE
+  wix_contact_id UUID
  );
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
@@ -58,10 +47,9 @@ function settings(){
  const secret=live&&process.env.TMC_APPLICATION_TURNSTILE_SECRET;
  const siteKey=live&&process.env.TMC_APPLICATION_TURNSTILE_SITE_KEY;
  const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
- const readKey=live&&reviewConfig().readKey;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
- const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&readKey&&emailAvailable());
- return {secret,siteKey,wixKey,readKey,review:live,enabled};
+ const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&emailAvailable());
+ return {secret,siteKey,wixKey,review:live,enabled};
 }
 
 function parseApplication(body,now=new Date()){
@@ -166,14 +154,8 @@ async function listPortalApplications(pool,offset,before=null){
  return {items,nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?items.at(-1).id:null};
 }
 
-async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity,readLegacy}){
+async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordActivity}){
  if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
- let legacy=null;
- if(body.decision==='approve'){
-  const {rows:[pending]}=await pool.query("SELECT email FROM membership_applications WHERE id=$1 AND status='pending'",[id]);
-  if(!pending)throw problem('This application is no longer pending. Refresh the list.',409);
-  legacy=await readLegacy(pending.email);
- }
  return adminWrite(user,async db=>{
   const {rows:[item]}=await db.query("SELECT email,details FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
   if(!item)throw problem('This application is no longer pending. Refresh the list.',409);
@@ -184,15 +166,7 @@ async function decidePortalApplication(pool,{id,body,user,key,adminWrite,recordA
    if(item.details.minor&&item.details.parentalPermissionAttested!==true)
     throw problem('This application does not include the required parental permission attestation.');
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
-   if(conflict.rowCount)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
-   if(legacy){
-    const linked=await db.query(`SELECT wix_id FROM wix_member_provisioning WHERE wix_id=$1
-     UNION ALL SELECT legacy_wix_id FROM membership_applications WHERE legacy_wix_id=$1`,[legacy.id]);
-    if(linked.rowCount)throw problem('This Wix membership already has a portal association. Review the existing account.',409);
-    await db.query(`UPDATE membership_applications SET legacy_wix_id=$2,wix_contact_id=$3,
-     details=CASE WHEN $4::text IS NULL THEN details ELSE jsonb_set(details,'{referral}',to_jsonb($4::text)) END
-     WHERE id=$1`,[id,legacy.id,legacy.contactId,legacy.referral]);
-   }
+   if(conflict.rows.length)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
    const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since)
     VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date) RETURNING id`,
    [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
@@ -267,18 +241,17 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  });
  const admin=[session,requireMember,requireAdmin];
  app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
-  const {review,readKey}=config();
+  const {review}=config();
   if(!review)return res.json({configured:false,canDecide:false,items:[],nextOffset:null});
   const offset=req.query.offset??'0',before=req.query.before??null;
   if(typeof offset!=='string'||!/^\d{1,6}$/.test(offset)||
    (before!==null&&(typeof before!=='string'||!UUID.test(before)||req.query.offset!==undefined)))throw problem('Invalid application page.');
-  res.json({configured:true,canDecide:Boolean(readKey),...await listPortalApplications(pool,Number(offset),before)});
+  res.json({configured:true,canDecide:true,...await listPortalApplications(pool,Number(offset),before)});
  });
  app.post('/api/hub/portal-applications/:id',...admin,async(req,res)=>{
-  const {review,readKey}=config();
-  if(!review||!readKey)throw problem('Portal application decisions are temporarily unavailable.',503);
-  const result=await decidePortalApplication(pool,{id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity,
-   readLegacy:email=>approvedWixMembership(readKey,email,request)});
+  const {review}=config();
+  if(!review)throw problem('Portal application decisions are temporarily unavailable.',503);
+  const result=await decidePortalApplication(pool,{id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity});
   res.status(result.status).json(result.body);
  });
 }

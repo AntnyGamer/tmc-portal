@@ -29,7 +29,7 @@ Accounts can share a referral code, link or locally generated QR code. Referrals
 
 ### Membership onboarding
 
-New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal retains historical Wix associations for account matching and referral recovery; automatic Wix member provisioning has been retired.
+New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal manages its own accounts and referrals independently of Wix Contacts.
 
 ## Calendars
 
@@ -79,4 +79,4 @@ Administrators can open Membership applications from the dashboard or Membership
 
 ### Member rules and offers
 
-The Wix member rules are copied verbatim into content/member-rules.json, and the two original Wix offer graphics are stored in content/offers. Both portal pages and the offer-image endpoints require an authenticated session. The existing acknowledgment revision and records are preserved. Administrators edit rules and offers directly in their pages. Rules can optionally require renewed acknowledgment; other edits preserve the existing version. Offers support up to ten PNG, JPEG or WebP images of up to 4 MB each. Updates persist in PostgreSQL, and preview branches use separate content and acknowledgment keys. The original files are defaults until first edit. Bump MEMBER_RULES_VERSION only to require renewed acknowledgment after applicable terms change. The Wix originals remain in place until the portal migration is published.
+Default member rules are stored in content/member-rules.json, and default offer graphics are stored in content/offers. Both portal pages and the offer-image endpoints require an authenticated session. Existing reading confirmations under the retired identifier are not carried over; members must confirm the rules again once. Administrators edit rules and offers directly in their pages. Rules can optionally require renewed acknowledgment; other edits preserve the existing version. Offers support up to ten PNG, JPEG or WebP images of up to 4 MB each. Updates persist in PostgreSQL, and preview branches use separate content and acknowledgment keys. The original files are defaults until first edit. Bump MEMBER_RULES_VERSION only to require renewed acknowledgment after applicable terms change.
