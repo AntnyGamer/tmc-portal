@@ -2871,7 +2871,8 @@ test('Drive administrator controls are visible only when a connection is availab
  await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
  assert.match(p.$('resourcesMessage').textContent,/Google Drive is not connected.*Diagnostics/);
- p.client.state.admin=false;p.client.render();p.$('resourcesRefresh').click();await turn();await turn();
+ Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
+ p.client.render();p.$('resourcesRefresh').click();await turn();await turn();
  assert.equal(p.$('resourcesMessage').textContent,'Resources are temporarily unavailable. Please try again later.');
 });
 
