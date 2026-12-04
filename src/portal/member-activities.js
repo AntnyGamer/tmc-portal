@@ -71,13 +71,15 @@ const schema = `
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource')),
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration')),
   target_id VARCHAR(160) NOT NULL,
   reason VARCHAR(80) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   read_at TIMESTAMPTZ,
   UNIQUE(person_id,kind,target_id,reason)
  );
+ ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
+ ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
 `;

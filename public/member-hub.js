@@ -1342,7 +1342,7 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,action:'hub-notice',message:noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...hubNotices.map(item=>({...item,action:'hub-notice',message:item.kind==='integration'?'Integration issue: '+(item.integration_name||'Portal integration'):noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
    ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
@@ -1432,6 +1432,7 @@
   if (jump!==taskJumpRevision || navigation!==portalNavigationRevision || !authenticated()) return;
   if (own) return goToAssignment(target.id,target,jump);
   if (target.kind==='resource') return openResource(target.id);
+  if (target.kind==='integration') return open('diagnostics');
   if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
  }
 

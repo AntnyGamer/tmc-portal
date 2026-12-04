@@ -141,6 +141,31 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  await sendPendingEmails(pg);
  assert.equal(calls.length,3,'unactivated recipients never receive task emails');
  assert.equal((await pg.query('SELECT email_attempts FROM notification_recipients WHERE notification_id=5')).rows[0].email_attempts,0);
+ // A recoverable provider failure survives a worker restart/expired lease;
+ // preserve the same idempotency key and respect Retry-After.
+ await pg.exec(`
+  UPDATE people SET password_hash='hash' WHERE id=3;
+  UPDATE notification_recipients SET email_sent_at=NOW() WHERE notification_id IN (4,5);
+  INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
+   VALUES (6,1,1,'Admin','Retry later','unassigned');
+  INSERT INTO notification_recipients(notification_id,person_id) VALUES (6,3);
+ `);
+ const keys=[];
+ global.fetch=async(url,options)=>{
+  keys.push(options.headers['Idempotency-Key']);
+  return new Response(null,{status:503,headers:{'Retry-After':'900'}});
+ };
+ await sendPendingEmails(pg);
+ let row=(await pg.query('SELECT email_attempts,email_sent_at,email_next_retry_at>NOW()+INTERVAL \'14 minutes\' AS delayed FROM notification_recipients WHERE notification_id=6')).rows[0];
+ assert.equal(row.email_attempts,1);assert.equal(row.email_sent_at,null);assert.equal(row.delayed,true);
+ await sendPendingEmails(pg);assert.equal(keys.length,1,'the provider retry deadline is durable');
+ await pg.exec("UPDATE notification_recipients SET email_next_retry_at=NOW()-INTERVAL '1 minute',email_claimed_at=NOW()-INTERVAL '2 minutes' WHERE notification_id=6");
+ global.fetch=async(url,options)=>{keys.push(options.headers['Idempotency-Key']);return new Response(null,{status:201});};
+ await sendPendingEmails(pg);
+ row=(await pg.query('SELECT email_attempts,email_sent_at,email_claimed_at FROM notification_recipients WHERE notification_id=6')).rows[0];
+ assert.equal(row.email_attempts,2);assert.ok(row.email_sent_at);assert.equal(row.email_claimed_at,null);
+ assert.deepEqual(keys,['tmc-notice-6-3','tmc-notice-6-3']);
+
 });
 
 test('email delivery releases unused provider response bodies on success and rejection',async t=>{

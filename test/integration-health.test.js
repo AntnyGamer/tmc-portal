@@ -33,3 +33,26 @@ test('slow integration does not block other checks or expose errors',async()=>{
  ],{timeoutMs:10});
  assert.deepEqual(await health(),{slow:'Unavailable',fast:'Operational'});
 });
+
+test('background integration incidents alert only active administrators once per sustained outage',async t=>{
+ const {PGlite}=require('@electric-sql/pglite');
+ const {schema,recordIntegrationHealth}=require('../src/portal/integration-health');
+ const pg=await PGlite.create();t.after(()=>pg.close());
+ await pg.exec(`
+  CREATE TABLE people(id bigint PRIMARY KEY,is_admin boolean,is_active boolean,password_hash text);
+  CREATE TABLE hub_notices(person_id bigint,kind text,target_id text,reason text,UNIQUE(person_id,kind,target_id,reason));
+  INSERT INTO people VALUES (1,true,true,'hash'),(2,false,true,'hash'),(3,true,false,'hash'),(4,true,true,NULL);
+  ${schema}
+ `);
+ const fail=()=>recordIntegrationHealth(pg,{'Member resources':'Unavailable'});
+ const age=()=>pg.exec("UPDATE portal_integration_incidents SET checked_at=NOW()-INTERVAL '5 minutes'");
+ const notices=()=>pg.query('SELECT person_id::text,target_id,reason FROM hub_notices ORDER BY reason').then(r=>r.rows);
+ await fail();await fail();
+ assert.deepEqual(await notices(),[]);
+ await age();await fail();
+ assert.deepEqual(await notices(),[{person_id:'1',target_id:'Member resources',reason:'integration-1'}]);
+ await age();await fail();assert.equal((await notices()).length,1);
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ await age();await fail();assert.equal((await notices()).length,1);
+ await age();await fail();assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration-2']);
+});

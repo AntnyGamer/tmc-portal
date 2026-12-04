@@ -5860,3 +5860,20 @@ test('push settings recover when the service worker never becomes ready',async t
  assert.match(p.$('pushMessage').textContent,/hasn’t finished preparing push alerts/);
  assert.equal(p.$('pushEnable').disabled,true);
 });
+
+test('integration outage notifications identify the integration and open Diagnostics',async t=>{
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:1,hub_unread:1});
+  if(url==='/api/hub/notices')return json({items:[{id:'99',kind:'integration',reason:'integration-1',integration_name:'Member resources',created_at:'2026-12-04T17:00:00Z',read_at:null}],nextCursor:null});
+  if(url==='/api/hub/notices/99/open'&&options.method==='POST')return json({kind:'integration',id:'Member resources',reason:'integration-1'});
+  if(url==='/api/hub/diagnostics')return json({integrationHealth:{'Member resources':'Unavailable'}});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ const notice=p.w.document.querySelector('.hub-extra-notices [data-item="99"]');
+ assert.match(notice.textContent,/Integration issue: Member resources/);
+ notice.click();await turn();await turn();
+ assert.equal(p.$('hubDialogTitle').textContent,'Diagnostics');
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));
+});

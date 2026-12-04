@@ -1,0 +1,34 @@
+# Background processing
+
+The portal uses its existing PostgreSQL delivery records as persistent notification
+queues rather than running another service. Push delivery checks for pending work
+every 15 seconds; email delivery checks every 30 seconds. Task and announcement
+emails honor provider retry deadlines, keep the same idempotency key, and retry
+transient failures up to ten attempts within a conservative 23-hour notification
+window. Stale claims are reclaimable after a restart. Push delivery still groups
+related alerts and retains individual device cursors. Neither mechanism guarantees
+delivery by the provider or by a device's operating system.
+
+Integration checks run every five minutes and share the Diagnostics cache.
+Two consecutive unavailable checks, at least four minutes apart, create an
+administrator notification per sustained incident. Clicking it opens Diagnostics.
+Google integrations and the video worker use their existing read-only probes;
+Wix, email and push also check delivery failures without sending test messages.
+No provider is marked operational merely because credentials are present.
+
+The resource preview cache is process-local, with a 96 MiB total retained-byte
+limit, 256 entries, 30-minute expiration and at most two simultaneous cache
+fills. A cache entry is keyed by the configured Drive root, file ID, Drive
+version and preview type; each request, including cache hits, checks current
+file metadata and folder ancestry before using the entry. Original downloads
+always bypass the cache. The background worker prioritizes recent portal uploads
+and cycles through resources discovered by the existing Drive scan. It warms
+small PDF previews, native Google-document PDF exports and available thumbnails.
+Existing Office-document and video preview restrictions remain in place.
+
+Supported raster images are converted to smaller WebP thumbnails where possible,
+using the existing FFmpeg installation with a single thread, pixel/output limits
+and a timeout. Transparent images retain alpha, and conversion failure falls back
+to the existing image. Original Drive files and full-resolution image previews
+remain unchanged. The cache is intentionally disposable on restart and is warmed
+again automatically. It never exposes a private Drive URL or caches permissions.

@@ -86,7 +86,7 @@ function safeFile(file){
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
 }
-function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest}={}){
+function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache}={}){
  const validFolder=validId(folderId);
  let connected=null;
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
@@ -406,10 +406,16 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await folderPath(file.parents[0]);
   return safeFile(file);
  }
- async function thumbnail(id){
+ async function thumbnail(id,{warm=false}={}){
   // Never expose Drive thumbnailLink to the browser. It is short-lived and
   // may grant access to a private file; proxy only verified Google URLs.
-  const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum');
+  const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
+  const key=meta.version?folderId+':thumbnail:'+id+':'+meta.version:null;
+  const loader=()=>loadThumbnail(meta);
+  return previewCache?previewCache.load(key,loader,{thumbnail:true,warm}):warm?null:loader();
+ }
+ async function loadThumbnail(meta){
+  const id=meta.id;
   // Drive can report hasThumbnail without exposing a usable thumbnailLink.
   // For raster images, serve the verified file itself as a last resort,
   // without exposing private Google URLs to the browser.
@@ -493,8 +499,15 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
  }
- async function download(id,{preview=false}={}){
-  const file=await lookup(id);
+ async function download(id,{preview=false,warm=false}={}){
+  const meta=await checkedMetadata(id,preview&&previewCache?',version':'');
+  const file=safeFile(meta);
+  const key=preview&&meta.version&&(NATIVE_TYPES.has(file.mimeType)||(file.mimeType==='application/pdf'&&file.size>0&&file.size<=8*1024**2))?folderId+':preview:'+id+':'+meta.version:null;
+  const loader=()=>loadDownload(file,preview);
+  return previewCache&&key?previewCache.load(key,loader,{warm}):warm?null:loader();
+ }
+ async function loadDownload(file,preview){
+  const id=file.id;
   if(file.mimeType===FOLDER_MIME)throw failure('Folders cannot be downloaded.',415);
   const native=NATIVE_TYPES.has(file.mimeType);
   if(preview&&!native&&!PREVIEW_TYPES.has(file.mimeType))
@@ -508,6 +521,15 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   });
   const name=native?file.name+'.pdf':file.name;
   return {stream:response.data,name,mimeType:native?'application/pdf':file.mimeType,maxBytes};
+ }
+ async function warmPreview(id){
+  if(!previewCache)return;
+  const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
+  if(!meta.version||meta.mimeType===FOLDER_MIME)return;
+  if(NATIVE_TYPES.has(meta.mimeType)||(meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=8*1024**2))
+   await previewCache.load(folderId+':preview:'+id+':'+meta.version,()=>loadDownload(safeFile(meta),true),{warm:true});
+  if(meta.hasThumbnail||meta.thumbnailLink||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
+   await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta),{thumbnail:true,warm:true});
  }
  async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
   const metadata=resourceUploadMetadata(name,videoOnly);
@@ -574,6 +596,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   }
   return {ok:true,previousName:original.name};
  }
- return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,upload,accessToken,rename,trash,videoSourceInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
+ return {enabled,checkAccess,browse,locate,scanResourceFiles,thumbnail,download,warmPreview,upload,accessToken,rename,trash,videoSourceInfo,prepareVideoCopy,deletePreparedVideoAssets,purgeStaleVideoAssets,videoForTicket};
 }
 module.exports={createResourceDrive,resourceUploadMetadata};

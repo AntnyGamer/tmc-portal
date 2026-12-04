@@ -10,6 +10,15 @@ const ELIGIBLE_DEVICE=`p.is_active AND p.password_hash IS NOT NULL
  AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled)`;
 const CLAIMABLE_DEVICE=`(s.retry_after IS NULL OR s.retry_after<=NOW())
  AND (s.claimed_at IS NULL OR s.claimed_at<NOW()-INTERVAL '2 minutes')`;
+const TASK_NOTICES=`FROM notification_recipients r
+ JOIN task_notifications n ON n.id=r.notification_id
+ JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
+ WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
+ AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')`;
+const ANNOUNCEMENT_NOTICES=`FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
+ AND (p.is_admin OR audience='all' OR audience=p.portal_type)`;
+const HUB_NOTICES=`FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
+ AND (p.is_admin OR kind<>'integration')`;
 let processing=false;
 let cachedVapid=null;
 
@@ -105,6 +114,9 @@ async function sendPendingPushes(pool){
   const {rows}=await pool.query(`SELECT s.id::text
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
    WHERE ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
+   AND ((s.tasks_enabled AND EXISTS (SELECT 1 ${TASK_NOTICES}))
+    OR (s.announcements_enabled AND EXISTS (SELECT 1 ${ANNOUNCEMENT_NOTICES}))
+    OR (s.hub_enabled AND EXISTS (SELECT 1 ${HUB_NOTICES})))
    ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100`);
   let index=0;
   async function worker(){
@@ -128,20 +140,15 @@ async function sendDevice(pool,id){
  try{
   const {rows:[device]}=await pool.query(`SELECT s.endpoint,s.push_p256dh,s.push_auth,
    CASE WHEN s.tasks_enabled THEN (
-    SELECT r.notification_id::text FROM notification_recipients r
-    JOIN task_notifications n ON n.id=r.notification_id
-    JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
-    WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
-     AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
+    SELECT r.notification_id::text ${TASK_NOTICES}
     ORDER BY r.notification_id DESC LIMIT 1
    ) END AS task_id,
    CASE WHEN s.announcements_enabled THEN (
-    SELECT id::text FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
-     AND (p.is_admin OR audience='all' OR audience=p.portal_type)
+    SELECT id::text ${ANNOUNCEMENT_NOTICES}
     ORDER BY id DESC LIMIT 1
    ) END AS announcement_id,
    CASE WHEN s.hub_enabled THEN (
-    SELECT id::text FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
+    SELECT id::text ${HUB_NOTICES}
     ORDER BY id DESC LIMIT 1
    ) END AS hub_id
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id

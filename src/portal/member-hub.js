@@ -54,14 +54,14 @@ function registerMemberHub(app, dependencies) {
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
-  const {rows} = await pool.query(`SELECT id::text,kind,reason,created_at,read_at FROM hub_notices
-   WHERE person_id=$1 AND ($2::bigint IS NULL OR id<$2) ORDER BY id DESC LIMIT 16`,[req.user.personId,before]);
+  const {rows} = await pool.query(`SELECT id::text,kind,reason,created_at,read_at,CASE WHEN kind='integration' THEN target_id END AS integration_name FROM hub_notices
+   WHERE person_id=$1 AND ($2::bigint IS NULL OR id<$2) AND ($3 OR kind<>'integration') ORDER BY id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin']);
   res.json({items:rows.slice(0,15),nextCursor:rows.length>15?rows[14].id:null});
  });
  app.post('/api/hub/notices/:id/open', ...member, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   const {rows:[item]} = await pool.query(`UPDATE hub_notices SET read_at=COALESCE(read_at,NOW())
-   WHERE id=$1 AND person_id=$2 RETURNING kind,target_id,reason`,[id,req.user.personId]);
+   WHERE id=$1 AND person_id=$2 AND ($3 OR kind<>'integration') RETURNING kind,target_id,reason`,[id,req.user.personId,req.user.level==='admin']);
   if (!item) throw problem('This notification is unavailable.',404);
   res.json({kind:item.kind,id:item.target_id,reason:item.reason});
  });
