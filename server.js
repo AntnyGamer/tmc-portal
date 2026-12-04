@@ -504,14 +504,14 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
   ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
-  ['Portal application intake',membershipIntakeSettings().enabled,async()=>{
+  ['Membership applications',membershipIntakeSettings().enabled,async()=>{
    const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
     COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
     FROM membership_delivery WHERE sent_at IS NULL`);
    const {failed,delayed}=result.rows[0];
    if(Number(failed)||Number(delayed))throw Error('Membership delivery needs attention.');
   }],
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
   ['Email alerts',emailAvailable()],
   ['Push alerts',pushAvailable()],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
