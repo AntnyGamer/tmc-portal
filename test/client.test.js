@@ -2699,13 +2699,19 @@ test('membership card shows a recorded date when available and an eight-characte
  },{withHub:true});
  p.activate();
  const card=p.$('hubHome').querySelector('[data-hub="card"]');
+ const dialog=p.$('membershipCardDialog'),content=p.$('membershipCardContent');
+ const page=p.$('app').dataset.page,path=p.w.location.pathname;
  card.click();await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/ABCDEF23/);
- assert.doesNotMatch(p.$('hubDialogContent').textContent,/Member since|pending verification/i);
- p.$('hubDialog').close();
+ assert.equal(dialog.open,true);
+ assert.equal(p.$('app').dataset.page,page);
+ assert.equal(p.w.location.pathname,path);
+ assert.match(content.textContent,/ABCDEF23/);
+ assert.doesNotMatch(content.textContent,/Member since|pending verification/i);
+ dialog.close();
+ assert.equal(content.textContent,'');
  memberSince='2023-10-02';
  card.click();await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/Member sinceOct 2, 2023/);
+ assert.match(content.textContent,/Member sinceOct 2, 2023/);
 });
 
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
@@ -5380,7 +5386,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'},databaseBackup:{status:'Verified',lastSuccess:'2026-11-30T04:00:00Z'},memoryReservation:{state:'Disabled',reservedBytes:0,residentBytes:0,targetPercent:20,supported:true,enabled:false}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Management",["applications","roster","donations"]],["Membership",["onboarding","rules","card","profile","offers"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Management",["applications","roster","donations"]],["Membership",["onboarding","rules","profile","offers"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
