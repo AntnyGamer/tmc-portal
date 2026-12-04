@@ -82,7 +82,7 @@ test('push VAPID validation follows credential changes',()=>{
  }
 });
 
-test('push queue signs an empty VAPID request and advances both cursors only after delivery',async()=>{
+test('push queue signs each generic request and advances its cursor only after delivery',async()=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY],oldFetch=global.fetch;
  const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;
  process.env.VAPID_PRIVATE_KEY=pair.privateKey;
@@ -94,7 +94,7 @@ test('push queue signs an empty VAPID request and advances both cursors only aft
   if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
   if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null}]};
   if(sql.includes('task_cursor=GREATEST(')){
-   taskCursor=params[2];announcementCursor=params[3];return {rowCount:1,rows:[]};
+   taskCursor=params[2]??taskCursor;announcementCursor=params[3]??announcementCursor;return {rowCount:1,rows:[]};
   }
   return {rowCount:1,rows:[]};
  }};
@@ -121,7 +121,7 @@ test('push queue signs an empty VAPID request and advances both cursors only aft
    return {ok:true,status:201};
   };
   await sendPendingPushes(pool);
-  assert.equal(sent,1,'Both pending categories should produce only one generic device alert');
+  assert.equal(sent,2,'Both pending categories should produce separate generic device alerts');
   assert.equal(taskCursor,'5');
   assert.equal(announcementCursor,'3');
   const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
@@ -134,7 +134,7 @@ test('push queue signs an empty VAPID request and advances both cursors only aft
  }
 });
 
-test('encrypted push hides notice content, prefers membership notices and advances enabled cursors',async t=>{
+test('encrypted pushes keep each notice private and advance the matching cursor',async t=>{
  const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
  t.after(()=>restoreVapidKeys(previous));
  const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
@@ -145,8 +145,9 @@ test('encrypted push hides notice content, prefers membership notices and advanc
  assert.equal(validEncryptionKeys({...keys,auth:'invalid'}),false);
  assert.equal(validEncryptionKeys({...keys,auth:[keys.auth]}),false);
  assert.equal(validEncryptionKeys({...keys,p256dh:[keys.p256dh]}),false);
- const destination='/#hub-notice-9';
- let cursor;
+ const destinations=['/#hub-notice-9','/#notice-5','/#announcement-3'];
+ const cursors=[];
+ let sendIndex=0;
  const pool={query:async(sql,params=[])=>{
   if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
   if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
@@ -157,13 +158,13 @@ test('encrypted push hides notice content, prefers membership notices and advanc
     push_p256dh:keys.p256dh,push_auth:keys.auth}]};
   }
   if(sql.includes('FROM hub_notices'))throw Error('Unexpected second notice lookup');
-  if(sql.includes('task_cursor=GREATEST('))cursor=params;
+  if(sql.includes('task_cursor=GREATEST('))cursors.push(params);
   return {rowCount:1,rows:[]};
  }};
  const mock=t.mock.method(global,'fetch',async (url,options)=>{
   assert.equal(url,ENDPOINT);
   assert.equal(options.headers['Content-Encoding'],'aes128gcm');
-  const payload=options.body;
+  const payload=options.body,destination=destinations[sendIndex++];
   assert.equal(payload.includes(destination),false);
   assert.equal(payload.readUInt32BE(16),4096);
   const size=payload[20],sender=payload.subarray(21,21+size),salt=payload.subarray(0,16);
@@ -180,8 +181,8 @@ test('encrypted push hides notice content, prefers membership notices and advanc
   return {ok:true,status:201};
  });
  await sendPendingPushes(pool);
- assert.equal(mock.mock.callCount(),1);
- assert.deepEqual(cursor,['1',CLAIM,'5','3','9']);
+ assert.equal(mock.mock.callCount(),3);
+ assert.deepEqual(cursors,[['1',CLAIM,null,null,'9'],['1',CLAIM,'5',null,null],['1',CLAIM,null,'3',null]]);
 });
 
 test('changing a push subscription during a sweep cancels stale delivery and cleanup',async t=>{
@@ -268,4 +269,46 @@ test('push sweeps isolate device failures, bound parallel sends and honor provid
  assert.deepEqual(retried,[['2',CLAIM,120]]);
  assert.deepEqual(deleted,['3']);
  assert.deepEqual(released.sort(),['2','3','4','5','6','7','8','9']);
+});
+
+test('successful category advances independently when another category fails',async t=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ const keys=generateKeys();
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ const advances=[],retries=[];
+ let attempt=0;
+ const pool={query:async(sql,params=[])=>{
+  if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
+  if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9'}]};
+  if(sql.includes('task_cursor=GREATEST('))advances.push(params.slice(2));
+  if(sql.includes('failure_count=failure_count+1'))retries.push(params);
+  return {rows:[],rowCount:1};
+ }};
+ t.mock.method(console,'error',()=>{});
+ const fetchMock=t.mock.method(global,'fetch',async()=>{
+  if(++attempt===2)return new Response(null,{status:503});
+  return new Response(null,{status:201});
+ });
+ await sendPendingPushes(pool);
+ assert.equal(fetchMock.mock.callCount(),2);
+ assert.deepEqual(advances,[[null,null,'9']]);
+ assert.deepEqual(retries,[['1',CLAIM,0]]);
+});
+test('service worker groups related alerts and preserves separate notification categories',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');
+ const handlers={},shown=[];
+ const self={addEventListener:(name,callback)=>handlers[name]=callback,registration:{showNotification:async(title,options)=>shown.push(options)}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/sw.js'),'utf8'),{self});
+ for(const url of ['/#notice-1','/#notice-2','/#announcement-1','/#hub-notice-1','/']){
+  let pending;
+  handlers.push({data:{json:()=>({url})},waitUntil:promise=>{pending=promise;}});
+  await pending;
+ }
+ assert.equal(shown[0].tag,shown[1].tag);
+ assert.equal(new Set(shown.slice(0,4).map(options=>options.tag)).size,3);
+ assert.equal(shown[4].tag,undefined);
+ assert.equal(shown[4].renotify,undefined);
+ assert.ok(shown.every(options=>options.body==='You have a new portal update.'));
 });

@@ -96,8 +96,8 @@ async function sendPush(endpoint,link,keys){
   throw Object.assign(Error('Push provider rejected the request.'),{status:response.status,retryAfter});
  }
 }
-// One generic notification per device per sweep: no private task or announcement
-// content is sent to a third-party push service or shown on a locked device.
+// Coalesce related updates, but deliver each enabled category separately.
+// No private content is sent to the provider or shown on a locked device.
 async function sendPendingPushes(pool){
  if(processing||!available())return;
  processing=true;
@@ -147,15 +147,25 @@ async function sendDevice(pool,id){
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
   if(!device)return;
-  const {task_id:taskId,announcement_id:announcementId,hub_id:hubId}=device;
-  if(taskId||announcementId||hubId){
-   const link=hubId?'/#hub-notice-'+hubId:taskId?'/#notice-'+taskId:'/#announcement-'+announcementId;
-   await sendPush(device.endpoint,link,{p256dh:device.push_p256dh,auth:device.push_auth});
-   await pool.query(`UPDATE web_push_subscriptions SET
+  const categories=[
+   ['hub-notice',device.hub_id],['notice',device.task_id],['announcement',device.announcement_id]
+  ];
+  let sent=false;
+  for(const [kind,noticeId] of categories){
+   if(!noticeId)continue;
+   if(sent){
+    const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+     WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
+    if(!rowCount)return;
+   }
+   await sendPush(device.endpoint,'/#'+kind+'-'+noticeId,{p256dh:device.push_p256dh,auth:device.push_auth});
+   const {rowCount}=await pool.query(`UPDATE web_push_subscriptions SET
     task_cursor=GREATEST(task_cursor,$3::bigint),
     announcement_cursor=GREATEST(announcement_cursor,$4::bigint),
     hub_cursor=GREATEST(hub_cursor,$5::bigint),failure_count=0,retry_after=NULL
-    WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,taskId,announcementId,hubId]);
+    WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,kind==='notice'?noticeId:null,kind==='announcement'?noticeId:null,kind==='hub-notice'?noticeId:null]);
+   if(!rowCount)return;
+   sent=true;
   }
  }catch(error){
   if(error.status===404||error.status===410){
