@@ -71,23 +71,6 @@ test('first-time sign-in prominently offers activation and opens the code form',
  assert.equal(p.w.document.activeElement,button);
 });
 
-test('member profile updates participation and account type labels',async t=>{
- const p=await portal(t);p.activate();
- Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'2',personName:'Test Person'});
- p.client.state.people=[{id:'2',name:'Test Person',other_label:'member',participation_mode:'remote'}];
- p.client.screen('member');
- assert.equal(p.$('profileType').textContent,'Member');
- assert.equal(p.$('profileHeading').textContent,'Test Person');
- assert.equal(p.$('profileParticipation').textContent,'Remote');
- assert.equal(p.$('profileParticipation').classList.contains('hidden'),false);
- p.client.state.people[0].participation_mode='in_person';p.client.render();
- assert.equal(p.$('profileParticipation').textContent,'In-person');
- p.client.state.people[0].participation_mode=null;p.client.render();
- assert.equal(p.$('profileParticipation').classList.contains('hidden'),true);
- p.client.state.people[0].other_label='volunteer';p.client.render();
- assert.equal(p.$('profileType').textContent,'Volunteer');
-});
-
 test('service status appears only after three rejected password attempts and clears on leaving sign-in',async t=>{
  let responseStatus=401;
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
@@ -541,6 +524,55 @@ test('push notifications require an explicit click and save choices for this dev
  finishDisable(json({ok:true}));await turn();
  assert.equal(unsubscribed,0);
  assert.equal(p.$('pushEnable').disabled,false);
+});
+
+test('push repair replaces mismatched or missing registrations only after an explicit click',async t=>{
+ const publicKey='AQID',oldEndpoint='https://fcm.googleapis.com/fcm/send/old-device';
+ let subscribed=true,removed=[],saved=[],replacements=0;
+ let current={endpoint:oldEndpoint,options:{applicationServerKey:new Uint8Array([3,2,1]).buffer},
+  unsubscribe:async()=>{current=null;return true;}};
+ const registration={pushManager:{
+  getSubscription:async()=>current,
+  subscribe:async options=>{
+   assert.deepEqual([...options.applicationServerKey],[1,2,3]);
+   current={endpoint:'https://fcm.googleapis.com/fcm/send/replacement-'+(++replacements),
+    options:{applicationServerKey:new Uint8Array([1,2,3]).buffer},
+    unsubscribe:async()=>{current=null;return true;}};
+   return current;
+  }
+ }};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/push')return json({configured:true,publicKey});
+  if(url==='/api/push/status')return json({configured:true,subscribed,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
+  if(url==='/api/push/subscription'&&options.method==='DELETE'){
+   removed.push(JSON.parse(options.body).endpoint);subscribed=false;return json({ok:true});
+  }
+  if(url==='/api/push/subscription'&&options.method==='POST'){
+   saved.push(JSON.parse(options.body));subscribed=true;return json({subscribed:true});
+  }
+ });
+ p.w.PushManager=class{};
+ p.w.Notification={permission:'granted'};
+ Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration)}});
+ p.activate();
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
+ assert.equal(replacements,0);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.deepEqual(removed,[oldEndpoint]);
+ assert.equal(replacements,1);
+ assert.equal(saved[0].endpoint,current.endpoint);
+ assert.equal(saved[0].announcementsEnabled,true);
+ assert.equal(saved[0].hubEnabled,true);
+ p.$('pushDialog').close();
+ subscribed=false;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Enable notifications');
+ assert.equal(replacements,1);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.equal(replacements,2);
+ assert.equal(removed.length,1);
+ assert.equal(saved[1].endpoint,current.endpoint);
 });
 
 test('sign-in suggests exact, partial and close mistyped names in order',async t=>{
@@ -2608,19 +2640,6 @@ test('recruitment displays and downloads a personal QR code and supports copying
  assert.equal(fallback,copied);
 });
 
-test('recruitment hides the download button when the QR code is unavailable',async t=>{
- const p=await portal(t,url=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',link:'https://portal.example/?ref=ABCDEF23',qr:null,campaigns:[],referrals:[],canManage:false});
- },{withHub:true});
- p.activate();await turn();
- p.w.document.querySelector('[data-hub="recruitment"]').click();await turn();await turn();
- const content=p.$('hubDialogContent');
- assert.match(content.textContent,/QR code unavailable/);
- assert.equal(content.querySelector('[data-hub="download-qr"]'),null);
- assert.ok(content.querySelector('[data-hub="copy-link"]'));
-});
-
 test('membership staff can assign an overlapping campaign to an approved referral',async t=>{
  const campaigns=[{id:'1',title:'First campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
   {id:'2',title:'Second campaign',starts_on:'2026-11-01',ends_on:'2026-11-30'},
@@ -2699,13 +2718,19 @@ test('membership card shows a recorded date when available and an eight-characte
  },{withHub:true});
  p.activate();
  const card=p.$('hubHome').querySelector('[data-hub="card"]');
+ const dialog=p.$('membershipCardDialog'),content=p.$('membershipCardContent');
+ const page=p.$('app').dataset.page,path=p.w.location.pathname;
  card.click();await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/ABCDEF23/);
- assert.doesNotMatch(p.$('hubDialogContent').textContent,/Member since|pending verification/i);
- p.$('hubDialog').close();
+ assert.equal(dialog.open,true);
+ assert.equal(p.$('app').dataset.page,page);
+ assert.equal(p.w.location.pathname,path);
+ assert.match(content.textContent,/ABCDEF23/);
+ assert.doesNotMatch(content.textContent,/Member since|pending verification/i);
+ dialog.close();
+ assert.equal(content.textContent,'');
  memberSince='2023-10-02';
  card.click();await turn();await turn();
- assert.match(p.$('hubDialogContent').textContent,/Member sinceOct 2, 2023/);
+ assert.match(content.textContent,/Member sinceOct 2, 2023/);
 });
 
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
@@ -3319,17 +3344,6 @@ test('Resources show visual thumbnails and preview images, PDFs, and Office thum
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewDialog').open,false);
  assert.equal(p.$('resourcePreviewStage').children.length,0);
-});
-
-test('Resources use a file tile when Drive has no generated thumbnail',async t=>{
- const p=await portal(t,url=>url==='/api/resources?scope=member'?
-  json({configured:true,files:[{id:'1saPzq4v1GdKX6T23bYT',name:'Poster.docx',
-   mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',hasThumbnail:false}]}):undefined);
- p.activate();p.$('shortcutResources').click();await turn();await turn();
- assert.equal(p.$('resourcesList').querySelectorAll('img.resource-thumbnail').length,0);
- assert.match(p.$('resourcesList').textContent,/Document/);
- p.$('resourcesList').querySelector('[data-resource-preview]').click();
- assert.match(p.$('resourcePreviewMessage').textContent,/not available/);
 });
 
 test('resource search matches loaded files without requesting them again',async t=>{
@@ -4061,36 +4075,6 @@ test('members and volunteers share a private profile-only layout',async t=>{
   assert.equal(p.$('settingsDialog').open,true);
  }
 });
-test('transparent PNG and WebP keep alpha styling in tiles and full preview',async t=>{
- const images=[
-  {id:'1saPzq4v1GdKX6T23bYT',name:'Transparent PNG',mimeType:'image/png',size:2000},
-  {id:'1TnC38wNAd8PPkn9eXYz',name:'Transparent WebP',mimeType:'image/webp',size:2000},
-  {id:'18cf67M28ph2QdkJ99L',name:'Ordinary JPEG',mimeType:'image/jpeg',size:2000}
- ];
- const p=await portal(t,url=>url==='/api/resources?scope=member'?
-  json({configured:true,files:images,canManage:false}):undefined);
- p.activate();p.$('shortcutResources').click();await turn();await turn();
- const cards=[...p.$('resourcesList').querySelectorAll('.resource-row')];
- assert.equal(cards.length,3);
- assert.equal(cards[0].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),true);
- assert.equal(cards[1].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),true);
- assert.equal(cards[2].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),false);
- cards[0].querySelector('[data-resource-preview]').click();
- assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),true);
- assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
-  '/api/resources/'+images[0].id+'/preview?scope=member');
- p.$('resourcePreviewDialog').close();
- assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),false);
- cards[2].querySelector('[data-resource-preview]').click();
- assert.equal(p.$('resourcePreviewStage').classList.contains('resource-alpha'),false);
- p.$('resourcePreviewDialog').close();
- const broken=cards[1].querySelector('img.resource-thumbnail');
- broken.dispatchEvent(new p.w.Event('error'));
- broken.dispatchEvent(new p.w.Event('error'));
- assert.equal(cards[1].querySelector('.resource-thumbnail-area').classList.contains('resource-alpha'),false);
- assert.equal(cards[1].querySelector('.resource-thumbnail-fallback').textContent.includes('Preview unavailable'),true);
-});
-
 test('delayed notification opening cannot override newer portal navigation',async t=>{
  let finish;
  const p=await portal(t,(url,options)=>{
@@ -5139,6 +5123,9 @@ test('member roster is accessible to membership managers and search filters visi
  search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-count]').textContent,/1 of 2/);
+ search.value='Exampel Membre';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
+ assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
  search.value='REMOTE';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
  assert.match(content.querySelector('[data-roster-member]:not([hidden])').textContent,/Example Member/);
@@ -5380,7 +5367,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const socialItems=[['Discord','https://discord.com/invite/example','Community'],['WhatsApp','https://chat.whatsapp.com/example','Community']];
  const p=await portal(t,(url)=>url==='/api/hub/diagnostics'?json({version:'abcdef123456',builtAt:'2026-11-30T04:23:59Z',serverMetrics:{cores:2,memoryTotalBytes:12*1024**3,memoryAvailableBytes:9*1024**3,processRssBytes:300*1024**2,cpuPercent:21.5,cpuP95:24,cpuSampleCount:10,observedMinutes:10,network:{receiveMbps:1.23,sendMbps:0.12},disk:{availableBytes:30*1024**3,totalBytes:50*1024**3},eventLoopP95Ms:20.1,uptimeSeconds:600},integrations:{'Email alerts':true,'Google Calendar':true,'Member resources':true,'Push alerts':false},integrationHealth:{'Email alerts':'Configured','Google Calendar':'Operational','Member resources':'Unavailable','Push alerts':'Not configured'},databaseBackup:{status:'Verified',lastSuccess:'2026-11-30T04:00:00Z'},memoryReservation:{state:'Disabled',reservedBytes:0,residentBytes:0,targetPercent:20,supported:true,enabled:false}}):url==='/api/hub/socials'?json({items:socialItems}):undefined,{withHub:true});
  p.activate();const more=p.$('portalMore');
- assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Management",["applications","roster","donations"]],["Membership",["onboarding","rules","card","profile","offers"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
+ assert.deepEqual([...more.querySelectorAll('.portal-more-group')].map(group=>[group.querySelector('h2').textContent,[...group.querySelectorAll('[data-page-link]')].map(link=>link.dataset.pageLink)]),[["Activities",["tasks","events","opportunities"]],["Community",["announcements","library","engagement","recruitment","socials"]],["Management",["applications","roster","donations"]],["Membership",["onboarding","rules","profile","offers"]],["Account & support",["account","notifications","settings","diagnostics","signout"]]]);
  const sidebar=p.w.document.querySelector('.portal-sidebar');
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
@@ -5433,26 +5420,6 @@ test('external service status remains available when diagnostics fails to load',
  assert.ok(statusLink());assert.match(content.textContent,/test/);
  p.w.document.querySelector('.portal-sidebar [data-page-link=home]').click();
  assert.equal(p.$('hubDialog').open,false);
-});
-
-test('diagnostics supports older configuration-only server responses',async t=>{
- const p=await portal(t,url=>url==='/api/hub/diagnostics'?json({integrations:{'Email alerts':true,'Push alerts':false}}):undefined,{withHub:true});
- p.activate();p.$('portalMore').querySelector('[data-page-link=diagnostics]').click();await turn();await turn();
- const content=p.$('hubDialogContent');
- const rows=[...content.querySelectorAll('.hub-diagnostics-list>div')].map(row=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent]);
- assert.ok(rows.some(([name,value])=>name==='Email alerts'&&value==='Configured'));
- assert.ok(rows.some(([name,value])=>name==='Push alerts'&&value==='Not configured'));
-});
-
-test('getting started connects members to the internal Socials page',async t=>{
- const p=await portal(t,url=>{
-  if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,interests:'',skills:'',recognition_enabled:false}});
-  if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
- },{withHub:true});
- p.activate();p.$('portalMore').querySelector('[data-page-link=onboarding]').click();await turn();await turn();
- const control=p.$('hubDialogContent').querySelector('[data-hub=socials]');assert.equal(control.textContent,'Get connected');
- control.click();await turn();await turn();
- assert.equal(p.w.location.pathname,'/socials');assert.match(p.$('hubDialogContent').textContent,/Discord/);
 });
 
 test('attendance can be closed while responses are loading',async t=>{

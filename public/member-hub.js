@@ -3,6 +3,8 @@
  const dialog = $('hubDialog');
  const content = $('hubDialogContent');
  const taskDialog = $('hubAssignmentDialog');
+ const cardDialog=$('membershipCardDialog'),cardContent=$('membershipCardContent');
+ let cardRevision=0;
  const recapDialog=document.createElement('dialog');
  recapDialog.className='modal hub-dialog';
  recapDialog.setAttribute('aria-label','Event recap');
@@ -267,7 +269,6 @@
 
  async function open(section,id='',preserve=false,expandForm=false) {
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
-  if(section==='card'&&!canAccessMembershipCard())return;
   if(section==='applications'&&!state.admin)return;
   if(section==='roster'&&!canAccessRoster())return;
   closeLocationSearch();
@@ -276,7 +277,6 @@
   const token=++revision,version=sessionVersion;
   toggleAccountMenu(false);
   content.innerHTML=section==='diagnostics'?diagnosticsActions():section==='applications'?applicationControls():'';$('hubDialogTitle').textContent=portalPages[section];
-  dialog.classList.toggle('hub-card-dialog',section==='card');
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
   try {
@@ -884,7 +884,20 @@
   if (initialButton) panel.firstElementChild?.scrollIntoView?.({block:'nearest'});
  }
 
- function memberCard() {
+ async function openMembershipCard(){
+  if(!authenticated()||!canAccessMembershipCard())return;
+  const token=++cardRevision,version=sessionVersion;
+  const current=()=>cardDialog.open&&token===cardRevision&&version===sessionVersion&&authenticated()&&canAccessMembershipCard();
+  cardContent.innerHTML=empty('Loading…');
+  if(!cardDialog.open)cardDialog.showModal();
+  try{
+   const [card]=await Promise.all([request('card'),loadAccountSettings()]);
+   if(current())cardContent.innerHTML=memberCard(card);
+  }catch(error){
+   if(current())cardContent.innerHTML=empty(error.message)+button('retry-card','Retry');
+  }
+ }
+ function memberCard(data) {
   return `<div class="hub-digital-card"><div class="hub-card-brand">
    <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
    </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category)}</p>
@@ -907,7 +920,7 @@
    <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
    <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since '+esc(dateString(p.member_since)):''}</p>
    ${p.category!=='volunteer'&&p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
-   ${p.category!=='volunteer'?button('card','View membership card','' ,'','small-btn'):''}</div>
+   ${p.category!=='volunteer'?'<button type="button" class="small-btn" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">View membership card</button>':''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
    <div class="portal-profile-links" role="group" aria-label="Member shortcuts">
     ${button('participation-preferences','Participation preferences')}${button('library','Resources')}${button('recruitment','Recruitment')}${button('preferences','Account settings')}
@@ -1143,7 +1156,7 @@
    (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
    (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">RAM reservation is unavailable on this server.</p>'):'');
  }
- const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,card:memberCard,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
+ const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
   return '<div class="hub-rule-editor-row" data-rule-row>'+input('label','Rule title',item.label,'maxlength="180" required')+
    textarea('text','Rule text',item.text,1500,true)+'<div class="hub-tools">'+iconButton('rule-move','Move up','up','','up')+
@@ -1210,7 +1223,7 @@
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+'<span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
@@ -1409,6 +1422,7 @@
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];
+  cardRevision++;cardDialog.close();cardContent.replaceChildren();
   recapDialog.close();recapDialog.replaceChildren();dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
   $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
   for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates','hubPriorityAction']) $(id).replaceChildren();
@@ -1454,6 +1468,7 @@
    if(fresh(token,version)&&state.admin)await open('diagnostics');
    return;
   }
+  if(code==='card'||code==='retry-card')return openMembershipCard();
   if (Object.hasOwn(renderers,code)) return open(code,validId(id)?id:'');
   if(state.admin&&view==='rules'&&['rule-add','rule-remove','rule-move'].includes(code)){
    const rows=target.closest('form')?.querySelector('[data-rule-rows]');
@@ -1627,16 +1642,14 @@
 
  content.addEventListener('input',event=>{
   if(view==='roster'&&event.target.name==='rosterSearch'){
-   const query=event.target.value.trim().toLowerCase();
+   const query=personSearchText(event.target.value),tokens=query.split(' ');
    let count=0,total=0;
    for(const group of content.querySelectorAll('[data-roster-group]')){
     let visible=0;
     for(const row of group.querySelectorAll('[data-roster-member]')){
-     let hidden=false;
-     if(query){
-      const [name,description]=row.querySelector('.hub-roster-name').children;
-      hidden=!(name.textContent+' '+description.textContent).toLowerCase().includes(query);
-     }
+     const name=row.querySelector('.hub-roster-name');
+     const hidden=Boolean(query)&&!personSearchText(name.textContent).includes(query)&&
+      nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)===Infinity;
      if(row.hidden!==hidden)row.hidden=hidden;
      total++;
      if(!hidden)visible++;
@@ -1772,7 +1785,7 @@
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
-  const disable=target.tagName==='BUTTON'&&!['participants','rsvp'].includes(target.dataset.hub);
+  const disable=target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(target.dataset.hub);
   if(disable)target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
@@ -1885,6 +1898,7 @@
   if (authenticated() && document.visibilityState==='visible') void refreshDashboard();
  });
  window.addEventListener('hashchange',openHash);
+ cardDialog.addEventListener('close',()=>{if(!cardDialog.open){cardRevision++;cardContent.replaceChildren();}});
  dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeLocationSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,

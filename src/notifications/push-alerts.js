@@ -84,15 +84,20 @@ async function sendPush(endpoint,link,keys){
  const payload=Buffer.from(JSON.stringify({aud:url.origin,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
  const token=VAPID_HEADER+'.'+payload;
  const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
- const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'3600'};
+ const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400'};
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
  if(response.body)void response.body.cancel().catch(()=>{});
- if(!response.ok)throw Object.assign(Error('Push provider rejected the request.'),{status:response.status});
+ if(!response.ok){
+  const value=response.headers?.get('retry-after');
+  const seconds=value&&/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
+  const retryAfter=Number.isFinite(seconds)?Math.min(604800,Math.max(0,seconds)):0;
+  throw Object.assign(Error('Push provider rejected the request.'),{status:response.status,retryAfter});
+ }
 }
-// One generic notification per device per sweep: no private task or announcement
-// content is sent to a third-party push service or shown on a locked device.
+// Coalesce related updates, but deliver each enabled category separately.
+// No private content is sent to the provider or shown on a locked device.
 async function sendPendingPushes(pool){
  if(processing||!available())return;
  processing=true;
@@ -101,59 +106,78 @@ async function sendPendingPushes(pool){
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
    WHERE ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
    ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100`);
-  for(const {id} of rows){
-   // Device settings may change while earlier deliveries are in flight.
-   const {rows:[claimed]}=await pool.query(`UPDATE web_push_subscriptions s SET claimed_at=clock_timestamp()
-    FROM people p WHERE s.id=$1 AND p.id=s.person_id AND ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
-    RETURNING s.claimed_at::text AS claimed_at`,[id]);
-   if(!claimed)continue;
-   const claim=[id,claimed.claimed_at];
-   try{
-    const {rows:[device]}=await pool.query(`SELECT s.endpoint,s.push_p256dh,s.push_auth,
-     CASE WHEN s.tasks_enabled THEN (
-      SELECT r.notification_id::text FROM notification_recipients r
-      JOIN task_notifications n ON n.id=r.notification_id
-      JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
-      WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
-       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
-      ORDER BY r.notification_id DESC LIMIT 1
-     ) END AS task_id,
-     CASE WHEN s.announcements_enabled THEN (
-      SELECT id::text FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
-       AND (p.is_admin OR audience='all' OR audience=p.portal_type)
-      ORDER BY id DESC LIMIT 1
-     ) END AS announcement_id,
-     CASE WHEN s.hub_enabled THEN (
-      SELECT id::text FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
-      ORDER BY id DESC LIMIT 1
-     ) END AS hub_id
-     FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-     WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
-    if(!device)continue;
-    const {task_id:taskId,announcement_id:announcementId,hub_id:hubId}=device;
-    if(taskId||announcementId||hubId){
-     const link=hubId?'/#hub-notice-'+hubId:taskId?'/#notice-'+taskId:'/#announcement-'+announcementId;
-     await sendPush(device.endpoint,link,{p256dh:device.push_p256dh,auth:device.push_auth});
-     await pool.query(`UPDATE web_push_subscriptions SET
-      task_cursor=GREATEST(task_cursor,$3::bigint),
-      announcement_cursor=GREATEST(announcement_cursor,$4::bigint),
-      hub_cursor=GREATEST(hub_cursor,$5::bigint),failure_count=0,retry_after=NULL
-      WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,taskId,announcementId,hubId]);
-    }
-   }catch(error){
-    if(error.status===404||error.status===410){
-     await pool.query('DELETE FROM web_push_subscriptions WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
-     continue;
-    }
-    console.error('Push delivery failed:',error.code||error.name||'Error');
-    await pool.query(`UPDATE web_push_subscriptions SET failure_count=failure_count+1,
-     retry_after=NOW()+LEAST(3600,POWER(2,LEAST(failure_count,7))*30)*INTERVAL '1 second'
-     WHERE id=$1 AND claimed_at=$2::timestamptz`,claim);
-   }finally{
-    await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
+  let index=0;
+  async function worker(){
+   while(index<rows.length){
+    const {id}=rows[index++];
+    try{await sendDevice(pool,id);}
+    catch(error){console.error('Push device processing failed:',error.code||error.name||'Error');}
    }
   }
+  await Promise.all(Array.from({length:Math.min(rows.length,4)},worker));
  }catch(error){console.error('Push queue processing failed:',error.code||error.name||'Error');}
  finally{processing=false;}
+}
+async function sendDevice(pool,id){
+ // Device settings may change while earlier deliveries are in flight.
+ const {rows:[claimed]}=await pool.query(`UPDATE web_push_subscriptions s SET claimed_at=clock_timestamp()
+  FROM people p WHERE s.id=$1 AND p.id=s.person_id AND ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
+  RETURNING s.claimed_at::text AS claimed_at`,[id]);
+ if(!claimed)return;
+ const claim=[id,claimed.claimed_at];
+ try{
+  const {rows:[device]}=await pool.query(`SELECT s.endpoint,s.push_p256dh,s.push_auth,
+   CASE WHEN s.tasks_enabled THEN (
+    SELECT r.notification_id::text FROM notification_recipients r
+    JOIN task_notifications n ON n.id=r.notification_id
+    JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
+    WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
+     AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
+    ORDER BY r.notification_id DESC LIMIT 1
+   ) END AS task_id,
+   CASE WHEN s.announcements_enabled THEN (
+    SELECT id::text FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
+     AND (p.is_admin OR audience='all' OR audience=p.portal_type)
+    ORDER BY id DESC LIMIT 1
+   ) END AS announcement_id,
+   CASE WHEN s.hub_enabled THEN (
+    SELECT id::text FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
+    ORDER BY id DESC LIMIT 1
+   ) END AS hub_id
+   FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+   WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
+  if(!device)return;
+  const categories=[
+   ['hub-notice',device.hub_id],['notice',device.task_id],['announcement',device.announcement_id]
+  ];
+  let sent=false;
+  for(const [kind,noticeId] of categories){
+   if(!noticeId)continue;
+   if(sent){
+    const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+     WHERE s.id=$1 AND s.claimed_at=$2::timestamptz AND ${ELIGIBLE_DEVICE}`,claim);
+    if(!rowCount)return;
+   }
+   await sendPush(device.endpoint,'/#'+kind+'-'+noticeId,{p256dh:device.push_p256dh,auth:device.push_auth});
+   const {rowCount}=await pool.query(`UPDATE web_push_subscriptions SET
+    task_cursor=GREATEST(task_cursor,$3::bigint),
+    announcement_cursor=GREATEST(announcement_cursor,$4::bigint),
+    hub_cursor=GREATEST(hub_cursor,$5::bigint),failure_count=0,retry_after=NULL
+    WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,kind==='notice'?noticeId:null,kind==='announcement'?noticeId:null,kind==='hub-notice'?noticeId:null]);
+   if(!rowCount)return;
+   sent=true;
+  }
+ }catch(error){
+  if(error.status===404||error.status===410){
+   await pool.query('DELETE FROM web_push_subscriptions WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
+   return;
+  }
+  console.error('Push delivery failed:',Number.isInteger(error.status)?'HTTP '+error.status:error.code||error.name||'Error');
+  await pool.query(`UPDATE web_push_subscriptions SET failure_count=failure_count+1,
+   retry_after=NOW()+GREATEST($3::double precision,LEAST(3600,POWER(2,LEAST(failure_count,7))*30))*INTERVAL '1 second'
+   WHERE id=$1 AND claimed_at=$2::timestamptz`,[...claim,error.retryAfter||0]);
+ }finally{
+  await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
+ }
 }
 module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes};

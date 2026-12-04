@@ -11,10 +11,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.fc1dc8108b6e.css">
- <script defer src="/assets/app.d38308a4dd13.js"></script>
+ <link rel="stylesheet" href="/assets/style.92f36ad3ea2c.css">
+ <script defer src="/assets/app.32d1f5cffe4f.js"></script>
  <script defer src="/content-features.js?v=f34cc3e3f18d"></script>
- <script defer src="/member-hub.js?v=056670c4579c"></script>
+ <script defer src="/member-hub.js?v=6f0b07fff64f"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -101,7 +101,6 @@
  <details class="portal-nav-group" data-membership-group open><summary>Membership <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
 <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 13-8.4 8.4a2.12 2.12 0 0 1-3-3L11 10 M16 16l6-6 M8 8l6-6 M9 7l8 8 M21 11l-8-8"/></svg><span>Member rules</span></a>
-<a href="/membership-card" class="portal-nav-item" data-page-link="card" data-hub="card"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z M7 9h4v5H7z M14 10h4 M14 14h4"/></svg><span>Membership card</span></a>
 <a href="/membership" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Membership history</span></a>
 <a href="/offers" class="portal-nav-item" data-page-link="offers" data-hub="offers"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h10l8 8-9 9-9-9z M7.5 8h.01"/></svg><span>Member offers</span></a>
  </details>
@@ -145,7 +144,7 @@
    <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
     <div class="hub-hero">
      <h1 id="hubWelcome" tabindex="-1">My dashboard</h1>
-     <button type="button" class="small-btn hub-card-button" data-hub="card">Membership card</button>
+     <button type="button" class="small-btn hub-card-button" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">Membership card</button>
     </div>
     <div id="membershipManagementShortcuts" class="hub-tool-grid" role="group" aria-label="Membership management" hidden>
         <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Membership applications</strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
@@ -301,7 +300,6 @@
      <div class="portal-more-grid">
       <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
       <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 13-8.4 8.4a2.12 2.12 0 0 1-3-3L11 10 M16 16l6-6 M8 8l6-6 M9 7l8 8 M21 11l-8-8"/></svg><span>Member rules</span></a>
-      <a href="/membership-card" class="portal-nav-item" data-page-link="card" data-hub="card"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z M7 9h4v5H7z M14 10h4 M14 14h4"/></svg><span>Membership card</span></a>
       <a href="/membership" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Membership history</span></a>
       <a href="/offers" class="portal-nav-item" data-page-link="offers" data-hub="offers"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h10l8 8-9 9-9-9z M7.5 8h.01"/></svg><span>Member offers</span></a>
      </div>
@@ -439,6 +437,10 @@
  
  
  
+ <dialog id="membershipCardDialog" class="modal hub-dialog hub-card-dialog" aria-labelledby="membershipCardTitle">
+  <div class="dialog-heading"><h2 id="membershipCardTitle">Membership card</h2><button type="button" class="close" data-close aria-label="Close membership card"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
+  <div id="membershipCardContent" aria-live="polite"></div>
+ </dialog>
  <dialog id="hubAssignmentDialog" class="modal hub-dialog" aria-labelledby="hubAssignmentTitle">
   <div class="dialog-heading"><h2 id="hubAssignmentTitle">Assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <div id="hubAssignmentContent"></div>
