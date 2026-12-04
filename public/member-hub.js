@@ -297,6 +297,7 @@
   content.innerHTML=section==='diagnostics'?diagnosticsActions():section==='applications'?applicationControls():'';$('hubDialogTitle').textContent=portalPages[section];
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
+  if(section==='applications')void refreshDashboard(true);
   try {
    const target = section==='onboarding'?'profile':section==='applications'?'portal-applications':section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
@@ -1555,9 +1556,15 @@
    if(!item||!data.canDecide||!['approve','block'].includes(value))return;
    if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+id,'POST',{decision:value});
-   if(version===sessionVersion&&state.admin)void refreshDashboard(true);
-   if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);}
+   try{await request('portal-applications/'+id,'POST',{decision:value});}
+   catch(error){
+    if(error.status===409&&version===sessionVersion&&state.admin)void refreshDashboard(true);
+    throw error;
+   }
+   if(fresh(token,version)&&state.admin){
+    await open('applications');
+    if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);
+   }else if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    return;
   }
   if (code==='back') return open(value,'',false,view==='opportunities'&&['pending','denied'].includes(data?.item?.review_status));
@@ -1863,13 +1870,12 @@
   event.preventDefault();
   const target=event.submitter || element.querySelector('[type=submit]');
   if (target?.disabled) return;
-  if (target) target.disabled=true;
   const token=revision,version=sessionVersion,section=view,focus=focused;
   const id=element.dataset.item;
   const fields=new FormData(element),body=Object.fromEntries(fields);
   const checked=name=>fields.has(name);
   const mode=element.dataset.hubForm;
-  const restoreReview=temporarilyDisable(mode==='activity'&&section==='opportunities'&&id?content.querySelectorAll(reviewActions):[]);
+  const restore=temporarilyDisable([...(target?[target]:[]),...(mode==='activity'&&section==='opportunities'&&id?content.querySelectorAll(reviewActions):[])]);
   const errorField=element.querySelector('.hub-form-error');
   const originalLabel=target?.textContent;
   if(errorField)errorField.textContent='';
@@ -1949,7 +1955,7 @@
     if(errorField)errorField.textContent=error.message;else status(error.message);
    }
   }
-  finally { restoreReview();if (target?.isConnected) {target.disabled=false;if(mode==='activity')target.textContent=originalLabel;} }
+  finally { restore();if(target?.isConnected&&mode==='activity')target.textContent=originalLabel; }
  });
 
  $('notificationsButton').addEventListener('click',()=>{

@@ -489,7 +489,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -1245,9 +1245,16 @@ $('personActiveToggle').addEventListener('click',async()=>{
  finally{button.disabled=false;}
 });
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
-function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes||t?.goal_count||t?.repeat_days);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit assignment':'Add assignment';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+let taskEditorRevision=0;
+function setTaskEditorBusy(busy){
+ $('taskForm').querySelector('button[type="submit"]').disabled=busy;
+ $('deleteTask').disabled=busy;
+}
+function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}taskEditorRevision++;setTaskEditorBusy(false);$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes||t?.goal_count||t?.repeat_days);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit assignment':'Add assignment';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+let progressEditorRevision=0;
 function openProgress(t){
  if(!same(t.person_id,state.personId)||!t.goal_count)return;
+ progressEditorRevision++;$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
  $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+formatNumber(t.goal_count);
  $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
@@ -2775,19 +2782,61 @@ $('personForm').addEventListener('submit',async e=>{
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();window.TMCHub?.refreshRoster();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
-$('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
- let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
- if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
- await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
-$('progressForm').addEventListener('submit',async e=>{
- e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';
- try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);}
- catch(error){
-  if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
-  showError('progressError',error);
- }finally{button.disabled=false;}
+async function mutateTaskEditor(work,deleted=false){
+ const version=sessionVersion,revision=taskEditorRevision;
+ const current=()=>version===sessionVersion&&revision===taskEditorRevision&&$('taskDialog').open;
+ setTaskEditorBusy(true);$('taskError').textContent='';
+ try{
+  await work();
+  if(version!==sessionVersion)return;
+  if(current())$('taskDialog').close();
+  await reload();
+  if(deleted&&version===sessionVersion)notice('Task moved to trash.');
+ }catch(error){if(current())showError('taskError',error);}
+ finally{if(version===sessionVersion&&revision===taskEditorRevision)setTaskEditorBusy(false);}
+}
+$('taskForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('taskId').value;
+ if(b.disabled||!authenticated()||!state.admin||!$('taskDialog').open)return;
+ await mutateTaskEditor(async()=>{
+  let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
+  if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
+  await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});
+ });
 });
-$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('progressForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;
+ if(button.disabled||!authenticated()||!$('progressDialog').open||!id)return;
+ const version=sessionVersion,revision=progressEditorRevision;
+ const current=()=>version===sessionVersion&&revision===progressEditorRevision&&$('progressDialog').open;
+ button.disabled=true;$('progressError').textContent='';
+ try{
+  const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});
+  if(version!==sessionVersion)return;
+  if(current())$('progressDialog').close();
+  await reload();
+  if(version===sessionVersion)notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);
+ }catch(error){
+  if(!current())return;
+  if(error.status===409){
+   try{
+    await reload();
+    if(!current())return;
+    const task=state.tasks.find(t=>same(t.id,id)&&same(t.person_id,state.personId)&&t.goal_count);
+    if(task){openProgress(task);showError('progressError',error);}else $('progressDialog').close();
+    return;
+   }catch{}
+  }
+  if(current())showError('progressError',error);
+ }finally{if(version===sessionVersion&&revision===progressEditorRevision)button.disabled=false;}
+});
+$('deleteTask').addEventListener('click',async()=>{
+ const id=$('taskId').value;
+ if($('deleteTask').disabled||!id||!authenticated()||!state.admin||!$('taskDialog').open||!confirm('Move this task to the 30-day trash?'))return;
+ await mutateTaskEditor(()=>api(`/api/tasks/${id}`,{method:'DELETE'}),true);
+});
 $('leaders').addEventListener('change',async event=>{
  const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
  const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));

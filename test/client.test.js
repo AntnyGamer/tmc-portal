@@ -1187,6 +1187,26 @@ test('stale cycle submissions reopen the dialog with the current count and revis
  assert.equal(p.$('progressCount').value,'0');assert.equal(p.$('progressVersion').value,'3');assert.match(p.$('progressError').textContent,/task has changed/);
 });
 
+test('late progress responses do not close or replace another open progress editor',async t=>{
+ const first={id:'101',person_id:'1',title:'First goal',status:'current',goal_count:35,progress_count:4,progress_version:2},
+  second={id:'102',person_id:'1',title:'Second goal',status:'current',goal_count:20,progress_count:3,progress_version:1};
+ let finish;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/tasks/101/progress'||url==='/api/tasks/102/progress')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[first,second]});
+ });
+ p.activate();const dialog=p.$('progressDialog'),button=p.$('progressForm').querySelector('button[type="submit"]');
+ const save=()=>p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));
+ p.client.openProgress(first);save();await turn();assert.equal(button.disabled,true);
+ const finishFirst=finish;dialog.close();p.client.openProgress(second);p.$('progressCount').value='8';
+ finishFirst(json({ok:true,status:'current'}));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,second.id);assert.equal(p.$('progressCount').value,'8');assert.equal(button.disabled,false);
+ save();await turn();const finishSecond=finish;dialog.close();p.client.openProgress(first);p.$('progressCount').value='10';
+ finishSecond(json({error:'Old cycle changed.'},409));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,first.id);assert.equal(p.$('progressCount').value,'10');
+ assert.equal(p.$('progressError').textContent,'');assert.equal(button.disabled,false);
+});
+
 test('locking clears the progress dialog and its values',async t=>{
  const p=await portal(t);p.activate();p.client.openProgress({id:'101',person_id:'1',title:'Private progress title',goal_count:35,progress_count:18,progress_version:2});await p.client.lockPortal();
  assert.equal(p.$('progressDialog').open,false);assert.equal(p.$('progressCount').value,'');assert.equal(p.$('progressTaskTitle').textContent,'');assert.equal(p.$('progressTaskId').value,'');
@@ -1493,6 +1513,36 @@ test('clicking dialog padding keeps the form open while a backdrop click closes 
 test('a form submission without a submitter still saves the task',async t=>{
  const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskTitle').value='Submit without a button';
  p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true}));await turn();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,1);assert.equal(p.$('taskDialog').open,false);assert.equal(p.$('taskForm').querySelector('button[type="submit"]').disabled,false);
+});
+
+test('late assignment mutations cannot close a new editor or overwrite its errors',async t=>{
+ let finish;
+ const a={id:'101',person_id:'1',title:'Assignment A',status:'current'},b={id:'102',person_id:'1',title:'Assignment B',status:'current'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/tasks/101'||url==='/api/tasks/102')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[a,b]});
+ });
+ p.activate();p.w.confirm=()=>true;
+ const dialog=p.$('taskDialog'),submit=p.$('taskForm').querySelector('button[type="submit"]'),remove=p.$('deleteTask');
+ const save=()=>p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:submit}));
+ p.client.openTask(a);save();await turn();
+ assert.equal(submit.disabled,true);assert.equal(remove.disabled,true);remove.click();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101').length,1);
+ const finishSave=finish;
+ dialog.close();p.client.openTask(b);p.$('taskTitle').value='Unsaved draft B';
+ assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
+ finishSave(json({ok:true}));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'Unsaved draft B');
+ remove.click();await turn();assert.equal(submit.disabled,true);save();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/tasks/102').length,1);
+ const finishDelete=finish;
+ dialog.close();p.client.openTask(a);p.$('taskTitle').value='New draft A';
+ finishDelete(json({error:'Delete failed.'},503));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'New draft A');assert.equal(p.$('taskError').textContent,'');
+ assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
+ save();await turn();const finishAfterLock=finish;
+ p.client.screen('locked');p.activate();p.client.openTask(b);
+ finishAfterLock(json({error:'Old request failed.'},503));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,b.title);assert.equal(p.$('taskError').textContent,'');assert.equal(submit.disabled,false);
 });
 
 test('changed background reads preserve open cycle history, keyboard focus, and older archive pages',async t=>{
@@ -5194,6 +5244,26 @@ test('application decisions and pagination cannot overlap and failed decisions r
  finish(json({error:'Try again.'},503));await turn();await turn();
  assert.match(p.$('hubStatus').textContent,/Try again/);
  for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,false);
+});
+
+test('refreshing membership applications and a competing decision also refresh the homepage count',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let count=2;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:count});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextOffset:null});
+  if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){count=0;return json({error:'This application is no longer pending. Refresh the list.'},409);}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ const badge=p.$('hubPendingApplications'),content=p.$('hubDialogContent');
+ assert.equal(badge.textContent,'2');
+ count=1;p.w.document.querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ assert.equal(badge.textContent,'1');
+ count=2;content.querySelector('[data-hub="applications"]').click();await turn();await turn();
+ assert.equal(badge.textContent,'2');
+ p.w.confirm=()=>true;content.querySelector('[data-value="approve"]').click();await turn();await turn();
+ assert.equal(badge.hidden,true);assert.match(p.$('hubStatus').textContent,/no longer pending/);
+ assert.equal(content.querySelector('[data-value="approve"]').disabled,false);
 });
 
 test('a failed application request shows errors only in the view that started it',async t=>{
