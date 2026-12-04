@@ -463,6 +463,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
+.hub-opportunity-options {display:grid;gap:7px;margin-top:5px}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
 .hub-form .hub-check:has(>input[name=published]) {margin-top:6px}

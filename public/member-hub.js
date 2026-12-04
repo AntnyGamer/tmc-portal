@@ -405,8 +405,8 @@
    input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
    (event?occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
-    check('approval_required','Review signups before confirming',item?.approval_required)+
-    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment));
+    '<div class="hub-opportunity-options">'+check('approval_required','Review signups before confirming',item?.approval_required)+
+    check('make_assignment','Create a personal assignment when a signup is confirmed',item?.make_assignment)+'</div>');
   return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
    textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
    select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
@@ -417,7 +417,7 @@
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
     details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details('More options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
-   item?'Save changes':event?'Create event':'Post opportunity',item?.id);
+   item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
  function showRecap(item) {
   if(recapDialog.open)return;
@@ -641,7 +641,10 @@
   const event=view==='events';
   if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
   const items=data.items;
-  const editor=data.canManage?details(event?'Create an event':'Post an opportunity',activityEditor(null)):'';
+  const editor=(!event||data.canManage)?details(event?'Create an event':'Post an opportunity',
+   (!event&&!data.canManage?'<p class="muted">Your opportunity will be reviewed before it appears to others.</p>':'')+activityEditor(null)):'';
+  const submissions=!event&&!past&&data.submissions?.length?
+   '<h3>'+ (data.canManage?'Opportunity submissions':'Your submissions')+'</h3>'+data.submissions.map(item=>activityCard(item,false)).join(''):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to our public events',`
    <p class="muted">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone. Use the same URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
@@ -657,7 +660,7 @@
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   subscription+editor+submissions+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
  function calendarView(items) {
@@ -699,7 +702,7 @@
 
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline;
-  const archived=Boolean(item.archived_at), closed=archived||+new Date(time)<=Date.now();
+  const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||+new Date(time)<=Date.now();
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
@@ -714,7 +717,11 @@
   const calendar=event&&expanded&&!archived?
    details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>',false,'hub-add-calendar'):'';
   const tools=event&&!expanded?'':responses+calendar;
-  const manage=expanded&&data.canManage?
+  const reviewTools=expanded&&data.canManage&&review&&item.review_status==='pending'?
+   '<div class="hub-tools">'+button('review-opportunity','Approve and publish',item.id,'approved','primary')+
+    button('review-opportunity','Decline',item.id,'denied')+'</div>'+
+    details('Edit opportunity',activityEditor(item)):'';
+  const manage=expanded&&data.canManage&&!review?
    details(event?'Manage event':'Manage opportunity',
     '<div class="hub-tools"><button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">'+(event?'Attendance &amp; RSVPs':'Manage signups')+'</button>'+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
@@ -725,15 +732,17 @@
   return '<article id="hub-item-'+esc(item.id)+'" tabindex="-1" class="hub-entry'+(expanded?' hub-highlight':'')+'">'+
    '<h3'+(event?' class="hub-event-title-row"':'')+'>'+ (event?'<span class="hub-event-title">'+heading+'</span>'+eventBadges(item)+edit:heading)+'</h3><p class="muted">'+esc(timeText)+' · '+esc(modes[item.mode])+(seats?' · '+esc(seats):'')+'</p>'+
    (archived?'<p class="hub-state">'+(event?'Cancelled':'Archived')+'</p>':'')+
+   (!event&&item.creator_name?'<p class="muted">'+(review?'Submitted by ':'Posted by ')+esc(item.creator_name)+'</p>':'')+
+   (review?'<p class="hub-state">'+(item.review_status==='pending'?'Pending approval':'Declined')+'</p>':'')+
    (item.response?'<p class="hub-state">Your response: '+esc(labels[item.response])+'</p>':'')+
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone: '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
-   (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,'Join online'):'')+tools+
+   (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,review?'Meeting link':'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
    (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
     '<div class="hub-tools">'+button('event-recap',item.recap_description?'Edit event recap':'Add event recap',item.id)+'</div>':'')+
-   manage+'</article>';
+   reviewTools+manage+'</article>';
  }
 
  async function saveEventResponse(id,response,trigger){
@@ -1291,6 +1300,9 @@
  $('notificationsList').before(extraNotices);
  const noticeText = {
   resource:'A file was added to the resource library.',
+  submission_pending:'A volunteer opportunity is awaiting approval.',
+  submission_approved:'Your volunteer opportunity was approved.',
+  submission_denied:'Your volunteer opportunity was declined.',
   approved:'Your volunteer signup was approved.',
   denied:'Your volunteer signup was reviewed.',
   archived:'A volunteer opportunity you signed up for was archived.',
@@ -1590,12 +1602,15 @@
    $('hub-poll-'+id).innerHTML=items.map(item=>'<p>'+esc(item.name+': '+poll.options[item.option_index])+'</p>').join('')||empty('No votes yet.');
    return;
   }
+  if (code==='review-opportunity'&&value==='denied'&&!confirm('Decline this opportunity?'))return;
   if (code==='archive' && !confirm(view==='events'?'Cancel this event?':'Archive this opportunity?')) return;
   if (code==='poll-close' && !confirm('End voting for this poll?')) return;
   if (code==='referral-review' && !confirm('Disqualify this referral?')) return;
   const token=revision,version=sessionVersion,section=view,focus=focused;
   if (code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
+  else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id)
+   await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});
   else if (code==='attendance'||code==='decision') {
    const [activity,person]=id.split('/');
    await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});
@@ -1822,7 +1837,7 @@
     if(!fresh(token,version)||!state.admin||!element.isConnected)return;
     await request('offers','PATCH',{revision:data.revision,action:id?'update':'add',id,title:body.title,image});
    }else if (mode==='activity') {
-    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':'Posting...';
+    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':data.canManage?'Posting...':'Submitting...';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);
      return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:activityTime(element,name)===activityTime(element,name,'defaultValue'));
@@ -1853,7 +1868,7 @@
     const nextId=id||result.item.id;
     await open(section,nextId,true);
     if(fresh(token+1,version)&&view===section&&focused===nextId&&!$('hubStatus').textContent)
-     status(id?'Changes saved.':section==='events'?'Event created.':'Opportunity posted.');
+     status(id?'Changes saved.':section==='events'?'Event created.':result.item.review_status==='pending'?'Submitted for approval.':'Opportunity posted.');
     return;
    }
    if (mode==='minutes') {

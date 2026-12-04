@@ -542,10 +542,52 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await hub(path,'events','DELETE');
  });
 
+ await t.test('opportunity submissions require review unless the poster is an existing manager',async t=>{
+  const payload={...opportunity, title:'Community submission',audience:'all'};
+  const made=await hub('opportunities','member','POST',{...payload,review_status:'approved'});
+  assert.equal(made.status,201);
+  assert.equal(made.body.item.review_status,'pending');
+  const id=made.body.item.id,base='opportunities/'+id;
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[id]));
+  const author=await hub('opportunities','member');
+  assert.ok(author.body.submissions.some(item=>item.id===id&&item.review_status==='pending'));
+  assert.ok(!author.body.items.some(item=>item.id===id));
+  const reviewer=await hub('opportunities','volunteer');
+  assert.ok(reviewer.body.submissions.some(item=>item.id===id&&item.creator_name==='Member A'));
+  assert.ok(!reviewer.body.items.some(item=>item.id===id));
+  assert.ok(!(await hub('dashboard','admin')).body.opportunities.some(item=>item.id===id));
+  assert.equal((await hub(base,'peer')).status,404);
+  assert.equal((await hub(base+'/response','member','POST',{response:'join'})).status,404);
+  assert.equal((await hub(base+'/response','admin','POST',{response:'join'})).status,404);
+  assert.equal((await hub(base+'/review','member','PATCH',{decision:'approved',revision:1})).status,403);
+  assert.equal((await hub(base+'/review','events','PATCH',{decision:'approved',revision:1})).status,403);
+  assert.equal((await hub(base,'member','PATCH',{...payload,revision:1})).status,403);
+  assert.ok((await hub('notices','volunteer')).body.items.some(item=>item.reason==='submission_pending'));
+  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:0})).status,409);
+  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'approved',revision:1})).status,200);
+  assert.equal((await hub(base,'peer')).body.item.review_status,'approved');
+  assert.ok((await hub('opportunities','peer')).body.items.some(item=>item.id===id));
+  assert.equal((await hub(base+'/review','volunteer','PATCH',{decision:'denied',revision:2})).status,409);
+  assert.ok((await hub('notices','member')).body.items.some(item=>item.reason.startsWith('submission_approved-')));
+  const rejected=await hub('opportunities','peer','POST',{...payload,title:'Volunteer submission'});
+  assert.equal(rejected.status,201);
+  const rejectedId=rejected.body.item.id,rejectedPath='opportunities/'+rejectedId;
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[rejectedId]));
+  assert.equal((await hub(rejectedPath+'/review','admin','PATCH',{decision:'denied',revision:1})).status,200);
+  assert.equal((await hub(rejectedPath,'peer')).body.item.review_status,'denied');
+  assert.equal((await hub(rejectedPath,'member')).status,404);
+  assert.ok(!(await hub('opportunities','admin')).body.items.some(item=>item.id===rejectedId));
+  assert.ok((await hub('notices','peer')).body.items.some(item=>item.reason.startsWith('submission_denied-')));
+  const leadership=await hub('opportunities','events','POST',payload);
+  assert.equal(leadership.body.item.review_status,'pending');
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[leadership.body.item.id]));
+ });
+
  await t.test('volunteer approvals enforce capacity, generate one assignment and verify time',async()=>{
   const made=await hub('opportunities','volunteer','POST',opportunity);
   assert.equal(made.status,201);
   const id=made.body.item.id,base='opportunities/'+id;
+  assert.equal(made.body.item.review_status,'approved');
   assert.equal((await hub(base,'events','PATCH',{...opportunity,revision:1})).status,403);
   assert.equal((await hub(base+'/response','member','POST',{response:'join'})).body.response,'pending');
   assert.equal((await hub(base+'/response','peer','POST',{response:'join'})).body.response,'pending');

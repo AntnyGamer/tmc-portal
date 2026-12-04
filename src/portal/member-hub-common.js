@@ -104,4 +104,4 @@ function zonedInstant(value, zone, occurrence = 'earlier') {
 }
 
 module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
- publicCalendarFeed, PUBLIC_CALENDAR_PATH};
+ publicCalendarFeed, PUBLIC_CALENDAR_PATH, managerRoles};

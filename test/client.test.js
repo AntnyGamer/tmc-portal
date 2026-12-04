@@ -5000,6 +5000,40 @@ test('volunteer opportunity location accepts typing without event autocomplete o
  assert.equal(p.requests.some(r=>r.url.startsWith('/api/hub/events/locations')),false);
 });
 
+test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
+ let manages=false;
+ const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
+  audience:'all',time_zone:'UTC',deadline:new Date(Date.now()+86400000).toISOString(),capacity:null,
+  review_status:'pending',creator_name:'Synthetic Member',revision:1};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/opportunities'&&options?.method==='POST')return json({item:{id:item.id,review_status:'pending'}},201);
+  if(url==='/api/hub/opportunities')return json({items:[],submissions:[item],canManage:manages});
+  if(url==='/api/hub/opportunities/42')return json({item,canManage:manages});
+ },{withHub:true});
+ p.activate();
+ p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const editor=content.querySelector('form[data-hub-form="activity"]');
+ assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
+ assert.match(content.textContent,/Your submissions/);
+ assert.match(content.textContent,/Pending approval/);
+ assert.equal(content.querySelector('[data-hub="signup"]'),null);
+ editor.elements.title.value=item.title;
+ editor.elements.description.value=item.description;
+ editor.elements.deadline.value=item.deadline.slice(0,16);
+ editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.match(p.$('hubStatus').textContent,/Submitted for approval/);
+ assert.equal(content.querySelector('[data-hub="review-opportunity"]'),null);
+ manages=true;
+ content.querySelector('[data-hub="back"]').click();await turn();await turn();
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').textContent,'Approve and publish');
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').textContent,'Decline');
+ assert.equal(content.querySelector('[data-hub="signup"]'),null);
+});
+
 test('real activity can be reported immediately without waiting for the session timer',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/session'&&options?.keepalive)return json({stage:'admin',portalVisitRecorded:true});
