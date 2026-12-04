@@ -91,7 +91,7 @@
  }
  const esc = escapeHtml;
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^(?:portal-)?applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
+ const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^portal-applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
  const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
@@ -202,9 +202,7 @@
   const greeting = state.personName?.trim().split(/\s+/)[0];
   const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
-  const assigned=indexedTasks===state.tasks&&indexedTaskCount===state.tasks.length
-   ? [...tasksFor({id:state.personId},'current'),...tasksFor({id:state.personId},'future')]
-   : state.tasks.filter(task=>same(task.person_id,state.personId)&&task.status!=='completed');
+  const assigned=[...tasksFor(state.personId,'current'),...tasksFor(state.personId,'future')];
   const ranked=[];
   let next=null;
   const compare=(a,b)=>a.deadline-b.deadline||Number(a.task.status==='future')-Number(b.task.status==='future');
@@ -1213,12 +1211,13 @@
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('This application source is unavailable in this environment.');
+  const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   return applicationControls()+
    (!data.canDecide?'<p class="muted">Read-only access. Review credentials are required to make decisions.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
-   (data.nextOffset!==null?button('applications-next','Load more','',''+data.nextOffset):'');
+   (next!=null?button('applications-next','Load more','',String(next)):'');
  }
  function renderView() {
   content.innerHTML=renderers[view]();
@@ -1320,7 +1319,7 @@
    invalidateNoticeList();
   }
   if (announcementCount!==unreadAnnouncements) {
-   if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList();
+   if (unreadAnnouncements!==null) void window.TMCContent?.refreshAnnouncementList(true);
    unreadAnnouncements=announcementCount;
   }
   if (hubNeedsRefresh && !$('notificationsPanel').classList.contains('hidden')) void loadNotices();
@@ -1484,7 +1483,8 @@
   }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const page=await request('portal-applications?offset='+encodeURIComponent(value));
+   const parameter=data.nextCursor?'before':'offset';
+   const page=await request('portal-applications?'+parameter+'='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }
@@ -1763,12 +1763,12 @@
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
-  const version=sessionVersion;
+  const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
   const disable=target.tagName==='BUTTON'&&!['participants','rsvp'].includes(target.dataset.hub);
   if(disable)target.disabled=true;
   try { await action(target.dataset,target); }
   catch(error) {
-   if (version!==sessionVersion) return;
+   if (version!==sessionVersion || (viewRevision!==null&&viewRevision!==revision)) return;
    if (dialog.open) status(error.message);else notice(error.message);
   } finally { if (disable&&target.isConnected) target.disabled=false; }
  });

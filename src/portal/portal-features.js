@@ -78,14 +78,14 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    [user.personId,user.version]);
   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
  }
+ const visibleAnnouncement="id=$1 AND NOT archived AND ($2::boolean OR audience='all' OR audience=$3::text)";
  async function findVisibleAnnouncement(user,id){
   const {rows}=await pool.query(`SELECT requires_ack,revision
-   FROM portal_announcements WHERE id=$1 AND archived=FALSE
-   AND ($2::boolean OR audience='all' OR audience=$3::text)`,[id,user.level==='admin',user.gateType]);
+   FROM portal_announcements WHERE ${visibleAnnouncement}`,[id,user.level==='admin',user.gateType]);
   if(!rows.length)throw bad('Announcement not found.',404);
   return rows[0];
  }
- app.get('/api/announcements',...member,async(req,res,next)=>{try{
+ app.get('/api/announcements',...member,async(req,res)=>{
   const focus=req.query.focus===undefined?null:safeId(req.query.focus);
   if(req.query.focus!==undefined&&!focus)throw bad('Invalid announcement ID.');
   const order=focus?'(a.id=$4::bigint) DESC,':'';
@@ -100,8 +100,8 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    ORDER BY ${order}a.pinned DESC,a.id DESC LIMIT 100`,
    [req.user.personId,req.user.level==='admin',req.user.gateType,...(focus?[focus]:[])]);
   res.json({items:rows,canManage:req.user.level==='admin'});
- }catch(e){next(e);}});
- app.post('/api/announcements',...admin,async(req,res,next)=>{try{
+ });
+ app.post('/api/announcements',...admin,async(req,res)=>{
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`WITH item AS (
    INSERT INTO portal_announcements(title,body,audience,requires_ack,pinned,creator_id,creator_name)
@@ -120,8 +120,8 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   if(!rows.length)return res.status(403).json({error:'Administrator access required.'});
   await changes(req.user,'announcement_added',a.title,'Audience: '+a.audience);
   res.status(201).json({item:rows[0]});
- }catch(e){next(e);}});
- app.patch('/api/announcements/:id',...admin,async(req,res,next)=>{try{
+ });
+ app.patch('/api/announcements/:id',...admin,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`UPDATE portal_announcements SET title=$2,body=$3,audience=$4,requires_ack=$5,pinned=$6,
@@ -130,10 +130,10 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
-  await changes(req.user,'announcement_updated',a.title,'Read status preserved; acknowledgments reset after editing');
+  await changes(req.user,'announcement_updated',a.title,'Acknowledgments reset after editing');
   res.json({item:rows[0]});
- }catch(e){next(e);}});
- app.delete('/api/announcements/:id',...admin,async(req,res,next)=>{try{
+ });
+ app.delete('/api/announcements/:id',...admin,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
    AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$3)
@@ -141,34 +141,48 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
   await changes(req.user,'announcement_archived',rows[0].title,'Kept in database for audit');
   res.json({ok:true});
- }catch(e){next(e);}});
- app.post('/api/announcements/:id/read',...member,async(req,res,next)=>{try{
-  const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const item=await findVisibleAnnouncement(req.user,id);
-  await pool.query(`INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
-   VALUES($1,$2,$3) ON CONFLICT(person_id,announcement_id)
-   DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,[req.user.personId,id,item.revision]);
-  res.json({ok:true});
- }catch(e){next(e);}});
- app.post('/api/announcements/:id/acknowledge',...member,async(req,res,next)=>{try{
-  const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-  const item=await findVisibleAnnouncement(req.user,id);
-  if(!item.requires_ack)throw bad('This announcement does not require acknowledgment.');
-  await pool.query(`WITH acknowledgment AS (
+ });
+ function recordAnnouncementRead(acknowledge=false){
+  const acknowledgment=acknowledge?`, acknowledgment AS (
    INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
-   VALUES($1,'announcement',$2,$3::text)
+   SELECT $4,'announcement',id::text,revision::text FROM target
    ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()
-   RETURNING person_id
-  )
-  INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
-  SELECT person_id,$2::bigint,$3::integer FROM acknowledgment
-  ON CONFLICT(person_id,announcement_id)
-  DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()`,
-   [req.user.personId,id,item.revision]);
-  res.json({ok:true});
- }catch(e){next(e);}});
- app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res,next)=>{try{
+  )`:'';
+  const confirmationFilter=acknowledge?' AND revision=$5 AND requires_ack':'';
+  return async(req,res)=>{
+   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
+   const params=[id,req.user.level==='admin',req.user.gateType,req.user.personId];
+   let revision;
+   // Only an explicit acknowledgment is tied to the displayed revision.
+   if(acknowledge){
+    revision=req.body?.revision===undefined?1:req.body.revision;
+    if(!Number.isInteger(revision)||revision<1||revision>2147483647)throw bad('Invalid announcement revision.');
+    params.push(revision);
+   }
+   const {rowCount}=await pool.query(`WITH target AS (
+    SELECT id,revision FROM portal_announcements WHERE ${visibleAnnouncement}${confirmationFilter}
+    FOR SHARE
+   )${acknowledgment}
+   INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
+   SELECT $4,id,revision FROM target
+   ON CONFLICT(person_id,announcement_id)
+   DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()
+   WHERE portal_announcement_reads.revision<=EXCLUDED.revision`,
+    params);
+   if(!rowCount){
+    if(!acknowledge)throw bad('Announcement not found.',404);
+    const item=await findVisibleAnnouncement(req.user,id);
+    if(!item.requires_ack&&revision===item.revision)
+     throw bad('This announcement does not require acknowledgment.');
+    throw bad('This announcement changed. Review it before acknowledging.',409);
+   }
+   res.json({ok:true});
+  };
+ }
+ app.post('/api/announcements/:id/read',...member,recordAnnouncementRead());
+ app.post('/api/announcements/:id/acknowledge',...member,recordAnnouncementRead(true));
+ app.get('/api/announcements/:id/acknowledgments',...admin,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`SELECT a.title,a.requires_ack,p.id::text,p.name,p.portal_type,k.acknowledged_at
    FROM portal_announcements a
@@ -181,11 +195,11 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   const {title,requires_ack:requiresAck,id:personId}=rows[0];
   const people=personId===null?[]:rows.map(({title,requires_ack,...person})=>person);
   res.json({title,people,requiresAck});
- }catch(e){next(e);}});
+ });
  registerMemberContent(app,{pool,member,admin,changes});
  function activityPage(resourcesOnly=false){
   const actions=resourcesOnly?"action IN ('resource_added','resource_renamed','resource_trashed') AND ":'';
-  return async(req,res,next)=>{try{
+  return async(req,res)=>{
    let cursor;
    try{cursor=parseTimestampCursor(req.query.before);}catch{throw bad('Invalid activity cursor.');}
    const {rows}=await pool.query(`SELECT id::text,actor_name,action,subject,detail,created_at,
@@ -194,7 +208,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
     ORDER BY created_at DESC,id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
    const page=rows.slice(0,30);
    res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(page.at(-1)):null});
-  }catch(e){next(e);}};
+  };
  }
  app.get('/api/activity',...admin,activityPage());
  app.get('/api/resources/activity',...admin,activityPage(true));

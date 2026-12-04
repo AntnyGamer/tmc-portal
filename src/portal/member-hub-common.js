@@ -1,4 +1,5 @@
 'use strict';
+const {withTransaction}=require('../data/transaction');
 
 const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
 const publicCalendarFeed = () => (process.env.TMC_PUBLIC_CALENDAR ?? 'true') === 'true' ? PUBLIC_CALENDAR_PATH : null;
@@ -57,21 +58,6 @@ function requireManager(area) {
  return (req, res, next) => canManage(req.user, area) ? next() : next(problem('You do not have permission to manage this section.', 403));
 }
 
-async function withTransaction(pool, work) {
- const db = await pool.connect();
- try {
-  await db.query('BEGIN');
-  const result = await work(db);
-  await db.query('COMMIT');
-  return result;
- } catch (error) {
-  await db.query('ROLLBACK');
-  throw error;
- } finally {
-  db.release();
- }
-}
-
 function transaction(pool, user, work, area) {
  return withTransaction(pool, async db => {
   const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, roles,
@@ -117,5 +103,5 @@ function zonedInstant(value, zone, occurrence = 'earlier') {
  return new Date(occurrence === 'later' ? matches.at(-1) : matches[0]);
 }
 
-module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, withTransaction, transaction, isoDate, zonedInstant,
+module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
  publicCalendarFeed, PUBLIC_CALENDAR_PATH};

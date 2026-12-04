@@ -337,16 +337,18 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     throw failure('The original video changed during preparation.',409);
    return source;
   }
-  async function downloadForPreparation(file,message,signal){
-   const response=await serveVideo(new Request('https://portal.invalid/',{signal}),file.id,'watch',
-    {...file,accessToken:await accessToken()});
-   if(!response.ok||!response.body){await discard(response.body);throw failure(message);}
-   return response.body;
-  }
   const source=await currentSource();
   await prepareVideo(source,{
    workspace,maxOutputBytes,
-   download:signal=>downloadForPreparation(source,'Google Drive could not deliver the original video.',signal),
+   download:async signal=>{
+    const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
+     {...source,accessToken:await accessToken()});
+    if(!response.ok||!response.body){
+     await discard(response.body);
+     throw failure('Google Drive could not deliver the original video.');
+    }
+    return response.body;
+   },
    publish:async(localPath,extension,signal)=>{
     await currentSource();
     return publish(localPath,extension,signal);

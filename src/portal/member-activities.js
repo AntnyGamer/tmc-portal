@@ -26,20 +26,21 @@ const schema = `
   creator_id BIGINT REFERENCES people(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  photo_data TEXT NOT NULL DEFAULT '',
+  recap_description VARCHAR(120) NOT NULL DEFAULT '',
+  recap_photo_data TEXT NOT NULL DEFAULT '',
+  event_tag TEXT,
   CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
     OR (kind='opportunity' AND deadline IS NOT NULL)),
-  CHECK (NOT published OR (kind='event' AND audience='all'))
+  CHECK (NOT published OR (kind='event' AND audience='all')),
+  CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS photo_data TEXT NOT NULL DEFAULT '';
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_description VARCHAR(120) NOT NULL DEFAULT '';
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_photo_data TEXT NOT NULL DEFAULT '';
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
   remind_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(item_id,person_id)
  );
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS event_tag TEXT CHECK(event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'));
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
@@ -47,7 +48,6 @@ const schema = `
   withdrawn_at TIMESTAMPTZ NOT NULL,
   revision INTEGER NOT NULL
  );
- ALTER TABLE hub_calendar_withdrawals ALTER COLUMN ends_at DROP NOT NULL;
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
  CREATE TABLE IF NOT EXISTS hub_participation (
@@ -292,13 +292,20 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
     if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
     if (req.body.photo_data===undefined || kind!=='event') values[15]=null;
-    const {rows:[count]} = await db.query(`SELECT COUNT(*) FILTER (WHERE ${activeSlot})::int AS taken,
-     COUNT(*) FILTER (WHERE p.response IN ('going','approved','pending','maybe')
-      AND member.portal_type<>$2 AND NOT member.is_admin)::int AS outside
-     FROM hub_participation p JOIN people member ON member.id=p.person_id
-     WHERE item_id=$1`, [id, values[2]]);
-    if (values[10] !== null && count.taken > values[10]) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
-    if (values[2] !== 'all' && count.outside) throw problem('The new audience excludes confirmed participants.', 409);
+    const audience=values[2],capacity=values[10];
+    if (capacity !== null || audience !== 'all') {
+     const {rows:[conflicts]} = await db.query(`SELECT
+      ($3::int IS NOT NULL AND EXISTS (
+       SELECT 1 FROM hub_participation WHERE item_id=$1 AND ${activeSlot} LIMIT 1 OFFSET $3
+      )) AS over_capacity,
+      ($2<>'all' AND EXISTS (
+       SELECT 1 FROM hub_participation p JOIN people member ON member.id=p.person_id
+       WHERE p.item_id=$1 AND p.response IN ('going','approved','pending','maybe')
+        AND member.portal_type<>$2 AND NOT member.is_admin
+      )) AS excluded`,[id,audience,capacity]);
+     if (conflicts.over_capacity) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
+     if (conflicts.excluded) throw problem('The new audience excludes confirmed participants.', 409);
+    }
     const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,

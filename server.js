@@ -8,15 +8,15 @@ const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
+const {withTransaction}=require('./src/data/transaction');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
-const {problem,transaction,canManage,withTransaction}=require('./src/portal/member-hub-common');
+const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
-const {schema:WIX_MEMBERSHIP_SCHEMA}=require('./src/portal/wix-membership-sync');
 const {reviewConfig}=require('./src/portal/wix-applications');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
 const {startMembershipDelivery}=require('./src/portal/membership-delivery');
@@ -38,13 +38,7 @@ const {createVideoViewRegistry,validViewId}=require('./src/video/video-viewing')
 const {serveVideo}=require('./video-worker/index.mjs');
 const {createLocalVideoStore,sendLocalVideo}=require('./src/video/local-video-store');
 
-const RANKS = Object.freeze([
- 'President','Vice President','Treasurer','Secretary','Executive Director',
- 'Chief Communications Officer','Chief Outreach Officer','Chief Membership Officer',
- 'Chapter Director','Membership Director','Events Director','Community Outreach Director',
- 'Communications Director','Social Media Outreach Director','Digital Content Director',
- 'Volunteer Coordinator','Education Director','Donations Manager','Standards Director'
-]);
+const RANKS=Object.freeze(require('./content/roles.json').roles.map(role=>role.name));
 const ROLE_POSITION=new Map(RANKS.map((role,index)=>[role,index]));
 const validParticipationMode=value=>value===null||value==='in_person'||value==='remote';
 const VIDEO_WORKER_ORIGIN=workerOrigin(process.env.VIDEO_WORKER_ORIGIN);
@@ -261,8 +255,6 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- -- Names are display values. Accounts and related records are keyed by people.id.
- ALTER TABLE people DROP CONSTRAINT IF EXISTS people_name_rank_key;
  CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -349,8 +341,6 @@ async function initializeDatabase(){await pool.query(`
   detail VARCHAR(450) NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
- -- The primary key already supports reverse-order ID scans; avoid maintaining a duplicate index.
- DROP INDEX IF EXISTS activity_log_recent;
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
@@ -387,14 +377,11 @@ async function initializeDatabase(){await pool.query(`
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
- ${WIX_MEMBERSHIP_SCHEMA}
  ${MEMBERSHIP_INTAKE_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_host_settings (
   owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
   memory_reservation_enabled BOOLEAN NOT NULL DEFAULT FALSE
  );
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_activity_at TIMESTAMPTZ;
- ALTER TABLE people ADD COLUMN IF NOT EXISTS portal_visit_count INTEGER NOT NULL DEFAULT 0;
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -559,7 +546,7 @@ app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  }
  res.json(body);
 });
-app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requireAdmin,async(req,res)=>{
  if(!isHostOwner(req.user))return res.status(403).json({error:'Portal owner access required.'});
  const enabled=req.body?.enabled;
  if(typeof enabled!=='boolean')return res.status(400).json({error:'Choose on or off.'});
@@ -572,7 +559,7 @@ app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requir
  });
  if(result.status===200)await syncMemoryReservation();
  res.status(result.status).json(result.status===200?{...result.body,memoryReservation:memoryReservation.snapshot()}:result.body);
-}catch(error){next(error);}});
+});
 app.get('/api/session',session,async(req,res)=>{
  let portalVisitRecorded;
  if(req.user&&req.get('X-TMC-Portal-Visit')==='1'){
@@ -581,12 +568,12 @@ app.get('/api/session',session,async(req,res)=>{
  }
  res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
-app.get('/api/people-options',ensureDatabase,async(req,res,next)=>{try{
+app.get('/api/people-options',ensureDatabase,async(req,res)=>{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name,id',[area]);
  res.json({people:rows});
-}catch(err){next(err);}});
+});
 function signInIdentity(body){
  const id=safeId(body?.person_id),name=typedSignInName(body?.name);
  const number=body?.account_number==null?null:safeId(body.account_number);
@@ -598,7 +585,7 @@ async function findTypedAccount(area,{name,number}){
   AND lower(name)=lower($2) AND ($3::bigint IS NULL OR id=$3) ORDER BY id LIMIT 2`,[area,name,number]);
  return rows.length===1?rows[0].id:null;
 }
-app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{try{
+app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const identity=signInIdentity(req.body),password=req.body?.password;
@@ -619,7 +606,7 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res,next)=>{t
  }
  await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
-}catch(err){next(err);}});
+});
 const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 const VALID_UI_PREFERENCES=Object.freeze({
  appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
@@ -640,22 +627,22 @@ function validPreferencePatch(value){
   ['appearance','timeFormat','dateFormat'].every(key=>Object.hasOwn(value,key))&&
   Object.keys(value).every(key=>Object.hasOwn(DEFAULT_UI_PREFERENCES,key)&&validUiPreference(key,value[key]));
 }
-app.get('/api/settings',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/settings',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  const {ui_preferences:preferences}=rows[0];
  const portalTour=preferences?.portalTour;
  res.json({preferences:normalizedPreferences(preferences),...(portalTourSteps.has(portalTour)?{portalTour}:{})});
-}catch(error){next(error);}});
-app.patch('/api/settings',session,requireMember,async(req,res,next)=>{try{
+});
+app.patch('/api/settings',session,requireMember,async(req,res)=>{
  if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
  const {rows}=await pool.query('UPDATE people SET ui_preferences=(CASE WHEN jsonb_typeof(ui_preferences)=\'object\' THEN ui_preferences ELSE \'{}\'::jsonb END)||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
   [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
  res.json({preferences:normalizedPreferences(rows[0].ui_preferences)});
-}catch(error){next(error);}});
+});
 const portalTourSteps=new Set(['welcome','organization','home','tasks','events','opportunities','announcements','library','notifications','recruitment','profile','card','applications','onboarding','install','complete']);
-app.patch('/api/settings/tour',session,requireMember,async(req,res,next)=>{try{
+app.patch('/api/settings/tour',session,requireMember,async(req,res)=>{
  const step=req.body?.step;
  if(!portalTourSteps.has(step))return res.status(400).json({error:'Invalid tour step.'});
  const {rows:[account]}=await pool.query(`UPDATE people SET ui_preferences=
@@ -666,8 +653,8 @@ app.patch('/api/settings/tour',session,requireMember,async(req,res,next)=>{try{
  [req.user.personId,step,req.user.version]);
  if(!account)return res.status(401).json({error:'Session expired.'});
  res.json(account);
-}catch(error){next(error);}});
-app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res,next)=>{try{
+});
+app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res)=>{
  const {currentPassword,newPassword}=req.body||{};
  if(!validNewPassword(currentPassword)||!validNewPassword(newPassword)||currentPassword===newPassword)
   return res.status(400).json({error:'Enter your current password and a different new password of 8 to 128 characters.'});
@@ -689,8 +676,8 @@ app.post('/api/account/password',session,requireMember,throttle('password-change
  });
  if(!updated)return res.status(401).json({error:'Session expired. Sign in again.'});
  correctLogin(req);clearSession(res);res.json({ok:true});
-}catch(error){next(error);}});
-app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res,next)=>{try{
+});
+app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res)=>{
  if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
  const response=await withTransaction(pool,async client=>{
@@ -716,15 +703,14 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
  correctLogin(req);
  clearSession(res);
  res.json({ok:true});
-}catch(error){next(error);}});
+});
 
-app.post('/api/lock',async(req,res,next)=>{try{
+app.post('/api/lock',async(req,res)=>{
  const user=currentUser(req);
  if(user){await initDb();await pool.query('DELETE FROM portal_sessions WHERE id=$1',[user.sid]);}
  clearSession(res);res.json({ok:true});
- }catch(error){next(error);}
 });
-app.get('/api/hub/roster',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
  const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,(password_hash IS NOT NULL) AS has_password':''}
@@ -733,8 +719,8 @@ app.get('/api/hub/roster',session,requireMember,async(req,res,next)=>{try{
  const isMember=row=>row.is_active&&(row.portal_type==='leadership'||row.other_label==='member');
  const items=rows.filter(isMember).map(({is_active,...row})=>row);
  res.json({items,otherAccounts:rows.filter(row=>!isMember(row))});
-}catch(error){next(error);}});
-app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
+});
+app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
   ? `id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
@@ -751,8 +737,8 @@ app.get('/api/overview',session,requireMember,async(req,res,next)=>{try{
    ${activeOnly?"AND status IN ('current','future')":''} AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC`,[group,self])
  ]);
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
-}catch(err){next(err);}});
-app.get('/api/archive',session,requireMember,async(req,res,next)=>{try{
+});
+app.get('/api/archive',session,requireMember,async(req,res)=>{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid archive cursor.'});}
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
@@ -764,7 +750,7 @@ app.get('/api/archive',session,requireMember,async(req,res,next)=>{try{
  const tasks=page.map(({cursor_at,...task})=>task);
  const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
  res.json({tasks,nextCursor});
-}catch(error){next(error);}});
+});
 app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
@@ -831,7 +817,7 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
-app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
@@ -846,11 +832,11 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,
   return {status:200,body:{ok:true,active}};
  });
  res.status(result.status).json(result.body);
-}catch(error){next(error);}});
+});
 
 // Six-digit activation codes are shown only to administrators and stored as keyed hashes.
 const activationDigest=code=>crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex');
-app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
  const digest=activationDigest(code);
@@ -864,9 +850,9 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(r
   return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
  });
  res.status(result.status).json(result.body);
-}catch(error){next(error);}});
+});
 
-app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,next)=>{try{
+app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
  const area=req.body?.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const identity=signInIdentity(req.body),code=req.body?.code,password=req.body?.password;
@@ -898,8 +884,8 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res,nex
  await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
-}catch(error){next(error);}});
-app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+});
+app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await adminWrite(req.user,async client=>{
@@ -908,7 +894,7 @@ app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res,ne
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
-}catch(err){next(err);}});
+});
 function parseTask(b,existing={}){
  const title=cleanString(b?.title,180),notes=cleanString(b?.notes,1200),status=cleanString(b?.status,12),personId=safeId(b?.person_id),dueDate=b?.due_date||null;
  if(!title||!['current','future','completed'].includes(status)||!personId)return {error:'Provide a title, person, and status.'};
@@ -994,7 +980,7 @@ const taskAdminDelivery=`delivered AS (
   SELECT e.id,p.id FROM event e CROSS JOIN people p
   WHERE p.is_admin AND p.password_hash IS NOT NULL AND p.id<>$2::bigint
  )`;
-app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/response',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id),status=req.body?.status,rawNote=req.body?.note??'';
  if(!id||!['accepted','need_help','cant_do'].includes(status)||typeof rawNote!=='string'||rawNote.length>500)return res.status(400).json({error:'Choose Accepted, Need Help or Can’t Do and an optional note up to 500 characters.'});
  const note=status==='accepted'?'':rawNote.trim();
@@ -1016,8 +1002,8 @@ app.post('/api/tasks/:id/response',session,requireMember,async(req,res,next)=>{t
  ) SELECT id::text,response_status,response_note FROM changed`,[id,req.user.personId,status,note]);
  if(!rows.length)return res.status(409).json({error:'Task response is already set, or this task cannot be changed.'});
  res.json({ok:true,...rows[0]});
-}catch(error){next(error);}});
-app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{try{
+});
+app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id),blocked=req.body?.blocked,reason=req.body?.reason??'';
  if(!id||typeof blocked!=='boolean'||typeof reason!=='string'||reason.length>500)return res.status(400).json({error:'Choose whether the task is blocked and add an optional note (500 characters maximum).'});
  const note=blocked?reason.trim():'';
@@ -1040,9 +1026,9 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res,next)=>{tr
  ) SELECT id::text,title,blocked_at,blocked_reason FROM changed`,[id,req.user.personId,blocked,note]);
  if(!rows.length)return res.status(409).json({error:'This task cannot be changed. Refresh and check its current status.'});
  res.json({ok:true,...rows[0]});
-}catch(error){next(error);}});
+});
 
-app.post('/api/tasks/:id/undo',session,requireMember,async(req,res,next)=>{try{
+app.post('/api/tasks/:id/undo',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const {rows}=await pool.query(`WITH undone AS (
   UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
@@ -1060,9 +1046,9 @@ app.post('/api/tasks/:id/undo',session,requireMember,async(req,res,next)=>{try{
  ) SELECT id::text,title,status FROM undone`,[id,req.user.personId]);
  if(!rows.length)return res.status(409).json({error:'Only the assignee can undo a completion, within five minutes.'});
  res.json({ok:true,...rows[0]});
-}catch(error){next(error);}});
+});
 
-app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{try{
+app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id),count=req.body?.progress_count,version=req.body?.progress_version;
  if(!id||!Number.isInteger(count)||count<0||count>1000000||!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Enter a whole number from 0 to 1,000,000.'});
  const owned=await pool.query('SELECT id FROM tasks WHERE id=$1 AND person_id=$2 AND deleted_at IS NULL',[id,req.user.personId]);
@@ -1075,8 +1061,8 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res,next)=>{
  if(!sameId(current.rows[0].person_id,req.user.personId))return res.status(403).json({error:'Only the assigned person can update progress.'});
  if(current.rows[0].blocked_at)return res.status(409).json({error:'Unblock the task before updating progress.'});
  res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
-}catch(error){next(error);}});
-app.get('/api/tasks/:id/history',session,requireMember,async(req,res,next)=>{try{
+});
+app.get('/api/tasks/:id/history',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid history cursor.'});}
@@ -1092,22 +1078,22 @@ app.get('/api/tasks/:id/history',session,requireMember,async(req,res,next)=>{try
   ORDER BY h.ended_at DESC,h.id DESC LIMIT 13`,[id,group,self,cursor.beforeDate,cursor.beforeId]);
  const cycles=rows.slice(0,12).map(({id,cursor_at,...cycle})=>cycle);
  res.json({cycles,nextCursor:rows.length>12?makeTimestampCursor(rows[11]):null});
-}catch(error){next(error);}});
-app.post('/api/tasks/:id/complete',session,requireMember,async(req,res,next)=>{try{
+});
+app.post('/api/tasks/:id/complete',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const r=await completeTask(pool,id,req.user.personId);
  if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
  res.json({ok:true});
-}catch(err){next(err);}});
-app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+});
+app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING title',[id,req.user.personId]);
   if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
-}catch(err){next(err);}});
-app.get('/api/trash',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+});
+app.get('/api/trash',session,requireMember,requireAdmin,async(req,res)=>{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
  await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
@@ -1119,8 +1105,8 @@ app.get('/api/trash',session,requireMember,requireAdmin,async(req,res,next)=>{tr
   ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
  const page=rows.slice(0,30),last=page.at(-1);
  res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
-}catch(err){next(err);}});
-app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+});
+app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
  const result=await adminWrite(req.user,async client=>{
   const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
@@ -1131,7 +1117,7 @@ app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,r
   return {status:200,body:{ok:true,...rows[0]}};
  });
  res.status(result.status).json(result.body);
-}catch(err){next(err);}});
+});
 
 app.get('/api/tasks/:id/detail',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);
@@ -1145,7 +1131,7 @@ app.get('/api/tasks/:id/detail',session,requireMember,async(req,res)=>{
  if(!task)return res.status(404).json({error:'This assignment is unavailable.'});
  res.json({task});
 });
-app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/notifications',session,requireMember,async(req,res)=>{
  const before=req.query.before;
  if(before!==undefined&&(typeof before!=='string'||safeId(before)!==before))
   return res.status(400).json({error:'Invalid notification cursor.'});
@@ -1197,14 +1183,14 @@ app.get('/api/notifications',session,requireMember,async(req,res,next)=>{try{
   if(announcement_unread)page.announcement_unread=announcement_unread;
  }
  res.json(page);
-}catch(error){next(error);}});
+});
 // Browser Push API: an endpoint belongs to one signed-in person on one device.
 // Subscription endpoints are bearer capabilities, never included in public responses.
 app.get('/api/push',session,requireMember,(req,res)=>{
  const key=vapidKey();
  res.json({configured:Boolean(key),publicKey:key?.publicKey||null});
 });
-app.post('/api/push/status',session,requireMember,async(req,res,next)=>{try{
+app.post('/api/push/status',session,requireMember,async(req,res)=>{
  if(!pushAvailable())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
@@ -1213,8 +1199,8 @@ app.post('/api/push/status',session,requireMember,async(req,res,next)=>{try{
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
   hubEnabled:rows[0]?.hub_enabled??false});
-}catch(error){next(error);}});
-app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
+});
+app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!pushAvailable())return res.status(503).json({error:'Push notifications are not configured yet.'});
  const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled=null,keys}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
@@ -1255,20 +1241,18 @@ app.post('/api/push/subscription',session,requireMember,async(req,res,next)=>{tr
    hubEnabled,latest.hub_id,keys?.p256dh??null,keys?.auth??null]);
  });
  res.json({subscribed:true,tasksEnabled,announcementsEnabled});
-}catch(error){next(error);}});
-app.delete('/api/push/subscription',session,requireMember,async(req,res,next)=>{try{
+});
+app.delete('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!validEndpoint(req.body?.endpoint))return res.status(400).json({error:'Invalid device subscription.'});
  await pool.query('DELETE FROM web_push_subscriptions WHERE person_id=$1 AND endpoint=$2',
   [req.user.personId,req.body.endpoint]);
  res.json({ok:true});
-}catch(error){next(error);}});
+});
 
-app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res,next)=>{
- const client=await pool.connect();
- try{
-  await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res)=>{
+ const snapshot=await withTransaction(pool,async client=>{
   const auth=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[req.user.personId]);
-  if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version){await client.query('ROLLBACK');return res.status(403).json({error:'Administrator access required.'});}
+  if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version)throw problem('Administrator access required.',403);
   const sets={
    people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled,email_announcements_enabled,email_inactivity_enabled FROM people ORDER BY id',
    role_assignments:'SELECT role,person_id::text FROM person_role_assignments ORDER BY role',
@@ -1278,14 +1262,13 @@ app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res,nex
   };
   const snapshot={format:'tmc-portal-backup',version:1,exported_at:new Date().toISOString(),data:{}};
   for(const [name,sql] of Object.entries(sets))snapshot.data[name]=(await client.query(sql)).rows;
-  await client.query('COMMIT');
-  res.setHeader('Cache-Control','private, no-store');
-  res.setHeader('Content-Disposition',`attachment; filename="tmc-portal-backup-${snapshot.exported_at.slice(0,10)}.json"`);
-  res.type('application/json').send(JSON.stringify(snapshot,null,2));
- }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}
- finally{client.release();}
+  return snapshot;
+ },'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+ res.setHeader('Cache-Control','private, no-store');
+ res.setHeader('Content-Disposition',`attachment; filename="tmc-portal-backup-${snapshot.exported_at.slice(0,10)}.json"`);
+ res.type('application/json').send(JSON.stringify(snapshot,null,2));
 });
-app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/email-preferences',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query('SELECT email_address,email_enabled,email_announcements_enabled,email_inactivity_enabled,email_pending_tasks,email_pending_announcements,email_pending_inactivity,email_pending,email_prompt_dismissed_at,email_verification_sent_at,email_verify_expires FROM people WHERE id=$1',[req.user.personId]);
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
@@ -1295,11 +1278,11 @@ app.get('/api/email-preferences',session,requireMember,async(req,res,next)=>{try
   pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),pendingInactivity:Boolean(preference.email_pending_inactivity),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
   prompt:!preference.email_prompt_dismissed_at&&!pending});
-}catch(error){next(error);}});
-app.post('/api/email-preferences/skip',session,requireMember,async(req,res,next)=>{try{
+});
+app.post('/api/email-preferences/skip',session,requireMember,async(req,res)=>{
  await pool.query('UPDATE people SET email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId]);
  res.json({ok:true});
-}catch(error){next(error);}});
+});
 app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
  const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
  let inactivityEnabled=req.body?.inactivityEnabled;
@@ -1371,7 +1354,7 @@ app.get('/email/verify',(req,res)=>{
 // consume or modify the requester's portal session. Browser Origin headers are
 // inconsistent behind forwarded mail-link/proxy domains, so this token-only
 // confirmation form is deliberately exempt from the session API's origin guard.
-app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(req,res,next)=>{try{
+app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(req,res)=>{
  const token=req.body?.token;
  res.setHeader('Cache-Control','no-store');
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))
@@ -1385,7 +1368,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
   email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_prompt_dismissed_at=NOW()
   WHERE is_active=TRUE AND email_verify_hash=$1 AND email_verify_expires>NOW() AND email_pending IS NOT NULL`,[tokenHash(token)]);
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
-}catch(error){next(error);}});
+});
 registerPortalFeatures(app,{
  pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
 });
@@ -1397,7 +1380,7 @@ async function logResourceEvent(user,action,name,scope){
  try{await recordActivity(pool,user,action,name,'Folder: '+(scope==='admin'?'Admin-only':'Shared'));}
  catch(error){console.error('Resource activity could not be recorded:',error.code||error.name);}
 }
-app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/resources',session,requireMember,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  const canManage=req.user.level==='admin';
  if(!drive.enabled())return res.json({configured:false,files:[],canManage,scope});
@@ -1408,15 +1391,15 @@ app.get('/api/resources',session,requireMember,async(req,res,next)=>{try{
    [req.user.personId,scope])
  ]);
  res.json({configured:true,files,path,nextPageToken,canManage,scope,upload:uploadPolicy(req.user),favoriteIds:favorites.map(row=>row.file_id)});
-}catch(error){next(error);}});
+});
 // Count resources first made available in the shared portal library within
 // seven days. Historical Drive creation timestamps are only used for migration.
-app.get('/api/resources/recent-count',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/resources/recent-count',session,requireMember,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,count:null});
  res.json({configured:true,count:await resourceRecency.recentCount(scope)});
-}catch(error){next(error);}});
-async function sendResourceStream(req,res,next,mode){
+});
+async function sendResourceStream(req,res,mode){
  try{
   const {drive}=resourceContext(req);
   const file=mode==='thumbnail'?await drive.thumbnail(req.params.id):
@@ -1437,28 +1420,30 @@ async function sendResourceStream(req,res,next,mode){
    callback(null,chunk);
   }});
   await pipeline(file.stream,limit,res);
- }catch(error){if(res.headersSent)res.destroy();else next(error);}
+ }catch(error){if(res.headersSent)res.destroy();else throw error;}
 }
 // Only members with a live personal session can create a video link.
 // Google Drive remains private: no Google account permissions or OAuth tokens
 // are ever put into a browser response.
-function issueVideoLinks(req,res,scope,file,playback,prepareFirst=false,viewId='legacy',hasPoster=false){
- const relative=(id,mode)=>'/api/resources/'+encodeURIComponent(id)+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+encodeURIComponent(viewId));
- const localPath=asset=>'/api/resources/'+encodeURIComponent(file.id)+'/video-local?scope='+scope+
-  '&version='+file.md5Checksum+'&view='+encodeURIComponent(viewId)+'&asset='+asset;
- const directWatchUrl=playback.local?localPath('video'):relative(playback.id,'watch');
- const compatibility={compatible:Boolean(playback.local||playback.id!==file.id),prepareFirst,
-  ...(hasPoster?{posterUrl:playback.local?localPath('poster'):'/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope='+scope}: {})};
+function issueVideoLinks(req,res,scope,file,viewId,{playback,poster},preferCompatible=false){
+ const id=encodeURIComponent(file.id),base='/api/resources/'+id;
+ const view=encodeURIComponent(viewId);
+ const relative=mode=>base+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+view);
+ const localPath=asset=>base+'/video-local?scope='+scope+'&version='+file.md5Checksum+'&view='+view+'&asset='+asset;
+ const compatible=Boolean(playback);
+ const directWatchUrl=compatible?localPath('video'):relative('watch');
+ const compatibility={compatible,prepareFirst:preferCompatible&&!compatible,
+  ...(compatible&&poster?{posterUrl:localPath('poster')}: {})};
  if(!VIDEO_WORKER_AUTH_KEY)
-  return res.json({watchUrl:directWatchUrl,downloadUrl:relative(file.id,'download'),expiresAt:null,...compatibility});
+  return res.json({watchUrl:directWatchUrl,downloadUrl:relative('download'),expiresAt:null,...compatibility});
  const options={scope,user:req.user,userAgent:req.get('user-agent')||'',secret:SESSION_KEY};
+ const workerPath=VIDEO_WORKER_ORIGIN+'/video/'+id;
  const download=signTicket({...options,file,mode:'download'});
- const workerPath=VIDEO_WORKER_ORIGIN+'/video/';
- const watch=compatibility.compatible?null:signTicket({...options,file:playback,mode:'watch'});
+ const watch=compatible?null:signTicket({...options,file,mode:'watch'});
  res.json({
-  watchUrl:watch?workerPath+encodeURIComponent(playback.id)+'?mode=watch&ticket='+encodeURIComponent(watch.ticket):directWatchUrl,
+  watchUrl:watch?workerPath+'?mode=watch&ticket='+encodeURIComponent(watch.ticket):directWatchUrl,
   directWatchUrl,
-  downloadUrl:workerPath+encodeURIComponent(file.id)+'?mode=download&ticket='+encodeURIComponent(download.ticket),
+  downloadUrl:workerPath+'?mode=download&ticket='+encodeURIComponent(download.ticket),
   expiresAt:watch?.expiresAt??null,...compatibility
  });
 }
@@ -1484,28 +1469,27 @@ async function purgeOldVideoAssets(){
 const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();void reapLocalVideos();},15*60_000);
 staleVideoTimer.unref?.();
 
-app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res)=>{
  const viewId=validViewId(req.query.view);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
  const {source,preferCompatible}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
  await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
- const {playback,poster}=localVideos.get(scope,source);
  // A prior server crash can leave orphaned copies. Clean them opportunistically.
  void purgeOldVideoAssets();
- issueVideoLinks(req,res,scope,source,playback||source,preferCompatible&&!playback,viewId,Boolean(poster));
-}catch(error){next(error);}});
+ issueVideoLinks(req,res,scope,source,viewId,localVideos.get(scope,source),preferCompatible);
+});
 
-app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res,next)=>{try{
+app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res)=>{
  const viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  const {scope,drive}=resourceContext(req);
  const {source}=await drive.videoSourceInfo(req.params.id);
  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
  const key=await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
- const {playback,poster}=localVideos.get(scope,source);
- if(playback)return issueVideoLinks(req,res,scope,source,playback,false,viewId,Boolean(poster));
+ const assets=localVideos.get(scope,source);
+ if(assets.playback)return issueVideoLinks(req,res,scope,source,viewId,assets);
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
  const state=requestVideoPreparation(key,String(req.user.personId),
@@ -1522,20 +1506,20 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
   .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
  res.status(202).set('Retry-After','3').json({preparing:true});
-}catch(error){next(error);}});
+});
 
-app.post('/api/resources/:id/video-keepalive',session,requireMember,(req,res)=>{try{
+app.post('/api/resources/:id/video-keepalive',session,requireMember,(req,res)=>{
  const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  if(!videoViews.keepAlive(scope,req.params.id,req.user.sid,viewId))return res.status(404).json({error:'Video preview expired.'});
  res.json({ok:true});
-}catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
-app.post('/api/resources/:id/video-close',session,requireMember,(req,res)=>{try{
+});
+app.post('/api/resources/:id/video-close',session,requireMember,(req,res)=>{
  const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
  videoViews.close(scope,req.params.id,req.user.sid,viewId);
  res.json({ok:true});
-}catch(error){res.status(error.status||500).json({error:error.message||'Video preview unavailable.'});}});
+});
 
 app.get('/api/resources/:id/video-local',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
@@ -1575,7 +1559,7 @@ app.get('/api/resources/:id/video-stream',session,requireMember,async(req,res,ne
 }catch(error){if(res.headersSent)res.destroy();else next(error);}});
 // This endpoint accepts only authenticated Worker-to-portal requests. It
 // rechecks the original portal session and Drive folder for every new range.
-app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
+app.post('/api/internal/video-authorize',async(req,res)=>{
  const actual=Buffer.from(req.get('x-tmc-worker-secret')||'');
  if(!VIDEO_WORKER_AUTH_KEY||actual.length!==VIDEO_WORKER_AUTH_KEY.length||
   !crypto.timingSafeEqual(actual,VIDEO_WORKER_AUTH_KEY))
@@ -1597,11 +1581,11 @@ app.post('/api/internal/video-authorize',async(req,res,next)=>{try{
  if(!isVideo(file))return res.status(415).json({error:'Video no longer available.'});
  const accessToken=await drive.accessToken();
  res.json({accessToken,name:file.name,mimeType:file.mimeType,size:file.size});
-}catch(error){next(error);}});
+});
 
-app.get('/api/resources/:id/file',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'download'));
-app.get('/api/resources/:id/preview',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'preview'));
-app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res,next)=>sendResourceStream(req,res,next,'thumbnail'));
+app.get('/api/resources/:id/file',session,requireMember,(req,res)=>sendResourceStream(req,res,'download'));
+app.get('/api/resources/:id/preview',session,requireMember,(req,res)=>sendResourceStream(req,res,'preview'));
+app.get('/api/resources/:id/thumbnail',session,requireMember,(req,res)=>sendResourceStream(req,res,'thumbnail'));
 app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const {scope,drive}=resourceContext(req);
  const policy=uploadPolicy(req.user);
@@ -1625,48 +1609,45 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  }catch(error){console.error('Resource notification could not be recorded:',error.code||error.name);}
  res.status(201).json({file});
 }catch(error){if(!res.destroyed)next(error);}});
-app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
  res.json({file,previousName});
-}catch(error){next(error);}});
-app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+});
+app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
  resourceRecency.invalidate(scope);
  await logResourceEvent(req.user,'resource_trashed',result.previousName,scope);
  res.json({ok:true});
-}catch(error){next(error);}});
+});
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/'+SPREADSHEET_ID+'/edit'}));
-app.get('/api/donation-sheet',session,requireMember,async(req,res,next)=>{try{
+app.get('/api/donation-sheet',session,requireMember,async(req,res)=>{
  const start=req.query.start===undefined?1:Number(req.query.start);
  if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
  res.json(await donationSheet.read({sheetId:req.query.sheetId,start}));
-}catch(error){next(error);}});
-app.patch('/api/donation-sheet',session,requireMember,async(req,res,next)=>{
- let client;
- try{
-  client=await pool.connect();
-  await client.query('BEGIN');
+});
+app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
+ const result=await withTransaction(pool,async client=>{
   // Serializes portal edits across processes without storing any sheet content.
   await client.query('SELECT pg_advisory_xact_lock(214,2)');
   const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 AND is_active=TRUE AND password_hash IS NOT NULL FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
-  if(!actor.rowCount){await client.query('ROLLBACK');return res.status(401).json({error:'Your session ended. Sign in again.'});}
-  const result=await donationSheet.update(req.body);
-  await client.query('COMMIT');res.json(result);
- }catch(error){if(client)await client.query('ROLLBACK');next(error);}finally{client?.release();}
+  if(!actor.rowCount)throw problem('Your session ended. Sign in again.',401);
+  return donationSheet.update(req.body);
+ });
+ res.json(result);
 });
-app.post('/api/notifications/read',session,requireMember,async(req,res,next)=>{try{
+app.post('/api/notifications/read',session,requireMember,async(req,res)=>{
  await pool.query(`WITH task_reads AS (
   UPDATE notification_recipients SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL
  ), hub_reads AS (
   UPDATE hub_notices SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL
  ) INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
  SELECT $1,id,revision FROM portal_announcements WHERE NOT archived AND ($2 OR audience='all' OR audience=$3)
- ON CONFLICT DO NOTHING`,[req.user.personId,req.user.level==='admin',req.user.gateType]);
+ ON CONFLICT (person_id,announcement_id) DO NOTHING`,[req.user.personId,req.user.level==='admin',req.user.gateType]);
  res.json({ok:true});
-}catch(error){next(error);}});
+});
 app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);
  if(!id)return res.status(400).json({error:'Invalid notification ID.'});
