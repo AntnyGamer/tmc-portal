@@ -12,7 +12,7 @@ self.addEventListener('push',event=>{
  try{destination=pushDestination(event.data?.json()?.url);}catch{}
  event.waitUntil(self.registration.showNotification('TMC Portal',{
   body:'You have a new portal update.',
-  icon:'/assets/tmc-logo-222.e0b7ce65176a.webp',tag:'tmc-portal-update',
+  icon:'/assets/tmc-logo-222.e0b7ce65176a.webp',tag:'tmc-portal-update',renotify:true,
   data:{url:destination}
  }));
 });

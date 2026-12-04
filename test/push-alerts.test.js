@@ -104,7 +104,7 @@ test('push queue signs an empty VAPID request and advances both cursors only aft
    assert.equal(url,ENDPOINT);
    assert.equal(options.method,'POST');
    assert.equal(options.body,undefined);
-   assert.equal(options.headers.TTL,'3600');
+   assert.equal(options.headers.TTL,'86400');
    assert.equal(options.redirect,'error');
    const authorization=options.headers.Authorization;
    const [,jwt,key]=/^vapid t=([^,]+), k=([^,]+)$/.exec(authorization)||[];
@@ -228,4 +228,44 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
  assert.equal(Number(device.person_id),8);
  assert.equal(Number(device.announcement_cursor),25);
  assert.equal(device.claimed_at,null);
+});
+
+test('push sweeps isolate device failures, bound parallel sends and honor provider retry timing',async t=>{
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ const keys=generateKeys();
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ const rows=Array.from({length:9},(_,index)=>({id:String(index+1)}));
+ const advanced=[],retried=[],deleted=[],released=[];
+ let active=0,peak=0;
+ const pool={query:async(sql,params=[])=>{
+  const id=params[0];
+  if(sql.includes('SELECT s.id::text'))return {rows};
+  if(sql.includes('SET claimed_at=clock_timestamp()')){
+   if(id==='1')throw Error('claim failed');
+   return {rows:[{claimed_at:CLAIM}]};
+  }
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT+'-'+id,task_id:'5'}]};
+  if(sql.includes('task_cursor=GREATEST('))advanced.push(id);
+  if(sql.includes('failure_count=failure_count+1'))retried.push(params);
+  if(sql.includes('DELETE FROM web_push_subscriptions'))deleted.push(id);
+  if(sql.includes('last_checked_at=NOW()'))released.push(id);
+  return {rows:[],rowCount:1};
+ }};
+ t.mock.method(console,'error',()=>{});
+ t.mock.method(global,'fetch',async url=>{
+  active++;peak=Math.max(peak,active);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  active--;
+  const id=url.split('-').at(-1);
+  if(id==='2')return new Response(null,{status:429,headers:{'Retry-After':'120'}});
+  if(id==='3')return new Response(null,{status:410});
+  return new Response(null,{status:201});
+ });
+ await sendPendingPushes(pool);
+ assert.ok(peak>1&&peak<=4,'delivery should be concurrent but bounded');
+ assert.deepEqual(advanced.sort(),['4','5','6','7','8','9']);
+ assert.deepEqual(retried,[['2',CLAIM,120]]);
+ assert.deepEqual(deleted,['3']);
+ assert.deepEqual(released.sort(),['2','3','4','5','6','7','8','9']);
 });

@@ -57,7 +57,7 @@ app.use((req,res,next)=>{
  if(apiPath.test(req.path))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 app.use('/api',(req,res,next)=>req.baseUrl+req.path===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
@@ -1703,14 +1703,13 @@ if(require.main===module)initDb().then(()=>{
    await advanceTaskCycles(pool);
    if(pushAvailable()||emailAvailable()){
     await Promise.all([queueDeadlineReminders(pool),...(pushAvailable()?[queueEventReminders(pool)]:[])]);
-    await sendPendingPushes(pool);
    }
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
  }
  const reminderTimer=setInterval(reminderTick,60_000);
  reminderTimer.unref();
- const initialReminder=setTimeout(reminderTick,5000);initialReminder.unref();
+ const initialReminder=setTimeout(notificationTick,5000);initialReminder.unref();
  emailTimer?.unref();
  if(emailAvailable())setTimeout(emailTick,2000).unref();
  const cleanup=setInterval(()=>{

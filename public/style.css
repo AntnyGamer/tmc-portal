@@ -521,6 +521,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .download-button .ui-arrow{width:18px;height:18px;flex-shrink:0}
 @media(pointer:coarse){#resourcePreviewDownload{min-height:44px}}
 .hub-referral-qr {display:block;width:192px;max-width:100%;height:auto;background:#fff;border-radius:6px}
+.hub-card-dialog {width:min(530px,calc(100% - 24px))}
 .hub-digital-card {max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
 .hub-card-brand {display:flex;align-items:center;gap:12px}
 .hub-card-brand img {border-radius:6px}
@@ -559,10 +560,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-setup-list :is(a,.text-btn) {width:fit-content;max-width:none;margin-left:32px;text-align:left}
 }
 @media print {
- body:has(.hub-card-dialog[open]) > :not(#app) {display:none!important}
- body:has(.hub-card-dialog[open]) #app > :not(.content),body:has(.hub-card-dialog[open]) #portalWorkspace > :not(#portalPageHost),body:has(.hub-card-dialog[open]) #portalPageHost > :not(.hub-card-dialog) {display:none!important}
- body:has(.hub-card-dialog[open]) #app,body:has(.hub-card-dialog[open]) #portalWorkspace {display:block!important;margin:0!important;padding:0!important;max-width:none!important}
- .hub-card-dialog[open] {position:static;width:auto;max-width:none;max-height:none;margin:0;border:0;box-shadow:none}
+ body:has(.hub-card-dialog[open]) > :not(.hub-card-dialog) {display:none!important}
+ body:has(.hub-card-dialog[open]) > .hub-card-dialog {position:static;inset:auto;width:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;overflow:visible;background:white}
+ .hub-card-dialog::backdrop {display:none}
  .hub-card-dialog[open] :is(.dialog-heading,.hub-print-actions) {display:none}
  .hub-digital-card {break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
@@ -700,7 +700,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .portal-panel .announcement-body{font-size:14px}
 #app .portal-panel .resources-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));max-height:none}
 #app .portal-panel .resources-toolbar{gap:10px}
-#app .portal-panel .hub-digital-card{max-width:540px;padding:28px}
 #app .portal-panel .hub-code{font-size:clamp(20px,4vw,26px)}
 #app .portal-panel input:not([type=checkbox]),#app .portal-panel select{min-height:42px}
 .portal-more h1{margin:0;font-size:26px;letter-spacing:-.03em}
@@ -740,9 +739,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #portalMore .mobile-nav-duplicate{display:none}
  #portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
  .notice{bottom:calc(82px + env(safe-area-inset-bottom,0px))}
-}
-@media print{
- body:has(.hub-card-dialog[open]) #app .hub-card-dialog[open]{border:0;padding:0;box-shadow:none;background:white}
 }
 
 #app .portal-profile-links{display:flex;flex-wrap:nowrap;gap:7px;margin:14px 0 24px;padding:2px 2px 5px;overflow-x:auto;scrollbar-width:thin}
@@ -813,7 +809,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app :is(.announcement-row,.hub-entry,.resource-row,.task){scroll-margin-block:84px 90px}
 #app .portal-nav-item:focus-visible{outline-offset:-3px}
 .portal-sidebar .portal-nav-item:focus-visible{outline-color:#fff}
-@media(max-width:850px){#app .portal-panel .hub-digital-card{padding:20px 16px}#app .portal-panel .dialog-heading{flex-wrap:wrap}}
+@media(max-width:850px){.hub-digital-card{padding:20px 16px}#app .portal-panel .dialog-heading{flex-wrap:wrap}}
 
 #app .portal-empty-state,.resource-preview-stage .portal-empty-state{
  display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;
