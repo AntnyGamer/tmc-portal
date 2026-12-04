@@ -1301,7 +1301,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
   inactivityEnabled=Boolean(current.email_pending&&current.email_pending===address?current.email_pending_inactivity:current.email_inactivity_enabled);
  }
  const disabled=!enabled&&!announcementsEnabled&&!inactivityEnabled;
- if(!disabled&&!emailAvailable())return res.status(503).json({error:'Email alerts are currently unavailable. Please try again later.'});
+ if(!disabled&&!emailAvailable())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
  if(!disabled&&!address)return res.status(400).json({error:'Enter a valid email address.'});
  if(disabled||current.email_address===address){
   await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_inactivity_enabled=$4,email_pending_inactivity=FALSE,portal_last_visit_at=CASE WHEN $4 THEN COALESCE(portal_last_visit_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled,inactivityEnabled]);

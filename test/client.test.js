@@ -720,13 +720,13 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('personAdmin').checked,false);
- assert.equal(p.$('personPasswordHelp').textContent.includes('Changing it signs the person out'),true);
+ assert.match(p.$('personPasswordHelp').textContent,/only if a reset is needed; this signs the person out/);
  p.$('personDialog').close();
  p.client.openPerson();
  assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
  assert.equal(p.$('personAdvanced').open,false);
  assert.equal(p.$('leadershipRoleFields').open,false);
- assert.match(p.$('personPasswordHelp').textContent,/one-time code later/);
+ assert.match(p.$('personPasswordHelp').textContent,/create their own password using an activation code/);
  p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
  const role=p.$('personRoles').querySelector('input[value="Secretary"]');
@@ -738,6 +738,7 @@ test('person editor keeps common fields visible and groups optional account cont
  p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
+ assert.match(p.$('personStatus').textContent,/only if needed; it replaces any previous code/);
 });
 
 test('person label saves with account type and displays consistently after refresh',async t=>{
@@ -2869,7 +2870,9 @@ test('Drive administrator controls are visible only when a connection is availab
  p.$('shortcutResources').click();
  await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
- assert.ok(p.$('resourcesMessage').textContent.includes('not connected'));
+ assert.match(p.$('resourcesMessage').textContent,/Google Drive is not connected.*Diagnostics/);
+ p.client.state.admin=false;p.client.render();p.$('resourcesRefresh').click();await turn();await turn();
+ assert.equal(p.$('resourcesMessage').textContent,'Resources are temporarily unavailable. Please try again later.');
 });
 
 

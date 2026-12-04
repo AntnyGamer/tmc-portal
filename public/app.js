@@ -1811,7 +1811,7 @@ async function loadResources(){
  try{
   const result=await (scope==='member'&&!folderId?getMemberResources():api(resourcePath('',true)));
   if(revision!==resources.revision||!isCurrentResourceFolder(version,scope,folderId))return;
-  if(!result.configured){$('resourcesMessage').textContent='Resources are temporarily unavailable. Please try again later.';return;}
+  if(!result.configured){$('resourcesMessage').textContent=state.admin?'Google Drive is not connected. Check the integration in Diagnostics.':'Resources are temporarily unavailable. Please try again later.';return;}
   resources.upload=result.upload||null;
   if(resources.upload){
    const {maxBytes,videoOnly}=resources.upload;
@@ -2292,7 +2292,7 @@ async function openEmailPreferences(){
   $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
   $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
   $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is currently unavailable. Please try again later.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?(state.admin?'Email delivery is not configured. Check the integration in Diagnostics.':'Email delivery is currently unavailable. Please try again later.'):prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }
