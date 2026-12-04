@@ -525,8 +525,6 @@ app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  if(req.user.level==='admin'){
   [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
   if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
-  // Preserve the configuration-only response for already-open, older portal tabs.
-  body.integrations=Object.fromEntries(Object.entries(body.integrationHealth).map(([name,status])=>[name,status!=='Not configured']));
  }
  res.json(body);
 });
