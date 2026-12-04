@@ -235,6 +235,19 @@ const resourceNameOrder=new Intl.Collator(undefined,{numeric:true,sensitivity:'b
 let memberResourcesRequest=null;
 let videoPreviewRequest=0;
 let activeVideoView=null,videoViewHeartbeat=null;
+function createVideoViewId(){
+ return window.crypto?.randomUUID?.()||Date.now().toString(16)+'-'+Math.random().toString(16).slice(2,18).padEnd(16,'0');
+}
+function videoTicketPath(id,viewId){
+ return resourcePath('/'+encodeURIComponent(id)+'/video-ticket')+'&view='+encodeURIComponent(viewId);
+}
+async function requestVideoDownload(id){
+ const current=activeVideoView;
+ if(current?.id===id&&current.scope===resources.scope)return api(videoTicketPath(id,current.viewId));
+ const view={id,scope:resources.scope,viewId:createVideoViewId()};
+ try{return await api(videoTicketPath(id,view.viewId));}
+ finally{releaseVideoView(view);}
+}
 function closeVideoView(){
  const view=activeVideoView;
  activeVideoView=null;
@@ -1606,11 +1619,10 @@ async function openResourcePreview(file){
   stage.textContent='Loading video…';
   dialog.showModal();
   try{
-   const viewId=window.crypto?.randomUUID?.()||
-    Date.now().toString(16)+'-'+Math.random().toString(16).slice(2,18);
+   const viewId=createVideoViewId();
    const view={id:file.id,scope:resources.scope,viewId};
    activeVideoView=view;
-   const ticketPath=resourcePath('/'+id+'/video-ticket')+'&view='+encodeURIComponent(viewId);
+   const ticketPath=videoTicketPath(file.id,viewId);
    const result=await api(ticketPath);
    if(requestNumber!==videoPreviewRequest||version!==sessionVersion||!dialog.open||!authenticated()){
     // If the close request raced the initial ticket, release the late lease too.
@@ -1989,7 +2001,7 @@ $('resourcesList').addEventListener('click',async event=>{
   if(!file||!RESOURCE_VIDEO_TYPES.has(file.mimeType)||download.disabled)return;
   const version=sessionVersion;download.disabled=true;
   try{
-   const result=await api(resourcePath('/'+encodeURIComponent(file.id)+'/video-ticket'));
+   const result=await requestVideoDownload(file.id);
    if(version!==sessionVersion||!authenticated())return;
    startResourceDownload(result.downloadUrl,file.name);
   }catch(error){if(version===sessionVersion)$('resourcesMessage').textContent=error.message;}
@@ -2068,7 +2080,7 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
  const version=sessionVersion,requestNumber=videoPreviewRequest;
  button.dataset.loading='true';
  try{
-  const next=await api(resourcePath('/'+encodeURIComponent(id)+'/video-ticket'));
+  const next=await requestVideoDownload(id);
   if(version!==sessionVersion||requestNumber!==videoPreviewRequest||!authenticated())return;
   const file=resources.fileById.get(id);
   startResourceDownload(next.downloadUrl,file?.name||'video');

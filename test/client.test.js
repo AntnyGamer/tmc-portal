@@ -3738,7 +3738,10 @@ test('large private videos use separate playback and direct-download URLs',async
  item.querySelector('button[data-resource-download]').click();
  await turn();await turn();
  assert.equal(downloaded,downloadUrl);
- assert.equal(p.requests.filter(x=>x.url.startsWith(ticketPath)).length,2);
+ const viewRequests=p.requests.filter(x=>x.url.startsWith(ticketPath));
+ assert.equal(viewRequests.length,2);
+ for(const request of viewRequests)assert.match(new URL(request.url,'https://portal.example').searchParams.get('view'),/^[a-f0-9-]{12,64}$/i);
+ assert.notEqual(new URL(viewRequests[0].url,'https://portal.example').searchParams.get('view'),new URL(viewRequests[1].url,'https://portal.example').searchParams.get('view'));
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewStage').querySelector('video'),null);
  assert.equal(p.$('resourcesList').querySelector('video'),null);
@@ -3973,6 +3976,10 @@ test('expired video previews renew seeks and download buttons request fresh link
  p.$('resourcePreviewDownload').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
  await turn();await turn();
  assert.equal(tickets,3);
+ const views=p.requests.filter(x=>x.url.startsWith(ticketPath)).map(x=>new URL(x.url,'https://portal.example').searchParams.get('view'));
+ assert.equal(views.length,3);
+ assert.match(views[0],/^[a-f0-9-]{12,64}$/i);
+ assert.ok(views.every(view=>view===views[0]));
  assert.match(downloaded,/ticket=download-3/);
  p.$('resourcePreviewDialog').close();
 });
