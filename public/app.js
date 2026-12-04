@@ -1160,7 +1160,7 @@ function openPerson(p=null,membership=null){
  $('personActiveToggle').classList.toggle('hidden',!p||same(p.id,state.personId));
  $('personActiveToggle').textContent=p?.is_active===false?'Reactivate account':'Deactivate account';
  updatePersonVisitStats(p);
- $('personStatus').textContent=p?.is_active!==false&&p?.has_password===false?'Not activated — issue a one-time code after saving.':'';
+ $('personStatus').textContent=p?.is_active!==false&&p?.has_password===false?'Awaiting activation. Generate a new code only if needed; it replaces any previous code.':'';
 const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' ');
  $('personId').value=p?.id||'';
  $('personFirstName').value=lastSpace<0?personName:personName.slice(0,lastSpace);
@@ -1168,7 +1168,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  $('personLastName').required=!p||lastSpace>=0;
  $('personError').textContent='';$('personHeading').textContent=!state.admin?'Edit membership - '+p.name:p?'Edit person · #'+p.id:'Add person';
  $('passwordOptional').textContent='(optional)';$('personPassword').required=false;
- $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Changing it signs the person out.':'Leave blank to activate the account with a one-time code later.';
+ $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Change it only if a reset is needed; this signs the person out.':'Leave blank so the person can create their own password using an activation code.';
  $('personAdmin').checked=Boolean(p?.is_admin);
  $('personPortalType').value=p?.portal_type||state.gateType||'leadership';
  $('personOtherLabel').value=p?.other_label||'member';
@@ -1710,7 +1710,7 @@ async function openResourcePreview(file){
     video.classList.remove('hidden');placeholder.classList.add('hidden');
     if(restorePosition>0&&Number.isFinite(video.duration)&&restorePosition<video.duration)video.currentTime=restorePosition;
     if(resumePlayback)void video.play().catch(()=>{});
-    message.textContent=compatible?'Playing the compatible copy. Download file saves the original.':
+    message.textContent=compatible?'Playing the compatible copy. Download saves the original.':
      'Use the video controls to play, pause, seek or go fullscreen.';
    });
    video.addEventListener('seeking',()=>{
@@ -1768,7 +1768,7 @@ async function openResourcePreview(file){
   frame.referrerPolicy='no-referrer';
   frame.src=resourcePath('/'+id+'/preview');
   stage.append(frame);
-  $('resourcePreviewMessage').textContent='If the preview does not display, use Download file.';
+  $('resourcePreviewMessage').textContent='If the preview does not display, use Download.';
  }else if(file.hasThumbnail){
   const img=document.createElement('img');
   img.className='resource-preview-image';
@@ -1811,7 +1811,7 @@ async function loadResources(){
  try{
   const result=await (scope==='member'&&!folderId?getMemberResources():api(resourcePath('',true)));
   if(revision!==resources.revision||!isCurrentResourceFolder(version,scope,folderId))return;
-  if(!result.configured){$('resourcesMessage').textContent='Google Drive is not connected yet. Ask an administrator to configure it.';return;}
+  if(!result.configured){$('resourcesMessage').textContent='Resources are temporarily unavailable. Please try again later.';return;}
   resources.upload=result.upload||null;
   if(resources.upload){
    const {maxBytes,videoOnly}=resources.upload;
@@ -2292,7 +2292,7 @@ async function openEmailPreferences(){
   $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
   $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
   $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is not yet configured. Ask an administrator to set up the sender.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?'Email delivery is currently unavailable. Please try again later.':prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
   $('emailSave').disabled=false;
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
 }

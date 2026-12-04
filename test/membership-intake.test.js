@@ -123,6 +123,10 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Activate your TMC Portal account']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
  assert.ok(mails[2].text.includes(`#${person.id}`));
+ assert.match(mails[2].text,/Type your name, then choose your account/);
+ assert.match(mails[2].text,/matching names/);
+ assert.match(mails[2].text,/six-digit code/);
+ assert.doesNotMatch(mails[2].text,/from the list|type your full name and account number/);
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
