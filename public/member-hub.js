@@ -292,8 +292,8 @@
    if (!fresh(token,version)) return;
    data=result;
    renderView();
-   if(section==='onboarding'&&expandForm){
-    const preferences=content.querySelector('form[data-hub-form="onboarding"]')?.closest('details');
+   if(expandForm&&(section==='onboarding'||section==='opportunities'&&!focused)){
+    const preferences=content.querySelector(section==='onboarding'?'form[data-hub-form="onboarding"]':'.hub-submissions')?.closest('details');
     if(preferences){
      preferences.open=true;
      preferences.querySelector('summary')?.focus({preventScroll:true});
@@ -639,12 +639,14 @@
  }
  function activities() {
   const event=view==='events';
-  if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+activityCard(data.item,true);
+  if (data.item) return button('back',event?'All events':'All opportunities','',view,'text-btn')+
+   (data.item.restricted?'<article id="hub-item-'+esc(data.item.id)+'" tabindex="-1" class="hub-entry"><p class="hub-state">Approved</p><p>Your opportunity was approved, but it is shared with a different audience.</p></article>':activityCard(data.item,true));
   const items=data.items;
-  const editor=(!event||data.canManage)?details(event?'Create an event':'Post an opportunity',
+  const editor=(!event||data.canManage)?details(event?'Create an event':data.canManage?'Post an opportunity':'Submit an opportunity',
    (!event&&!data.canManage?'<p class="muted">Your opportunity will be reviewed before it appears to others.</p>':'')+activityEditor(null)):'';
   const submissions=!event&&!past&&data.submissions?.length?
-   '<h3>'+ (data.canManage?'Opportunity submissions':'Your submissions')+'</h3>'+data.submissions.map(item=>activityCard(item,false)).join(''):'';
+   details((data.canManage?'Review submissions':'Your submissions')+' ('+data.submissions.length+(data.submissions.length===100?' shown':'')+')',
+    data.submissions.map(item=>activityCard(item,false)).join(''),false,'hub-submissions'):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to our public events',`
    <p class="muted">On a computer, copy the calendar URL and paste it into Google Calendar's From URL settings. It will then appear on your phone. Use the same URL to subscribe in Apple Calendar, Outlook, or another calendar app.</p>
@@ -737,7 +739,11 @@
    (item.response?'<p class="hub-state">Your response: '+esc(labels[item.response])+'</p>':'')+
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
-    '<p class="muted">Organizer time zone: '+esc(zoneLabel(item.time_zone,time))+'</p>': '')+
+    '<p class="muted">Organizer time zone: '+esc(zoneLabel(item.time_zone,time))+'</p>'+
+    (review?'<dl class="hub-review-summary"><dt>Audience</dt><dd>'+esc(audience[item.audience])+'</dd>'+
+     '<dt>Capacity</dt><dd>'+esc(item.capacity??'Unlimited')+'</dd><dt>Signups</dt><dd>'+
+     (item.approval_required?'Require approval':'Automatically confirmed')+'</dd><dt>Personal assignment</dt><dd>'+
+     (item.make_assignment?'Created on confirmation':'Not created')+'</dd></dl>':''): '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,review?'Meeting link':'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
    (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
@@ -1091,13 +1097,12 @@
     (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
-    ${controls}${results}${actions?'<div class="hub-tools">'+actions+'</div>':''}
-    <div id="hub-poll-${esc(poll.id)}"></div></article>`;
+    ${controls}${results}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};
   const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
-   ${data.canManage?form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id):''}</article>`).join('');
+   ${data.canManage?details('Review submission',form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id)):''}</article>`).join('');
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
    '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
@@ -1300,7 +1305,7 @@
  $('notificationsList').before(extraNotices);
  const noticeText = {
   resource:'A file was added to the resource library.',
-  submission_pending:'A volunteer opportunity is awaiting approval.',
+  submission_pending:'A volunteer opportunity was submitted for review.',
   submission_approved:'Your volunteer opportunity was approved.',
   submission_denied:'Your volunteer opportunity was declined.',
   approved:'Your volunteer signup was approved.',
@@ -1532,7 +1537,7 @@
    if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);}
    return;
   }
-  if (code==='back') return open(value);
+  if (code==='back') return open(value,'',false,view==='opportunities'&&['pending','denied'].includes(data?.item?.review_status));
   if (code==='tasks') return openMyTasks();
   if (code==='announcement' && validId(id)) {
    toggleNotifications(false);
@@ -1634,6 +1639,12 @@
   if (!fresh(token,version)) return;
   void refreshDashboard(true);
   if (code==='signup') void reload({background:true}).catch(()=>{});
+  if(code==='review-opportunity'){
+   void refreshNotifications({force:true});
+   await open('opportunities','',false,true);
+   if(fresh(token+1,version)&&!$('hubStatus').textContent)status(value==='approved'?'Opportunity published.':'Submission declined.');
+   return;
+  }
   await open(section,code==='archive'?'':focus,true);
  }
 

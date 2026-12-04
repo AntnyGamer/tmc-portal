@@ -98,7 +98,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .resource-info{display:flex;flex-direction:column;min-width:0;flex:1}
 .resource-info span{font-size:11px}
 .resources-admin{border-top:1px solid #eee8f0;padding-top:16px;margin-top:17px}
-.resources-admin label{display:block;font-size:12px;font-weight:600;margin-bottom:8px}
+.resources-admin summary{cursor:pointer;font-size:13px;font-weight:650}
+.resources-admin[open] summary{margin-bottom:10px}
 .resources-admin p{font-size:11px;line-height:1.55}
 .resources-upload{display:flex;align-items:center;gap:8px}
 .resources-upload input{flex:1;min-width:0;font-size:12px;padding:10px 7px;max-width:100%}
@@ -464,6 +465,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
 .hub-opportunity-options {display:grid;gap:7px;margin-top:5px}
+.hub-review-summary {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px;font-size:13px;margin:8px 0 12px}
+.hub-review-summary dt {font-weight:650}
+.hub-review-summary dd {margin:0;overflow-wrap:anywhere}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
 .hub-form .hub-check:has(>input[name=published]) {margin-top:6px}

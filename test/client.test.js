@@ -1164,7 +1164,7 @@ test('numeric progress uses a native bar and only the assignee gets an update bu
 });
 
 test('task settings fill the goal and interval and keep date controls out of repeating tasks',async t=>{
- const p=await portal(t);p.activate();p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});
+ const p=await portal(t);p.activate();p.client.openTask();assert.equal(p.$('taskExtras').open,false);assert.ok(p.$('taskExtras').contains(p.$('taskGoal')));assert.ok(p.$('taskExtras').contains(p.$('taskRepeat')));p.$('taskGoal').dispatchEvent(new p.w.Event('invalid'));assert.equal(p.$('taskExtras').open,true);p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});assert.equal(p.$('taskExtras').open,true);
  assert.equal(p.$('taskGoal').value,'35');assert.equal(p.$('taskRepeat').value,'7');assert.equal(p.$('taskDate').disabled,true);
  p.$('taskRepeat').value='';p.$('taskRepeat').dispatchEvent(new p.w.Event('input'));assert.equal(p.$('taskDate').disabled,false);
 });
@@ -3221,6 +3221,7 @@ test('member video uploads use the server limit and refresh shared resources',as
  p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),false);
  assert.equal(p.$('resourcesUploadLabel').textContent,'Upload a video (40 MB max)');
+ assert.equal(p.$('resourcesUploadPanel').open,false);p.$('resourcesUploadPanel').open=true;
  assert.equal(p.$('resourcesFile').accept,'.mp4,.webm,.mov');
  const input=p.$('resourcesFile'),posts=()=>p.requests.filter(r=>r.options.method==='POST');
  Object.defineProperty(input,'files',{configurable:true,value:[{name:'big.mov',size:limit+1}]});
@@ -3234,6 +3235,7 @@ test('member video uploads use the server limit and refresh shared resources',as
  assert.equal(posts()[0].options.body,file);
  assert.equal(posts()[0].options.headers['X-Resource-Name'],'clip.mov');
  assert.equal(p.$('resourcesMessage').textContent,'Uploaded clip.mov.');
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.equal(p.requests.filter(r=>r.url==='/api/resources?scope=member'&&!r.options.method).length,2);
 });
 
@@ -5001,14 +5003,15 @@ test('volunteer opportunity location accepts typing without event autocomplete o
 });
 
 test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
- let manages=false;
+ let manages=false,reviewed=false;
  const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
   audience:'all',time_zone:'UTC',deadline:new Date(Date.now()+86400000).toISOString(),capacity:null,
-  review_status:'pending',creator_name:'Synthetic Member',revision:1};
+  review_status:'pending',creator_name:'Synthetic Member',revision:1,approval_required:true,make_assignment:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/opportunities'&&options?.method==='POST')return json({item:{id:item.id,review_status:'pending'}},201);
-  if(url==='/api/hub/opportunities')return json({items:[],submissions:[item],canManage:manages});
+  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return json({ok:true});}
+  if(url==='/api/hub/opportunities')return json({items:[],submissions:[reviewed?{...item,id:'43',title:'Another submission'}:item],canManage:manages});
   if(url==='/api/hub/opportunities/42')return json({item,canManage:manages});
  },{withHub:true});
  p.activate();
@@ -5017,6 +5020,7 @@ test('ordinary accounts can submit opportunities and only managers see review co
  const editor=content.querySelector('form[data-hub-form="activity"]');
  assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
  assert.match(content.textContent,/Your submissions/);
+ assert.equal(content.querySelector('.hub-submissions').open,false);
  assert.match(content.textContent,/Pending approval/);
  assert.equal(content.querySelector('[data-hub="signup"]'),null);
  editor.elements.title.value=item.title;
@@ -5028,10 +5032,14 @@ test('ordinary accounts can submit opportunities and only managers see review co
  assert.equal(content.querySelector('[data-hub="review-opportunity"]'),null);
  manages=true;
  content.querySelector('[data-hub="back"]').click();await turn();await turn();
+ content.querySelector('.hub-submissions').open=true;
  content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').textContent,'Approve and publish');
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').textContent,'Decline');
  assert.equal(content.querySelector('[data-hub="signup"]'),null);
+ const summary=content.querySelector('.hub-review-summary');assert.match(summary.textContent,/Audience/);assert.match(summary.textContent,/Require approval/);assert.match(summary.textContent,/Created on confirmation/);
+ content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();await turn();
+ assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);assert.match(p.$('hubStatus').textContent,/Opportunity published/);
 });
 
 test('real activity can be reported immediately without waiting for the session timer',async t=>{

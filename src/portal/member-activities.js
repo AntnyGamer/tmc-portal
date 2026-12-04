@@ -181,7 +181,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
-  a.make_assignment,a.published,a.event_tag,a.review_status,(SELECT name FROM people WHERE id=a.creator_id) AS creator_name,($3 OR a.audience='all' OR a.audience=$4) AS can_respond,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  a.make_assignment,a.published,a.event_tag,a.review_status,CASE WHEN a.kind='opportunity' THEN (SELECT name FROM people WHERE id=a.creator_id) END AS creator_name,($3 OR a.audience='all' OR a.audience=$4) AS can_respond,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
@@ -195,7 +195,9 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
    AND ($10 OR ($3 AND $8 AND a.archived_at IS NOT NULL) OR
     (COALESCE(a.ends_at,a.starts_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
-  ORDER BY CASE WHEN $10 THEN a.created_at END DESC,COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
+  ORDER BY CASE WHEN $10 AND a.review_status='pending' THEN 0 ELSE 1 END,
+   CASE WHEN $10 AND a.review_status='pending' THEN a.created_at END ASC,
+   CASE WHEN $10 THEN a.created_at END DESC,COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
  [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit, review]);
  return rows;
 }
@@ -275,12 +277,17 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const canManageItem=canManage(req.user,area);
    const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManageItem});
    if (!item) throw problem('This item is unavailable.', 404);
+   // A submitter can follow their decision notice, but cannot read later
+   // edits to an approved opportunity shared with a different audience.
+   if(kind==='opportunity'&&item.review_status==='approved'&&!item.can_respond)
+    return res.json({item:{id:item.id,kind,review_status:'approved',restricted:true},canManage:false});
    res.json({item,canManage:canManageItem});
   });
   app.post(base, ...(kind==='event'?manager:member), async (req, res) => {
    const values = activityInput(req.body || {}, kind);
    const item = await transaction(pool, req.user, async (db, actor) => {
     const reviewStatus=canManage(actor,area)?'approved':'pending';
+    if(reviewStatus==='pending'&&values[9]<=new Date())throw problem('The signup deadline must be in the future.');
     const {rows:[created]} = await db.query(`INSERT INTO hub_activities
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
       deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,review_status)
@@ -306,6 +313,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      throw problem('This submission changed. Reopen it before reviewing.',409);
     if(decision==='approved'&&new Date(item.deadline)<=new Date())throw problem('Update the signup deadline before approving.',409);
     await db.query('UPDATE hub_activities SET review_status=$2,revision=revision+1,updated_at=NOW() WHERE id=$1',[id,decision]);
+    await db.query(`UPDATE hub_notices SET read_at=COALESCE(read_at,NOW())
+     WHERE kind='opportunity' AND target_id=$1 AND reason='submission_pending'`,[id]);
     if(item.creator_id)await participationNotice(db,id,item.creator_id,'submission_'+decision,item.revision+1);
     await recordActivity(db,actor,'opportunity_updated',item.title,decision==='approved'?'Submission approved':'Submission declined');
    },area);
