@@ -199,7 +199,23 @@
   cardList($('hubPriorityAction'),upcoming);
  }
 
+ function renderApplicationCount(){
+  const badge=$('hubPendingApplications'),card=badge.closest('button');
+  const count=authenticated()&&state.admin?dashboard?.pendingApplicationCount:0;
+  const visible=Number.isSafeInteger(count)&&count>0;
+  badge.hidden=!visible;
+  badge.textContent=visible?String(count):'';
+  if(visible){
+   const label=count+' pending '+(count===1?'application':'applications');
+   badge.title=label;
+   card.setAttribute('aria-label','Membership applications, '+label+'. Review new applicants.');
+  }else{
+   badge.removeAttribute('title');
+   card.removeAttribute('aria-label');
+  }
+ }
  function renderDashboard() {
+  renderApplicationCount();
   if (!authenticated()) return;
   const greeting = state.personName?.trim().split(/\s+/)[0];
   const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
@@ -402,20 +418,20 @@
    input('ends_time','End time (optional)',endValue.slice(11),'type="time"'):
    input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
   const options=zoneOptions(timeZone,item?.starts_at || item?.deadline)+
-   input('capacity','Capacity (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   input('capacity','Maximum participants (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
    (event?occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
-    '<div class="hub-opportunity-options">'+check('approval_required','Require approval for signups',item?.approval_required)+
+    '<div class="hub-opportunity-options">'+check('approval_required','Review volunteer signups before confirming',item?.approval_required)+
     check('make_assignment','Create a personal assignment for each confirmed signup',item?.make_assignment)+'</div>');
   return form('activity',input('title','Title',item?.title,'maxlength="180" required')+
    textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
-   select('audience','Audience',audience,item?.audience)+select('mode','Participation',modes,item?.mode)+
+   select('audience','Who can see this in the portal?',audience,item?.audience)+select('mode','How to take part',modes,item?.mode)+
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
    input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
-    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details('More options',options)+
+    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details(event?'Time zone & participant limit':'Time zone, participant limit & signup options',options)+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
@@ -643,13 +659,13 @@
    (data.item.restricted?'<article id="hub-item-'+esc(data.item.id)+'" tabindex="-1" class="hub-entry"><p class="hub-state">Approved</p><p>Your opportunity was approved, but it is shared with a different audience.</p></article>':activityCard(data.item,true));
   const items=data.items;
   const editor=(!event||data.canManage)?details(event?'Create an event':data.canManage?'Post an opportunity':'Submit an opportunity',
-   (!event&&!data.canManage?'<p class="muted">Your opportunity needs approval before publishing.</p>':'')+activityEditor(null)):'';
+   (!event&&!data.canManage?'<p class="muted">Your submission must be approved before other members can see it.</p>':'')+activityEditor(null)):'';
   const submissions=!event&&!past&&data.submissions?.length?
    details((data.canManage?'Review submissions':'Your submissions')+' ('+data.submissions.length+(data.submissions.length===100?' shown':'')+')',
     data.submissions.map(item=>activityCard(item,false)).join(''),false,'hub-submissions'):'';
   const feedPath=event&&data.publicCalendar;
   const subscription=feedPath?details('Subscribe to our public events',`
-   <p class="muted">On a computer, paste the calendar URL into Google Calendar's From URL settings to sync it to your phone. Use the same URL in Apple Calendar, Outlook, or other calendar apps.</p>
+   <p class="muted">Copy the calendar URL below. On a computer, paste it into Google Calendar's From URL settings to sync it to your phone. You can also use the URL in Apple Calendar, Outlook, or other calendar apps.</p>
    <label class="hub-feed-label">Calendar subscription URL
     <input id="hubCalendarUrl" type="url" readonly value="${esc(new URL(feedPath,location.origin).href)}">
    </label>
@@ -975,14 +991,14 @@
     <output id="hubSetupCount" aria-live="polite">${setupProgress(completed)}</output>
     <progress id="hubSetupProgress" value="${completed}" max="${setupSteps.length}"></progress></div>
    <ul id="hubSetupChecklist" class="hub-setup-list">${checklist}</ul></div>
-   <section class="install-promo" aria-label="Portal tour"><strong>Interactive portal tour</strong>
+   <section class="install-promo" aria-label="Portal tour"><strong>Interactive portal tour</strong><p>Explore the main portal tools step by step.</p>
     <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
     <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
    </aside>
     ${details('Participation preferences',preferences)}
-   <p class="hub-setup-reminder muted">The dashboard shows this reminder for your first 30 days or until you finish the checklist.</p>
+   <p class="hub-setup-reminder muted">The dashboard reminder disappears after 30 days or when you finish the checklist.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
  }
@@ -1077,7 +1093,7 @@
   return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
    <div class="hub-invite-grid">
     <div class="hub-invite-methods">
-     <div class="hub-invite-link"><h4>Invite link</h4>${button('copy-link','Copy invite link','','','primary')}</div>
+     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Share this link so new applicants can use your referral code.</p>${button('copy-link','Copy invite link','','','primary')}</div>
      <div class="hub-invite-code"><h4>Referral code</h4><div class="hub-referral-code"><output class="hub-code" aria-label="Referral code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
       <p class="muted">New members can enter this code when activating their portal account.</p></div>
     </div>
@@ -1194,6 +1210,7 @@
    '<div data-rule-rows>'+r.items.map(ruleEditorRow).join('')+'</div>'+button('rule-add','Add rule')+
    textarea('closing','Closing text',r.closing,2000)+textarea('note','Note',r.note,1500)+
    check('requireAcknowledgment','Require members to acknowledge the rules again',false)+
+   '<p class="muted">Leave unchecked to keep members’ existing confirmations.</p>'+
    '<p class="hub-form-error error" role="status"></p>','Save rules'));
  }
  function memberRules() {
@@ -1251,7 +1268,7 @@
   const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   return applicationControls()+
-   (!data.canDecide?'<p class="muted">Approvals and rejections are currently unavailable.</p>':'')+
+   (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'');
@@ -1436,6 +1453,7 @@
   closeLocationSearch();
   revision++;taskRevision++;taskJumpRevision++;resourceJumpRevision++;highlightedAssignment=null;
   dashboard=null;dashboardPending=null;dashboardPerson=null;lastHash=null;dashboardCheckedAt=0;
+  renderApplicationCount();
   nextAssignment=null;requiredAnnouncement=null;$('hubPriority').hidden=true;
   pendingEventResponses.clear();
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
@@ -1536,6 +1554,7 @@
    if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
    const token=revision,version=sessionVersion;
    await request('portal-applications/'+id,'POST',{decision:value});
+   if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    if(fresh(token,version)&&state.admin){await open('applications');if(state.admin&&sessionVersion===version&&view==='applications'&&dialog.open&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);}
    return;
   }

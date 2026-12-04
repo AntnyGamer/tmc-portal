@@ -1343,7 +1343,7 @@ $('activationForm').addEventListener('submit',async event=>{
   screen(user.admin?'admin':'member');
   state.needsEmailPrompt=true;
   if(activationLanding())await openPortalTour(true);
-  else notice('Account activated.');
+  else notice('Account activated. Use your new password next time you sign in.');
   await reload();
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;$('activationBack').disabled=false;}
@@ -3105,7 +3105,7 @@ const tourSteps=[
  {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
- {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'Open an opportunity to see how to take part, or submit your own.'},
+ {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open tab shows available volunteer opportunities. Open one to see how to take part, or submit your own.'},
  {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and confirm you’ve read them when requested.'},
  {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find favorites and recently viewed files.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'View portal updates. Choose which email and device alerts you receive in Settings.'},

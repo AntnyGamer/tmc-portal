@@ -159,6 +159,33 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(Object.hasOwn(result.body,'canManageOpportunities'),false);
  });
 
+ await t.test('dashboard counts all pending applications only for administrators when review is available',async()=>{
+  const {rows}=await database.query(`INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+   SELECT ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,
+   'count-test-'||i||'@example.invalid','{}'::jsonb,
+   CASE WHEN i<=12 THEN 'pending' WHEN i=13 THEN 'unverified' WHEN i=14 THEN 'approved' ELSE 'blocked' END,
+   NOW()+INTERVAL '1 day' FROM generate_series(1,15) i RETURNING id`);
+  const previous={NODE_ENV:process.env.NODE_ENV,TMC_DEPLOYMENT_BRANCH:process.env.TMC_DEPLOYMENT_BRANCH,TMC_DEPLOYMENT_PREVIEW:process.env.TMC_DEPLOYMENT_PREVIEW};
+  try{
+   assert.equal(Object.hasOwn((await hub('dashboard','admin')).body,'pendingApplicationCount'),false);
+   Object.assign(process.env,{NODE_ENV:'production',TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'false'});
+   assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,12);
+   for(const account of ['member','peer','events','volunteer','membership','engagement']){
+    const result=await hub('dashboard',account);assert.equal(result.status,200);
+    assert.equal(Object.hasOwn(result.body,'pendingApplicationCount'),false);
+   }
+   await database.query("UPDATE membership_applications SET status='approved' WHERE id=$1",[rows[0].id]);
+   assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,11);
+   await database.query("UPDATE membership_applications SET status='blocked' WHERE status='pending' AND id=ANY($1::uuid[])",[rows.map(row=>row.id)]);
+   assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,0);
+   process.env.TMC_DEPLOYMENT_PREVIEW='true';
+   assert.equal(Object.hasOwn((await hub('dashboard','admin')).body,'pendingApplicationCount'),false);
+  }finally{
+   for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+   await database.query('DELETE FROM membership_applications WHERE id=ANY($1::uuid[])',[rows.map(row=>row.id)]);
+  }
+ });
+
  await t.test('member roster is restricted to membership managers and contains no private contact data',async()=>{
   assert.equal((await hub('roster')).status,401);
   for(const account of ['member','peer','events','volunteer','engagement'])

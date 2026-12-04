@@ -5,6 +5,7 @@ const {schema:engagementSchema, registerEngagement} = require('./member-engageme
 const {registerCalendar} = require('./member-calendar');
 const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
 const {problem, requiredId, transaction} = require('./member-hub-common');
+const {settings:membershipIntakeSettings} = require('./membership-intake');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
  CREATE TABLE IF NOT EXISTS hub_resource_shortcuts (
@@ -33,7 +34,7 @@ function registerMemberHub(app, dependencies) {
  app.get('/api/hub/dashboard', ...member, async (req,res) => {
   const user = req.user;
   const now = new Date();
-  const [events,opportunities,{rows:[onboarding]},recap] = await Promise.all([
+  const [events,opportunities,{rows:[onboarding]},recap,pendingApplicationCount] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
    listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
    pool.query(`WITH visit AS (
@@ -43,9 +44,13 @@ function registerMemberHub(app, dependencies) {
     AND COALESCE(cardinality(h.onboarding_steps),0)<$2,FALSE) AS show,
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length]),
-   pendingEventRecap(pool,user)
+   pendingEventRecap(pool,user),
+   user.level==='admin'&&membershipIntakeSettings().review
+    ? pool.query("SELECT count(*)::int AS count FROM membership_applications WHERE status='pending'").then(({rows:[row]})=>row.count)
+    : null
   ]);
-  res.json({events,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0});
+  res.json({events,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
+   ...(pendingApplicationCount!==null?{pendingApplicationCount}:{})});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);

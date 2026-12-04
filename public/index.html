@@ -11,10 +11,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.67259a391c6b.css">
- <script defer src="/assets/app.892ab6b382ca.js"></script>
+ <link rel="stylesheet" href="/assets/style.8408bb6899fe.css">
+ <script defer src="/assets/app.1e710b1c0a57.js"></script>
  <script defer src="/content-features.js?v=f34cc3e3f18d"></script>
- <script defer src="/member-hub.js?v=a4eb5d9b7071"></script>
+ <script defer src="/member-hub.js?v=ca341af71431"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -42,10 +42,11 @@
    <h1 id="identityHeading">Personal sign-in</h1>
    <label for="signInFullName">Full name</label>
    <div class="sign-in-name-field">
-    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" required>
+    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" aria-describedby="signInNameHelp" required>
     <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
     <div id="signInSuggestions" class="sign-in-suggestions hidden" role="listbox" aria-label="Matching names"></div>
    </div>
+   <p id="signInNameHelp" class="muted name-help">If your name appears in the suggestions, choose your account.</p>
    <p id="memberError" class="error" role="alert"></p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
@@ -64,7 +65,7 @@
  <main id="activation" class="center-screen hidden">
   <form id="activationForm" class="login-card">
    <h1>Activate your account</h1>
-   <p class="muted">Your password must be 8–128 characters.</p>
+   <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
    <p id="activationName" class="activation-person"></p>
    <div id="activationTypedFields" class="login-typed-fields hidden">
     <label for="activationFullName">Full name</label>
@@ -147,7 +148,7 @@
      <button type="button" class="small-btn hub-card-button" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">Membership card</button>
     </div>
     <div id="membershipManagementShortcuts" class="hub-tool-grid" role="group" aria-label="Membership management" hidden>
-        <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Membership applications</strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+        <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Membership applications <span id="hubPendingApplications" class="hub-application-count" aria-hidden="true" hidden></span></strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
         <button type="button" class="text-btn hub-tool-card" data-hub="roster" data-roster-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Member roster</strong><small>View member records</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
     </div>
     <section id="hubPriority" class="hub-panel hub-priority" aria-labelledby="hubPriorityTitle" hidden>

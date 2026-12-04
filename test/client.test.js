@@ -2480,16 +2480,16 @@ test('member hub refreshes its dashboard on the existing notification poll after
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard'){
    calls++;
-   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:start}],opportunities:[]});
+   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:start}],opportunities:[],pendingApplicationCount:calls===1?12:13});
   }
  },{withHub:true});
  p.w.Date.now=()=>clock;
  p.activate();await turn();await turn();
- assert.equal(calls,1);
+ assert.equal(calls,1);assert.equal(p.$('hubPendingApplications').textContent,'12');
  clock+=30000;await p.client.refreshNotifications({force:true});await turn();
  assert.equal(calls,1);
  clock+=31000;await p.client.refreshNotifications({force:true});await turn();
- assert.equal(calls,2);
+ assert.equal(calls,2);assert.equal(p.$('hubPendingApplications').textContent,'13');
  assert.match(p.$('hubEvents').textContent,/New event/);
  const row=p.$('hubEvents').querySelector('.hub-dashboard-row');
  assert.match(row.querySelector('.hub-event-urgent').textContent,/Starts in 29m/);
@@ -2567,7 +2567,7 @@ test('Getting started saves checklist progress independently of participation pr
  const recognition=preferences.querySelector('input[name="recognition_enabled"]');
  assert.equal(recognition.type,'checkbox');
  assert.match(recognition.nextElementSibling.textContent,/Show anniversary and contribution recognition/);
- assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days/);
+ assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/after 30 days or when you finish the checklist/);
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="dismiss"]').textContent,'Hide setup reminder');
  const resourcesCheckbox=p.w.document.querySelector('[data-onboarding-step="resources"]');
  resourcesCheckbox.click();await turn();await turn();
@@ -4467,7 +4467,7 @@ test('event creation works through the real form button and shows errors next to
  editor.elements.location.value=item.location;
  const capacity=editor.elements.capacity,more=capacity.closest('details');
  more.open=false;capacity.value='0';submit.click();
- assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Capacity/);
+ assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Maximum participants/);
  capacity.value='';more.open=false;
  assert.equal(editor.checkValidity(),true);
  submit.click();await turn();
@@ -5048,6 +5048,13 @@ test('ordinary accounts can submit opportunities and only managers see review co
  const content=p.$('hubDialogContent');
  const editor=content.querySelector('form[data-hub-form="activity"]');
  assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
+ assert.match(content.textContent,/Your submission must be approved before other members can see it/);
+ assert.match(editor.textContent,/Who can see this in the portal/);
+ const advanced=editor.elements.approval_required.closest('details');
+ assert.equal(advanced.open,false);
+ assert.match(advanced.querySelector('summary').textContent,/signup options/);
+ assert.match(advanced.textContent,/Maximum participants/);
+ assert.match(advanced.textContent,/Review volunteer signups before confirming/);
  assert.match(content.textContent,/Your submissions/);
  assert.equal(content.querySelector('.hub-submissions').open,false);
  assert.match(content.textContent,/Pending approval/);
@@ -5099,10 +5106,14 @@ test('application review is admin-only, escapes application text and clears it o
  const id='11111111-1111-4111-8111-111111111111';
  let pending=true;
  const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:pending?1:0});
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
- p.activate();
+ p.activate();await turn();await turn();
+ const badge=p.$('hubPendingApplications'),card=badge.closest('button');
+ assert.equal(badge.hidden,false);assert.equal(badge.textContent,'1');
+ assert.match(card.getAttribute('aria-label'),/1 pending application\./);
  const nav=p.w.document.querySelector('[data-page-link="applications"]');
  assert.equal(nav.hidden,false);
  nav.click();await turn();await turn();
@@ -5115,18 +5126,22 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.w.location.pathname,'/applications');
  p.w.confirm=()=>false;
  content.querySelector('[data-value="approve"]').click();await turn();
- assert.equal(pending,true);
+ assert.equal(pending,true);assert.equal(badge.textContent,'1');
  let expire;const originalTimer=p.w.setTimeout.bind(p.w);p.w.setTimeout=(fn,ms)=>ms===5000?(expire=fn,123456):originalTimer(fn,ms);
  p.w.confirm=()=>true;
  content.querySelector('[data-value="approve"]').click();await turn();await turn();await turn();
- assert.equal(pending,false);
+ assert.equal(pending,false);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');assert.equal(card.hasAttribute('aria-label'),false);
  assert.match(content.textContent,/No pending membership applications/);
  assert.equal(p.$('hubStatus').textContent,'Application approved.');assert.equal(typeof expire,'function');expire();assert.equal(p.$('hubStatus').textContent,'');
- p.client.screen('locked');
+ pending=true;
+ p.w.TMCHub.refreshChecklist();await turn();await turn();
+ assert.equal(badge.textContent,'1');
+ p.client.screen('locked');assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  assert.equal(content.textContent,'');
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
  p.client.screen('member');
- assert.equal(nav.hidden,true);
+ await turn();await turn();
+ assert.equal(nav.hidden,true);assert.equal(card.hidden,true);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/portal-applications').length,previous);
