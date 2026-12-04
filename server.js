@@ -598,7 +598,7 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
  if(name){
   const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
-  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your password and account number, or select your account from the name list.'});
+  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password, or choose your account from the matching names.'});
  }else if(!eligible){
   return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
  }else if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
@@ -880,7 +880,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   return rows[0];
  };
  const person=await withTransaction(pool,activate);
- if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also select your account from the name list.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
+ if(!person)return res.status(401).json({error:name?'Check your name, account number if needed, and activation code. You can also go back and choose your account from the matching names.':'This activation code is invalid or expired. Ask an administrator for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
