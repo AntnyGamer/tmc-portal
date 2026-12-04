@@ -633,23 +633,23 @@ function nameDistance(a,b,limit){
  }
  return previous[b.length]<=limit?previous[b.length]:Infinity;
 }
-function nameMatchScore(query,name){
+function nameMatchScore(query,name,tokens=query.split(' ')){
  if(name===query)return 0;
  if(name.startsWith(query))return 1;
  if(name.includes(query))return 2;
- if(query.split(' ').every(token=>name.includes(token)))return 3;
+ if(tokens.every(token=>name.includes(token)))return 3;
  if(query.length<3)return Infinity;
  const limit=query.length>=6?2:1;
- const words=name.split(' ');
  const distance=Math.min(nameDistance(query,name,limit),nameDistance(query,name.slice(0,query.length),limit),
-  ...(!query.includes(' ')?words.map(word=>Math.min(nameDistance(query,word,limit),nameDistance(query,word.slice(0,query.length),limit))):[]));
+  ...(tokens.length===1?name.split(' ').map(word=>Math.min(nameDistance(query,word,limit),nameDistance(query,word.slice(0,query.length),limit))):[]));
  return Number.isFinite(distance)?4+distance:Infinity;
 }
 function renderSignInSuggestions(){
  closeSignInSuggestions();
  const input=$('signInFullName'),query=personSearchText(input.value);
  if(!query||input.disabled||state.stage!=='identity'||document.activeElement!==input)return;
- signInMatches=signInPeople.map(person=>({person,score:nameMatchScore(query,searchablePersonName(person))}))
+ const tokens=query.split(' ');
+ signInMatches=signInPeople.map(person=>({person,score:nameMatchScore(query,searchablePersonName(person),tokens)}))
   .filter(match=>Number.isFinite(match.score)).sort((a,b)=>a.score-b.score)
   .filter((match,i)=>i<8||match.score===0).map(match=>match.person);
  if(!signInMatches.length)return;

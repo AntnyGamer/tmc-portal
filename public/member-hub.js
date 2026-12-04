@@ -1642,14 +1642,14 @@
 
  content.addEventListener('input',event=>{
   if(view==='roster'&&event.target.name==='rosterSearch'){
-   const query=personSearchText(event.target.value);
+   const query=personSearchText(event.target.value),tokens=query.split(' ');
    let count=0,total=0;
    for(const group of content.querySelectorAll('[data-roster-group]')){
     let visible=0;
     for(const row of group.querySelectorAll('[data-roster-member]')){
      const name=row.querySelector('.hub-roster-name');
      const hidden=Boolean(query)&&!personSearchText(name.textContent).includes(query)&&
-      nameMatchScore(query,personSearchText(name.firstElementChild.textContent))===Infinity;
+      nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)===Infinity;
      if(row.hidden!==hidden)row.hidden=hidden;
      total++;
      if(!hidden)visible++;
