@@ -1206,7 +1206,7 @@ test('one-time task date and time round-trip through local controls to an absolu
 test('a time without a date is rejected before sending a task',async t=>{
  const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
  const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();
- assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
+ assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.$('taskExtras').open,true);assert.equal(p.w.document.activeElement,p.$('taskDate'));assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
 });
 
 test('notification text is escaped, new completions are announced, and read status is refreshed',async t=>{
@@ -5079,8 +5079,36 @@ test('ordinary accounts can submit opportunities and only managers see review co
  const summary=content.querySelector('.hub-review-summary');assert.match(summary.textContent,/Audience/);assert.match(summary.textContent,/Require approval/);assert.match(summary.textContent,/Created on confirmation/);
  content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').disabled,true);
+ assert.equal(content.querySelector('form[data-hub-form="activity"] button[type="submit"]').disabled,true);
  finishReview(json({ok:true}));await turn();await turn();
  assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);assert.match(p.$('hubStatus').textContent,/Opportunity published/);
+});
+
+test('opportunity review refreshes the dashboard after navigating away without reopening the old page',async t=>{
+ let finishReview,reviewed=false,notifications=0;
+ const item={id:'42',kind:'opportunity',title:'Community event',description:'Pack supplies.',mode:'remote',audience:'all',time_zone:'UTC',
+  deadline:new Date(Date.now()+86400000).toISOString(),capacity:5,taken:0,review_status:'pending',revision:1};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:reviewed?[{...item,review_status:'approved'}]:[]});
+  if(url==='/api/hub/opportunities')return json({items:[],submissions:[item],canManage:true});
+  if(url==='/api/hub/opportunities/42')return json({item,canManage:true});
+  if(url==='/api/hub/opportunities/42/review'&&options.method==='PATCH')return new Promise(resolve=>{finishReview=()=>{reviewed=true;resolve(json({ok:true}));};});
+  if(url==='/api/notifications'){notifications++;return json({notifications:[],unread_count:0,hub_unread:0});}
+  if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.doesNotMatch(content.querySelector('.hub-submissions').textContent,/places left/);
+ content.querySelector('.hub-submissions').open=true;
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();
+ p.w.document.querySelector('[data-page-link="socials"]').click();await turn();await turn();
+ const before=notifications;
+ finishReview();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');assert.match(content.textContent,/Discord/);
+ assert.match(p.$('hubVolunteer').textContent,/Community event/);
+ assert.ok(notifications>before);
 });
 
 test('real activity can be reported immediately without waiting for the session timer',async t=>{
@@ -5145,6 +5173,27 @@ test('application review is admin-only, escapes application text and clears it o
  const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/portal-applications').length,previous);
+});
+
+test('application decisions and pagination cannot overlap and failed decisions restore controls',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let finish,decisions=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:11});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextOffset:10});
+  if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){decisions++;return new Promise(resolve=>{finish=resolve;});}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.w.document.querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),approve=content.querySelector('[data-value="approve"]'),reject=content.querySelector('[data-value="block"]'),more=content.querySelector('[data-hub="applications-next"]'),refresh=content.querySelector('[data-hub="applications"]');
+ p.w.confirm=()=>true;approve.click();await turn();
+ for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,true);
+ reject.click();more.click();refresh.click();await turn();
+ assert.equal(decisions,1);
+ assert.equal(p.requests.filter(r=>r.url.includes('portal-applications?')).length,0);
+ finish(json({error:'Try again.'},503));await turn();await turn();
+ assert.match(p.$('hubStatus').textContent,/Try again/);
+ for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,false);
 });
 
 test('a failed application request shows errors only in the view that started it',async t=>{

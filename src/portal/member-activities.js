@@ -246,7 +246,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
-    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{submissions:await listActivities(pool,req.user,kind,{review:true})})});
+    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{submissions:past==='1'?[]:await listActivities(pool,req.user,kind,{review:true})})});
   });
   if (kind==='event') app.get(base+'/:id/recap-photo',...manager,async(req,res)=>{
    const id=requiredId(req.params.id,safeId);

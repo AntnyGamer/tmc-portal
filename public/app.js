@@ -464,7 +464,7 @@ function clearPrivateData(){
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
- $('resourcesUploadPanel').open=false;$('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
+ resetResourceUpload();$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
  window.TMCContent?.onLock();
  window.TMCHub?.clear();
  Object.assign(donations,{page:null,requested:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
@@ -2777,7 +2777,7 @@ $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
 $('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
  let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
- if(!$('taskRepeat').value&&time){if(!date)throw Error('Choose a date for the deadline.');const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time)throw Error('Choose a valid local date and time.');dueAt=local.toISOString();}
+ if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
  await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
 $('progressForm').addEventListener('submit',async e=>{
  e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';

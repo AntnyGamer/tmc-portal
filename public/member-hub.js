@@ -203,8 +203,10 @@
   const badge=$('hubPendingApplications'),card=badge.closest('button');
   const count=authenticated()&&state.admin?dashboard?.pendingApplicationCount:0;
   const visible=Number.isSafeInteger(count)&&count>0;
+  const text=visible?String(count):'';
+  if(badge.textContent===text)return;
   badge.hidden=!visible;
-  badge.textContent=visible?String(count):'';
+  badge.textContent=text;
   if(visible){
    const label=count+' pending '+(count===1?'application':'applications');
    badge.title=label;
@@ -723,7 +725,7 @@
   const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||+new Date(time)<=Date.now();
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
-  const seats=item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
+  const seats=review||item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responsePending=pendingEventResponses.has(item.id)?' aria-disabled="true"':'';
   const responses=closed?'':event?
    '<fieldset class="hub-event-response"><legend>RSVP</legend><div class="hub-tools hub-response-tools">'+
@@ -1635,12 +1637,8 @@
   const token=revision,version=sessionVersion,section=view,focus=focused;
   if (code==='signup') await request(section+'/'+id+'/response','POST',{response:value});
   else if (code==='archive') await request(section+'/'+id,'DELETE');
-  else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id){
-   const other=[...target.parentElement.querySelectorAll('[data-hub="review-opportunity"]')].filter(button=>button!==target&&!button.disabled);
-   for(const button of other)button.disabled=true;
-   try{await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});}
-   finally{for(const button of other)button.disabled=false;}
-  }
+  else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id)
+   await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});
   else if (code==='attendance'||code==='decision') {
    const [activity,person]=id.split('/');
    await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});
@@ -1661,15 +1659,19 @@
   else if (code==='referral-review') await request('recruitment/referrals/'+id,'PATCH',{status:value});
   else if (code==='reward-referral') await request('recruitment/referrals/'+id+'/reward','POST');
   else return;
-  if (!fresh(token,version)) return;
-  void refreshDashboard(true);
-  if (code==='signup') void reload({background:true}).catch(()=>{});
-  if(code==='review-opportunity'){
+  if(version===sessionVersion&&code==='review-opportunity'){
+   void refreshDashboard(true);
+   invalidateNoticeList();
    void refreshNotifications({force:true});
+  }
+  if (!fresh(token,version)) return;
+  if(code==='review-opportunity'){
    await open('opportunities','',false,true);
    if(fresh(token+1,version)&&!$('hubStatus').textContent)status(value==='approved'?'Opportunity published.':'Submission declined.');
    return;
   }
+  void refreshDashboard(true);
+  if (code==='signup') void reload({background:true}).catch(()=>{});
   await open(section,code==='archive'?'':focus,true);
  }
 
@@ -1831,18 +1833,28 @@
   element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
  },true);
 
+ function temporarilyDisable(buttons){
+  const enabled=[...buttons].filter(button=>!button.disabled);
+  for(const button of enabled)button.disabled=true;
+  return ()=>{for(const button of enabled)if(button.isConnected)button.disabled=false;};
+ }
+ const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"]';
+ const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
-  const disable=target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(target.dataset.hub);
-  if(disable)target.disabled=true;
+  const code=target.dataset.hub;
+  const buttons=content.contains(target)&&['application-decision','applications-next'].includes(code)?content.querySelectorAll(applicationActions):
+   content.contains(target)&&code==='review-opportunity'?content.querySelectorAll(reviewActions+',form[data-hub-form="activity"] button[type="submit"]'):
+   target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(code)?[target]:[];
+  const restore=temporarilyDisable(buttons);
   try { await action(target.dataset,target); }
   catch(error) {
    if (version!==sessionVersion || (viewRevision!==null&&viewRevision!==revision)) return;
    if (dialog.open) status(error.message);else notice(error.message);
-  } finally { if (disable&&target.isConnected) target.disabled=false; }
+  } finally { restore(); }
  });
 
  content.addEventListener('submit',async event=>{
@@ -1857,6 +1869,7 @@
   const fields=new FormData(element),body=Object.fromEntries(fields);
   const checked=name=>fields.has(name);
   const mode=element.dataset.hubForm;
+  const restoreReview=temporarilyDisable(mode==='activity'&&section==='opportunities'&&id?content.querySelectorAll(reviewActions):[]);
   const errorField=element.querySelector('.hub-form-error');
   const originalLabel=target?.textContent;
   if(errorField)errorField.textContent='';
@@ -1936,7 +1949,7 @@
     if(errorField)errorField.textContent=error.message;else status(error.message);
    }
   }
-  finally { if (target?.isConnected) {target.disabled=false;if(mode==='activity')target.textContent=originalLabel;} }
+  finally { restoreReview();if (target?.isConnected) {target.disabled=false;if(mode==='activity')target.textContent=originalLabel;} }
  });
 
  $('notificationsButton').addEventListener('click',()=>{

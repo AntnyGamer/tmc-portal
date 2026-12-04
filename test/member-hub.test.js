@@ -580,6 +580,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const author=await hub('opportunities','member');
   assert.ok(author.body.submissions.some(item=>item.id===id&&item.review_status==='pending'));
   assert.ok(!author.body.items.some(item=>item.id===id));
+  assert.deepEqual((await hub('opportunities?past=1&archived=1','member')).body.submissions,[]);
   const reviewer=await hub('opportunities','volunteer');
   assert.ok(reviewer.body.submissions.some(item=>item.id===id&&item.creator_name==='Member A'));
   assert.ok(!reviewer.body.items.some(item=>item.id===id));
