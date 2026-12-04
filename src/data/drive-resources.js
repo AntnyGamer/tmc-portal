@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
-const {Readable}=require('node:stream');
+const {Readable,addAbortSignal}=require('node:stream');
+const {MAX_PDF_BYTES}=require('./pdf-thumbnail');
 const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
 const {MEMBER_UPLOAD_BYTES,LEADERSHIP_UPLOAD_BYTES,checkUploadSize}=require('./resource-upload');
@@ -17,6 +18,7 @@ const MULTIPART_BYTES=5*1024*1024;
 const UPLOAD_CHUNK_BYTES=4*1024*1024;
 const MAX_THUMBNAIL_BYTES=2*1024*1024;
 const MAX_ORIGINAL_THUMBNAIL_BYTES=25*1024*1024;
+let localPdfThumbnailRunning=false;
 const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
 const MIME_BY_EXT=Object.freeze({
  '.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime',
@@ -86,7 +88,7 @@ function safeFile(file){
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
 }
-function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache}={}){
+function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache,pdfThumbnail}={}){
  const validFolder=validId(folderId);
  let connected=null;
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
@@ -117,6 +119,11 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    connected=null;
    throw driveConnectionFailure(error);
   }
+ }
+ function visibleFile(file){
+  const safe=safeFile(file);
+  if(safe&&pdfThumbnail&&safe.mimeType==='application/pdf'&&safe.size>0&&safe.size<=MAX_PDF_BYTES)safe.hasThumbnail=true;
+  return safe;
  }
  async function checkAccess(){
   const {data}=await request({method:'GET',url:API+'/'+encodeURIComponent(folderId),timeout:5000,params:{
@@ -163,7 +170,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const files=[];
   for(const file of data.files){
    if(reservedName(file?.name))continue;
-   const safe=safeFile(file);
+   const safe=visibleFile(file);
    if(safe)files.push(safe);
   }
   return {files,path,nextPageToken:data.nextPageToken||null};
@@ -236,14 +243,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   return data;
  }
  async function lookup(id){
-  return safeFile(await checkedMetadata(id));
+  return visibleFile(await checkedMetadata(id));
  }
  async function locate(id,paths=new Map()){
   const data=await readMetadata(id);
   if(data.mimeType===FOLDER_MIME)throw failure('Resource not found.',404);
   const parent=data.parents[0];
   if(!paths.has(parent))paths.set(parent,folderPath(parent));
-  return {file:safeFile(data),path:await paths.get(parent)};
+  return {file:visibleFile(data),path:await paths.get(parent)};
  }
  // Query only the requested assets, sharing pagination and validation for
  // single-asset and combined lookups. Never treat a partial listing as absence.
@@ -411,10 +418,10 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   // may grant access to a private file; proxy only verified Google URLs.
   const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
   const key=meta.version?folderId+':thumbnail:'+id+':'+meta.version:null;
-  const loader=()=>loadThumbnail(meta);
-  return previewCache?previewCache.load(key,loader,{thumbnail:true,warm}):warm?null:loader();
+  const loader=()=>loadThumbnail(meta,{warm});
+  return previewCache?previewCache.load(key,loader,{thumbnail:meta.mimeType!=='application/pdf',warm}):warm?null:loader();
  }
- async function loadThumbnail(meta){
+ async function loadThumbnail(meta,{warm=false}={}){
   const id=meta.id;
   // Drive can report hasThumbnail without exposing a usable thumbnailLink.
   // For raster images, serve the verified file itself as a last resort,
@@ -422,6 +429,25 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
   const video=isVideo(meta),size=Number(meta.size);
   const original=async()=>{
+   if(pdfThumbnail&&meta.mimeType==='application/pdf'&&size>0&&size<=MAX_PDF_BYTES){
+    // Bound the download as well as the converter, including interactive
+    // requests that bypass a busy preview cache.
+    if(localPdfThumbnailRunning)throw failure('Thumbnail is unavailable.',404);
+    localPdfThumbnailRunning=true;
+    try{
+     const file=safeFile(meta),key=meta.version?folderId+':preview:'+id+':'+meta.version:null;
+     const pdf=previewCache?await previewCache.load(key,()=>loadDownload(file,true),{background:warm}):await loadDownload(file,true);
+     const chunks=[];let length=0;
+     for await(const chunk of addAbortSignal(AbortSignal.timeout(30_000),pdf.stream)){
+      length+=chunk.length;
+      if(length>MAX_PDF_BYTES)throw failure('Thumbnail is unavailable.',404);
+      chunks.push(chunk);
+     }
+     const bytes=await pdfThumbnail(Buffer.concat(chunks));
+     if(!bytes)throw failure('Thumbnail is unavailable.',404);
+     return {stream:Readable.from([bytes]),mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES};
+    }finally{localPdfThumbnailRunning=false;}
+   }
    if(video){
     const [poster]=await findVideoAssets(meta,['jpg']);
     if(!poster||poster.size>MAX_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
@@ -488,13 +514,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    result=await request({method:'GET',url:url.href,responseType:'stream',
     redirect:'error',maxRedirects:0,timeout:10_000});
   }catch(error){
-   if(image||video)return original();
+   if(image||video||(pdfThumbnail&&meta.mimeType==='application/pdf'))return original();
    throw error;
   }
   const type=String(responseHeader(result,'content-type')||'').split(';')[0].toLowerCase();
   if(!['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
    await discard(result.data);
-   if(image||video)return original();
+   if(image||video||(pdfThumbnail&&meta.mimeType==='application/pdf'))return original();
    throw failure('Thumbnail is unavailable.',404);
   }
   return {stream:result.data,mimeType:type,maxBytes:MAX_THUMBNAIL_BYTES};
@@ -528,8 +554,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!meta.version||meta.mimeType===FOLDER_MIME)return;
   if(NATIVE_TYPES.has(meta.mimeType)||(meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=8*1024**2))
    await previewCache.load(folderId+':preview:'+id+':'+meta.version,()=>loadDownload(safeFile(meta),true),{warm:true});
-  if(meta.hasThumbnail||meta.thumbnailLink||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
-   await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta),{thumbnail:true,warm:true});
+  if(meta.hasThumbnail||meta.thumbnailLink||(pdfThumbnail&&meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=MAX_PDF_BYTES)||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
+   await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta,{warm:true}),{thumbnail:meta.mimeType!=='application/pdf',warm:true});
  }
  async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
   const metadata=resourceUploadMetadata(name,videoOnly);

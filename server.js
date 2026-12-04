@@ -22,6 +22,7 @@ const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
+const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
 const {releaseCommit}=require('./src/portal/deployment-env');
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
@@ -88,8 +89,8 @@ const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEET
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 const resourcePreviewCache=createPreviewCache();
 const resourceDrives=Object.freeze({
- member:createResourceDrive({previewCache:resourcePreviewCache,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:createResourceDrive({previewCache:resourcePreviewCache,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:createResourceDrive({previewCache:resourcePreviewCache,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({previewCache:resourcePreviewCache,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -1713,7 +1714,7 @@ if(require.main===module)initDb().then(()=>{
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
- const warmCursor=new Map();
+ const warmCursor=new Map(),warmChecked=new Map();
  let uploadWarmRunning=false;
  async function warmUploads(){
   if(uploadWarmRunning||stopping||!newResourcePreviews.size)return;
@@ -1731,9 +1732,12 @@ if(require.main===module)initDb().then(()=>{
    AND file_id>$2 ORDER BY file_id LIMIT 8`,[scope,warmCursor.get(scope)||'']);
   for(const row of rows){
    if(stopping)break;
-   try{await drive.warmPreview(row.file_id);}
-   catch(error){if(error.status!==404)console.error('Background resource preview failed:',error.code||error.name);}
    warmCursor.set(scope,row.file_id);
+   const key=scope+':'+row.file_id,now=Date.now();
+   if(now-(warmChecked.get(key)||0)<20*60_000)continue;
+   try{await drive.warmPreview(row.file_id);warmChecked.delete(key);warmChecked.set(key,now);}
+   catch(error){if(error.status!==404)console.error('Background resource preview failed:',error.code||error.name);}
+   while(warmChecked.size>4096)warmChecked.delete(warmChecked.keys().next().value);
   }
   if(rows.length<8)warmCursor.delete(scope);
  }

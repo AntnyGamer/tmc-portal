@@ -60,7 +60,10 @@ async function queueDeadlineReminders(database,personId=null){
  ), added AS (
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
   SELECT due.id,due.person_id,due.name,due.title,'reminder',due.deadline::text||':'||due.person_id::text
-  FROM due ORDER BY due.id
+  FROM due WHERE NOT EXISTS (SELECT 1 FROM task_notifications existing
+   WHERE existing.task_id=due.id AND existing.kind='reminder'
+    AND existing.reminder_key=due.deadline::text||':'||due.person_id::text)
+  ORDER BY due.id
   ON CONFLICT DO NOTHING RETURNING id,actor_id
  ) INSERT INTO notification_recipients(notification_id,person_id)
  SELECT id,actor_id FROM added`,personId===null?[]:[personId]);

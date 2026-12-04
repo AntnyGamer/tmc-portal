@@ -15,7 +15,7 @@ function optimizeImage(bytes,type){
    '-protocol_whitelist','pipe','-max_pixels','25000000','-threads','1','-f','image2pipe','-c:v',codec,'-i','pipe:0',
    '-filter_threads','1','-vf','scale=w=min(iw\\,480):h=min(ih\\,480):force_original_aspect_ratio=decrease',
    '-frames:v','1','-c:v','libwebp','-quality','86','-threads','1','-f','webp','pipe:1'],
-   {stdio:['pipe','pipe','ignore'],signal:AbortSignal.timeout(8000),killSignal:'SIGKILL'});
+   {env:{PATH:process.env.PATH,LANG:'C'},stdio:['pipe','pipe','ignore'],signal:AbortSignal.timeout(8000),killSignal:'SIGKILL'});
   let failed=false,size=0;
   const chunks=[];
   child.on('error',()=>{failed=true;});
@@ -41,21 +41,25 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
   if(entry){retained-=entry.bytes.length;items.delete(key);}
  }
  function result(entry){return {...entry,stream:Readable.from([entry.bytes]),maxBytes:entry.bytes.length};}
- async function load(key,loader,{thumbnail=false,warm=false}={}){
+ async function load(key,loader,{thumbnail=false,warm=false,background=warm}={}){
   if(!key)return warm?null:loader();
+  const timestamp=now();
+  for(const [id,entry] of items)if(entry.expires<=timestamp)remove(id);
   const cached=items.get(key);
   if(cached&&cached.expires>now()){
-   items.delete(key);items.set(key,cached);
+   if(!background){cached.warm=false;items.delete(key);items.set(key,cached);}
    return warm?null:result(cached);
   }
   remove(key);
   if(pending.has(key)){
    const entry=await pending.get(key);
+   if(!background&&items.get(key)===entry){entry.warm=false;items.delete(key);items.set(key,entry);}
    return warm?null:result(entry);
   }
   // Interactive requests retain their existing streaming fallback when the
   // background workers are busy. Background warming never joins an unbounded queue.
   if(pending.size>=maxConcurrent)return warm?null:loader();
+  if(background&&(retained>=maxBytes||items.size>=maxEntries)&&![...items.values()].some(entry=>entry.warm))return warm?null:loader();
   const task=(async()=>{
    const file=await loader();
    const chunks=[];let length=0;
@@ -70,10 +74,15 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
     const optimized=await optimize(bytes,mimeType).catch(()=>null);
     if(optimized){bytes=optimized.bytes;mimeType=optimized.mimeType;}
    }
-   const entry={bytes,mimeType,name:file.name,expires:now()+ttlMs};
+   const entry={bytes,mimeType,name:file.name,expires:now()+ttlMs,warm:background};
    if(bytes.length<=8*MB&&bytes.length<=maxBytes){
-    while(items.size&&(retained+bytes.length>maxBytes||items.size>=maxEntries))remove(items.keys().next().value);
-    if(maxEntries>0){items.set(key,entry);retained+=bytes.length;}
+    while(items.size&&(retained+bytes.length>maxBytes||items.size>=maxEntries)){
+     const disposable=[...items].find(([,item])=>item.warm)?.[0];
+     if(disposable!==undefined)remove(disposable);
+     else if(!background)remove(items.keys().next().value);
+     else break;
+    }
+    if(items.size<maxEntries&&retained+bytes.length<=maxBytes){items.set(key,entry);retained+=bytes.length;}
    }
    return entry;
   })();

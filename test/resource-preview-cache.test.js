@@ -70,3 +70,64 @@ test('real image optimization generates smaller WebP thumbnails while preserving
  assert.ok(raw[3]>100&&raw[3]<150,'alpha must survive the thumbnail conversion');
  assert.equal(await optimizeImage(Buffer.from('invalid image'),'image/png'),null);
 });
+
+test('background warming cannot evict previews actively used by members',async()=>{
+ const cache=createPreviewCache({maxEntries:2,maxBytes:8});
+ let calls=0;
+ const load=(key,warm=false)=>cache.load(key,async()=>{calls++;return source(key);},{warm});
+ await load('aaa');await load('bbb');
+ await load('ccc',true);
+ assert.equal(calls,2,'do not fetch a background resource when all capacity is occupied by interactive previews');
+ await load('aaa');await load('bbb');
+ assert.equal(calls,2);
+});
+
+test('PDFs without Drive thumbnails can use generated first pages without duplicating the PDF download',async()=>{
+ const root='testFolder00001',id='resourceFile001';
+ let downloads=0,renders=0;
+ const drive=createResourceDrive({folderId:root,previewCache:createPreviewCache(),pdfThumbnail:async bytes=>{
+  renders++;assert.equal(bytes.toString(),'%PDF-1.4 test');return Buffer.from([255,216,255,217]);
+ },request:async opts=>{
+  if(opts.params?.alt==='media'){downloads++;return {data:Readable.from([Buffer.from('%PDF-1.4 test')])};}
+  const file={id,name:'handbook.pdf',mimeType:'application/pdf',size:13,parents:[root],version:'1'};
+  return {data:opts.params?.q?{files:[file]}:file};
+ }});
+ const listing=await drive.browse();
+ assert.equal(listing.files[0].hasThumbnail,true);
+ await drive.warmPreview(id);
+ const first=await drive.thumbnail(id);
+ assert.equal(first.mimeType,'image/jpeg');
+ assert.deepEqual(await read(first),Buffer.from([255,216,255,217]));
+ assert.equal(downloads,1);assert.equal(renders,1);
+ assert.equal((await read(await drive.download(id,{preview:true}))).toString(),'%PDF-1.4 test');
+ assert.equal(downloads,1);
+});
+
+test('real PDF thumbnail rendering creates a bounded image and rejects non-PDF input',async t=>{
+ const {available,renderPdfThumbnail}=require('../src/data/pdf-thumbnail');
+ if(!available){t.skip('Poppler or Linux resource limiter unavailable');return;}
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >>','<< /Length 19 >>\nstream\n0 0 100 100 re f\nendstream'];
+ let pdf='%PDF-1.4\n';const offsets=[];
+ for(const [index,object] of objects.entries()){offsets.push(pdf.length);pdf+=(index+1)+' 0 obj\n'+object+'\nendobj\n';}
+ const xref=pdf.length;
+ pdf+='xref\n0 5\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+
+  'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+ const result=await renderPdfThumbnail(Buffer.from(pdf));
+ assert.ok(result?.length>0&&result.length<=512*1024);
+ assert.deepEqual([...result.subarray(0,2)],[255,216]);
+ assert.equal(await renderPdfThumbnail(Buffer.from('not a PDF')),null);
+});
+
+test('nested background preview reads do not promote content into the interactive cache',async()=>{
+ const cache=createPreviewCache({maxEntries:2,maxBytes:8});
+ const readKey=(key,options)=>cache.load(key,async()=>source(key),options);
+ await readKey('aaa');
+ await readKey('bbb',{warm:true});
+ assert.equal((await read(await readKey('bbb',{background:true}))).toString(),'bbb');
+ await readKey('ccc',{warm:true});
+ let loads=0;
+ await cache.load('aaa',async()=>{loads++;return source('aaa');});
+ await cache.load('ccc',async()=>{loads++;return source('ccc');});
+ assert.equal(loads,0);
+});

@@ -32,3 +32,15 @@ and a timeout. Transparent images retain alpha, and conversion failure falls bac
 to the existing image. Original Drive files and full-resolution image previews
 remain unchanged. The cache is intentionally disposable on restart and is warmed
 again automatically. It never exposes a private Drive URL or caches permissions.
+
+On Linux hosts with both `pdftoppm` (Poppler utilities) and `prlimit` installed,
+PDFs up to 8 MiB can also receive generated first-page JPEG thumbnails when
+Google Drive does not supply one. The renderer handles one page and one job at
+a time, limits output to 512 KiB, runs with a 512 MiB address-space limit and
+times out after eight seconds. If the converter is missing, busy or unable to
+render a document, the existing browser PDF preview remains available.
+
+Background preparation does not evict thumbnails or previews used interactively.
+Existing resources are checked at most once every 20 minutes by the warmer;
+interactive requests still verify the current file version and permissions,
+and new uploads retain priority.
