@@ -1870,6 +1870,23 @@ test('calendar includes every occupied date, including events spanning months',a
  p.$('hubEventsHeading').parentElement.querySelector('button').click();await turn();await turn();
  p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
+ const verifyGrid=(year,month)=>{
+  const cells=[...content.querySelectorAll('.hub-calendar-day')];
+  const first=new Date(Date.UTC(year,month,1)).getUTCDay();
+  const count=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  assert.equal(cells.length,Math.ceil((first+count)/7)*7);
+  for(const [i,cell] of cells.entries()){
+   const date=new Date(Date.UTC(year,month,i-first+1));
+   const outside=i<first||i>=first+count;
+   assert.equal(Number(cell.querySelector('time').textContent),date.getUTCDate());
+   assert.equal(cell.classList.contains('hub-calendar-outside'),outside);
+   if(outside){
+    assert.equal(cell.querySelector('time').dateTime,date.toISOString().slice(0,10));
+    assert.equal(cell.querySelector('.hub-cal-event'),null);
+   }
+  }
+ };
+ verifyGrid(year,month);
  const dates=id=>[...content.querySelectorAll('.hub-cal-event[data-item="'+id+'"]')].map(button=>Number(button.closest('li').querySelector('time').textContent));
  assert.deepEqual(dates('71'),[1,2]);
  assert.deepEqual(dates('72'),[4,5,6]);
@@ -1880,6 +1897,7 @@ test('calendar includes every occupied date, including events spanning months',a
  assert.equal(content.querySelectorAll('.hub-calendar-list #hub-item-72').length,1);
  assert.equal(content.querySelector('.hub-calendar-list #hub-item-76'),null);
  content.querySelector('[data-hub="month"][data-value="1"]').click();await turn();await turn();
+ verifyGrid(year,month+1);
  assert.deepEqual(dates('75'),[1,2]);
  assert.deepEqual(dates('72'),[]);
 });

@@ -680,12 +680,18 @@
   const days=byDay.map((matches,i)=>
    `<li class="hub-calendar-day"><time>${i+1}</time>${matches.map(item=>button('events',item.title,item.id,'','hub-cal-event')).join('')}</li>`
   ).join('');
+  const outsideDay=day=>{
+   const date=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),day));
+   return `<li class="hub-calendar-day hub-calendar-outside"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(new Intl.DateTimeFormat(undefined,{dateStyle:'long',timeZone:'UTC'}).format(date))}">${date.getUTCDate()}</time></li>`;
+  };
+  const leading=Array.from({length:start},(_,i)=>outsideDay(i-start+1)).join('');
+  const trailing=Array.from({length:(7-(start+count)%7)%7},(_,i)=>outsideDay(count+i+1)).join('');
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
   const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
    <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
-    ${'<li class="hub-calendar-day hub-calendar-blank" aria-hidden="true"></li>'.repeat(start)}${days}</ol>
+    ${leading}${days}${trailing}</ol>
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
