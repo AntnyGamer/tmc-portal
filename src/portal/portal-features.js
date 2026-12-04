@@ -94,7 +94,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    (r.announcement_id IS NOT NULL) AS is_read,
    COALESCE(k.revision=a.revision::text,FALSE) AS is_acknowledged
    FROM portal_announcements a
-   LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1 AND r.revision=a.revision
+   LEFT JOIN portal_announcement_reads r ON r.announcement_id=a.id AND r.person_id=$1
    LEFT JOIN portal_acknowledgments k ON k.kind='announcement' AND k.item_id=a.id::text AND k.person_id=$1
    WHERE a.archived=FALSE AND ($2::boolean OR a.audience='all' OR a.audience=$3::text)
    ORDER BY ${order}a.pinned DESC,a.id DESC LIMIT 100`,
@@ -130,7 +130,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
-  await changes(req.user,'announcement_updated',a.title,'Read status and acknowledgments reset after editing');
+  await changes(req.user,'announcement_updated',a.title,'Acknowledgments reset after editing');
   res.json({item:rows[0]});
  });
  app.delete('/api/announcements/:id',...admin,async(req,res)=>{
@@ -149,14 +149,19 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    ON CONFLICT(person_id,kind,item_id)
    DO UPDATE SET revision=EXCLUDED.revision,acknowledged_at=NOW()
   )`:'';
-  const requiresAck=acknowledge?' AND requires_ack':'';
+  const confirmationFilter=acknowledge?' AND revision=$5 AND requires_ack':'';
   return async(req,res)=>{
    const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
-   // Older tabs did not send a revision. They can confirm only the original.
-   const revision=req.body?.revision===undefined?1:req.body.revision;
-   if(!Number.isInteger(revision)||revision<1||revision>2147483647)throw bad('Invalid announcement revision.');
+   const params=[id,req.user.level==='admin',req.user.gateType,req.user.personId];
+   let revision;
+   // Only an explicit acknowledgment is tied to the displayed revision.
+   if(acknowledge){
+    revision=req.body?.revision===undefined?1:req.body.revision;
+    if(!Number.isInteger(revision)||revision<1||revision>2147483647)throw bad('Invalid announcement revision.');
+    params.push(revision);
+   }
    const {rowCount}=await pool.query(`WITH target AS (
-    SELECT id,revision FROM portal_announcements WHERE ${visibleAnnouncement} AND revision=$5${requiresAck}
+    SELECT id,revision FROM portal_announcements WHERE ${visibleAnnouncement}${confirmationFilter}
     FOR SHARE
    )${acknowledgment}
    INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
@@ -164,13 +169,13 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    ON CONFLICT(person_id,announcement_id)
    DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()
    WHERE portal_announcement_reads.revision<=EXCLUDED.revision`,
-    [id,req.user.level==='admin',req.user.gateType,req.user.personId,revision]);
+    params);
    if(!rowCount){
+    if(!acknowledge)throw bad('Announcement not found.',404);
     const item=await findVisibleAnnouncement(req.user,id);
-    if(acknowledge&&!item.requires_ack&&revision===item.revision)
+    if(!item.requires_ack&&revision===item.revision)
      throw bad('This announcement does not require acknowledgment.');
-    throw bad(acknowledge?'This announcement changed. Review it before acknowledging.'
-     :'This announcement changed. Review it before marking it read.',409);
+    throw bad('This announcement changed. Review it before acknowledging.',409);
    }
    res.json({ok:true});
   };

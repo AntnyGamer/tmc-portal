@@ -2916,7 +2916,7 @@ test('a completed announcement save does not reset or unlock a newer editor',asy
  assert.equal(p.$('announcementsEditor').classList.contains('hidden'),true);
 });
 
-test('a confirmed announcement read survives a stale refresh but only for the revision read',async t=>{
+test('a confirmed announcement read survives stale refreshes and edits',async t=>{
  const item={id:'7',title:'Unread announcement',body:'Text',audience:'all',requires_ack:false,
   is_read:false,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'};
  let fail=false,revision=1;
@@ -2924,7 +2924,7 @@ test('a confirmed announcement read survives a stale refresh but only for the re
   if(url==='/api/announcements')return fail?json({error:'Refresh unavailable.'},503):json({items:[{...item,revision}]});
   if(url==='/api/announcements/7/read'){
    fail=true;
-   assert.deepEqual(JSON.parse(options.body),{revision});
+   assert.equal(options.body,undefined);
    return json({ok:true});
   }
  },{withContent:true});
@@ -2942,9 +2942,6 @@ test('a confirmed announcement read survives a stale refresh but only for the re
  assert.equal(p.$('dashboardUnread').textContent,'0');
  revision=2;
  await p.w.TMCContent.refreshAnnouncementList(true);
- assert.ok(mark());
- assert.equal(p.$('dashboardUnread').textContent,'1');
- mark().click();await turn();await turn();
  assert.equal(mark(),null);
  assert.equal(p.$('dashboardUnread').textContent,'0');
 });
@@ -3544,13 +3541,14 @@ test('a changed announcement count refreshes the list past an older in-flight re
  unread=1;
  await p.client.refreshNotifications({force:true});
  assert.equal(replies.length,2);
- replies[1](json({items:[{...item,title:'Edited text',revision:2,is_read:false}]}));
+ replies[1](json({items:[{...item,id:'16',title:'New announcement',is_read:false},{...item,title:'Edited text',revision:2}]}));
  await turn();await turn();
  replies[0](json({items:[item]}));
  await turn();await turn();
  assert.match(p.$('announcementsList').textContent,/Edited text/);
  assert.equal(p.$('dashboardUnread').textContent,'1');
- assert.match(p.$('notificationsPanel').textContent,/Edited text/);
+ assert.match(p.$('notificationsPanel').textContent,/New announcement/);
+ assert.equal(p.$('announcement-15').querySelector('[data-ann-action="read"]'),null);
 });
 
 

@@ -1172,7 +1172,7 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
    CASE WHEN $2::bigint IS NULL THEN
     (SELECT COUNT(*)::int FROM portal_announcements a WHERE NOT a.archived
      AND ($3::text IS NULL OR a.audience='all' OR a.audience=$3)
-     AND NOT EXISTS(SELECT 1 FROM portal_announcement_reads r WHERE r.announcement_id=a.id AND r.person_id=$1 AND r.revision=a.revision))
+     AND NOT EXISTS(SELECT 1 FROM portal_announcement_reads r WHERE r.announcement_id=a.id AND r.person_id=$1))
    END AS announcement_unread FROM latest`,[req.user.personId,before??null,group]);
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
@@ -1645,8 +1645,7 @@ app.post('/api/notifications/read',session,requireMember,async(req,res)=>{
   UPDATE hub_notices SET read_at=NOW() WHERE person_id=$1 AND read_at IS NULL
  ) INSERT INTO portal_announcement_reads(person_id,announcement_id,revision)
  SELECT $1,id,revision FROM portal_announcements WHERE NOT archived AND ($2 OR audience='all' OR audience=$3)
- ON CONFLICT (person_id,announcement_id) DO UPDATE SET revision=EXCLUDED.revision,read_at=NOW()
- WHERE portal_announcement_reads.revision<EXCLUDED.revision`,[req.user.personId,req.user.level==='admin',req.user.gateType]);
+ ON CONFLICT (person_id,announcement_id) DO NOTHING`,[req.user.personId,req.user.level==='admin',req.user.gateType]);
  res.json({ok:true});
 });
 app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{

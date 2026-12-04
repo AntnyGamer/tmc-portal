@@ -47,9 +47,9 @@
   f.unread=unread;f.pending=pending;
   renderDashboard();
  }
- function markAnnouncementRead(id,revision){
+ function markAnnouncementRead(id){
   const item=f.items.find(entry=>entry.id===id);
-  if(!item||item.revision!==revision||item.is_read)return false;
+  if(!item||item.is_read)return false;
   const signature=announcementSignature();
   item.is_read=true;
   const row=$('announcement-'+id);
@@ -63,7 +63,7 @@
  }
  function confirmAnnouncement(item,action){
   return api('/api/announcements/'+encodeURIComponent(item.id)+'/'+action,
-   {method:'POST',body:JSON.stringify({revision:item.revision})});
+   action==='acknowledge'?{method:'POST',body:JSON.stringify({revision:item.revision})}:{method:'POST'});
  }
  async function refreshAnnouncementList(force=false){
   if(!authenticated())return;
@@ -78,13 +78,10 @@
    try{
     const result=await api('/api/announcements'+(focus?'?focus='+focus:''));
     if(version!==sessionVersion||revision!==f.announcementRevision)return;
-    // An older GET may finish after a successful read of the same revision.
-    const alreadyRead=new Map();
-    for(const item of f.items)if(item.is_read)alreadyRead.set(item.id,item);
-    f.items=Array.isArray(result.items)?result.items.map(item=>{
-     const previous=alreadyRead.get(item.id);
-     return !item.is_read&&previous&&previous.revision===item.revision?{...item,is_read:true}:item;
-    }):[];
+    // Reads are permanent for this account, including across edits and stale GETs.
+    const alreadyRead=new Set(f.items.filter(item=>item.is_read).map(item=>item.id));
+    f.items=Array.isArray(result.items)?result.items.map(item=>
+     !item.is_read&&alreadyRead.has(item.id)?{...item,is_read:true}:item):[];
     recalc();
     renderAnnouncements();
     $('announcementsList').hidden=false;
@@ -105,7 +102,7 @@
         if(version!==sessionVersion)return;
         // A refresh or another notification may have replaced the list while
         // the read request was pending. Update the current row, not a stale one.
-        if(markAnnouncementRead(id,item.revision))window.TMCHub?.noticeRead();
+        if(markAnnouncementRead(id))window.TMCHub?.noticeRead();
        }catch(error){
         if(version!==sessionVersion||revision!==f.announcementRevision||!alertDialog.open)return;
         if(error.status===409)void refreshAnnouncementList(true);
@@ -333,7 +330,7 @@
    else if(action==='archive')await api('/api/announcements/'+id,{method:'DELETE'});
    else return;
    if(version===sessionVersion){
-    if(action==='read'||action==='ack')markAnnouncementRead(decodedId,item.revision);
+    if(action==='read'||action==='ack')markAnnouncementRead(decodedId);
     await refreshAnnouncementList(true);
     if(version===sessionVersion)void refreshNotifications({force:true});
    }
