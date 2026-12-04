@@ -16,7 +16,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const pg=require('pg');
 const http=require('node:http');
 const {UserRefreshClient}=require('google-auth-library');
-const {signTicket,TICKET_LIFETIME,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
+const {signTicket,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {mkdtemp,readFile,rm}=require('node:fs/promises');
@@ -88,7 +88,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
  };
  for(const u of Object.values(users))await database.query('INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($1,$2,$3)',[u.sid,u.personId,new Date(Date.now()+3600000)]);
  const cookie=role=>'tmc_session='+sign({...users[role],level:role==='admin'?'admin':'member',exp:Date.now()+3600000});
- const issue=(role='member',scope='member',id=sharedId)=>request('/api/resources/'+id+'/video-ticket?scope='+scope,{cookie:cookie(role)});
+ const issue=(role='member',scope='member',id=sharedId)=>request('/api/resources/'+id+'/video-ticket?scope='+scope+'&view=aaaaaaaaaaaa',{cookie:cookie(role)});
  const broker=(ticket,id=sharedId,mode='watch',extra={})=>request('/api/internal/video-authorize',{
   body:{ticket,id,mode,userAgent,...extra},secret:process.env.VIDEO_WORKER_SHARED_SECRET
  });
@@ -200,7 +200,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
    await broker(ticket.slice(0,-1)+'!')
   ]){assert.equal(result.status,403);noSecrets(result);}
   const expired=signTicket({file:files.get(sharedId),scope:'member',mode:'watch',user:users.member,userAgent,
-   secret:process.env.SESSION_KEY,now:Date.now()-TICKET_LIFETIME-1}).ticket;
+   secret:process.env.SESSION_KEY,now:Date.now()-10*60_000-1}).ticket;
   assert.equal((await broker(expired)).status,403);
  });
 

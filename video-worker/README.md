@@ -9,8 +9,7 @@ It uses per-file tickets and checks the portal session on every new stream/range
 1. From `video-worker`, run `npx --yes wrangler@4.170.0 whoami` to verify the
    target Cloudflare account. Use the Workers Free plan. For staging, use a
    distinct Worker name and set `PORTAL_ORIGIN` to the staging portal's HTTPS
-   origin. `wrangler.toml` targets the production portal backend. The Worker
-   still accepts legacy `RENDER_ORIGIN` when `PORTAL_ORIGIN` is absent.
+   origin. `wrangler.toml` targets the production portal backend.
 2. Run `npx --yes wrangler@4.170.0 deploy --dry-run` to validate the bundle and
    bindings. When ready to deploy to the chosen environment, run
    `npx --yes wrangler@4.170.0 deploy` and record the `workers.dev` URL.

@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createDonationSheet,SPREADSHEET_ID,columnName}=require('../src/data/donation-sheet');
+const {createDonationSheet,SPREADSHEET_ID}=require('../src/data/donation-sheet');
 function fixture(){
  const calls=[],values=new Map([['A1',{stringValue:'Name'}],['B1',{stringValue:'Donation'}],['A2',{stringValue:'Synthetic donor <script>'}],['B2',{numberValue:25}]]);
  const request=async options=>{
@@ -24,7 +24,6 @@ test('private sheet reads are bounded to the existing file and include editable 
  const last=await sheet.read({start:51,sheetId:0});assert.equal(last.rows.length,3);assert.equal(last.end,53);
  for(const start of [0,-1,1.5,54,Infinity])await assert.rejects(sheet.read({start}),e=>e.status===400);
  await assert.rejects(sheet.read({sheetId:'outside-file'}),e=>e.status===400);
- assert.equal(columnName(25),'Y');assert.equal(columnName(26),'Z');assert.equal(columnName(27),'AA');
 });
 test('wide donation tabs retain the correct column headers and cell addresses',async()=>{
  let requestedRange;

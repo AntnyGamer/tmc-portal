@@ -58,17 +58,6 @@ app.use((req,res,next)=>{
  next();
 });
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|membership-card|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
-// Redirect only browser-facing pages from the legacy host after the new origin
-// is configured. Old calendar subscriptions, worker requests, and API clients
-// continue to work on their original URLs.
-app.use((req,res,next)=>{
- if(!['GET','HEAD'].includes(req.method)||String(req.headers.host||'').toLowerCase()!=='tmc-leadership-portal.onrender.com'||
-  !(portalPagePath.test(req.path)||/^\/(?:roles\/?|roles\.html|index\.html|email\/verify\/?|verify-membership\/?)$/i.test(req.path)))return next();
- const origin=publicPortalOrigin();
- if(!process.env.PUBLIC_BASE_URL||origin!=='https://portal.themoralcoalition.org')return next();
- res.setHeader('Cache-Control','no-store');
- res.redirect(302,origin+req.originalUrl);
-});
 app.use('/api',(req,res,next)=>req.baseUrl+req.path===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
@@ -201,12 +190,9 @@ function restrictOrigin(req,res,next){
     const received=new URL(origin).origin;
     const host=String(req.headers.host||'').toLowerCase();
     const direct=`${req.protocol}://${host}`;
-    // A reverse proxy may forward an HTTPS browser request to Node over HTTP.
-    // Accept HTTPS only for this service's known public hosts, even when
-    // PUBLIC_BASE_URL selects a different custom domain.
+    // Allow the configured public HTTPS host behind the reverse proxy.
     const publicHost=new URL(publicPortalOrigin()).host.toLowerCase();
-    const platformHost='tmc-leadership-portal.onrender.com';
-    const proxiedHttps=(host===publicHost||host===platformHost)&&received===`https://${host}`;
+    const proxiedHttps=host===publicHost&&received===`https://${host}`;
     if(received!==direct&&!proxiedHttps)return res.status(403).json({error:'Invalid request origin.'});
    }catch{return res.status(403).json({error:'Invalid request origin.'});}
   }else if(req.headers['sec-fetch-site']==='cross-site')return res.status(403).json({error:'Invalid request origin.'});
@@ -1425,7 +1411,7 @@ async function sendResourceStream(req,res,mode){
 function issueVideoLinks(req,res,scope,file,viewId,{playback,poster},preferCompatible=false){
  const id=encodeURIComponent(file.id),base='/api/resources/'+id;
  const view=encodeURIComponent(viewId);
- const relative=mode=>base+'/video-stream?scope='+scope+'&mode='+mode+(viewId==='legacy'?'':'&view='+view);
+ const relative=mode=>base+'/video-stream?scope='+scope+'&mode='+mode+'&view='+view;
  const localPath=asset=>base+'/video-local?scope='+scope+'&version='+file.md5Checksum+'&view='+view+'&asset='+asset;
  const compatible=Boolean(playback);
  const directWatchUrl=compatible?localPath('video'):relative('watch');

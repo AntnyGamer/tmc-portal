@@ -22,7 +22,7 @@ test('health reports configuration without accessing the broker or private media
  const calls=stub(t,()=>assert.fail('Unexpected media request'),()=>assert.fail('Unexpected broker request'));
  const health='https://video.example/health';
  const {PORTAL_ORIGIN,...rest}=env;
- for(const config of [env,{...rest,RENDER_ORIGIN:PORTAL_ORIGIN},{...env,RENDER_ORIGIN:'https://old.example'}]){
+ for(const config of [env]){
   const result=await handle(new Request(health),config);
   assert.equal(result.status,200);
   assert.equal(await result.text(),'{"ok":true}');
@@ -32,7 +32,7 @@ test('health reports configuration without accessing the broker or private media
   assert.equal(head.status,200);
   assert.equal(head.body,null);
  }
- for(const config of [{},{...rest,PORTAL_ORIGIN:'http://portal.example'},{...env,VIDEO_WORKER_SHARED_SECRET:'short'},{...env,VIDEO_WORKER_SHARED_SECRET:undefined},{...env,PORTAL_ORIGIN:'invalid',RENDER_ORIGIN:PORTAL_ORIGIN}]){
+ for(const config of [{},{...rest,PORTAL_ORIGIN:'http://portal.example'},{...env,VIDEO_WORKER_SHARED_SECRET:'short'},{...env,VIDEO_WORKER_SHARED_SECRET:undefined},{...env,PORTAL_ORIGIN:'invalid'}]){
   const result=await handle(new Request(health),config);
   assert.equal(result.status,503);
   assert.equal(await result.text(),'{"ok":false}');
@@ -75,17 +75,14 @@ test('full watch GETs return 200 and HEAD ignores Range without transferring med
  assert.equal(calls[1].opts.headers.Range,undefined);
 });
 
-test('portal origin takes precedence and legacy origin still works',async t=>{
+test('worker requires its configured portal origin',async t=>{
  const {handle}=await worker;
  const calls=stub(t,()=>new Response('video'));
  const {PORTAL_ORIGIN,...rest}=env;
- for(const config of [{...rest,RENDER_ORIGIN:PORTAL_ORIGIN},{...env,RENDER_ORIGIN:'https://old.example'}]){
-  const result=await handle(new Request(url,{method:'HEAD'}),config);
-  assert.equal(result.status,200);
- }
- assert.deepEqual(calls.map(call=>call.input),Array(2).fill(PORTAL_ORIGIN+'/api/internal/video-authorize'));
- assert.equal((await handle(new Request(url),{...rest,PORTAL_ORIGIN:'invalid',RENDER_ORIGIN:PORTAL_ORIGIN})).status,503);
- assert.equal(calls.length,2);
+ assert.equal((await handle(new Request(url,{method:'HEAD'}),env)).status,200);
+ assert.deepEqual(calls.map(call=>call.input),[PORTAL_ORIGIN+'/api/internal/video-authorize']);
+ assert.equal((await handle(new Request(url),rest)).status,503);
+ assert.equal(calls.length,1);
 });
 
 test('If-Range falls back to a full response instead of corrupting a resumed file',async t=>{

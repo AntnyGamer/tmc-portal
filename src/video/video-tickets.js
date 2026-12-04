@@ -53,4 +53,4 @@ function verifyTicket(ticket,secret,userAgent='',now=Date.now()){
   return payload;
  }catch{return null;}
 }
-module.exports={isVideo,workerOrigin,ready,signTicket,verifyTicket,TICKET_LIFETIME,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource};
+module.exports={isVideo,workerOrigin,ready,signTicket,verifyTicket,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource};

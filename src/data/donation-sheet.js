@@ -102,4 +102,4 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  }
  return {read,update,checkAccess:metadata};
 }
-module.exports={createDonationSheet,SPREADSHEET_ID,columnName};
+module.exports={createDonationSheet,SPREADSHEET_ID};
