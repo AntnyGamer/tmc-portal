@@ -39,14 +39,13 @@ async function renderVideoPoster(meta,download){
   directory=await mkdtemp(join(tmpdir(),'tmc-poster-'+process.pid+'-'));
   const file=join(directory,'original'),signal=AbortSignal.timeout(15000);
   const stream=await download(signal),hash=createHash('md5');
-  const expectedSize=Number(meta.size);
   let length=0;
   await pipeline(stream,new Transform({transform(chunk,encoding,done){
    length+=chunk.length;
-   if(length>expectedSize)return done(Error('Video changed during preview.'));
+   if(length>Number(meta.size))return done(Error('Video changed during preview.'));
    hash.update(chunk);done(null,chunk);
   }}),createWriteStream(file,{mode:0o600,flags:'wx'}),{signal});
-  if(length!==expectedSize||hash.digest('hex')!==meta.md5Checksum)return null;
+  if(length!==Number(meta.size)||hash.digest('hex')!==meta.md5Checksum)return null;
   return await decodePoster(file,formats[meta.mimeType]);
  }finally{
   try{if(directory)await rm(directory,{recursive:true,force:true});}
