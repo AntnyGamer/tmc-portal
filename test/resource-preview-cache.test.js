@@ -131,3 +131,22 @@ test('nested background preview reads do not promote content into the interactiv
  await cache.load('ccc',async()=>{loads++;return source('ccc');});
  assert.equal(loads,0);
 });
+
+test('an interactive read joining a warm fill promotes the result before cache eviction',async()=>{
+ const cache=createPreviewCache({maxEntries:2,maxBytes:8});
+ await cache.load('aaa',async()=>source('aaa'),{warm:true});
+ await cache.load('bbb',async()=>source('bbb'));
+ let release;
+ const warm=cache.load('ccc',async()=>{
+  await new Promise(resolve=>{release=resolve;});
+  return source('ccc');
+ },{warm:true});
+ const foreground=cache.load('ccc',async()=>{assert.fail('duplicate download');});
+ // While the fill is in progress, the old warm entry becomes interactive,
+ // so the finishing foreground result must still be retained.
+ await cache.load('aaa',async()=>{assert.fail('missing warm entry');});
+ release();
+ await warm;
+ assert.equal((await read(await foreground)).toString(),'ccc');
+ await cache.load('ccc',async()=>{assert.fail('foreground result was not retained');});
+});

@@ -30,9 +30,25 @@ test('video poster rejects oversized or unsupported sources and never starts con
  assert.equal(await renderVideoPoster({...meta,size:MAX_POSTER_SOURCE+1},forbidden),null);
  let release;
  const pending=renderVideoPoster(meta,()=>new Promise(resolve=>{release=()=>resolve(Readable.from([Buffer.from('x')]));}));
- assert.equal(await renderVideoPoster(meta,forbidden),null);
+ await assert.rejects(renderVideoPoster(meta,forbidden),{status:503});
  while(!release)await new Promise(resolve=>setImmediate(resolve));
  release();assert.equal(await pending,null);
  await assert.rejects(renderVideoPoster(meta,()=>Readable.from([Buffer.from('xx')])),/changed/);
  assert.equal(await renderVideoPoster(meta,()=>Readable.from([Buffer.from('x')])),null);
+});
+
+test('video poster supports MOV and WebM and safely rejects malformed video',{skip:!available},async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'poster-formats-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ for(const [ext,mimeType,codec] of [['mov','video/quicktime','libx264'],['webm','video/webm','libvpx-vp9']]){
+  const file=join(dir,'video.'+ext);
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=320x180:d=0.2',
+   '-c:v',codec,'-threads','1',file]);
+  const bytes=await readFile(file);
+  const meta={mimeType,size:bytes.length,md5Checksum:createHash('md5').update(bytes).digest('hex')};
+  const poster=await renderVideoPoster(meta,()=>Readable.from([bytes]));
+  assert.equal(poster?.subarray(0,2).toString('hex'),'ffd8',ext);
+ }
+ const bytes=Buffer.from('not a video');
+ assert.equal(await renderVideoPoster({mimeType:'video/mp4',size:bytes.length,md5Checksum:createHash('md5').update(bytes).digest('hex')},
+  ()=>Readable.from([bytes])),null);
 });

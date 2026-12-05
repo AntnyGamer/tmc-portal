@@ -52,6 +52,11 @@ test('background integration incidents alert only active administrators once per
  await age();await fail();
  assert.deepEqual(await notices(),[{person_id:'1',target_id:'Member resources',reason:'integration-1'}]);
  await age();await fail();assert.equal((await notices()).length,1);
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Configured'});
+ assert.equal((await notices()).length,1,'unverified status cannot confirm recovery');
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Unavailable'});
+ assert.equal((await notices()).length,1,'the same unresolved outage cannot notify twice');
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Configured'});
  await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
  assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration_cleared-1']);
  assert.ok((await pg.query("SELECT read_at FROM hub_notices WHERE reason='integration-1'")).rows[0].read_at);

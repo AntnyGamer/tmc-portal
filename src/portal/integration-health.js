@@ -45,7 +45,8 @@ async function recordIntegrationHealth(pool,health){
    INSERT INTO portal_integration_incidents(name,failures)
    VALUES($1,CASE WHEN $2='Unavailable' THEN 1 ELSE 0 END)
    ON CONFLICT(name) DO UPDATE SET
-    failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2) ELSE 0 END,
+    failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2)
+     WHEN $2='Configured' AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
     incident=portal_integration_incidents.incident+CASE WHEN $2='Unavailable' AND portal_integration_incidents.failures=1 THEN 1 ELSE 0 END,
     recovered=($2='Operational' AND portal_integration_incidents.failures=2),
     checked_at=NOW()
@@ -57,7 +58,7 @@ async function recordIntegrationHealth(pool,health){
     AND n.target_id=$1 AND n.reason='integration-'||state.incident AND n.read_at IS NULL
   ), notices AS (
    SELECT p.id AS person_id,'integration-'||state.incident AS reason
-   FROM state CROSS JOIN people p WHERE state.failures=2 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
+   FROM state CROSS JOIN people p WHERE $2='Unavailable' AND state.failures=2 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
    UNION ALL
    SELECT p.id,'integration_cleared-'||state.incident
    FROM state JOIN hub_notices n ON n.kind='integration' AND n.target_id=$1 AND n.reason='integration-'||state.incident

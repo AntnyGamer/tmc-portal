@@ -1180,16 +1180,19 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
     WHERE person_id=$1 AND ($2::bigint IS NULL OR notification_id<$2)
     ORDER BY notification_id DESC LIMIT 16
    ) r JOIN task_notifications n ON n.id=r.notification_id`;
- const result=await pool.query(`WITH latest AS MATERIALIZED (${latest})
+ const result=await pool.query(`WITH latest AS MATERIALIZED (${latest}), hub_counts AS MATERIALIZED (
+  SELECT COUNT(*)::int AS unread,MAX(id)::text AS latest_id FROM hub_notices
+  WHERE $2::bigint IS NULL AND person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')
+ )
   SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
    CASE WHEN $2::bigint IS NOT NULL THEN 0
     WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
     ELSE (${unreadCountQuery})
    END AS unread_count,
    CASE WHEN $2::bigint IS NULL THEN
-    (SELECT COUNT(*)::int FROM hub_notices WHERE person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')) END AS hub_unread,
+    (SELECT unread FROM hub_counts) END AS hub_unread,
    CASE WHEN $2::bigint IS NULL THEN
-    (SELECT MAX(id)::text FROM hub_notices WHERE person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')) END AS hub_latest_id,
+    (SELECT latest_id FROM hub_counts) END AS hub_latest_id,
    CASE WHEN $2::bigint IS NULL THEN
     (SELECT COUNT(*)::int FROM portal_announcements a WHERE NOT a.archived
      AND ($3::text IS NULL OR a.audience='all' OR a.audience=$3)

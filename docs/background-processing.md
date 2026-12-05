@@ -11,7 +11,11 @@ delivery by the provider or by a device's operating system.
 
 Integration checks run every five minutes and share the Diagnostics cache.
 Two consecutive unavailable checks, at least four minutes apart, create an
-administrator notification per sustained incident. Clicking it opens Diagnostics.
+administrator notification per sustained incident. A confirmed operational check
+resolves the incident, marks its outage notice read, and creates one recovery
+notice for the original recipients who are still active administrators. A
+merely configured or unprobed integration cannot confirm recovery. Clicking
+either notice opens Diagnostics.
 Google integrations and the video worker use their existing read-only probes;
 Wix, email and push also check delivery failures without sending test messages.
 No provider is marked operational merely because credentials are present.
@@ -24,7 +28,7 @@ file metadata and folder ancestry before using the entry. Original downloads
 always bypass the cache. The background worker prioritizes recent portal uploads
 and cycles through resources discovered by the existing Drive scan. It warms
 small PDF previews, native Google-document PDF exports and available thumbnails.
-Existing Office-document and video preview restrictions remain in place.
+Existing Office-document and full video playback restrictions remain in place.
 
 Supported raster images are converted to smaller WebP thumbnails where possible,
 using the existing FFmpeg installation with a single thread, pixel/output limits
@@ -40,7 +44,19 @@ a time, limits output to 512 KiB, runs with a 512 MiB address-space limit and
 times out after eight seconds. If the converter is missing, busy or unable to
 render a document, the existing browser PDF preview remains available.
 
-Background preparation does not evict thumbnails or previews used interactively.
-Existing resources are checked at most once every 20 minutes by the warmer;
-interactive requests still verify the current file version and permissions,
+If neither Drive nor a compatible copy supplies a video poster, MP4, MOV and
+WebM sources up to 16 MiB can receive a locally generated first-frame JPEG.
+This requires FFmpeg and prlimit on Linux, verifies the original checksum,
+limits the download to 15 seconds, and decodes one video at a time with an
+eight-second timeout, 1 GiB address-space limit and 512 KiB output cap. It
+does not prepare a full playable copy. Failed decode attempts are cooled down
+for two minutes, while busy decoders remain retryable. Upload and poster staging
+directories are removed after use; a periodic sweep discards only private
+portal staging directories belonging to dead processes.
+
+Background preparation does not evict thumbnails or previews used interactively,
+unless a member actually requests an in-progress fill. New-upload and periodic
+warming share in-flight tracking and a cooldown of 20 minutes after successful
+checks or missing previews, and two minutes after transient failures.
+Interactive requests still verify the current file version and permissions,
 and new uploads retain priority.

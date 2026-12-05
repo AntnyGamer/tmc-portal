@@ -47,7 +47,8 @@ function decodePoster(file,format){
 // One bounded fallback across both resource scopes. No transcoding, no
 // background queue, and no download at all for unsupported or large sources.
 async function renderVideoPoster(meta,download){
- if(!available||active||!canRenderPoster(meta))return null;
+ if(!available||!canRenderPoster(meta))return null;
+ if(active)throw Object.assign(Error('Video thumbnail preparation is busy.'),{status:503});
  active=true;
  let directory;
  try{

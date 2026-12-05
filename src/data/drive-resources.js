@@ -92,6 +92,7 @@ function safeFile(file){
 function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache,pdfThumbnail,videoPoster}={}){
  const validFolder=validId(folderId);
  let connected=null;
+ const posterFailures=new Map();
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
  async function request(options,notFound){
   if(!enabled())throw failure('Member resources are not connected yet.');
@@ -453,12 +454,18 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     const [poster]=await findVideoAssets(meta,['jpg']);
     if(!poster||poster.size>MAX_THUMBNAIL_BYTES){
      if(videoPoster&&canRenderPoster(meta)){
+      // Keep failures short-lived and version-specific; a newly prepared
+      // Drive poster still takes priority over this local decoder cooldown.
+      const key=id+':'+meta.md5Checksum;
+      if(Date.now()<(posterFailures.get(key)||0))throw failure('Thumbnail is unavailable.',404);
       const bytes=await videoPoster(meta,async signal=>{
        const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
         params:{alt:'media'},responseType:'stream',signal,timeout:15000});
        return response.data;
       });
-      if(bytes)return {stream:Readable.from([bytes]),mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES,optimized:true};
+      if(bytes){posterFailures.delete(key);return {stream:Readable.from([bytes]),mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES,optimized:true};}
+      posterFailures.delete(key);posterFailures.set(key,Date.now()+2*60_000);
+      while(posterFailures.size>256)posterFailures.delete(posterFailures.keys().next().value);
      }
      throw failure('Thumbnail is unavailable.',404);
     }

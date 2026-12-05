@@ -728,3 +728,32 @@ test('video poster warming is cached by version, rechecks ancestry, and skips la
  await drive.warmPreview(FILE);await assert.rejects(drive.thumbnail(FILE),{status:404});
  assert.equal(media,2);assert.equal(optimizations,0);
 });
+
+test('an actual video poster decode failure backs off without suppressing a later prepared poster',async()=>{
+ const meta={id:FILE,name:'Recording.mp4',mimeType:'video/mp4',size:'5',md5Checksum:'a'.repeat(32),version:'1',parents:[FOLDER]};
+ let calls=0,prepared=false,busy=true;
+ const drive=createResourceDrive({
+  videoPoster:async()=>{
+   calls++;
+   if(busy)throw Object.assign(Error('busy'),{status:503});
+   return null;
+  },
+  request:async opts=>{
+   if(opts.params?.q)return {data:{files:prepared?[{id:OTHER,name:previewAssetName(FILE,meta.md5Checksum,'jpg'),
+    mimeType:'image/jpeg',size:'4',parents:[FOLDER]}]:[]}};
+   if(opts.params?.alt==='media')return {data:Readable.from([Buffer.from('JPEG')]),headers:new Headers({'Content-Type':'image/jpeg'})};
+   if(opts.url.endsWith('/'+FILE))return {data:{...meta}};
+   throw Error('Unexpected lookup');
+  }});
+ await assert.rejects(drive.thumbnail(FILE),{status:503});
+ busy=false;
+ await assert.rejects(drive.thumbnail(FILE),{status:404});
+ await assert.rejects(drive.thumbnail(FILE),{status:404});
+ assert.equal(calls,2,'only a completed failed decode is cooled down');
+ meta.md5Checksum='b'.repeat(32);
+ await assert.rejects(drive.thumbnail(FILE),{status:404});
+ assert.equal(calls,3,'changed bytes immediately allow another attempt');
+ prepared=true;
+ assert.equal((await drive.thumbnail(FILE)).mimeType,'image/jpeg');
+ assert.equal(calls,3);
+});

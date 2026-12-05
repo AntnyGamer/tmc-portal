@@ -51,8 +51,12 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
    return warm?null:result(cached);
   }
   remove(key);
-  if(pending.has(key)){
-   const entry=await pending.get(key);
+  const pendingLoad=pending.get(key);
+  if(pendingLoad){
+   // A foreground request joining a background fill makes the result
+   // interactive before the eviction decision, not after it.
+   if(!background)pendingLoad.background=false;
+   const entry=await pendingLoad.task;
    if(!background&&items.get(key)===entry){entry.warm=false;items.delete(key);items.set(key,entry);}
    return warm?null:result(entry);
   }
@@ -60,6 +64,7 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
   // background workers are busy. Background warming never joins an unbounded queue.
   if(pending.size>=maxConcurrent)return warm?null:loader();
   if(background&&(retained>=maxBytes||items.size>=maxEntries)&&![...items.values()].some(entry=>entry.warm))return warm?null:loader();
+  const loadState={background,task:null};
   const task=(async()=>{
    const file=await loader();
    const chunks=[];let length=0;
@@ -74,19 +79,19 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
     const optimized=await optimize(bytes,mimeType).catch(()=>null);
     if(optimized){bytes=optimized.bytes;mimeType=optimized.mimeType;}
    }
-   const entry={bytes,mimeType,name:file.name,expires:now()+ttlMs,warm:background};
+   const entry={bytes,mimeType,name:file.name,expires:now()+ttlMs,warm:loadState.background};
    if(bytes.length<=8*MB&&bytes.length<=maxBytes){
     while(items.size&&(retained+bytes.length>maxBytes||items.size>=maxEntries)){
      const disposable=[...items].find(([,item])=>item.warm)?.[0];
      if(disposable!==undefined)remove(disposable);
-     else if(!background)remove(items.keys().next().value);
+     else if(!loadState.background)remove(items.keys().next().value);
      else break;
     }
     if(items.size<maxEntries&&retained+bytes.length<=maxBytes){items.set(key,entry);retained+=bytes.length;}
    }
    return entry;
   })();
-  pending.set(key,task);
+  loadState.task=task;pending.set(key,loadState);
   try{const entry=await task;return warm?null:result(entry);}
   finally{pending.delete(key);}
  }
