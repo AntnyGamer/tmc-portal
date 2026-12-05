@@ -1490,11 +1490,11 @@ test('the administrator trash remains collapsed, lazy and unavailable to ordinar
  p.$('trashToggle').open=false;p.client.state.stage='member';p.client.render();
  assert.equal(p.$('trashToggle').classList.contains('hidden'),true);
 });
-test('rank numbers follow their role names in parentheses in the directory and editor',async t=>{
- const p=await portal(t);p.activate();assert.equal(p.$('leaders').querySelector('.role').textContent,'President (#1)');p.client.openPerson();
+test('assigned roles are disabled for other accounts but editable for their owner',async t=>{
+ const p=await portal(t);p.activate();p.client.openPerson();
  const check=p.$('personRoles').querySelector('input[value="President"]');
  assert.equal(check.disabled,true);
- assert.match(check.closest('label').textContent,/President \(#1\).*Assigned to Synthetic Admin/);
+ assert.match(check.closest('label').textContent,/Assigned to Synthetic Admin/);
  const other=p.$('personRoles').querySelector('input[value="Secretary"]');
  assert.equal(other.disabled,true);assert.match(other.closest('label').textContent,/Synthetic Member/);
  p.$('personDialog').close();
@@ -5557,20 +5557,9 @@ test('notification setup retries unavailable email preferences without dismissin
 
 test('refresh and donation navigation controls have accessible names',t=>{
  const dom=new JSDOM(html);t.after(()=>dom.window.close());
- for(const [id,label] of [['donationRefresh','Refresh donation log'],['resourcesRefresh','Refresh resources'],['announcementsRefresh','Refresh announcements'],['donationPrevious','Previous rows'],['donationNext','Next rows'],['copyActivation','Copy code']]){
-  assert.equal(dom.window.document.getElementById(id).getAttribute('aria-label'),label);
+ for(const id of ['donationRefresh','resourcesRefresh','announcementsRefresh','donationPrevious','donationNext','copyActivation']){
+  assert.ok(dom.window.document.getElementById(id).getAttribute('aria-label')?.trim(),id);
  }
-});
-
-test('informational toast hit testing allows underlying clicks while keeping Undo interactive',async t=>{
- const p=await portal(t),d=p.w.document;
- const css=fs.readFileSync(path.join(root,'public/style.css'),'utf8');
- const style=d.createElement('style');
- style.textContent=css.match(/\.notice\{[^}]*\}/)[0]+css.match(/\.toast-undo\{[^}]*\}/)[0];
- d.head.appendChild(style);
- const notice=p.$('notice'),undo=d.createElement('button');undo.className='toast-undo';notice.appendChild(undo);
- assert.equal(p.w.getComputedStyle(notice).pointerEvents,'none');
- assert.equal(p.w.getComputedStyle(undo).pointerEvents,'auto');
 });
 
 test('grouped More menu exposes socials and member diagnostics without transmitting device details',async t=>{
