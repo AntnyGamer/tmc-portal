@@ -13,7 +13,7 @@ function renderEmail({title,paragraphs=[],details=[],code,steps=[],action,footer
   paragraphs.map(paragraph).join('')+
   (details.length?'<div style="background:#f7f4f8;border:1px solid #e7dfea;border-radius:8px;padding:14px;margin:0 0 16px">'+
    details.map(([label,value])=>'<div style="margin:4px 0"><strong>'+escapeHtml(label)+':</strong> '+lines(value)+'</div>').join('')+'</div>':'')+
-  (code?'<div style="background:#f7f4f8;border:1px solid #e7dfea;border-radius:8px;padding:16px;margin:0 0 20px"><strong>Activation code</strong><div style="font: bold 28px/1.5 monospace;letter-spacing:3px;color:#563164">'+escapeHtml(code)+'</div></div>':'')+
+  (code?'<div style="background:#f7f4f8;border:1px solid #e7dfea;border-radius:8px;padding:16px;margin:0 0 20px"><strong>Your one-time activation code:</strong><div style="font: bold 28px/1.5 monospace;letter-spacing:3px;color:#563164">'+escapeHtml(code)+'</div></div>':'')+
   (steps.length?'<ol style="margin:0 0 16px;padding-left:24px">'+steps.map(step=>'<li style="margin:0 0 8px">'+lines(step)+'</li>').join('')+'</ol>':'')+
   button+
   (footer.length?'<div style="font-size:14px;line-height:1.6;border-top:1px solid #e7dfea;padding-top:16px;margin-top:24px">'+footer.map(paragraph).join('')+'</div>':'')+

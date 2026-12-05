@@ -145,8 +145,8 @@ function applicationEmail(item,key,origin){
     'Choose “Activate your account”, then enter the six-digit code and create your membership password.'];
    const expiry='The code expires on '+activationExpiry+'.';
    const help='An eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.';
-   return {subject:'Activate your TMC Portal account',
-    text:message+'\n\nOpen '+origin+'/\n'+steps.slice(0,2).join(' ')+' '+steps[2].replace('six-digit code','six-digit code '+code)+' '+expiry+'\n\n'+help,
+   return {subject:'Your TMC Portal activation code',
+    text:'Your one-time activation code:\n'+code+'\n\n'+message+'\n\nOpen '+origin+'/\n'+steps.join(' ')+' '+expiry+'\n\n'+help,
     html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
      action:{label:'Activate your account',url:origin+'/'},footer:[expiry,help]})};
   }
