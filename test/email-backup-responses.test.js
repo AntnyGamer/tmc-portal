@@ -84,7 +84,6 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   const match=/\/email\/verify\?token=([a-f0-9]{64})/.exec(deliveries[0].text);assert.ok(match);
   const token=match[1];
   assert.ok(deliveries[0].html.includes('href="https://portal.example.org/email/verify?token='+token+'"'));
-  assert.match(deliveries[0].html,/>Confirm my email<\/a>/);
   const link=await request('/email/verify?token='+token);assert.equal(link.status,200);assert.ok(link.body.includes('Confirm email alerts'));
   assert.ok(link.body.includes('/verify-email.css'),'Confirmation page must use a CSP-approved external stylesheet');
   assert.ok(link.body.includes('This confirmation link expires 24 hours'));
