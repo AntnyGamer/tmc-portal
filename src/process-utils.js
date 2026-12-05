@@ -23,7 +23,7 @@ function collectJpeg(child){
    else if(!failed)chunks.push(chunk);
   });
   child.on('close',code=>{
-   const bytes=!failed&&code===0?Buffer.concat(chunks,size):null;
+   const bytes=!failed&&code===0?Buffer.concat(chunks):null;
    resolve(bytes?.[0]===255&&bytes[1]===216?bytes:null);
   });
  });
