@@ -434,7 +434,7 @@
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
-    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details(event?'Time zone & participant limit':'Time zone, participant limit & signup options',options,false,event?'':'hub-opportunity-settings')+
+    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details(event?'Time zone & participant limit':'Time zone, participant limit & signup options',options,false,'hub-activity-settings')+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
