@@ -420,6 +420,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-form {margin:10px 0;font-size:13px}
 .hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
+.hub-form[data-hub-form="onboarding"]>button[type=submit]{margin-top:5px}
 .hub-location-suggestions {border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden}
 #hubLocationSuggestions {max-height:240px;overflow:auto;overscroll-behavior:contain}
 #hubLocationSuggestions button {display:block;width:100%;min-height:42px;text-align:left;padding:10px 12px;background:transparent;color:inherit;border:0;border-radius:0}
