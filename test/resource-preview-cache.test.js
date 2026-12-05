@@ -150,3 +150,40 @@ test('an interactive read joining a warm fill promotes the result before cache e
  assert.equal((await read(await foreground)).toString(),'ccc');
  await cache.load('ccc',async()=>{assert.fail('foreground result was not retained');});
 });
+
+test('oversized background exports stop early, avoid repeated warming and remain streamable',async()=>{
+ let now=0,loads=0,chunks=0,closed=false;
+ const cache=createPreviewCache({maxBytes:8,now:()=>now});
+ const load=async()=>{
+  loads++;
+  return {mimeType:'application/pdf',maxBytes:100,stream:Readable.from((async function*(){
+   try{for(let i=0;i<20;i++){chunks++;yield Buffer.from('abc');}}
+   finally{closed=true;}
+  })())};
+ };
+ await cache.load('file-version-1',load,{warm:true});
+ assert.ok(chunks<20,'a large export must not be fully consumed for a cache fill');
+ assert.ok(closed,'early exit closes the provider stream');
+ await cache.load('file-version-1',load,{warm:true});
+ assert.equal(loads,1);
+ assert.equal((await read(await cache.load('file-version-1',load))).length,60);
+ assert.equal(loads,2,'an interactive request still streams the entire export');
+ await cache.load('file-version-2',load,{warm:true});
+ assert.equal(loads,3,'a changed Drive version can be warmed again');
+ now=6*60*60_000+1;
+ await cache.load('file-version-1',load,{warm:true});
+ assert.equal(loads,4,'the oversized-source cooldown eventually expires');
+});
+
+test('an interactive request joining an oversized warm export keeps the full response',async()=>{
+ const cache=createPreviewCache({maxBytes:8});
+ let release;
+ const warm=cache.load('oversized',async()=>{
+  await new Promise(resolve=>{release=resolve;});
+  return source('complete export');
+ },{warm:true});
+ const foreground=cache.load('oversized',async()=>{assert.fail('duplicate export');});
+ release();
+ await warm;
+ assert.equal((await read(await foreground)).toString(),'complete export');
+});

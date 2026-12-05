@@ -26,7 +26,7 @@ async function reapAbandonedUploads({base=tmpdir(),isAlive=processAlive}={}){
   if(!Number.isSafeInteger(pid)||pid>2147483647||isAlive(pid))continue;
   const dir=join(base,entry.name);
   const info=await lstat(dir).catch(()=>null);
-  if(!info?.isDirectory()||process.getuid&&info.uid!==process.getuid())continue;
+  if(!info?.isDirectory()||(info.mode&0o077)!==0||(process.getuid&&info.uid!==process.getuid()))continue;
   await rm(dir,{recursive:true,force:true}).catch(error=>console.error('Abandoned upload cleanup failed:',error.code||error.name));
  }
 }

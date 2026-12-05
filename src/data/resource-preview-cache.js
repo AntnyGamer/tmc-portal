@@ -34,7 +34,12 @@ function optimizeImage(bytes,type){
 // Keep private content only in bounded process memory. Callers must verify
 // current Drive metadata and folder ancestry before every access, including hits.
 function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxConcurrent=2,now=Date.now,optimize=optimizeImage}={}){
- const items=new Map(),pending=new Map();
+ const items=new Map(),pending=new Map(),oversized=new Map();
+ const entryLimit=Math.min(8*MB,maxBytes);
+ function rememberOversized(key){
+  oversized.delete(key);oversized.set(key,now()+6*60*60_000);
+  while(oversized.size>maxEntries)oversized.delete(oversized.keys().next().value);
+ }
  let retained=0;
  function remove(key){
   const entry=items.get(key);
@@ -51,12 +56,19 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
    return warm?null:result(cached);
   }
   remove(key);
+  // An unchanged, uncacheably large export should not be downloaded every
+  // warming cycle. Interactive callers can still stream it normally.
+  if(!thumbnail&&oversized.has(key)){
+   if(oversized.get(key)>timestamp)return warm?null:loader();
+   oversized.delete(key);
+  }
   const pendingLoad=pending.get(key);
   if(pendingLoad){
    // A foreground request joining a background fill makes the result
    // interactive before the eviction decision, not after it.
    if(!background)pendingLoad.background=false;
    const entry=await pendingLoad.task;
+   if(!entry)return warm?null:loader();
    if(!background&&items.get(key)===entry){entry.warm=false;items.delete(key);items.set(key,entry);}
    return warm?null:result(entry);
   }
@@ -72,6 +84,9 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
     const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
     length+=bytes.length;
     if(length>file.maxBytes)throw Error('Resource exceeds preview limit.');
+    if(!thumbnail&&warm&&loadState.background&&length>entryLimit){
+     rememberOversized(key);return null;
+    }
     chunks.push(bytes);
    }
    let bytes=Buffer.concat(chunks),mimeType=file.mimeType;
@@ -80,7 +95,8 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
     if(optimized){bytes=optimized.bytes;mimeType=optimized.mimeType;}
    }
    const entry={bytes,mimeType,name:file.name,expires:now()+ttlMs,warm:loadState.background};
-   if(bytes.length<=8*MB&&bytes.length<=maxBytes){
+   if(!thumbnail&&bytes.length>entryLimit)rememberOversized(key);
+   if(bytes.length<=entryLimit){
     while(items.size&&(retained+bytes.length>maxBytes||items.size>=maxEntries)){
      const disposable=[...items].find(([,item])=>item.warm)?.[0];
      if(disposable!==undefined)remove(disposable);

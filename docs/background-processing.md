@@ -28,6 +28,9 @@ file metadata and folder ancestry before using the entry. Original downloads
 always bypass the cache. The background worker prioritizes recent portal uploads
 and cycles through resources discovered by the existing Drive scan. It warms
 small PDF previews, native Google-document PDF exports and available thumbnails.
+Background-only exports stop at the 8 MiB per-entry cache limit. Unchanged
+large exports are skipped for six hours (within a bounded version-keyed list),
+while members can still stream their full previews on demand.
 Existing Office-document and full video playback restrictions remain in place.
 
 Supported raster images are converted to smaller WebP thumbnails where possible,
