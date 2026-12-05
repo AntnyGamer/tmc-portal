@@ -4778,7 +4778,8 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.ok(remove.querySelector('svg[aria-hidden="true"]'));
  assert.equal(remove.tagName,'BUTTON');assert.equal(remove.getAttribute('aria-label'),'Remove photo');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
- assert.match(form.querySelector('[data-photo-status]').textContent,/No photo selected/);
+ assert.equal(form.querySelector('[data-photo-status]').textContent,'');
+ assert.match(form.querySelector('.hub-event-photo-editor').textContent,/If no photo is selected, a placeholder will be used\./);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.equal(remove.hidden,false);
  form.querySelector('[type=submit]').click();await turn();await turn();
