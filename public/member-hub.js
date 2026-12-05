@@ -494,7 +494,7 @@
  function photoEditor(item,recap=false) {
   const existing=recap&&item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/recap-photo':'';
   return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
-   '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
+   '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'')+'</p>'+
    '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>'+controlIcon('remove')+'</button></div>'+
    (recap?'<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>':'')+
    '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
@@ -615,7 +615,7 @@
    setPhotoPreview(form);
    syncPhotoHighlight(form);
    form.querySelector('[data-photo-upload]').value='';
-   form.querySelector('[data-photo-status]').textContent='No photo selected; a placeholder will be used when saved.';
+   form.querySelector('[data-photo-status]').textContent='';
    target.hidden=true;
    form.querySelector('[data-photo-upload]').focus();
    return;
