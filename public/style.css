@@ -890,7 +890,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-rule-editor-row {border:1px solid var(--hub-border);border-radius:8px;padding:12px;display:grid;gap:8px;margin:8px 0}
 .hub-offer-editor {padding:0 14px 14px;text-align:left}
 
-/* Familiar secondary actions use consistently sized, accessible icon controls. */
 .icon-control{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;min-height:36px;padding:6px;line-height:1;text-decoration:none;border-radius:7px}
 .icon-control .ui-arrow{width:18px;height:18px;pointer-events:none}
 .icon-control:where(:not(:disabled)):hover{text-decoration:none}
@@ -1040,7 +1039,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .cycle-record strong{justify-content:flex-start;text-align:left}
 }
 
-/* Give controls a visible edge without competing with the primary action. */
 :root{
  --control-edge:#cdbed4;
  --surface-edge:#ded2e3;
@@ -1127,7 +1125,6 @@ dialog button.close{border:2px solid var(--control-edge);border-radius:8px;backg
 dialog button.close:where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus);background:var(--control-hover)}
 button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;min-height:36px}
 
-/* Related actions share tracks and can reflow as the available width changes. */
 :is(
  .form-actions:has(>button:not([hidden],.hidden)~button:not([hidden],.hidden)),
  .onboarding-actions,
