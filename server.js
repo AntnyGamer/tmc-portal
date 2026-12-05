@@ -484,7 +484,6 @@ const releaseInfo=(()=>{
 app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
-// Diagnostics share cached integration checks with the background monitor.
 const serverMetrics=createServerMetrics();
 const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
 const memoryReservation=createMemoryReservation();
@@ -1216,7 +1215,6 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
  }
  res.json(page);
 });
-// Browser Push API: an endpoint belongs to one signed-in person on one device.
 // Subscription endpoints are bearer capabilities, never included in public responses.
 app.get('/api/push',session,requireMember,(req,res)=>{
  const key=vapidKey();
