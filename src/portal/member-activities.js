@@ -1,6 +1,8 @@
 'use strict';
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
- publicCalendarFeed} = require('./member-hub-common');
+ publicCalendarFeed, managerRoles} = require('./member-hub-common');
+
+const DAILY_OPPORTUNITY_LIMIT = 10;
 
 const schema = `
  CREATE TABLE IF NOT EXISTS hub_activities (
@@ -35,6 +37,8 @@ const schema = `
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'approved'
+  CHECK(review_status IN ('approved','pending','denied'));
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -50,6 +54,7 @@ const schema = `
  );
  CREATE INDEX IF NOT EXISTS hub_activity_schedule ON hub_activities(kind,COALESCE(starts_at,deadline),id)
   WHERE archived_at IS NULL;
+ CREATE INDEX IF NOT EXISTS hub_opportunity_submissions ON hub_activities(creator_id,created_at DESC) WHERE kind='opportunity';
  CREATE TABLE IF NOT EXISTS hub_participation (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -66,13 +71,15 @@ const schema = `
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource')),
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration')),
   target_id VARCHAR(160) NOT NULL,
   reason VARCHAR(80) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   read_at TIMESTAMPTZ,
   UNIQUE(person_id,kind,target_id,reason)
  );
+ ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
+ ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
 `;
@@ -157,39 +164,46 @@ async function assignOpportunity(db, item, personId, existingId, actor, {recordA
  return task.id;
 }
 
-async function lockedActivity(db, actor, id, kind, manage) {
- const {rows:[item]} = await db.query(`SELECT id::text,title,description,audience,starts_at,ends_at,deadline,capacity,approval_required,make_assignment,published,event_tag,archived_at,revision,schedule_revision FROM hub_activities WHERE id=$1 AND kind=$2
-  AND ($3::boolean OR (archived_at IS NULL AND (audience='all' OR audience=$4))) FOR UPDATE`,
- [id, kind, manage, actor.gateType]);
+async function lockedActivity(db, actor, id, kind, manage, review = false) {
+ const {rows:[item]} = await db.query(`SELECT id::text,title,description,audience,starts_at,ends_at,deadline,capacity,approval_required,make_assignment,published,event_tag,archived_at,revision,schedule_revision,creator_id::text,review_status FROM hub_activities WHERE id=$1 AND kind=$2
+  AND ($3::boolean OR (archived_at IS NULL AND (audience='all' OR audience=$4)))
+  AND (review_status='approved' OR $5::boolean) FOR UPDATE`,
+ [id, kind, manage, actor.gateType, review]);
  if (!item) throw problem('This item is unavailable.', 404);
  return item;
 }
 
 async function lockedEditableActivity(db, actor, id, kind) {
- const item = await lockedActivity(db, actor, id, kind, true);
- if (item.archived_at) throw problem('This item is archived.', 409);
+ const item = await lockedActivity(db, actor, id, kind, true, true);
+ if (item.archived_at || item.review_status==='denied') throw problem('This item is no longer editable.', 409);
  return item;
 }
 
-async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false, calendar = false} = {}) {
+async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false, calendar = false, review = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
  const fields = calendar ? 'a.id::text,a.title,a.location,a.starts_at,a.ends_at,a.updated_at,a.revision,a.archived_at,a.published' :
   summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response' :
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
-  a.make_assignment,a.published,a.event_tag,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
+  a.make_assignment,a.published,a.event_tag,a.review_status,CASE WHEN a.kind='opportunity' THEN (SELECT name FROM people WHERE id=a.creator_id) END AS creator_name,($3 OR a.audience='all' OR a.audience=$4) AS can_respond,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
-  WHERE a.kind=$2 AND ($3 OR a.audience='all' OR a.audience=$4)
+  WHERE a.kind=$2 AND (
+   CASE WHEN $10::boolean THEN a.review_status<>'approved' AND a.archived_at IS NULL
+     AND (a.creator_id=$1 OR ($3 AND a.review_status='pending'))
+   WHEN a.review_status='approved' THEN ($3 OR a.audience='all' OR a.audience=$4 OR ($5::bigint IS NOT NULL AND a.kind='opportunity' AND a.creator_id=$1))
+   ELSE $5::bigint IS NOT NULL AND ($3 OR a.creator_id=$1) END)
    AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND ((a.kind='event' AND p.response IN ('going','maybe')) OR (a.kind='opportunity' AND p.response IN ('pending','approved')))))
    AND ($5::bigint IS NULL OR a.id=$5)
-   AND (($3 AND $8 AND a.archived_at IS NOT NULL) OR
+   AND ($10 OR ($3 AND $8 AND a.archived_at IS NOT NULL) OR
     (COALESCE(a.ends_at,a.starts_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
-  ORDER BY COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
- [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit]);
+  ORDER BY CASE WHEN $10 AND a.review_status='pending' THEN 0 ELSE 1 END,
+   CASE WHEN $10 AND a.review_status='pending' THEN a.created_at END ASC,
+   CASE WHEN $10 THEN a.created_at END DESC,COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
+ [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit, review]);
  return rows;
 }
 
@@ -234,7 +248,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
-    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{})});
+    ...(kind==='event'?{publicCalendar:publicCalendarFeed()}:{submissions:past==='1'?[]:await listActivities(pool,req.user,kind,{review:true})})});
   });
   if (kind==='event') app.get(base+'/:id/recap-photo',...manager,async(req,res)=>{
    const id=requiredId(req.params.id,safeId);
@@ -268,20 +282,56 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const canManageItem=canManage(req.user,area);
    const [item] = await listActivities(pool, req.user, kind, {focus:id, archived:canManageItem});
    if (!item) throw problem('This item is unavailable.', 404);
+   // A submitter can follow their decision notice, but cannot read later
+   // edits to an approved opportunity shared with a different audience.
+   if(kind==='opportunity'&&item.review_status==='approved'&&!item.can_respond)
+    return res.json({item:{id:item.id,kind,review_status:'approved',restricted:true},canManage:false});
    res.json({item,canManage:canManageItem});
   });
-  app.post(base, ...manager, async (req, res) => {
+  app.post(base, ...(kind==='event'?manager:member), async (req, res) => {
    const values = activityInput(req.body || {}, kind);
    const item = await transaction(pool, req.user, async (db, actor) => {
+    const reviewStatus=canManage(actor,area)?'approved':'pending';
+    if(reviewStatus==='pending'){
+     if(values[9]<=new Date())throw problem('The signup deadline must be in the future.');
+     await db.query('SELECT pg_advisory_xact_lock(218,hashtext($1))',[actor.personId]);
+     const {rows:[recent]}=await db.query(`SELECT count(*)::int AS count FROM (
+      SELECT 1 FROM hub_activities WHERE kind='opportunity' AND creator_id=$1
+       AND created_at>=NOW()-INTERVAL '24 hours' LIMIT $2
+     ) recent`,[actor.personId,DAILY_OPPORTUNITY_LIMIT]);
+     if(recent.count>=DAILY_OPPORTUNITY_LIMIT)throw problem('You can submit up to ten opportunities every 24 hours.',429);
+    }
     const {rows:[created]} = await db.query(`INSERT INTO hub_activities
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
-      deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id::text`,
-    [kind, actor.personId, ...values]);
-    await recordActivity(db, actor, kind + '_added', values[0]);
+      deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,review_status)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id::text,review_status`,
+    [kind, actor.personId, ...values, reviewStatus]);
+    if(reviewStatus==='pending'){
+     await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
+      SELECT id,'opportunity',$1,'submission_pending' FROM people
+      WHERE is_active AND password_hash IS NOT NULL AND (is_admin OR (portal_type='leadership' AND roles && $2::text[]))
+      ON CONFLICT DO NOTHING`,[created.id,managerRoles.opportunities]);
+    }
+    await recordActivity(db, actor, kind + '_added', values[0],reviewStatus==='pending'?'Submitted for approval':'');
     return created;
-   }, area);
+   }, kind==='event'?area:undefined);
    res.status(201).json({item});
+  });
+  if(kind==='opportunity') app.patch(base+'/:id/review',...manager,async(req,res)=>{
+   const id=requiredId(req.params.id,safeId);
+   const decision=choice(req.body?.decision,['approved','denied'],'review decision');
+   await transaction(pool,req.user,async(db,actor)=>{
+    const item=await lockedActivity(db,actor,id,kind,true,true);
+    if(item.review_status!=='pending'||item.archived_at||item.revision!==req.body.revision)
+     throw problem('This submission changed. Reopen it before reviewing.',409);
+    if(decision==='approved'&&new Date(item.deadline)<=new Date())throw problem('Update the signup deadline before approving.',409);
+    await db.query('UPDATE hub_activities SET review_status=$2,revision=revision+1,updated_at=NOW() WHERE id=$1',[id,decision]);
+    await db.query(`UPDATE hub_notices SET read_at=COALESCE(read_at,NOW())
+     WHERE kind='opportunity' AND target_id=$1 AND reason='submission_pending'`,[id]);
+    if(item.creator_id)await participationNotice(db,id,item.creator_id,'submission_'+decision,item.revision+1);
+    await recordActivity(db,actor,'opportunity_updated',item.title,decision==='approved'?'Submission approved':'Submission declined');
+   },area);
+   res.json({ok:true});
   });
   app.patch(base + '/:id', ...manager, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
@@ -360,14 +410,15 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const id = requiredId(req.params.id, safeId);
    const {rows} = await pool.query(`SELECT p.person_id::text,member.name,p.response,p.attended_at,p.verified_minutes,p.task_id::text
     FROM hub_activities a JOIN hub_participation p ON p.item_id=a.id JOIN people member ON member.id=p.person_id
-    WHERE a.id=$1 AND a.kind=$2 ORDER BY member.name,p.person_id`, [id, kind]);
+    WHERE a.id=$1 AND a.kind=$2 AND a.review_status='approved' ORDER BY member.name,p.person_id`, [id, kind]);
    res.json({items:rows});
   });
   app.patch(base + '/:id/participants/:person', ...manager, async (req, res) => {
    const id = requiredId(req.params.id, safeId);
    const person = requiredId(req.params.person, safeId);
    await transaction(pool, req.user, async (db, actor) => {
-    const item = await lockedEditableActivity(db, actor, id, kind);
+    const item = await lockedActivity(db, actor, id, kind, true);
+    if(item.archived_at)throw problem('This item is archived.',409);
     const {rows:[p]} = await db.query(`SELECT p.response,p.task_id::text,member.is_active,member.portal_type,member.is_admin
      FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1 AND p.person_id=$2`, [id, person]);
     if (!p) throw problem('Participant not found.', 404);
@@ -387,7 +438,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
       throw problem('This signup cannot move to that status.', 409);
      let taskId = p.task_id;
      if (response === 'approved') {
-      if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('The member is ineligible.', 409);
+      if (!p.is_active || !(item.audience === 'all' || item.audience === p.portal_type || p.is_admin)) throw problem('This account is inactive or outside the opportunity’s audience.', 409);
       await guardCapacity(db, item, person);
       taskId = await assignOpportunity(db, item, person, p.task_id, actor, assignmentHooks);
      }

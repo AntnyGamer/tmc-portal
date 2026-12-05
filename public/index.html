@@ -11,10 +11,10 @@
  <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.92f36ad3ea2c.css">
- <script defer src="/assets/app.32d1f5cffe4f.js"></script>
+ <link rel="stylesheet" href="/assets/style.8408bb6899fe.css">
+ <script defer src="/assets/app.dac1b282f86b.js"></script>
  <script defer src="/content-features.js?v=f34cc3e3f18d"></script>
- <script defer src="/member-hub.js?v=a711262150d9"></script>
+ <script defer src="/member-hub.js?v=899abf2e76cd"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -39,13 +39,14 @@
  <main id="identity" class="center-screen hidden">
   <form id="memberForm" class="login-card">
    <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
-   <h1 id="identityHeading">Personal sign-in</h1><p class="muted">Enter your full name and password.</p>
+   <h1 id="identityHeading">Personal sign-in</h1>
    <label for="signInFullName">Full name</label>
    <div class="sign-in-name-field">
-    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" required>
+    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" aria-describedby="signInNameHelp" required>
     <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
     <div id="signInSuggestions" class="sign-in-suggestions hidden" role="listbox" aria-label="Matching names"></div>
    </div>
+   <p id="signInNameHelp" class="muted name-help">If your name appears in the suggestions, choose your account.</p>
    <p id="memberError" class="error" role="alert"></p>
    <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
    <label for="memberPassword">Personal password</label>
@@ -64,7 +65,7 @@
  <main id="activation" class="center-screen hidden">
   <form id="activationForm" class="login-card">
    <h1>Activate your account</h1>
-   <p class="muted">Enter your six-digit activation code and create your personal password.</p>
+   <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
    <p id="activationName" class="activation-person"></p>
    <div id="activationTypedFields" class="login-typed-fields hidden">
     <label for="activationFullName">Full name</label>
@@ -147,7 +148,7 @@
      <button type="button" class="small-btn hub-card-button" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">Membership card</button>
     </div>
     <div id="membershipManagementShortcuts" class="hub-tool-grid" role="group" aria-label="Membership management" hidden>
-        <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Membership applications</strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+        <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Membership applications <span id="hubPendingApplications" class="hub-application-count" aria-hidden="true" hidden></span></strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
         <button type="button" class="text-btn hub-tool-card" data-hub="roster" data-roster-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Member roster</strong><small>View member records</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
     </div>
     <section id="hubPriority" class="hub-panel hub-priority" aria-labelledby="hubPriorityTitle" hidden>
@@ -390,10 +391,10 @@
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
    <button id="resourcesRefresh" type="button" class="small-btn icon-control" aria-label="Refresh resources" title="Refresh resources"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button></div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
-  <div id="resourcesUploadPanel" class="resources-admin hidden"><label id="resourcesUploadLabel" for="resourcesFile">Upload a file</label>
-   <div class="resources-upload"><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
+  <details id="resourcesUploadPanel" class="resources-admin hidden"><summary id="resourcesUploadLabel">Upload a file</summary>
+   <div class="resources-upload"><label class="sr-only" for="resourcesFile">Choose a file</label><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>
    <p id="resourcesUploadTypes" class="muted"></p>
-  </div>
+  </details>
   <p id="resourcesMessage" class="muted" role="status"></p>
   <div id="resourcesList" class="resources-list" aria-live="polite"></div>
   <button id="resourcesMore" class="primary resources-more hidden" type="button">Show more files</button>
@@ -455,7 +456,7 @@
  <dialog id="changePasswordDialog" class="modal" aria-labelledby="changePasswordHeading">
   <div class="dialog-heading"><h2 id="changePasswordHeading">Change password</h2><button type="button" class="close" aria-label="Close password change" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="changePasswordForm" class="form-fields">
-   <p class="muted">Choose a new password of 8 to 128 characters. All devices will be signed out and push notifications must be enabled again.</p>
+   <p class="muted">Choose a new password of 8 to 128 characters. All devices will be signed out. Enable push notifications again afterward.</p>
    <label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
    <label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
    <label for="confirmPassword">Confirm new password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
@@ -580,7 +581,7 @@
       <p id="personStatus" class="muted"></p>
       <button id="issueActivation" type="button" class="small-btn hidden">Generate activation code</button>
       <button id="personActiveToggle" type="button" class="small-btn hidden">Deactivate account</button>
-      <div id="activationIssued" class="activation-issued hidden"><p class="muted">Share privately with the intended person. Shown once, expires in 24 hours, and replaces any previous code.</p><code id="activationIssuedCode"></code><button id="copyActivation" type="button" class="text-btn icon-control" aria-label="Copy code" title="Copy code"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 8h10v12H9z M15 8V4H5v12h4"/></svg></button></div>
+      <div id="activationIssued" class="activation-issued hidden"><p class="muted">Share privately with the intended person. Shown once; expires in 24 hours and replaces any previous code.</p><code id="activationIssuedCode"></code><button id="copyActivation" type="button" class="text-btn icon-control" aria-label="Copy code" title="Copy code"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 8h10v12H9z M15 8V4H5v12h4"/></svg></button></div>
      </div>
      <button id="deletePerson" type="button" class="danger hidden">Remove person permanently</button>
     </div>
@@ -591,7 +592,7 @@
    <div class="form-actions"><button type="submit" class="primary">Save</button></div>
   </form>
  </dialog>
- <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><details id="taskExtras" class="task-extras"><summary>More options</summary><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
+ <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>Deadline, goal, repeat &amp; notes</summary><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  
  <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>

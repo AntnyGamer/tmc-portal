@@ -5,6 +5,7 @@ const {schema:engagementSchema, registerEngagement} = require('./member-engageme
 const {registerCalendar} = require('./member-calendar');
 const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
 const {problem, requiredId, transaction} = require('./member-hub-common');
+const {settings:membershipIntakeSettings} = require('./membership-intake');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
  CREATE TABLE IF NOT EXISTS hub_resource_shortcuts (
@@ -33,7 +34,7 @@ function registerMemberHub(app, dependencies) {
  app.get('/api/hub/dashboard', ...member, async (req,res) => {
   const user = req.user;
   const now = new Date();
-  const [events,opportunities,{rows:[onboarding]},recap] = await Promise.all([
+  const [events,opportunities,{rows:[onboarding]},recap,pendingApplicationCount] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
    listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
    pool.query(`WITH visit AS (
@@ -43,20 +44,24 @@ function registerMemberHub(app, dependencies) {
     AND COALESCE(cardinality(h.onboarding_steps),0)<$2,FALSE) AS show,
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length]),
-   pendingEventRecap(pool,user)
+   pendingEventRecap(pool,user),
+   user.level==='admin'&&membershipIntakeSettings().review
+    ? pool.query("SELECT count(*)::int AS count FROM membership_applications WHERE status='pending'").then(({rows:[row]})=>row.count)
+    : null
   ]);
-  res.json({events,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0});
+  res.json({events,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
+   ...(pendingApplicationCount!==null?{pendingApplicationCount}:{})});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
-  const {rows} = await pool.query(`SELECT id::text,kind,reason,created_at,read_at FROM hub_notices
-   WHERE person_id=$1 AND ($2::bigint IS NULL OR id<$2) ORDER BY id DESC LIMIT 16`,[req.user.personId,before]);
+  const {rows} = await pool.query(`SELECT id::text,kind,reason,created_at,read_at,CASE WHEN kind='integration' THEN target_id END AS integration_name FROM hub_notices
+   WHERE person_id=$1 AND ($2::bigint IS NULL OR id<$2) AND ($3 OR kind<>'integration') ORDER BY id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin']);
   res.json({items:rows.slice(0,15),nextCursor:rows.length>15?rows[14].id:null});
  });
  app.post('/api/hub/notices/:id/open', ...member, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   const {rows:[item]} = await pool.query(`UPDATE hub_notices SET read_at=COALESCE(read_at,NOW())
-   WHERE id=$1 AND person_id=$2 RETURNING kind,target_id,reason`,[id,req.user.personId]);
+   WHERE id=$1 AND person_id=$2 AND ($3 OR kind<>'integration') RETURNING kind,target_id,reason`,[id,req.user.personId,req.user.level==='admin']);
   if (!item) throw problem('This notification is unavailable.',404);
   res.json({kind:item.kind,id:item.target_id,reason:item.reason});
  });

@@ -11,7 +11,7 @@ const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
-const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
+const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
@@ -20,7 +20,10 @@ const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
 const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
-const {createIntegrationHealth}=require('./src/portal/integration-health');
+const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
+const {createPreviewCache}=require('./src/data/resource-preview-cache');
+const {available:videoPosterAvailable,renderVideoPoster}=require('./src/video/video-poster');
+const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
 const {releaseCommit}=require('./src/portal/deployment-env');
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
@@ -85,9 +88,10 @@ const HOUR=60*60_000;
 const PERSONAL_SESSION_DURATION=7*24*HOUR;
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
+const resourcePreviewCache=createPreviewCache();
 const resourceDrives=Object.freeze({
- member:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:createResourceDrive({credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -96,6 +100,7 @@ if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
 if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
+const newResourcePreviews=new Map();
 const resourceRecency=createRecentResourceCounter({pool,drives:resourceDrives});
 const unknownPasswordHash='0'.repeat(32)+':'+'0'.repeat(128);
 let passwordJobs=0;
@@ -337,6 +342,7 @@ async function initializeDatabase(){await pool.query(`
   email_attempts INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(notification_id,person_id)
  );
+ CREATE INDEX IF NOT EXISTS task_email_unsent ON notification_recipients(notification_id,person_id) WHERE email_sent_at IS NULL;
  CREATE INDEX IF NOT EXISTS notifications_by_person ON notification_recipients(person_id,notification_id DESC);
  CREATE INDEX IF NOT EXISTS unread_notifications_by_person ON notification_recipients(person_id) WHERE read_at IS NULL;
  CREATE TABLE IF NOT EXISTS web_push_subscriptions (
@@ -362,6 +368,7 @@ async function initializeDatabase(){await pool.query(`
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
+ ${INTEGRATION_HEALTH_SCHEMA}
  ${MEMBERSHIP_INTAKE_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_host_settings (
   owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
@@ -475,7 +482,7 @@ const releaseInfo=(()=>{
 app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
-// Diagnostics are demand-driven, shared across administrators and cached in memory.
+// Diagnostics share cached integration checks with the background monitor.
 const serverMetrics=createServerMetrics();
 const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
 const memoryReservation=createMemoryReservation();
@@ -515,9 +522,40 @@ const integrationHealth=createIntegrationHealth(()=>{
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
    if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
   }],
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey)],
-  ['Email alerts',emailAvailable()],
-  ['Push alerts',pushAvailable()]
+  // These providers may not grant read-only health-check scopes. Inspect
+  // persistent delivery failures without sending test messages or declaring
+  // a configured credential operational merely because no jobs are pending.
+  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey),async()=>{
+   const {rowCount}=await pool.query(`SELECT 1 FROM membership_delivery
+    WHERE kind IN ('contact','newsletter') AND sent_at IS NULL
+    AND (failed_at IS NOT NULL OR run_at<NOW()-INTERVAL '10 minutes') LIMIT 1`);
+   if(rowCount)throw Error('Wix delivery needs attention.');
+   return 'Configured';
+  }],
+  ['Email alerts',emailAvailable(),async()=>{
+   const {rowCount}=await pool.query(`SELECT 1 FROM notification_recipients r
+    JOIN task_notifications n ON n.id=r.notification_id
+    JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
+    JOIN people p ON p.id=r.person_id
+    WHERE r.email_sent_at IS NULL AND r.email_attempts>=3 AND n.created_at>NOW()-INTERVAL '23 hours'
+    AND p.is_active AND p.password_hash IS NOT NULL AND p.email_enabled AND p.email_address IS NOT NULL
+    AND n.created_at>=p.email_enabled_at AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
+    UNION ALL SELECT 1 FROM portal_announcement_email_recipients r
+    JOIN portal_announcements a ON a.id=r.announcement_id JOIN people p ON p.id=r.person_id
+    WHERE r.email_sent_at IS NULL AND r.email_attempts>=3 AND a.created_at>NOW()-INTERVAL '23 hours'
+    AND NOT a.archived AND p.is_active AND p.password_hash IS NOT NULL AND p.email_announcements_enabled
+    AND p.email_address IS NOT NULL AND a.created_at>=p.email_announcements_enabled_at
+    AND (p.is_admin OR a.audience='all' OR a.audience=p.portal_type) LIMIT 1`);
+   if(rowCount)throw Error('Email delivery needs attention.');
+   return 'Configured';
+  }],
+  ['Push alerts',pushAvailable(),async()=>{
+   const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+    WHERE s.failure_count>=3 AND p.is_active AND p.password_hash IS NOT NULL
+    AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled) LIMIT 1`);
+   if(rowCount)throw Error('Push delivery needs attention.');
+   return 'Configured';
+  }]
  ];
 });
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
@@ -1142,14 +1180,19 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
     WHERE person_id=$1 AND ($2::bigint IS NULL OR notification_id<$2)
     ORDER BY notification_id DESC LIMIT 16
    ) r JOIN task_notifications n ON n.id=r.notification_id`;
- const result=await pool.query(`WITH latest AS MATERIALIZED (${latest})
+ const result=await pool.query(`WITH latest AS MATERIALIZED (${latest}), hub_counts AS MATERIALIZED (
+  SELECT COUNT(*)::int AS unread,MAX(id)::text AS latest_id FROM hub_notices
+  WHERE $2::bigint IS NULL AND person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')
+ )
   SELECT COALESCE(json_agg(latest ORDER BY latest.id::bigint DESC),'[]'::json) AS notifications,
    CASE WHEN $2::bigint IS NOT NULL THEN 0
     WHEN COUNT(*)<16 THEN COUNT(*) FILTER(WHERE read_at IS NULL)::int
     ELSE (${unreadCountQuery})
    END AS unread_count,
    CASE WHEN $2::bigint IS NULL THEN
-    (SELECT COUNT(*)::int FROM hub_notices WHERE person_id=$1 AND read_at IS NULL) END AS hub_unread,
+    (SELECT unread FROM hub_counts) END AS hub_unread,
+   CASE WHEN $2::bigint IS NULL THEN
+    (SELECT latest_id FROM hub_counts) END AS hub_latest_id,
    CASE WHEN $2::bigint IS NULL THEN
     (SELECT COUNT(*)::int FROM portal_announcements a WHERE NOT a.archived
      AND ($3::text IS NULL OR a.audience='all' OR a.audience=$3)
@@ -1158,9 +1201,10 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
  if(before===undefined){
-  const {unread_count,hub_unread,announcement_unread}=result.rows[0];
+  const {unread_count,hub_unread,hub_latest_id,announcement_unread}=result.rows[0];
   page.unread_count=unread_count+hub_unread+announcement_unread;
   if(hub_unread)page.hub_unread=hub_unread;
+  if(hub_latest_id)page.hub_latest_id=hub_latest_id;
   if(announcement_unread)page.announcement_unread=announcement_unread;
  }
  res.json(page);
@@ -1582,6 +1626,7 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  const file=await withResourceUpload(req,res,policy.maxBytes,(filePath,signal)=>
   drive.upload({name,filePath,folder:req.query.folder,signal,...policy}));
  resourceRecency.invalidate(scope);
+ if(newResourcePreviews.size<32)newResourcePreviews.set(scope+':'+file.id,{scope,id:file.id});
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  if(scope==='member')try{
   await pool.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
@@ -1670,11 +1715,61 @@ if(require.main===module)initDb().then(()=>{
  const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;
  reservationTimer?.unref();
  if(hostOwnerId)void syncMemoryReservation();
+ const stopIntegrationMonitor=startIntegrationMonitor(pool,integrationHealth);
  const stopCalendarSync=startGoogleCalendarSync(pool);
  const stopMembershipDelivery=startMembershipDelivery(pool,SESSION_KEY);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
- const emailTimer=emailAvailable()?setInterval(emailTick,60_000):null;
+ const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
+ const warmCursor=new Map(),warmChecked=new Map(),warming=new Set();
+ async function warmResource(key,drive,id){
+  if(stopping||warming.has(key)||Date.now()<(warmChecked.get(key)||0))return;
+  warming.add(key);
+  let delay=20*60_000;
+  try{await drive.warmPreview(id);}
+  catch(error){if(error.status!==404){delay=2*60_000;console.error('Background resource preview failed:',error.code||error.name);}}
+  finally{
+   warming.delete(key);
+   warmChecked.delete(key);warmChecked.set(key,Date.now()+delay);
+   while(warmChecked.size>4096)warmChecked.delete(warmChecked.keys().next().value);
+  }
+ }
+ let uploadWarmRunning=false;
+ async function warmUploads(){
+  if(uploadWarmRunning||stopping||!newResourcePreviews.size)return;
+  uploadWarmRunning=true;
+  try{
+   const [key,job]=newResourcePreviews.entries().next().value;
+   newResourcePreviews.delete(key);
+   await warmResource(key,resourceDrives[job.scope],job.id);
+  }finally{uploadWarmRunning=false;}
+ }
+ const uploadWarmTimer=setInterval(()=>{void warmUploads();},15000);uploadWarmTimer.unref();
+ async function warmResources(scope,drive){
+  const {rows}=await pool.query(`SELECT file_id FROM portal_resource_seen WHERE scope=$1 AND present
+   AND file_id>$2 ORDER BY file_id LIMIT 8`,[scope,warmCursor.get(scope)||'']);
+  for(const row of rows){
+   if(stopping)break;
+   warmCursor.set(scope,row.file_id);
+   await warmResource(scope+':'+row.file_id,drive,row.file_id);
+  }
+  if(rows.length<8)warmCursor.delete(scope);
+ }
+ // Prewarming is separate from discovery so slow downloads cannot delay
+ // first-availability counts or the regular Drive scan.
+ let warmScanRunning=false;
+ async function warmScanTick(){
+  if(stopping||warmScanRunning)return;
+  warmScanRunning=true;
+  try{
+   for(const [scope,drive] of Object.entries(resourceDrives)){
+    if(stopping)break;
+    if(drive.enabled())await warmResources(scope,drive);
+   }
+  }catch(error){console.error('Background resource warming failed:',error.code||error.name);}
+  finally{warmScanRunning=false;}
+ }
+ const warmScanTimer=setInterval(()=>{void warmScanTick();},60_000);warmScanTimer.unref();
  async function resourceScanTick(){
   if(resourceScanRunning||stopping)return;
   resourceScanRunning=true;
@@ -1706,20 +1801,25 @@ if(require.main===module)initDb().then(()=>{
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
   finally{remindersRunning=false;}
  }
- const notificationTick=()=>{
+ const notificationTick=async()=>{
   if(stopping)return;
-  void reminderTick();void sendPendingPushes(pool);
+  await reminderTick();
+  if(!stopping)await sendPendingPushes(pool);
  };
  const reminderTimer=setInterval(notificationTick,60_000);
+ const pushTimer=pushAvailable()?setInterval(()=>{if(!stopping)void sendPendingPushes(pool);},15_000):null;pushTimer?.unref();
  reminderTimer.unref();
  const initialReminder=setTimeout(notificationTick,5000);initialReminder.unref();
  emailTimer?.unref();
- if(emailAvailable())setTimeout(emailTick,2000).unref();
+ const initialEmail=emailAvailable()?setTimeout(emailTick,2000):null;initialEmail?.unref();
+ const reapUploads=()=>reapAbandonedUploads().catch(error=>console.error('Abandoned upload cleanup failed:',error.code||error.name));
+ void reapUploads();
  const cleanup=setInterval(()=>{
+   void reapUploads();
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopMembershipDelivery();stopCalendarSync();clearInterval(cleanup);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

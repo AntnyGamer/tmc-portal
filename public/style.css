@@ -98,7 +98,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .resource-info{display:flex;flex-direction:column;min-width:0;flex:1}
 .resource-info span{font-size:11px}
 .resources-admin{border-top:1px solid #eee8f0;padding-top:16px;margin-top:17px}
-.resources-admin label{display:block;font-size:12px;font-weight:600;margin-bottom:8px}
+.resources-admin summary{cursor:pointer;font-size:13px;font-weight:650}
+.resources-admin[open] summary{margin-bottom:10px}
 .resources-admin p{font-size:11px;line-height:1.55}
 .resources-upload{display:flex;align-items:center;gap:8px}
 .resources-upload input{flex:1;min-width:0;font-size:12px;padding:10px 7px;max-width:100%}
@@ -463,6 +464,10 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
+.hub-opportunity-options {display:grid;gap:7px;margin-top:5px}
+.hub-review-summary {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px;font-size:13px;margin:8px 0 12px}
+.hub-review-summary dt {font-weight:650}
+.hub-review-summary dd {margin:0;overflow-wrap:anywhere}
 .hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
 .hub-form .hub-check:has(>input[name=published]) {margin-top:6px}
@@ -669,6 +674,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-tool-copy strong{font-size:12px;font-weight:650;line-height:1.3;overflow-wrap:anywhere}
 .hub-tool-copy small{font-size:11px;line-height:1.25;color:var(--portal-muted)}
 .hub-tool-arrow{flex:none;color:var(--portal-muted)}
+.hub-application-count{display:inline-block;min-width:18px;padding:1px 5px;border-radius:999px;background:var(--portal-soft);color:var(--portal-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:baseline}
 @media(max-width:550px){#app .hub-utility{padding:12px}#app .hub-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#app .hub-tool-card{min-height:48px;padding:7px 8px;gap:6px}.hub-tool-copy small,.hub-tool-arrow{display:none}.hub-tool-icon{width:26px;height:26px}}
 @media(max-width:340px){#app .hub-tool-grid{grid-template-columns:1fr}}
 #app .dashboard-grid{gap:12px}

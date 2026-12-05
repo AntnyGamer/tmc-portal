@@ -464,7 +464,7 @@ function clearPrivateData(){
  $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
  $('resourcePreviewDownload').removeAttribute('href');
  $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
- $('resourcesFile').value='';$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
+ resetResourceUpload();$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
  window.TMCContent?.onLock();
  window.TMCHub?.clear();
  Object.assign(donations,{page:null,requested:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
@@ -489,7 +489,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();$('progressDialog').close();$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -1245,9 +1245,16 @@ $('personActiveToggle').addEventListener('click',async()=>{
  finally{button.disabled=false;}
 });
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
-function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit assignment':'Add assignment';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+let taskEditorRevision=0;
+function setTaskEditorBusy(busy){
+ $('taskForm').querySelector('button[type="submit"]').disabled=busy;
+ $('deleteTask').disabled=busy;
+}
+function openTask(t=null,personId=null){if(!state.people.length){notice('Add a person first.');return;}taskEditorRevision++;setTaskEditorBusy(false);$('taskForm').reset();$('taskExtras').open=!!(t?.due_date||t?.due_at||t?.notes||t?.goal_count||t?.repeat_days);$('taskError').textContent='';$('taskId').value=t?.id||'';$('taskHeading').textContent=t?'Edit assignment':'Add assignment';fillTaskPeople();$('taskPerson').value=t?.person_id||personId||state.people[0].id;$('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';$('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};$('taskDate').value=deadline.date;$('taskTime').value=deadline.time;$('taskGoal').value=t?.goal_count??'';$('taskRepeat').value=t?.repeat_days??'';repeatOptions();$('deleteTask').classList.toggle('hidden',!t);$('taskDialog').showModal();$('taskTitle').focus();}
+let progressEditorRevision=0;
 function openProgress(t){
  if(!same(t.person_id,state.personId)||!t.goal_count)return;
+ progressEditorRevision++;$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('progressForm').reset();$('progressError').textContent='';$('progressTaskId').value=t.id;$('progressVersion').value=t.progress_version;
  $('progressTaskTitle').textContent=t.title;$('progressCount').value=t.progress_count||0;$('progressGoal').textContent='of '+formatNumber(t.goal_count);
  $('progressReset').textContent=t.repeat_at?'Resets '+dateTimeString(t.repeat_at):'';
@@ -1343,7 +1350,7 @@ $('activationForm').addEventListener('submit',async event=>{
   screen(user.admin?'admin':'member');
   state.needsEmailPrompt=true;
   if(activationLanding())await openPortalTour(true);
-  else notice('Account activated. Your personal password is now set.');
+  else notice('Account activated. Use your new password next time you sign in.');
   await reload();
  }catch(error){showError('activationError',error);}
  finally{button.disabled=false;$('activationBack').disabled=false;}
@@ -1480,7 +1487,11 @@ function renderResourcePath(){
   nav.append(item);
  });
 }
+function resetResourceUpload(){
+ $('resourcesUploadPanel').open=false;$('resourcesFile').value='';
+}
 function openResourceFolder(folderId){
+ resetResourceUpload();
  resources.folderId=folderId||null;
  $('resourcesSearch').value='';
  return loadResources();
@@ -1932,6 +1943,7 @@ $('shortcutResources').addEventListener('click',()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
  if($('app').dataset.page!=='resources'){
+  resetResourceUpload();
   resources.scope='member';resources.folderId=null;resources.path=[];
   $('resourcesScope').value='member';$('resourcesSearch').value='';renderResourcePath();
  }
@@ -1942,6 +1954,7 @@ $('shortcutResources').addEventListener('click',()=>{
 });
 $('resourcesScope').addEventListener('change',()=>{
  if(!state.admin&&$('resourcesScope').value==='admin'){$('resourcesScope').value='member';return;}
+ resetResourceUpload();
  resources.scope=$('resourcesScope').value;
  resources.folderId=null;resources.path=[];renderResourcePath();
  $('resourcesSearch').value='';loadResources();
@@ -1980,7 +1993,12 @@ $('resourcesUpload').addEventListener('click',async()=>{
   if(scope==='member'&&(folderId||!sameFolder()))window.TMCContent?.onResources();
   if(sameFolder()){
    await loadResources();
-   if(sameFolder())$('resourcesMessage').textContent='Uploaded '+file.name+'.';
+   if(sameFolder()){
+    const panel=$('resourcesUploadPanel'),restoreFocus=panel.contains(document.activeElement);
+    panel.open=false;
+    if(restoreFocus&&!panel.classList.contains('hidden'))$('resourcesUploadLabel').focus();
+    $('resourcesMessage').textContent='Uploaded '+file.name+'.';
+   }
   }
   if(resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
  }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
@@ -2412,7 +2430,7 @@ function showInstallInstructions(){
  $('installHomeHeading').textContent=installed?'TMC Portal is installed':apple?'Add TMC Portal to Home Screen':'Install TMC Portal';
  $('iosInstallGuide').classList.toggle('hidden',!apple);
  $('iosInstallHelp').classList.toggle('hidden',!apple);
- $('installHomeInstructions').textContent=installed?'TMC Portal is installed on this device. Open it from your Home Screen or app launcher.':
+ $('installHomeInstructions').textContent=installed?'Open TMC Portal from your Home Screen or app launcher.':
   apple?'Add the portal in Safari for quick access and push alerts on supported iPhone and iPad versions.':
   isMacSafari()?'In Safari, choose File → Add to Dock, then click Add. If the option is unavailable, bookmark the portal.':
   /Android/i.test(navigator.userAgent)?'In your browser menu, look for Install app or Add to Home screen. If available, confirm and open TMC Portal from your Home Screen.':
@@ -2763,19 +2781,62 @@ $('personForm').addEventListener('submit',async e=>{
 });
 $('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();window.TMCHub?.refreshRoster();}catch(err){showError('personError',err);}});
 $('taskRepeat').addEventListener('input',repeatOptions);
-$('taskForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;$('taskError').textContent='';const id=$('taskId').value;try{
- let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
- if(!$('taskRepeat').value&&time){if(!date)throw Error('Choose a date for the deadline.');const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time)throw Error('Choose a valid local date and time.');dueAt=local.toISOString();}
- await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});$('taskDialog').close();await reload();}catch(err){showError('taskError',err);}finally{b.disabled=false;}});
-$('progressForm').addEventListener('submit',async e=>{
- e.preventDefault();const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;if(button.disabled)return;button.disabled=true;$('progressError').textContent='';
- try{const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});$('progressDialog').close();await reload();notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);}
- catch(error){
-  if(error.status===409){try{await reload();const current=state.tasks.find(t=>same(t.id,id));if(current)openProgress(current);else $('progressDialog').close();}catch{}}
-  showError('progressError',error);
- }finally{button.disabled=false;}
+$('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
+async function mutateTaskEditor(work,deleted=false){
+ const version=sessionVersion,revision=taskEditorRevision;
+ const current=()=>version===sessionVersion&&revision===taskEditorRevision&&$('taskDialog').open;
+ setTaskEditorBusy(true);$('taskError').textContent='';
+ try{
+  await work();
+  if(version!==sessionVersion)return;
+  if(current())$('taskDialog').close();
+  await reload();
+  if(deleted&&version===sessionVersion)notice('Task moved to trash.');
+ }catch(error){if(current())showError('taskError',error);}
+ finally{if(version===sessionVersion&&revision===taskEditorRevision)setTaskEditorBusy(false);}
+}
+$('taskForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const b=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('taskId').value;
+ if(b.disabled||!authenticated()||!state.admin||!$('taskDialog').open)return;
+ await mutateTaskEditor(async()=>{
+  let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
+  if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
+  await api(id?`/api/tasks/${id}`:'/api/tasks',{method:id?'PATCH':'POST',body:JSON.stringify({person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber})});
+ });
 });
-$('deleteTask').addEventListener('click',async()=>{const id=$('taskId').value;if(!confirm('Move this task to the 30-day trash?'))return;try{await api(`/api/tasks/${id}`,{method:'DELETE'});$('taskDialog').close();await reload();notice('Task moved to trash.');}catch(err){showError('taskError',err);}});
+$('progressForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const button=e.submitter||e.currentTarget.querySelector('button[type="submit"]'),id=$('progressTaskId').value;
+ if(button.disabled||!authenticated()||!$('progressDialog').open||!id)return;
+ const version=sessionVersion,revision=progressEditorRevision;
+ const current=()=>version===sessionVersion&&revision===progressEditorRevision&&$('progressDialog').open;
+ button.disabled=true;$('progressError').textContent='';
+ try{
+  const result=await api(`/api/tasks/${id}/progress`,{method:'PATCH',body:JSON.stringify({progress_count:$('progressCount').valueAsNumber,progress_version:Number($('progressVersion').value)})});
+  if(version!==sessionVersion)return;
+  if(current())$('progressDialog').close();
+  await reload();
+  if(version===sessionVersion)notice(result.status==='completed'?'Task completed.':'Progress saved.',result.status==='completed'?id:null);
+ }catch(error){
+  if(!current())return;
+  if(error.status===409){
+   try{
+    await reload();
+    if(!current())return;
+    const task=state.tasks.find(t=>same(t.id,id)&&same(t.person_id,state.personId)&&t.goal_count);
+    if(task){openProgress(task);showError('progressError',error);}else $('progressDialog').close();
+    return;
+   }catch{}
+  }
+  if(current())showError('progressError',error);
+ }finally{if(version===sessionVersion&&revision===progressEditorRevision)button.disabled=false;}
+});
+$('deleteTask').addEventListener('click',async()=>{
+ const id=$('taskId').value;
+ if($('deleteTask').disabled||!id||!authenticated()||!state.admin||!$('taskDialog').open||!confirm('Move this task to the 30-day trash?'))return;
+ await mutateTaskEditor(()=>api(`/api/tasks/${id}`,{method:'DELETE'}),true);
+});
 $('leaders').addEventListener('change',async event=>{
  const select=event.target.closest('select[data-response-for]');if(!select||!authenticated())return;
  const id=select.dataset.responseFor,t=state.tasks.find(item=>same(item.id,id));
@@ -3093,7 +3154,7 @@ const tourSteps=[
  {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
- {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part.'},
+ {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part. You can also submit your own.'},
  {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and confirm you’ve read them when requested.'},
  {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find favorites and recently viewed files.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'View portal updates. Choose which email and device alerts you receive in Settings.'},

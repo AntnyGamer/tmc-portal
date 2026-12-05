@@ -28,12 +28,17 @@ async function sendEmail({to,subject,text,html,idempotencyKey}){
  });
  // Delivery only uses the HTTP status. Release the unread response stream.
  if(response.body)void response.body.cancel().catch(()=>{});
- if(!response.ok){const error=Error('Email provider rejected the request.');error.status=503;throw error;}
+ if(!response.ok){
+  const value=response.headers?.get('retry-after');
+  const seconds=value&&/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
+  const retryAfter=Number.isFinite(seconds)?Math.min(86400,Math.max(0,seconds)):0;
+  throw Object.assign(Error('Email provider rejected the request.'),{status:503,providerStatus:response.status,retryAfter});
+ }
 }
 
-let processing=false;
+let processing=false,providerRetryUntil=0;
 async function sendPendingEmails(pool){
- if(!emailAvailable()||processing)return;
+ if(!emailAvailable()||processing||Date.now()<providerRetryUntil)return;
  processing=true;
  try{
   // Claim rows atomically. Multiple app instances cannot send the same job concurrently.
@@ -46,15 +51,15 @@ async function sendPendingEmails(pool){
     WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
       AND p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
-      AND r.email_sent_at IS NULL AND r.email_attempts<5
+      AND r.email_sent_at IS NULL AND r.email_attempts<10 AND (r.email_attempts=0 OR n.created_at>NOW()-INTERVAL '23 hours')
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())
       AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
     ORDER BY r.notification_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
    ), claimed AS (
     UPDATE notification_recipients r SET email_claimed_at=NOW(),email_attempts=r.email_attempts+1
     FROM next WHERE r.notification_id=next.notification_id AND r.person_id=next.person_id
-    RETURNING r.notification_id,r.person_id
-   ) SELECT c.notification_id::text AS notification_id,c.person_id::text AS person_id,p.email_address,n.task_title,n.kind,
+    RETURNING r.notification_id,r.person_id,r.email_claimed_at::text AS claim
+   ) SELECT c.notification_id::text AS notification_id,c.person_id::text AS person_id,c.claim,p.email_address,n.task_title,n.kind,
       CASE WHEN actor.portal_type=p.portal_type OR p.is_admin THEN n.actor_name ELSE 'Administrator' END AS actor_name
    FROM claimed c JOIN people p ON p.id=c.person_id
     JOIN task_notifications n ON n.id=c.notification_id JOIN people actor ON actor.id=n.actor_id`);
@@ -62,12 +67,14 @@ async function sendPendingEmails(pool){
    try{
     const verb=EMAIL_VERBS[item.kind]||'Task update';
     await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${publicPortalOrigin()}/#notice-${item.notification_id}\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
-    await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2',[item.notification_id,item.person_id]);
+    await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz',[item.notification_id,item.person_id,item.claim]);
    }catch(error){
     console.error('Email delivery attempt failed:',error.name||'Error');
     await pool.query(`UPDATE notification_recipients SET email_claimed_at=NULL,
-      email_next_retry_at=NOW()+LEAST(3600,POWER(3,LEAST(email_attempts,7))*30)*INTERVAL '1 second'
-      WHERE notification_id=$1 AND person_id=$2`,[item.notification_id,item.person_id]);
+      email_attempts=CASE WHEN $5 THEN 10 ELSE email_attempts END,
+      email_next_retry_at=NOW()+GREATEST($4::double precision,LEAST(3600,POWER(3,LEAST(email_attempts,7))*30))*INTERVAL '1 second'
+      WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz`,[item.notification_id,item.person_id,item.claim,error.retryAfter||0,[400,422].includes(error.providerStatus)]);
+    if(error.providerStatus===429){providerRetryUntil=Date.now()+Math.max(30,error.retryAfter||0)*1000;return;}
    }
   }
   for(let i=0;i<20;i++){
@@ -79,7 +86,7 @@ async function sendPendingEmails(pool){
       AND p.email_announcements_enabled=TRUE AND p.email_address IS NOT NULL
       AND a.created_at>=p.email_announcements_enabled_at
       AND (p.is_admin=TRUE OR a.audience='all' OR a.audience=p.portal_type)
-      AND r.email_sent_at IS NULL AND r.email_attempts<5
+      AND r.email_sent_at IS NULL AND r.email_attempts<10 AND (r.email_attempts=0 OR a.created_at>NOW()-INTERVAL '23 hours')
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())
       AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
     ORDER BY r.announcement_id,r.revision LIMIT 1 FOR UPDATE OF r SKIP LOCKED
@@ -87,8 +94,8 @@ async function sendPendingEmails(pool){
     UPDATE portal_announcement_email_recipients r
     SET email_claimed_at=NOW(),email_attempts=r.email_attempts+1
     FROM next WHERE r.announcement_id=next.announcement_id AND r.person_id=next.person_id AND r.revision=next.revision
-    RETURNING r.announcement_id,r.person_id,r.revision
-   ) SELECT c.announcement_id::text AS announcement_id,c.person_id::text AS person_id,c.revision,
+    RETURNING r.announcement_id,r.person_id,r.revision,r.email_claimed_at::text AS claim
+   ) SELECT c.announcement_id::text AS announcement_id,c.person_id::text AS person_id,c.revision,c.claim,
      p.email_address,a.title,a.body,a.creator_name
    FROM claimed c JOIN people p ON p.id=c.person_id
      JOIN portal_announcements a ON a.id=c.announcement_id`);
@@ -97,12 +104,14 @@ async function sendPendingEmails(pool){
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
      text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/#announcement-'+item.announcement_id+'\n\nChange announcement emails in Settings > Email alerts.',
      idempotencyKey:'tmc-announcement-'+item.announcement_id+'-'+item.person_id+'-'+item.revision});
-    await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3',[item.announcement_id,item.person_id,item.revision]);
+    await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz',[item.announcement_id,item.person_id,item.revision,item.claim]);
    }catch(error){
     console.error('Announcement email delivery failed:',error.name||'Error');
     await pool.query(`UPDATE portal_announcement_email_recipients SET email_claimed_at=NULL,
-     email_next_retry_at=NOW()+LEAST(3600,POWER(3,LEAST(email_attempts,7))*30)*INTERVAL '1 second'
-     WHERE announcement_id=$1 AND person_id=$2 AND revision=$3`,[item.announcement_id,item.person_id,item.revision]);
+     email_attempts=CASE WHEN $6 THEN 10 ELSE email_attempts END,
+     email_next_retry_at=NOW()+GREATEST($5::double precision,LEAST(3600,POWER(3,LEAST(email_attempts,7))*30))*INTERVAL '1 second'
+     WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz`,[item.announcement_id,item.person_id,item.revision,item.claim,error.retryAfter||0,[400,422].includes(error.providerStatus)]);
+    if(error.providerStatus===429){providerRetryUntil=Date.now()+Math.max(30,error.retryAfter||0)*1000;return;}
    }
   }
  }catch(error){console.error('Email queue processing failed:',error.code||error.name||'Error');}

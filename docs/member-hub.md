@@ -13,6 +13,8 @@ All active accounts can use the hub. Administrators, the President, Vice Preside
 
 Events, opportunities and polls can target Everyone (all signed-in accounts), Leadership, or Members & volunteers. Public calendar visibility is separate. Events require a start date and time; the end date and time are optional as a pair. Organizers may tag events TMC Hosted, Outside Event or Member Hosted. Upcoming events display a countdown during their final 24 hours. Event attendance can be recorded once an event starts.
 
+Any active account can submit a volunteer opportunity. Existing opportunity managers publish directly; other submissions remain private to their author and opportunity managers until approved. Managers can review, edit, approve or decline pending submissions. Authors receive a decision notification. To prevent review-queue spam, accounts without direct publishing permissions may submit up to ten opportunities every 24 hours. Only existing managers can manage signups and verify volunteer hours.
+
 Confirming a volunteer signup may create an assignment. Registration and assignment deadlines are separate; withdrawing or archiving a signup does not remove its assignment.
 
 Account settings are shared across devices. Appearance can follow the device theme. The time-zone preference affects displayed times and new event/poll scheduling, not existing schedules or date-only deadlines. Task deadline editing uses device time. Password changes sign out all devices and clear push subscriptions, but preserve email preferences and history.

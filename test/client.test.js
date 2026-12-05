@@ -752,7 +752,8 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('personAdmin').checked,false);
- assert.match(p.$('personPasswordHelp').textContent,/only if a reset is needed; this signs the person out/);
+ assert.match(p.$('personPasswordHelp').textContent,/keep the current password/);
+ assert.match(p.$('personPasswordHelp').textContent,/signs the person out/);
  p.$('personDialog').close();
  p.client.openPerson();
  assert.equal(p.$('personParticipationMode').value,'','new people must not be guessed to be remote or in-person');
@@ -770,7 +771,8 @@ test('person editor keeps common fields visible and groups optional account cont
  p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personAdvanced').open,true,'unactivated accounts should expose activation controls');
  assert.equal(p.$('issueActivation').classList.contains('hidden'),false);
- assert.match(p.$('personStatus').textContent,/only if needed; it replaces any previous code/);
+ assert.match(p.$('personStatus').textContent,/Awaiting activation/);
+ assert.match(p.$('personStatus').textContent,/replaces any previous code/);
 });
 
 test('person label saves with account type and displays consistently after refresh',async t=>{
@@ -1164,7 +1166,7 @@ test('numeric progress uses a native bar and only the assignee gets an update bu
 });
 
 test('task settings fill the goal and interval and keep date controls out of repeating tasks',async t=>{
- const p=await portal(t);p.activate();p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});
+ const p=await portal(t);p.activate();p.client.openTask();assert.equal(p.$('taskExtras').open,false);assert.ok(p.$('taskExtras').contains(p.$('taskGoal')));assert.ok(p.$('taskExtras').contains(p.$('taskRepeat')));p.$('taskGoal').dispatchEvent(new p.w.Event('invalid'));assert.equal(p.$('taskExtras').open,true);p.client.openTask({id:'101',person_id:'1',title:'Post comments',status:'current',goal_count:35,repeat_days:7});assert.equal(p.$('taskExtras').open,true);
  assert.equal(p.$('taskGoal').value,'35');assert.equal(p.$('taskRepeat').value,'7');assert.equal(p.$('taskDate').disabled,true);
  p.$('taskRepeat').value='';p.$('taskRepeat').dispatchEvent(new p.w.Event('input'));assert.equal(p.$('taskDate').disabled,false);
 });
@@ -1183,6 +1185,26 @@ test('stale cycle submissions reopen the dialog with the current count and revis
  p.activate();p.client.state.tasks=[task];p.client.openProgress(task);
  const button=p.$('progressForm').querySelector('button[type="submit"]');p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();await turn();await turn();
  assert.equal(p.$('progressCount').value,'0');assert.equal(p.$('progressVersion').value,'3');assert.match(p.$('progressError').textContent,/task has changed/);
+});
+
+test('late progress responses do not close or replace another open progress editor',async t=>{
+ const first={id:'101',person_id:'1',title:'First goal',status:'current',goal_count:35,progress_count:4,progress_version:2},
+  second={id:'102',person_id:'1',title:'Second goal',status:'current',goal_count:20,progress_count:3,progress_version:1};
+ let finish;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/tasks/101/progress'||url==='/api/tasks/102/progress')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[first,second]});
+ });
+ p.activate();const dialog=p.$('progressDialog'),button=p.$('progressForm').querySelector('button[type="submit"]');
+ const save=()=>p.$('progressForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));
+ p.client.openProgress(first);save();await turn();assert.equal(button.disabled,true);
+ const finishFirst=finish;dialog.close();p.client.openProgress(second);p.$('progressCount').value='8';
+ finishFirst(json({ok:true,status:'current'}));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,second.id);assert.equal(p.$('progressCount').value,'8');assert.equal(button.disabled,false);
+ save();await turn();const finishSecond=finish;dialog.close();p.client.openProgress(first);p.$('progressCount').value='10';
+ finishSecond(json({error:'Old cycle changed.'},409));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,first.id);assert.equal(p.$('progressCount').value,'10');
+ assert.equal(p.$('progressError').textContent,'');assert.equal(button.disabled,false);
 });
 
 test('locking clears the progress dialog and its values',async t=>{
@@ -1204,7 +1226,7 @@ test('one-time task date and time round-trip through local controls to an absolu
 test('a time without a date is rejected before sending a task',async t=>{
  const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
  const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();
- assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
+ assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.$('taskExtras').open,true);assert.equal(p.w.document.activeElement,p.$('taskDate'));assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
 });
 
 test('notification text is escaped, new completions are announced, and read status is refreshed',async t=>{
@@ -1491,6 +1513,36 @@ test('clicking dialog padding keeps the form open while a backdrop click closes 
 test('a form submission without a submitter still saves the task',async t=>{
  const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskTitle').value='Submit without a button';
  p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true}));await turn();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,1);assert.equal(p.$('taskDialog').open,false);assert.equal(p.$('taskForm').querySelector('button[type="submit"]').disabled,false);
+});
+
+test('late assignment mutations cannot close a new editor or overwrite its errors',async t=>{
+ let finish;
+ const a={id:'101',person_id:'1',title:'Assignment A',status:'current'},b={id:'102',person_id:'1',title:'Assignment B',status:'current'};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/tasks/101'||url==='/api/tasks/102')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[a,b]});
+ });
+ p.activate();p.w.confirm=()=>true;
+ const dialog=p.$('taskDialog'),submit=p.$('taskForm').querySelector('button[type="submit"]'),remove=p.$('deleteTask');
+ const save=()=>p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:submit}));
+ p.client.openTask(a);save();await turn();
+ assert.equal(submit.disabled,true);assert.equal(remove.disabled,true);remove.click();assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101').length,1);
+ const finishSave=finish;
+ dialog.close();p.client.openTask(b);p.$('taskTitle').value='Unsaved draft B';
+ assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
+ finishSave(json({ok:true}));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'Unsaved draft B');
+ remove.click();await turn();assert.equal(submit.disabled,true);save();await turn();
+ assert.equal(p.requests.filter(r=>r.url==='/api/tasks/102').length,1);
+ const finishDelete=finish;
+ dialog.close();p.client.openTask(a);p.$('taskTitle').value='New draft A';
+ finishDelete(json({error:'Delete failed.'},503));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'New draft A');assert.equal(p.$('taskError').textContent,'');
+ assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
+ save();await turn();const finishAfterLock=finish;
+ p.client.screen('locked');p.activate();p.client.openTask(b);
+ finishAfterLock(json({error:'Old request failed.'},503));await turn();await turn();
+ assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,b.title);assert.equal(p.$('taskError').textContent,'');assert.equal(submit.disabled,false);
 });
 
 test('changed background reads preserve open cycle history, keyboard focus, and older archive pages',async t=>{
@@ -2026,6 +2078,29 @@ test('password visibility controls remain present and remask on resets, submissi
  assert.equal(current.type,'password');assert.equal(current.value,'');
 });
 
+test('poll and feedback management controls stay collapsed until needed without hiding voting',async t=>{
+ const poll={id:'15',question:'Choose a day',options:['Saturday','Sunday'],anonymous:false,closed:false,option_index:null};
+ const suggestion={id:'16',kind:'feedback',title:'Suggestion',body:'Plan another event',status:'submitted'};
+ let manages=true,moderated=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/engagement')return json({polls:[poll],suggestions:[suggestion],canManage:manages});
+  if(url==='/api/hub/polls/15/responses')return json({items:[{name:'Synthetic Member',option_index:0}]});
+  if(url==='/api/hub/suggestions/16'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{status:'planned'});moderated=true;return json({ok:true});}
+ },{withHub:true});
+ p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ const c=p.$('hubDialogContent'),vote=c.querySelector('form[data-hub-form="vote"]'),responses=c.querySelector('[data-hub="poll-responses"]');
+ assert.equal(vote.closest('details'),null);assert.equal(responses.closest('details').open,false);
+ responses.closest('details').open=true;responses.click();await turn();await turn();
+ assert.match(c.querySelector('#hub-poll-15').textContent,/Synthetic Member: Saturday/);
+ const moderate=c.querySelector('form[data-hub-form="moderate"]');assert.equal(moderate.closest('details').open,false);
+ moderate.closest('details').open=true;moderate.elements.status.value='planned';moderate.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();assert.equal(moderated,true);
+ manages=false;p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ assert.equal(c.querySelector('[data-hub="poll-responses"]'),null);assert.equal(c.querySelector('form[data-hub-form="moderate"]'),null);
+ assert.ok(c.querySelector('form[data-hub-form="vote"]'));
+});
+
 test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
  const writes=[];
  const existing={id:'15',question:'Existing poll',options:['Yes','No'],anonymous:true,closes_at:'2027-02-01T18:00:00Z',closed:false,option_index:null};
@@ -2455,16 +2530,16 @@ test('member hub refreshes its dashboard on the existing notification poll after
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard'){
    calls++;
-   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:start}],opportunities:[]});
+   return json({events:calls===1?[]:[{id:'42',title:'New event',starts_at:start}],opportunities:[],pendingApplicationCount:calls===1?12:13});
   }
  },{withHub:true});
  p.w.Date.now=()=>clock;
  p.activate();await turn();await turn();
- assert.equal(calls,1);
+ assert.equal(calls,1);assert.equal(p.$('hubPendingApplications').textContent,'12');
  clock+=30000;await p.client.refreshNotifications({force:true});await turn();
  assert.equal(calls,1);
  clock+=31000;await p.client.refreshNotifications({force:true});await turn();
- assert.equal(calls,2);
+ assert.equal(calls,2);assert.equal(p.$('hubPendingApplications').textContent,'13');
  assert.match(p.$('hubEvents').textContent,/New event/);
  const row=p.$('hubEvents').querySelector('.hub-dashboard-row');
  assert.match(row.querySelector('.hub-event-urgent').textContent,/Starts in 29m/);
@@ -2542,7 +2617,7 @@ test('Getting started saves checklist progress independently of participation pr
  const recognition=preferences.querySelector('input[name="recognition_enabled"]');
  assert.equal(recognition.type,'checkbox');
  assert.match(recognition.nextElementSibling.textContent,/Show anniversary and contribution recognition/);
- assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days/);
+ assert.match(p.$('hubDialogContent').querySelector('.hub-setup-reminder').textContent,/first 30 days, until you complete it/);
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="dismiss"]').textContent,'Hide setup reminder');
  const resourcesCheckbox=p.w.document.querySelector('[data-onboarding-step="resources"]');
  resourcesCheckbox.click();await turn();await turn();
@@ -3221,6 +3296,7 @@ test('member video uploads use the server limit and refresh shared resources',as
  p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),false);
  assert.equal(p.$('resourcesUploadLabel').textContent,'Upload a video (40 MB max)');
+ assert.equal(p.$('resourcesUploadPanel').open,false);p.$('resourcesUploadPanel').open=true;
  assert.equal(p.$('resourcesFile').accept,'.mp4,.webm,.mov');
  const input=p.$('resourcesFile'),posts=()=>p.requests.filter(r=>r.options.method==='POST');
  Object.defineProperty(input,'files',{configurable:true,value:[{name:'big.mov',size:limit+1}]});
@@ -3234,6 +3310,7 @@ test('member video uploads use the server limit and refresh shared resources',as
  assert.equal(posts()[0].options.body,file);
  assert.equal(posts()[0].options.headers['X-Resource-Name'],'clip.mov');
  assert.equal(p.$('resourcesMessage').textContent,'Uploaded clip.mov.');
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.equal(p.requests.filter(r=>r.url==='/api/resources?scope=member'&&!r.options.method).length,2);
 });
 
@@ -3259,8 +3336,10 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(folderCard.querySelector('.resource-actions [data-resource-open]'),null);
  assert.equal(folderCard.querySelectorAll('.resource-actions [data-resource-action]').length,2,'Admin folder management remains available');
  assert.equal(folderCard.querySelectorAll('button[data-resource-open]').length,1);
+ p.$('resourcesUploadPanel').open=true;
  folderCard.querySelector('button[data-resource-open]').click();await turn();await turn();
  assert.equal(p.client.resources.folderId,folder);
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.match(p.$('resourcesList').textContent,/Flyer.pdf/);
  assert.equal(p.$('resourcesList').querySelectorAll('a[download]').length,1);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,2);
@@ -3278,8 +3357,10 @@ test('resource folders open nested files, preserve navigation, and reset when sc
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Shared resources');
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').disabled,true);
  p.$('resourcesList').querySelector('[data-resource-open]').click();await turn();await turn();
+ p.$('resourcesUploadPanel').open=true;
  p.$('resourcesScope').value='admin';p.$('resourcesScope').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
+ assert.equal(p.$('resourcesUploadPanel').open,false);
  assert.equal(p.client.resources.folderId,null);
  assert.equal(p.$('resourcesPath').querySelectorAll('button').length,1);
  assert.equal(p.$('resourcesPath').querySelector('[aria-current=location]').textContent,'Admin-only resources');
@@ -4436,7 +4517,7 @@ test('event creation works through the real form button and shows errors next to
  editor.elements.location.value=item.location;
  const capacity=editor.elements.capacity,more=capacity.closest('details');
  more.open=false;capacity.value='0';submit.click();
- assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Capacity/);
+ assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Maximum participants/);
  capacity.value='';more.open=false;
  assert.equal(editor.checkValidity(),true);
  submit.click();await turn();
@@ -5000,6 +5081,86 @@ test('volunteer opportunity location accepts typing without event autocomplete o
  assert.equal(p.requests.some(r=>r.url.startsWith('/api/hub/events/locations')),false);
 });
 
+test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
+ let manages=false,reviewed=false,expired=false,finishReview;
+ const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
+  audience:'all',time_zone:'UTC',deadline:new Date(Date.now()+86400000).toISOString(),capacity:null,
+  review_status:'pending',creator_name:'Synthetic Member',revision:1,approval_required:true,make_assignment:true};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/hub/opportunities'&&options?.method==='POST')return json({item:{id:item.id,review_status:'pending'}},201);
+  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return new Promise(resolve=>{finishReview=resolve;});}
+  if(url==='/api/hub/opportunities')return json({items:[],submissions:[reviewed?{...item,id:'43',title:'Another submission'}:item],canManage:manages});
+  if(url==='/api/hub/opportunities/42')return json({item:expired?{...item,deadline:'2000-01-01T00:00:00Z'}:item,canManage:manages});
+ },{withHub:true});
+ p.activate();
+ p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ const editor=content.querySelector('form[data-hub-form="activity"]');
+ assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
+ assert.match(content.textContent,/Your opportunity will be reviewed before it appears to others/);
+ assert.match(editor.textContent,/Who can see this in the portal/);
+ const advanced=editor.elements.approval_required.closest('details');
+ assert.equal(advanced.open,false);
+ assert.match(advanced.querySelector('summary').textContent,/signup options/);
+ assert.match(advanced.textContent,/Maximum participants/);
+ assert.match(advanced.textContent,/Review volunteer signups before confirming/);
+ assert.match(content.textContent,/Your submissions/);
+ assert.equal(content.querySelector('.hub-submissions').open,false);
+ assert.match(content.textContent,/Pending approval/);
+ assert.equal(content.querySelector('[data-hub="signup"]'),null);
+ editor.elements.title.value=item.title;
+ editor.elements.description.value=item.description;
+ editor.elements.deadline.value=item.deadline.slice(0,16);
+ editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.match(p.$('hubStatus').textContent,/Submitted for approval/);
+ assert.equal(content.querySelector('[data-hub="review-opportunity"]'),null);
+ manages=true;expired=true;
+ content.querySelector('[data-hub="back"]').click();await turn();await turn();
+ content.querySelector('.hub-submissions').open=true;
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ assert.match(content.textContent,/deadline has passed/);assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]'),null);
+ expired=false;content.querySelector('[data-hub="back"]').click();await turn();await turn();
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').textContent,'Approve and publish');
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').textContent,'Decline');
+ assert.equal(content.querySelector('[data-hub="signup"]'),null);
+ const summary=content.querySelector('.hub-review-summary');assert.match(summary.textContent,/Audience/);assert.match(summary.textContent,/Require approval/);assert.match(summary.textContent,/Created on confirmation/);
+ content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();
+ assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').disabled,true);
+ assert.equal(content.querySelector('form[data-hub-form="activity"] button[type="submit"]').disabled,true);
+ finishReview(json({ok:true}));await turn();await turn();
+ assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);assert.match(p.$('hubStatus').textContent,/Opportunity published/);
+});
+
+test('opportunity review refreshes the dashboard after navigating away without reopening the old page',async t=>{
+ let finishReview,reviewed=false,notifications=0;
+ const item={id:'42',kind:'opportunity',title:'Community event',description:'Pack supplies.',mode:'remote',audience:'all',time_zone:'UTC',
+  deadline:new Date(Date.now()+86400000).toISOString(),capacity:5,taken:0,review_status:'pending',revision:1};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:reviewed?[{...item,review_status:'approved'}]:[]});
+  if(url==='/api/hub/opportunities')return json({items:[],submissions:[item],canManage:true});
+  if(url==='/api/hub/opportunities/42')return json({item,canManage:true});
+  if(url==='/api/hub/opportunities/42/review'&&options.method==='PATCH')return new Promise(resolve=>{finishReview=()=>{reviewed=true;resolve(json({ok:true}));};});
+  if(url==='/api/notifications'){notifications++;return json({notifications:[],unread_count:0,hub_unread:0});}
+  if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.$('hubVolunteerHeading').parentElement.querySelector('button').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.doesNotMatch(content.querySelector('.hub-submissions').textContent,/places left/);
+ content.querySelector('.hub-submissions').open=true;
+ content.querySelector('[data-hub="opportunities"][data-item="42"]').click();await turn();await turn();
+ content.querySelector('[data-hub="review-opportunity"][data-value="approved"]').click();await turn();
+ p.w.document.querySelector('[data-page-link="socials"]').click();await turn();await turn();
+ const before=notifications;
+ finishReview();await turn();await turn();
+ assert.equal(p.w.location.pathname,'/socials');assert.match(content.textContent,/Discord/);
+ assert.match(p.$('hubVolunteer').textContent,/Community event/);
+ assert.ok(notifications>before);
+});
+
 test('real activity can be reported immediately without waiting for the session timer',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/session'&&options?.keepalive)return json({stage:'admin',portalVisitRecorded:true});
@@ -5023,10 +5184,14 @@ test('application review is admin-only, escapes application text and clears it o
  const id='11111111-1111-4111-8111-111111111111';
  let pending=true;
  const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:pending?1:0});
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
- p.activate();
+ p.activate();await turn();await turn();
+ const badge=p.$('hubPendingApplications'),card=badge.closest('button');
+ assert.equal(badge.hidden,false);assert.equal(badge.textContent,'1');
+ assert.match(card.getAttribute('aria-label'),/1 pending application\./);
  const nav=p.w.document.querySelector('[data-page-link="applications"]');
  assert.equal(nav.hidden,false);
  nav.click();await turn();await turn();
@@ -5039,21 +5204,66 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(p.w.location.pathname,'/applications');
  p.w.confirm=()=>false;
  content.querySelector('[data-value="approve"]').click();await turn();
- assert.equal(pending,true);
+ assert.equal(pending,true);assert.equal(badge.textContent,'1');
  let expire;const originalTimer=p.w.setTimeout.bind(p.w);p.w.setTimeout=(fn,ms)=>ms===5000?(expire=fn,123456):originalTimer(fn,ms);
  p.w.confirm=()=>true;
  content.querySelector('[data-value="approve"]').click();await turn();await turn();await turn();
- assert.equal(pending,false);
+ assert.equal(pending,false);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');assert.equal(card.hasAttribute('aria-label'),false);
  assert.match(content.textContent,/No pending membership applications/);
  assert.equal(p.$('hubStatus').textContent,'Application approved.');assert.equal(typeof expire,'function');expire();assert.equal(p.$('hubStatus').textContent,'');
- p.client.screen('locked');
+ pending=true;
+ p.w.TMCHub.refreshChecklist();await turn();await turn();
+ assert.equal(badge.textContent,'1');
+ p.client.screen('locked');assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  assert.equal(content.textContent,'');
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
  p.client.screen('member');
- assert.equal(nav.hidden,true);
+ await turn();await turn();
+ assert.equal(nav.hidden,true);assert.equal(card.hidden,true);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
  nav.click();await turn();
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/portal-applications').length,previous);
+});
+
+test('application decisions and pagination cannot overlap and failed decisions restore controls',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let finish,decisions=0;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:11});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextOffset:10});
+  if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){decisions++;return new Promise(resolve=>{finish=resolve;});}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ p.w.document.querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),approve=content.querySelector('[data-value="approve"]'),reject=content.querySelector('[data-value="block"]'),more=content.querySelector('[data-hub="applications-next"]'),refresh=content.querySelector('[data-hub="applications"]');
+ p.w.confirm=()=>true;approve.click();await turn();
+ for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,true);
+ reject.click();more.click();refresh.click();await turn();
+ assert.equal(decisions,1);
+ assert.equal(p.requests.filter(r=>r.url.includes('portal-applications?')).length,0);
+ finish(json({error:'Try again.'},503));await turn();await turn();
+ assert.match(p.$('hubStatus').textContent,/Try again/);
+ for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,false);
+});
+
+test('refreshing membership applications and a competing decision also refresh the homepage count',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let count=2;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:count});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextOffset:null});
+  if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){count=0;return json({error:'This application is no longer pending. Refresh the list.'},409);}
+ },{withHub:true});
+ p.activate();await turn();await turn();
+ const badge=p.$('hubPendingApplications'),content=p.$('hubDialogContent');
+ assert.equal(badge.textContent,'2');
+ count=1;p.w.document.querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ assert.equal(badge.textContent,'1');
+ count=2;content.querySelector('[data-hub="applications"]').click();await turn();await turn();
+ assert.equal(badge.textContent,'2');
+ p.w.confirm=()=>true;content.querySelector('[data-value="approve"]').click();await turn();await turn();
+ assert.equal(badge.hidden,true);assert.match(p.$('hubStatus').textContent,/no longer pending/);
+ assert.equal(content.querySelector('[data-value="approve"]').disabled,false);
 });
 
 test('a failed application request shows errors only in the view that started it',async t=>{
@@ -5649,4 +5859,25 @@ test('push settings recover when the service worker never becomes ready',async t
  await new Promise(resolve=>setTimeout(resolve,40));
  assert.match(p.$('pushMessage').textContent,/hasn’t finished preparing push alerts/);
  assert.equal(p.$('pushEnable').disabled,true);
+});
+
+test('integration outage notifications identify the integration and open Diagnostics',async t=>{
+ let restored=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:1,hub_unread:1,hub_latest_id:restored?'100':'99'});
+  if(url==='/api/hub/notices')return json({items:[...(restored?[{id:'100',kind:'integration',reason:'integration_cleared-1',integration_name:'Member resources',created_at:'2026-12-04T17:10:00Z',read_at:null}]:[]),{id:'99',kind:'integration',reason:'integration-1',integration_name:'Member resources',created_at:'2026-12-04T17:00:00Z',read_at:restored?'2026-12-04T17:10:00Z':null}],nextCursor:null});
+  if(url==='/api/hub/notices/99/open'&&options.method==='POST')return json({kind:'integration',id:'Member resources',reason:'integration-1'});
+  if(url==='/api/hub/diagnostics')return json({integrationHealth:{'Member resources':'Unavailable'}});
+ },{withHub:true});
+ p.activate();await p.client.refreshNotifications();
+ p.$('notificationsButton').click();await turn();await turn();
+ const notice=p.w.document.querySelector('.hub-extra-notices [data-item="99"]');
+ assert.match(notice.textContent,/Integration issue: Member resources/);
+ restored=true;await p.client.refreshNotifications({force:true});await turn();await turn();
+ assert.match(p.w.document.querySelector('.hub-extra-notices [data-item="100"]').textContent,/Integration restored: Member resources/);
+ assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="99"]').classList.contains('unread'),false);
+ p.w.document.querySelector('.hub-extra-notices [data-item="99"]').click();await turn();await turn();
+ assert.equal(p.$('hubDialogTitle').textContent,'Diagnostics');
+ assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));
 });

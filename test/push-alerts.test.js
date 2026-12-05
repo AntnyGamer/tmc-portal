@@ -125,8 +125,9 @@ test('push queue signs each generic request and advances its cursor only after d
   assert.equal(taskCursor,'5');
   assert.equal(announcementCursor,'3');
   const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
-  assert.equal(lookups.length,1);
-  assert.deepEqual(lookups[0].params,['1',CLAIM]);
+  assert.equal(lookups.length,2);
+  assert.deepEqual(lookups[0].params,[]);
+  assert.deepEqual(lookups[1].params,['1',CLAIM]);
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
  }finally{
   global.fetch=oldFetch;
@@ -203,7 +204,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
   CREATE TABLE task_notifications (id bigint, task_id bigint, kind text);
   CREATE TABLE tasks (id bigint, person_id bigint);
   CREATE TABLE portal_announcements (id bigint, archived boolean, audience text);
-  CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz);
+  CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz, kind text DEFAULT 'resource');
   INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);
   INSERT INTO portal_announcements VALUES (1,false,'other');
  `);
