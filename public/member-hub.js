@@ -493,7 +493,7 @@
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {
   const existing=recap&&item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/recap-photo':'';
-  return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
+  return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use. If no photo is selected, a placeholder will be used.</p>'+
    '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'')+'</p>'+
    '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>'+controlIcon('remove')+'</button></div>'+
    (recap?'<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>':'')+
