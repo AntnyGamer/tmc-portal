@@ -737,9 +737,14 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,(password_hash IS NOT NULL) AS has_password':''}
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
- const isMember=row=>row.is_active&&(row.portal_type==='leadership'||row.other_label==='member');
- const items=rows.filter(isMember).map(({is_active,...row})=>row);
- res.json({items,otherAccounts:rows.filter(row=>!isMember(row))});
+ const items=[],otherAccounts=[];
+ for(const row of rows){
+  if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
+   const {is_active,...member}=row;
+   items.push(member);
+  }else otherAccounts.push(row);
+ }
+ res.json({items,otherAccounts});
 });
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);

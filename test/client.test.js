@@ -586,6 +586,8 @@ test('sign-in suggests exact, partial and close mistyped names in order',async t
  typeSignInName(p,'alva');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Drew Álvaro · #6'));
  typeSignInName(p,'alvaro');assert.equal(listed()[0],'Álvaro Rice · #4');assert.ok(listed().includes('Alva Rice · #10'));
  typeSignInName(p,'alavro');assert.equal(listed()[0],'Álvaro Rice · #4');
+ typeSignInName(p,'alvrao riec');assert.equal(listed()[0],'Álvaro Rice · #4');
+ typeSignInName(p,'alvrao rixc');assert.ok(!listed().includes('Álvaro Rice · #4'));
  typeSignInName(p,'李明');assert.deepEqual(listed(),['李明 · #9']);
  typeSignInName(p,'zoe');input.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
  assert.equal(input.getAttribute('aria-activedescendant'),list.firstElementChild.id);
