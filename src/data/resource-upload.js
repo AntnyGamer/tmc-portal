@@ -5,6 +5,7 @@ const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
+const {processAlive}=require('../process-utils');
 
 const MEMBER_UPLOAD_BYTES=40*1024*1024;
 const LEADERSHIP_UPLOAD_BYTES=100*1024*1024;
@@ -12,10 +13,6 @@ const MAX_UPLOADS=3;
 const UPLOAD_TIMEOUT=15*60_000;
 const activeUploads=new Set();
 const UPLOAD_PREFIX='tmc-upload-';
-function processAlive(pid){
- try{process.kill(pid,0);return true;}
- catch(error){return error.code!=='ESRCH';}
-}
 // Only remove our exact private staging directories from a dead process.
 // A live process, an unrelated name or a symbolic link is never touched.
 async function reapAbandonedUploads({base=tmpdir(),isAlive=processAlive}={}){

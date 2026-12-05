@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {discardResponseBody,retryAfterSeconds}=require('./provider-response');
 const {renderEmail}=require('./email-template');
 
 const emailAvailable=()=>Boolean(process.env.RESEND_API_KEY&&process.env.EMAIL_FROM);
@@ -28,11 +29,9 @@ async function sendEmail({to,subject,text,html,idempotencyKey}){
   body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text,...(html?{html}:{})}),signal:AbortSignal.timeout(10000)
  });
  // Delivery only uses the HTTP status. Release the unread response stream.
- if(response.body)void response.body.cancel().catch(()=>{});
+ discardResponseBody(response);
  if(!response.ok){
-  const value=response.headers?.get('retry-after');
-  const seconds=value&&/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
-  const retryAfter=Number.isFinite(seconds)?Math.min(86400,Math.max(0,seconds)):0;
+  const retryAfter=retryAfterSeconds(response,86400);
   throw Object.assign(Error('Email provider rejected the request.'),{status:503,providerStatus:response.status,retryAfter});
  }
 }

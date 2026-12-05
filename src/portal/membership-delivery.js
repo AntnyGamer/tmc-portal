@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
+const {discardResponseBody}=require('../notifications/provider-response');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
@@ -21,7 +22,7 @@ async function wixContactRequest(request,key,path,method,body){
   Authorization:key,'wix-site-id':SITE,'Content-Type':'application/json'
  },...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!response.ok){
-  if(response.body)void response.body.cancel().catch(()=>{});
+  discardResponseBody(response);
   throw new DeliveryError('wix_http_'+response.status,[400,401,403,404,422].includes(response.status));
  }
  return response.status===204?{}:response.json();
@@ -111,7 +112,7 @@ async function syncNewsletter(item,key,request){
   },body:JSON.stringify({submission:{formId:NEWSLETTER_FORM_ID,
    submissions:{email_18d21:item.email,subscribe_873f2:true}}}),redirect:'error',signal:AbortSignal.timeout(8000)});
   if(!response.ok){
-   if(response.body)void response.body.cancel().catch(()=>{});
+   discardResponseBody(response);
    throw new DeliveryError('newsletter_http_'+response.status,true);
   }
   const result=await response.json();

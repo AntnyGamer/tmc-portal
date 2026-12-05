@@ -1,20 +1,16 @@
 'use strict';
 const {spawn}=require('node:child_process');
 const {createHash}=require('node:crypto');
-const {createWriteStream,accessSync,constants}=require('node:fs');
+const {createWriteStream}=require('node:fs');
 const {mkdtemp,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
-const {join,delimiter,isAbsolute}=require('node:path');
+const {join}=require('node:path');
+const {executable,collectJpeg}=require('../process-utils');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 
 const MAX_POSTER_SOURCE=16*1024**2;
-const MAX_OUTPUT=512*1024;
 const formats={'video/mp4':'mov','video/quicktime':'mov','video/webm':'matroska'};
-const executable=name=>(process.env.PATH||'').split(delimiter).some(dir=>{
- if(!isAbsolute(dir))return false;
- try{accessSync(join(dir,name),constants.X_OK);return true;}catch{return false;}
-});
 const available=process.platform==='linux'&&executable('ffmpeg')&&executable('prlimit');
 let active=false;
 function canRenderPoster(meta){
@@ -23,25 +19,13 @@ function canRenderPoster(meta){
   /^[a-f0-9]{32}$/.test(meta.md5Checksum||'');
 }
 function decodePoster(file,format){
- return new Promise(resolve=>{
-  const child=spawn('prlimit',['--as=1073741824','--cpu=6','--','ffmpeg','-hide_banner','-loglevel','error','-nostdin','-max_alloc','134217728',
-   '-protocol_whitelist','file,pipe','-max_pixels','25000000','-threads','1','-f',format,
-   ...(format==='mov'?['-enable_drefs','0']:[]),'-i',file,'-map','0:v:0','-an','-sn','-dn',
-   '-filter_threads','1','-vf','scale=w=min(iw\\,480):h=min(ih\\,480):force_original_aspect_ratio=decrease',
-   '-frames:v','1','-c:v','mjpeg','-q:v','4','-threads','1','-f','image2pipe','pipe:1'],
-  {env:{PATH:process.env.PATH,LANG:'C'},stdio:['ignore','pipe','ignore'],signal:AbortSignal.timeout(8000),killSignal:'SIGKILL'});
-  const chunks=[];let length=0,failed=false;
-  child.on('error',()=>{failed=true;});
-  child.stdout.on('data',chunk=>{
-   length+=chunk.length;
-   if(length>MAX_OUTPUT){failed=true;child.kill('SIGKILL');}
-   else if(!failed)chunks.push(chunk);
-  });
-  child.on('close',code=>{
-   const bytes=!failed&&code===0?Buffer.concat(chunks):null;
-   resolve(bytes?.[0]===255&&bytes[1]===216?bytes:null);
-  });
- });
+ const child=spawn('prlimit',['--as=1073741824','--cpu=6','--','ffmpeg','-hide_banner','-loglevel','error','-nostdin','-max_alloc','134217728',
+  '-protocol_whitelist','file,pipe','-max_pixels','25000000','-threads','1','-f',format,
+  ...(format==='mov'?['-enable_drefs','0']:[]),'-i',file,'-map','0:v:0','-an','-sn','-dn',
+  '-filter_threads','1','-vf','scale=w=min(iw\\,480):h=min(ih\\,480):force_original_aspect_ratio=decrease',
+  '-frames:v','1','-c:v','mjpeg','-q:v','4','-threads','1','-f','image2pipe','pipe:1'],
+ {env:{PATH:process.env.PATH,LANG:'C'},stdio:['ignore','pipe','ignore'],signal:AbortSignal.timeout(8000),killSignal:'SIGKILL'});
+ return collectJpeg(child);
 }
 
 // One bounded fallback across both resource scopes. No transcoding, no
