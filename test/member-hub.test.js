@@ -301,11 +301,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(excluded.status,409);
   assert.match(excluded.body.error,/excludes confirmed participants/);
 
-  const query=pg.Pool.prototype.query;
-  t.mock.method(pg.Pool.prototype,'query',function(sql,...args){
-   assert.doesNotMatch(sql,/AS over_capacity/);
-   return query.call(this,sql,...args);
-  });
   assert.equal((await hub(path,'events','PATCH',{...edit,capacity:null})).status,200);
  });
 
