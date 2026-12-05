@@ -5,16 +5,13 @@ const {createHash}=require('node:crypto');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {pipeline}=require('node:stream/promises');
+const {processAlive}=require('../process-utils');
 const {parseRange}=require('../../video-worker/index.mjs');
 const {MAX_PREVIEW_BYTES}=require('./video-preparation');
 
 const PREFIX='.tmc-local-video-';
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
-function processAlive(pid){
- try{process.kill(pid,0);return true;}
- catch(error){return error.code!=='ESRCH';}
-}
 async function clearAbandoned(base){
  for(const entry of await readdir(base,{withFileTypes:true})){
   const match=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name);

@@ -50,6 +50,8 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.match(calls[0].body.html,/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2\.png/);
  assert.match(calls[0].body.text,/https:\/\/portal\.themoralcoalition\.org\//);
  assert.match(calls[0].body.text,/-The Moral Coalition$/);
+ assert.match(calls[0].body.html,/>Open TMC Portal<\/a>/);
+ assert.match(calls[0].body.html,/href="https:\/\/portal\.themoralcoalition\.org\/"/);
  await sendInactivityReminders(db);
  assert.equal(calls.length,1,'no repeated email for a continuous absence');
  await recordPortalVisit(db,1);

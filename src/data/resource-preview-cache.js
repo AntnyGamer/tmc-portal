@@ -45,6 +45,9 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
   const entry=items.get(key);
   if(entry){retained-=entry.bytes.length;items.delete(key);}
  }
+ function oldestWarmKey(){
+  for(const [key,entry] of items)if(entry.warm)return key;
+ }
  function result(entry){return {...entry,stream:Readable.from([entry.bytes]),maxBytes:entry.bytes.length};}
  async function load(key,loader,{thumbnail=false,warm=false,background=warm}={}){
   if(!key)return warm?null:loader();
@@ -75,7 +78,7 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
   // Interactive requests retain their existing streaming fallback when the
   // background workers are busy. Background warming never joins an unbounded queue.
   if(pending.size>=maxConcurrent)return warm?null:loader();
-  if(background&&(retained>=maxBytes||items.size>=maxEntries)&&![...items.values()].some(entry=>entry.warm))return warm?null:loader();
+  if(background&&(retained>=maxBytes||items.size>=maxEntries)&&oldestWarmKey()===undefined)return warm?null:loader();
   const loadState={background,task:null};
   const task=(async()=>{
    const file=await loader();
@@ -98,7 +101,7 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
    if(!thumbnail&&bytes.length>entryLimit)rememberOversized(key);
    if(bytes.length<=entryLimit){
     while(items.size&&(retained+bytes.length>maxBytes||items.size>=maxEntries)){
-     const disposable=[...items].find(([,item])=>item.warm)?.[0];
+     const disposable=oldestWarmKey();
      if(disposable!==undefined)remove(disposable);
      else if(!loadState.background)remove(items.keys().next().value);
      else break;

@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {discardResponseBody,retryAfterSeconds}=require('./provider-response');
 
 const ALLOWED_HOSTS=new Set([
  'fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com'
@@ -97,11 +98,9 @@ async function sendPush(endpoint,link,keys){
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
- if(response.body)void response.body.cancel().catch(()=>{});
+ discardResponseBody(response);
  if(!response.ok){
-  const value=response.headers?.get('retry-after');
-  const seconds=value&&/^\d+$/.test(value)?Number(value):Math.ceil((Date.parse(value)-Date.now())/1000);
-  const retryAfter=Number.isFinite(seconds)?Math.min(604800,Math.max(0,seconds)):0;
+  const retryAfter=retryAfterSeconds(response,604800);
   throw Object.assign(Error('Push provider rejected the request.'),{status:response.status,retryAfter});
  }
 }

@@ -31,6 +31,7 @@ const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
+const {renderEmail}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
@@ -736,9 +737,14 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,(password_hash IS NOT NULL) AS has_password':''}
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
- const isMember=row=>row.is_active&&(row.portal_type==='leadership'||row.other_label==='member');
- const items=rows.filter(isMember).map(({is_active,...row})=>row);
- res.json({items,otherAccounts:rows.filter(row=>!isMember(row))});
+ const items=[],otherAccounts=[];
+ for(const row of rows){
+  if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
+   const {is_active,...member}=row;
+   items.push(member);
+  }else otherAccounts.push(row);
+ }
+ res.json({items,otherAccounts});
 });
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
@@ -1339,9 +1345,15 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5,email_pending_inactivity=$6,email_inactivity_enabled=CASE WHEN $6 THEN email_inactivity_enabled ELSE FALSE END,portal_last_visit_at=CASE WHEN $6 THEN portal_last_visit_at ELSE NULL END WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
   [req.user.personId,address,hash,enabled,announcementsEnabled,inactivityEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
- try{await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
-  text:'Confirm your email to receive your selected portal updates:\n'+publicPortalOrigin()+'/email/verify?token='+token+'\n\nThis request expires in 24 hours. If you did not request it, ignore this message.',
-  idempotencyKey:'tmc-verify-'+hash});}
+ try{
+  const link=publicPortalOrigin()+'/email/verify?token='+token;
+  const intro='Confirm your email to receive your selected portal updates:';
+  const note='This request expires in 24 hours. If you did not request it, ignore this message.';
+  await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
+   text:intro+'\n'+link+'\n\n'+note,
+   html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
+   idempotencyKey:'tmc-verify-'+hash});
+ }
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,hash]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
  res.json({ok:true,pending:address,pendingTasks:enabled,pendingAnnouncements:announcementsEnabled,pendingInactivity:inactivityEnabled,verified:false,
