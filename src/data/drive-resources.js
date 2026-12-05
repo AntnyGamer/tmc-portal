@@ -223,7 +223,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     const folder=queue.shift();
     active.set(folder,scanFolder(folder).then(()=>folder));
    }
-   // Like the original batch traversal, fail immediately on a rejected request.
    active.delete(await Promise.race(active.values()));
   }
   return [...files.values()];
