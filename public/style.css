@@ -455,6 +455,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-photo-file svg:last-child{width:16px;height:16px}
 .hub-photo-file span{flex:1;min-width:0;overflow-wrap:anywhere}
 .hub-photo-status-row{display:flex;align-items:center;gap:8px}
+.hub-photo-status-row:has([data-photo-status]:empty):has([data-photo-remove][hidden]){display:none}
 .hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
 .hub-photo-remove{line-height:1;min-width:32px;min-height:32px;padding:4px}
 .hub-photo-remove:not([hidden]){display:inline-flex;align-items:center;justify-content:center}
