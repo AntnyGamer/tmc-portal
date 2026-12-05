@@ -37,6 +37,7 @@ const schema=`
   incident BIGINT NOT NULL DEFAULT 0,
   checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
+ ALTER TABLE portal_integration_incidents ADD COLUMN IF NOT EXISTS recovered BOOLEAN NOT NULL DEFAULT FALSE;
 `;
 async function recordIntegrationHealth(pool,health){
  for(const [name,status] of Object.entries(health)){
@@ -46,13 +47,28 @@ async function recordIntegrationHealth(pool,health){
    ON CONFLICT(name) DO UPDATE SET
     failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2) ELSE 0 END,
     incident=portal_integration_incidents.incident+CASE WHEN $2='Unavailable' AND portal_integration_incidents.failures=1 THEN 1 ELSE 0 END,
+    recovered=($2='Operational' AND portal_integration_incidents.failures=2),
     checked_at=NOW()
    WHERE portal_integration_incidents.checked_at<=NOW()-INTERVAL '4 minutes'
-   RETURNING failures,incident
+   RETURNING failures,incident,recovered
+  ), cleared AS (
+   UPDATE hub_notices n SET read_at=NOW() FROM state
+   WHERE state.recovered AND n.kind='integration'
+    AND n.target_id=$1 AND n.reason='integration-'||state.incident AND n.read_at IS NULL
+  ), notices AS (
+   SELECT p.id AS person_id,'integration-'||state.incident AS reason
+   FROM state CROSS JOIN people p WHERE state.failures=2 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
+   UNION ALL
+   SELECT p.id,'integration_cleared-'||state.incident
+   FROM state JOIN hub_notices n ON n.kind='integration' AND n.target_id=$1 AND n.reason='integration-'||state.incident
+   JOIN people p ON p.id=n.person_id
+   WHERE state.recovered
+    AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
   )
   INSERT INTO hub_notices(person_id,kind,target_id,reason)
-   SELECT p.id,'integration',$1,'integration-'||state.incident
-   FROM state CROSS JOIN people p WHERE state.failures=2 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
+   SELECT person_id,'integration',$1,reason FROM notices
+   WHERE NOT EXISTS (SELECT 1 FROM hub_notices n WHERE n.person_id=notices.person_id
+    AND n.kind='integration' AND n.target_id=$1 AND n.reason=notices.reason)
    ON CONFLICT DO NOTHING`,[name,status]);
  }
 }

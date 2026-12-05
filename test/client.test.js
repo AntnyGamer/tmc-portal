@@ -5862,10 +5862,11 @@ test('push settings recover when the service worker never becomes ready',async t
 });
 
 test('integration outage notifications identify the integration and open Diagnostics',async t=>{
+ let restored=false;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/notifications')return json({notifications:[],unread_count:1,hub_unread:1});
-  if(url==='/api/hub/notices')return json({items:[{id:'99',kind:'integration',reason:'integration-1',integration_name:'Member resources',created_at:'2026-12-04T17:00:00Z',read_at:null}],nextCursor:null});
+  if(url==='/api/notifications')return json({notifications:[],unread_count:1,hub_unread:1,hub_latest_id:restored?'100':'99'});
+  if(url==='/api/hub/notices')return json({items:[...(restored?[{id:'100',kind:'integration',reason:'integration_cleared-1',integration_name:'Member resources',created_at:'2026-12-04T17:10:00Z',read_at:null}]:[]),{id:'99',kind:'integration',reason:'integration-1',integration_name:'Member resources',created_at:'2026-12-04T17:00:00Z',read_at:restored?'2026-12-04T17:10:00Z':null}],nextCursor:null});
   if(url==='/api/hub/notices/99/open'&&options.method==='POST')return json({kind:'integration',id:'Member resources',reason:'integration-1'});
   if(url==='/api/hub/diagnostics')return json({integrationHealth:{'Member resources':'Unavailable'}});
  },{withHub:true});
@@ -5873,7 +5874,10 @@ test('integration outage notifications identify the integration and open Diagnos
  p.$('notificationsButton').click();await turn();await turn();
  const notice=p.w.document.querySelector('.hub-extra-notices [data-item="99"]');
  assert.match(notice.textContent,/Integration issue: Member resources/);
- notice.click();await turn();await turn();
+ restored=true;await p.client.refreshNotifications({force:true});await turn();await turn();
+ assert.match(p.w.document.querySelector('.hub-extra-notices [data-item="100"]').textContent,/Integration restored: Member resources/);
+ assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="99"]').classList.contains('unread'),false);
+ p.w.document.querySelector('.hub-extra-notices [data-item="99"]').click();await turn();await turn();
  assert.equal(p.$('hubDialogTitle').textContent,'Diagnostics');
  assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));
 });

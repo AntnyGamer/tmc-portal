@@ -11,7 +11,7 @@ const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
-const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload}=require('./src/data/resource-upload');
+const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
@@ -22,6 +22,7 @@ const {startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
+const {available:videoPosterAvailable,renderVideoPoster}=require('./src/video/video-poster');
 const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
 const {releaseCommit}=require('./src/portal/deployment-env');
@@ -89,8 +90,8 @@ const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEET
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 const resourcePreviewCache=createPreviewCache();
 const resourceDrives=Object.freeze({
- member:createResourceDrive({previewCache:resourcePreviewCache,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:createResourceDrive({previewCache:resourcePreviewCache,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -1188,6 +1189,8 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
    CASE WHEN $2::bigint IS NULL THEN
     (SELECT COUNT(*)::int FROM hub_notices WHERE person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')) END AS hub_unread,
    CASE WHEN $2::bigint IS NULL THEN
+    (SELECT MAX(id)::text FROM hub_notices WHERE person_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR kind<>'integration')) END AS hub_latest_id,
+   CASE WHEN $2::bigint IS NULL THEN
     (SELECT COUNT(*)::int FROM portal_announcements a WHERE NOT a.archived
      AND ($3::text IS NULL OR a.audience='all' OR a.audience=$3)
      AND NOT EXISTS(SELECT 1 FROM portal_announcement_reads r WHERE r.announcement_id=a.id AND r.person_id=$1))
@@ -1195,9 +1198,10 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
  const all=result.rows[0].notifications;
  const page={notifications:all.slice(0,15),next_cursor:all.length>15?all[14].id:null};
  if(before===undefined){
-  const {unread_count,hub_unread,announcement_unread}=result.rows[0];
+  const {unread_count,hub_unread,hub_latest_id,announcement_unread}=result.rows[0];
   page.unread_count=unread_count+hub_unread+announcement_unread;
   if(hub_unread)page.hub_unread=hub_unread;
+  if(hub_latest_id)page.hub_latest_id=hub_latest_id;
   if(announcement_unread)page.announcement_unread=announcement_unread;
  }
  res.json(page);
@@ -1714,7 +1718,19 @@ if(require.main===module)initDb().then(()=>{
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
- const warmCursor=new Map(),warmChecked=new Map();
+ const warmCursor=new Map(),warmChecked=new Map(),warming=new Set();
+ async function warmResource(key,drive,id){
+  if(stopping||warming.has(key)||Date.now()<(warmChecked.get(key)||0))return;
+  warming.add(key);
+  let delay=20*60_000;
+  try{await drive.warmPreview(id);}
+  catch(error){if(error.status!==404){delay=2*60_000;console.error('Background resource preview failed:',error.code||error.name);}}
+  finally{
+   warming.delete(key);
+   warmChecked.delete(key);warmChecked.set(key,Date.now()+delay);
+   while(warmChecked.size>4096)warmChecked.delete(warmChecked.keys().next().value);
+  }
+ }
  let uploadWarmRunning=false;
  async function warmUploads(){
   if(uploadWarmRunning||stopping||!newResourcePreviews.size)return;
@@ -1722,9 +1738,8 @@ if(require.main===module)initDb().then(()=>{
   try{
    const [key,job]=newResourcePreviews.entries().next().value;
    newResourcePreviews.delete(key);
-   await resourceDrives[job.scope].warmPreview(job.id);
-  }catch(error){if(error.status!==404)console.error('New resource preview failed:',error.code||error.name);}
-  finally{uploadWarmRunning=false;}
+   await warmResource(key,resourceDrives[job.scope],job.id);
+  }finally{uploadWarmRunning=false;}
  }
  const uploadWarmTimer=setInterval(()=>{void warmUploads();},15000);uploadWarmTimer.unref();
  async function warmResources(scope,drive){
@@ -1733,11 +1748,7 @@ if(require.main===module)initDb().then(()=>{
   for(const row of rows){
    if(stopping)break;
    warmCursor.set(scope,row.file_id);
-   const key=scope+':'+row.file_id,now=Date.now();
-   if(now-(warmChecked.get(key)||0)<20*60_000)continue;
-   try{await drive.warmPreview(row.file_id);warmChecked.delete(key);warmChecked.set(key,now);}
-   catch(error){if(error.status!==404)console.error('Background resource preview failed:',error.code||error.name);}
-   while(warmChecked.size>4096)warmChecked.delete(warmChecked.keys().next().value);
+   await warmResource(scope+':'+row.file_id,drive,row.file_id);
   }
   if(rows.length<8)warmCursor.delete(scope);
  }
@@ -1797,12 +1808,15 @@ if(require.main===module)initDb().then(()=>{
  reminderTimer.unref();
  const initialReminder=setTimeout(notificationTick,5000);initialReminder.unref();
  emailTimer?.unref();
- if(emailAvailable())setTimeout(emailTick,2000).unref();
+ const initialEmail=emailAvailable()?setTimeout(emailTick,2000):null;initialEmail?.unref();
+ const reapUploads=()=>reapAbandonedUploads().catch(error=>console.error('Abandoned upload cleanup failed:',error.code||error.name));
+ void reapUploads();
  const cleanup=setInterval(()=>{
+   void reapUploads();
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

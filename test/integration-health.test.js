@@ -40,7 +40,7 @@ test('background integration incidents alert only active administrators once per
  const pg=await PGlite.create();t.after(()=>pg.close());
  await pg.exec(`
   CREATE TABLE people(id bigint PRIMARY KEY,is_admin boolean,is_active boolean,password_hash text);
-  CREATE TABLE hub_notices(person_id bigint,kind text,target_id text,reason text,UNIQUE(person_id,kind,target_id,reason));
+  CREATE TABLE hub_notices(person_id bigint,kind text,target_id text,reason text,read_at timestamptz,UNIQUE(person_id,kind,target_id,reason));
   INSERT INTO people VALUES (1,true,true,'hash'),(2,false,true,'hash'),(3,true,false,'hash'),(4,true,true,NULL);
   ${schema}
  `);
@@ -53,6 +53,17 @@ test('background integration incidents alert only active administrators once per
  assert.deepEqual(await notices(),[{person_id:'1',target_id:'Member resources',reason:'integration-1'}]);
  await age();await fail();assert.equal((await notices()).length,1);
  await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
- await age();await fail();assert.equal((await notices()).length,1);
- await age();await fail();assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration-2']);
+ assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration_cleared-1']);
+ assert.ok((await pg.query("SELECT read_at FROM hub_notices WHERE reason='integration-1'")).rows[0].read_at);
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ assert.equal((await notices()).length,2,'recovery notices are deduplicated');
+ await age();await fail();assert.equal((await notices()).length,2);
+ await age();await fail();assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration-2','integration_cleared-1']);
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Not configured'});
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ assert.equal((await notices()).length,3,'disabling is not a confirmed recovery');
+ await pg.exec("INSERT INTO portal_integration_incidents(name,failures,incident,checked_at) VALUES('Old incident',0,5,NOW()-INTERVAL '5 minutes'); INSERT INTO hub_notices(person_id,kind,target_id,reason) VALUES(1,'integration','Old incident','integration-5')");
+ await recordIntegrationHealth(pg,{'Old incident':'Operational'});
+ assert.equal((await notices()).length,4,'historical healthy incidents do not produce recovery notices');
+
 });

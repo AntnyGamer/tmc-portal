@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {Readable,addAbortSignal}=require('node:stream');
 const {MAX_PDF_BYTES}=require('./pdf-thumbnail');
+const {canRenderPoster}=require('../video/video-poster');
 const {open}=require('node:fs/promises');
 const {UserRefreshClient}=require('google-auth-library');
 const {MEMBER_UPLOAD_BYTES,LEADERSHIP_UPLOAD_BYTES,checkUploadSize}=require('./resource-upload');
@@ -88,7 +89,7 @@ function safeFile(file){
   size:file.size?Number(file.size):null,modifiedTime:file.modifiedTime||null,createdTime:file.createdTime||null,
   hasThumbnail:file.hasThumbnail===true||Boolean(file.thumbnailLink)};
 }
-function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache,pdfThumbnail}={}){
+function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache,pdfThumbnail,videoPoster}={}){
  const validFolder=validId(folderId);
  let connected=null;
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
@@ -450,7 +451,17 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    }
    if(video){
     const [poster]=await findVideoAssets(meta,['jpg']);
-    if(!poster||poster.size>MAX_THUMBNAIL_BYTES)throw failure('Thumbnail is unavailable.',404);
+    if(!poster||poster.size>MAX_THUMBNAIL_BYTES){
+     if(videoPoster&&canRenderPoster(meta)){
+      const bytes=await videoPoster(meta,async signal=>{
+       const response=await request({method:'GET',url:API+'/'+encodeURIComponent(id),
+        params:{alt:'media'},responseType:'stream',signal,timeout:15000});
+       return response.data;
+      });
+      if(bytes)return {stream:Readable.from([bytes]),mimeType:'image/jpeg',maxBytes:MAX_THUMBNAIL_BYTES,optimized:true};
+     }
+     throw failure('Thumbnail is unavailable.',404);
+    }
     const response=await request({method:'GET',url:API+'/'+encodeURIComponent(poster.id),
      params:{alt:'media'},responseType:'stream'});
     if(responseHeader(response,'content-type')?.split(';')[0].toLowerCase()!=='image/jpeg'){
@@ -554,7 +565,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!meta.version||meta.mimeType===FOLDER_MIME)return;
   if(NATIVE_TYPES.has(meta.mimeType)||(meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=8*1024**2))
    await previewCache.load(folderId+':preview:'+id+':'+meta.version,()=>loadDownload(safeFile(meta),true),{warm:true});
-  if(meta.hasThumbnail||meta.thumbnailLink||(pdfThumbnail&&meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=MAX_PDF_BYTES)||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
+  if(meta.hasThumbnail||meta.thumbnailLink||(videoPoster&&canRenderPoster(meta))||(pdfThumbnail&&meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=MAX_PDF_BYTES)||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
    await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta,{warm:true}),{thumbnail:meta.mimeType!=='application/pdf',warm:true});
  }
  async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){

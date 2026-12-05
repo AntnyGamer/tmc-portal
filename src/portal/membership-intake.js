@@ -27,6 +27,7 @@ const schema=`
   parental_permission_confirmed_at TIMESTAMPTZ,
   wix_contact_id UUID
  );
+ CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
   kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
@@ -40,6 +41,8 @@ const schema=`
   last_error TEXT,
   PRIMARY KEY(application_id,kind)
  );
+ CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,(kind='contact'),kind)
+  WHERE sent_at IS NULL AND failed_at IS NULL;
 `;
 
 function settings(){

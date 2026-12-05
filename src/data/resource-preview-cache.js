@@ -70,7 +70,7 @@ function createPreviewCache({maxBytes=96*MB,maxEntries=256,ttlMs=30*60_000,maxCo
     chunks.push(bytes);
    }
    let bytes=Buffer.concat(chunks),mimeType=file.mimeType;
-   if(thumbnail&&IMAGE_CODECS[mimeType]&&bytes.length<=25*MB){
+   if(thumbnail&&!file.optimized&&IMAGE_CODECS[mimeType]&&bytes.length<=25*MB){
     const optimized=await optimize(bytes,mimeType).catch(()=>null);
     if(optimized){bytes=optimized.bytes;mimeType=optimized.mimeType;}
    }
