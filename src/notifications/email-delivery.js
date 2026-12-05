@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {renderEmail}=require('./email-template');
 
 const emailAvailable=()=>Boolean(process.env.RESEND_API_KEY&&process.env.EMAIL_FROM);
 const emailAddress=value=>{
@@ -66,7 +67,11 @@ async function sendPendingEmails(pool){
    if(!item)break;
    try{
     const verb=EMAIL_VERBS[item.kind]||'Task update';
-    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${publicPortalOrigin()}/#notice-${item.notification_id}\n\nManage or disable these emails in your portal account menu.`,idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
+    const link=publicPortalOrigin()+'/#notice-'+item.notification_id;
+    const footer='Manage or disable these emails in your portal account menu.';
+    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${link}\n\n${footer}`,
+     html:renderEmail({title:verb,details:[['Task',item.task_title],['From',item.actor_name]],action:{label:'View task',url:link},footer:[footer]}),
+     idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
     await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz',[item.notification_id,item.person_id,item.claim]);
    }catch(error){
     console.error('Email delivery attempt failed:',error.name||'Error');
@@ -101,8 +106,11 @@ async function sendPendingEmails(pool){
      JOIN portal_announcements a ON a.id=c.announcement_id`);
    if(!item)break;
    try{
+    const link=publicPortalOrigin()+'/#announcement-'+item.announcement_id;
+    const footer='Change announcement emails in Settings > Email alerts.';
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
-     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+publicPortalOrigin()+'/#announcement-'+item.announcement_id+'\n\nChange announcement emails in Settings > Email alerts.',
+     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+link+'\n\n'+footer,
+     html:renderEmail({title:item.title,paragraphs:['From: '+item.creator_name,item.body],action:{label:'View announcement',url:link},footer:[footer]}),
      idempotencyKey:'tmc-announcement-'+item.announcement_id+'-'+item.person_id+'-'+item.revision});
     await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz',[item.announcement_id,item.person_id,item.revision,item.claim]);
    }catch(error){

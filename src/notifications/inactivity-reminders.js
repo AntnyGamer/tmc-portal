@@ -1,5 +1,6 @@
 'use strict';
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
+const {renderEmail}=require('./email-template');
 const peopleColumns=`
  email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE,
  email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE,
@@ -20,8 +21,6 @@ async function recordPortalVisit(pool,personId){
   AND (portal_activity_at IS NULL OR portal_activity_at<=NOW()-INTERVAL '1 minute'
    OR (email_inactivity_enabled AND (portal_last_visit_at IS NULL OR portal_last_visit_at<=NOW()-INTERVAL '1 minute')))`,[personId]);
 }
-const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
-const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 let processing=false;
 async function sendInactivityReminders(pool){
  if(!emailAvailable()||processing)return;
@@ -55,7 +54,7 @@ async function sendInactivityReminders(pool){
    try{
     await sendEmail({to:item.email_address,subject:'A reminder from The Moral Coalition',
      text:[greeting,message,'Open the TMC Portal: '+portal,help,'-The Moral Coalition'].join('\n\n'),
-     html:'<div style="font:16px Arial,sans-serif;line-height:1.6;color:#25212b;max-width:600px;margin:auto"><img src="https://static.wixstatic.com/media/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2.png" width="100" alt="The Moral Coalition logo"><p>'+escapeHtml(greeting)+'</p><p>'+escapeHtml(message)+'</p><p><a href="'+escapeHtml(portal)+'" style="color:#633780;font-weight:bold">Open TMC Portal</a></p><p>'+escapeHtml(help)+'</p><p>-The Moral Coalition</p></div>',
+     html:renderEmail({title:'A reminder from The Moral Coalition',paragraphs:[greeting,message],action:{label:'Open TMC Portal',url:portal},footer:[help,'-The Moral Coalition']}),
      idempotencyKey:'tmc-inactivity-'+item.id+'-'+tokenHash(item.visit)});
     await pool.query('UPDATE people SET inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_reminder_for=$2',[item.id,item.visit]);
    }catch(error){console.error('Portal inactivity reminder failed:',error.code||error.name||'Error');}

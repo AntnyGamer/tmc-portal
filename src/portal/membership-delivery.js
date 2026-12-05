@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
+const {renderEmail}=require('../notifications/email-template');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
@@ -123,17 +124,38 @@ async function syncNewsletter(item,key,request){
 }
 
 function applicationEmail(item,key,origin){
- const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
  switch(item.kind){
-  case 'verify': return {subject:'Verify your TMC membership application',text:
-   'Confirm your email address to submit your TMC membership application for review. This link expires in 24 hours.\n\n'+
-   origin+CONFIRM+'#'+verificationToken(key,item.id,item.verify_expires_at)+'\n\nIf you did not apply, you can ignore this message.'};
-  case 'acknowledge': return {subject:'TMC membership application received',text:
-   'Your email is verified and your TMC application is ready for review. If approved, we’ll email instructions to activate your TMC Portal account.'};
-  case 'activate': return {subject:'Activate your TMC Portal account',text:
-   `Your membership application has been approved.\n\nOpen ${origin}/\nChoose Members & volunteers. Type your name, then choose your account (#${item.person_id}) from the matching names. Choose “Activate your account”, then enter the six-digit code ${activationCode(key,item.id)} and create your membership password. The code expires on ${activationExpiry}.\n\nAn eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.`};
-  case 'onboarding': return {subject:'Getting started with The Moral Coalition',text:
-   `Welcome to The Moral Coalition. Sign in to find member rules, offers, upcoming events, and your onboarding checklist.\n\n${origin}/getting-started\n\nNeed help accessing your account? Contact themoralcoalition@gmail.com.`};
+  case 'verify': {
+   const link=origin+CONFIRM+'#'+verificationToken(key,item.id,item.verify_expires_at);
+   const intro='Confirm your email address to submit your TMC membership application for review. This link expires in 24 hours.';
+   const note='If you did not apply, you can ignore this message.';
+   return {subject:'Verify your TMC membership application',text:intro+'\n\n'+link+'\n\n'+note,
+    html:renderEmail({title:'Verify your membership application',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]})};
+  }
+  case 'acknowledge': {
+   const message='Your email is verified and your TMC application is ready for review. If approved, we’ll email instructions to activate your TMC Portal account.';
+   return {subject:'TMC membership application received',text:message,
+    html:renderEmail({title:'Application received',paragraphs:[message]})};
+  }
+  case 'activate': {
+   const code=activationCode(key,item.id);
+   const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
+   const message='Your membership application has been approved.';
+   const steps=['Choose Members & volunteers.','Type your name, then choose your account (#'+item.person_id+') from the matching names.',
+    'Choose “Activate your account”, then enter the six-digit code and create your membership password.'];
+   const expiry='The code expires on '+activationExpiry+'.';
+   const help='An eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.';
+   return {subject:'Activate your TMC Portal account',
+    text:message+'\n\nOpen '+origin+'/\n'+steps.slice(0,2).join(' ')+' '+steps[2].replace('six-digit code','six-digit code '+code)+' '+expiry+'\n\n'+help,
+    html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
+     action:{label:'Activate your account',url:origin+'/'},footer:[expiry,help]})};
+  }
+  case 'onboarding': {
+   const message='Welcome to The Moral Coalition. Sign in to find member rules, offers, upcoming events, and your onboarding checklist.';
+   const link=origin+'/getting-started',help='Need help accessing your account? Contact themoralcoalition@gmail.com.';
+   return {subject:'Getting started with The Moral Coalition',text:message+'\n\n'+link+'\n\n'+help,
+    html:renderEmail({title:'Getting started',paragraphs:[message],action:{label:'Get started',url:link},footer:[help]})};
+  }
  }
 }
 

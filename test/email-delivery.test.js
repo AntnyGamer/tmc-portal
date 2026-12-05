@@ -58,7 +58,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
           (3,'leadership',FALSE,TRUE,'recipient@example.org',NOW()-INTERVAL '1 day');
   INSERT INTO tasks(id,person_id) VALUES (1,2);
   INSERT INTO task_notifications(id,task_id,actor_id,actor_name,task_title,kind)
-   VALUES (1,1,1,'Admin','Review documents','assigned');
+   VALUES (1,1,1,'Admin','Review <documents> & notes','assigned');
   INSERT INTO notification_recipients(notification_id,person_id) VALUES (1,3);
  `);
  await sendPendingEmails(pg);
@@ -66,6 +66,9 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(calls[0].url,'https://api.resend.com/emails');
  assert.deepEqual(calls[0].body.to,['recipient@example.org']);
  assert.match(calls[0].body.subject,/New task assigned/);
+ assert.match(calls[0].body.html,/Review &lt;documents&gt; &amp; notes/);
+ assert.match(calls[0].body.html,/>View task<\/a>/);
+ assert.ok(calls[0].body.html.includes('href="'+publicPortalOrigin()+'/#notice-1"'));
  const {rows}=await pg.query('SELECT email_attempts,email_sent_at,email_claimed_at FROM notification_recipients');
  assert.equal(rows[0].email_attempts,1);
  assert.ok(rows[0].email_sent_at);
@@ -96,7 +99,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
    email_announcements_enabled_at=NOW()-INTERVAL '1 day' WHERE id=3;
   UPDATE people SET email_address='taskonly@example.org' WHERE id=2;
   INSERT INTO portal_announcements(id,audience,title,body,creator_name)
-   VALUES (1,'leadership','Upcoming event','We meet Friday.','Admin');
+   VALUES (1,'leadership','Upcoming event','We meet Friday.\nBring <supplies>.','Admin');
   INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
    VALUES (1,2,1),(1,3,1),(1,4,1);
  `);
@@ -106,6 +109,9 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.match(calls[2].body.subject,/Upcoming event/);
  assert.match(calls[2].body.text,/We meet Friday/);
  assert.match(calls[2].body.text,/#announcement-1/,'email links directly to the new announcement');
+ assert.match(calls[2].body.html,/We meet Friday\.<br>Bring &lt;supplies&gt;\./);
+ assert.match(calls[2].body.html,/>View announcement<\/a>/);
+ assert.ok(calls[2].body.html.includes('href="'+publicPortalOrigin()+'/#announcement-1"'));
  const sent=await pg.query('SELECT email_sent_at,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id=3');
  assert.ok(sent.rows[0].email_sent_at);
  assert.equal(sent.rows[0].email_attempts,1);

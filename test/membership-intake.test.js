@@ -86,6 +86,8 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(mails.length,1);
  const token=intake.verificationToken(KEY,application.id,application.verify_expires_at);
  assert.ok(mails[0].text.includes('#'+token));
+ assert.ok(mails[0].html.includes('href="'+mails[0].text.split('\n\n')[1]+'"'));
+ assert.match(mails[0].html,/>Confirm my email<\/a>/);
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
@@ -136,6 +138,12 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Activate your TMC Portal account']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
  assert.ok(mails[2].text.includes(`#${person.id}`));
+ assert.match(mails[1].html,/Application received/);
+ assert.match(mails[2].html,/Activation code/);
+ assert.ok(mails[2].html.includes(intake.activationCode(KEY,application.id)));
+ assert.ok(mails[2].html.includes(`#${person.id}`));
+ assert.match(mails[2].html,/>Activate your account<\/a>/);
+ assert.ok(mails[2].html.includes('href="'+mails[2].text.match(/Open (https:\/\/[^\n]+)/)[1]+'"'));
  assert.match(mails[2].text,/Type your name, then choose your account/);
  assert.match(mails[2].text,/matching names/);
  assert.match(mails[2].text,/six-digit code/);
@@ -143,6 +151,11 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
+ await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
+ await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
+ assert.equal(mails[3].subject,'Getting started with The Moral Coalition');
+ assert.match(mails[3].html,/>Get started<\/a>/);
+ assert.ok(mails[3].html.includes('href="'+mails[3].text.split('\n\n')[1]+'"'));
  crmCalls.length=0;
  await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
  assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));

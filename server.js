@@ -31,6 +31,7 @@ const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
+const {renderEmail}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
@@ -1345,11 +1346,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
   const note='This request expires in 24 hours. If you did not request it, ignore this message.';
   await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
    text:intro+'\n'+link+'\n\n'+note,
-   html:`<div style="font-family:Arial,sans-serif;font-size:16px;line-height:1.5">
-    <p>${intro}</p>
-    <p><a href="${link}" style="display:inline-block;background-color:#563164;border:12px solid #563164;border-left-width:20px;border-right-width:20px;border-radius:9px;color:#fff;font-weight:bold;text-decoration:none">Confirm my email</a></p>
-    <p>${note}</p>
-   </div>`,
+   html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
    idempotencyKey:'tmc-verify-'+hash});
  }
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,hash]).catch(()=>{});throw error;}
