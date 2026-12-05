@@ -503,7 +503,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  display:flex;align-items:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
  font-size:13px;font-weight:650;text-decoration:underline;text-underline-offset:3px;
 }
-.hub-setup-reminder {margin:14px 0 0;font-size:12px;line-height:1.5}
+.hub-setup-reminder {margin:14px 0 5px;font-size:12px;line-height:1.5}
 .hub-setup-dismiss {min-height:44px}
 .hub-month-nav {display:flex;gap:8px;justify-content:space-between;align-items:center}
 .hub-month-nav h3 {text-align:center}
