@@ -862,7 +862,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
 .hub-poll-add{justify-self:start;min-height:42px;display:inline-flex;align-items:center;gap:6px}
-.hub-poll-add+p{margin-top:6px}
+.hub-poll-add+p,.hub-form[data-hub-form="campaign"]>.hub-fields+p{margin-top:6px}
 #app .hub-event-actions>:is(a,details),#app :is(.hub-manage-action,.hub-edit-event){box-sizing:border-box;min-height:42px;border:2px solid var(--hub-border);border-radius:8px;font-size:14px;font-weight:650;line-height:20px;color:inherit}
 #app .hub-event-actions>a{display:inline-flex;align-items:center;padding:9px 12px;text-decoration:none}
 #app .hub-event-actions>details,#app :is(.hub-manage-action,.hub-edit-event){min-width:0;padding:0}
