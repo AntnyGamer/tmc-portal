@@ -1528,8 +1528,8 @@ function resourceCardMarkup(file){
    <button class="text-btn" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="text-btn" type="button" data-resource-action="remove" data-id="${id}">Move to trash</button>
   </div></details>`:'';
- // Keep the existing 50 MB Render download route for small videos. Larger
- // videos use the separate Worker and never pass their bytes through Render.
+ // Small videos can use the portal download route. Larger
+ // videos use the separate Worker.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
  const downloadAction=folder?'':
  largeVideo?`<button class="small-btn icon-control download-button" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}<span>Download</span></button>`:
@@ -1766,7 +1766,7 @@ async function openResourcePreview(file){
    if(requestNumber===videoPreviewRequest&&version===sessionVersion&&dialog.open){
     stage.textContent='Video unavailable.';
     if(Number(file.size)>0&&Number(file.size)<=50*1024*1024){
-     // Video playback needs the Worker; retain the pre-existing small-file
+     // Video playback needs the Worker; retain the small-file
      // download when the Worker is unavailable.
      $('resourcePreviewDownload').href=resourcePath('/'+id+'/file');
      delete $('resourcePreviewDownload').dataset.videoId;
