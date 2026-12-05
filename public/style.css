@@ -465,7 +465,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
-.hub-opportunity-settings>label:not([hidden]){margin-top:5px}
+.hub-activity-settings>label:not([hidden]){margin-top:5px}
 .hub-opportunity-options {display:grid;gap:7px;margin-top:10px}
 .hub-review-summary {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px;font-size:13px;margin:8px 0 12px}
 .hub-review-summary dt {font-weight:650}
