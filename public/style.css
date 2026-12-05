@@ -430,7 +430,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-location-suggestions {position:absolute;z-index:30;inset-inline:0;top:calc(100% + 3px);box-shadow:0 8px 22px #0002}
 .hub-event-actions {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:8px 0}
 .hub-event-actions>.hub-details {margin:0}
-.hub-form>.hub-event-photo{margin-bottom:0}
+.hub-form>[data-public-event-warning]{margin:0}
+.hub-form>.hub-event-photo{margin-top:0;margin-bottom:0}
 .hub-form>.hub-event-photo+.hub-details{margin-top:0}
 .hub-event-photo-editor [data-photo-list]{margin-top:8px;min-width:0}
 .hub-event-photo-editor .resources-path{overflow-wrap:anywhere}
@@ -464,7 +465,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 .hub-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .hub-check {display:flex;align-items:flex-start;gap:9px;min-width:0;line-height:1.5;cursor:pointer}
-.hub-opportunity-options {display:grid;gap:7px;margin-top:5px}
+.hub-opportunity-settings>label:not([hidden]){margin-top:5px}
+.hub-opportunity-options {display:grid;gap:7px;margin-top:10px}
 .hub-review-summary {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px;font-size:13px;margin:8px 0 12px}
 .hub-review-summary dt {font-weight:650}
 .hub-review-summary dd {margin:0;overflow-wrap:anywhere}
@@ -858,7 +860,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .password-reveal-slash{display:none}
 .password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
-.hub-poll-add{justify-self:start;min-height:42px}
+.hub-poll-add{justify-self:start;min-height:42px;display:inline-flex;align-items:center;gap:6px}
 #app .hub-event-actions>:is(a,details),#app :is(.hub-manage-action,.hub-edit-event){box-sizing:border-box;min-height:42px;border:2px solid var(--hub-border);border-radius:8px;font-size:14px;font-weight:650;line-height:20px;color:inherit}
 #app .hub-event-actions>a{display:inline-flex;align-items:center;padding:9px 12px;text-decoration:none}
 #app .hub-event-actions>details,#app :is(.hub-manage-action,.hub-edit-event){min-width:0;padding:0}
