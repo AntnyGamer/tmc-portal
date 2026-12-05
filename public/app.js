@@ -124,11 +124,11 @@ function updatePortalIdentity(){
  if(!rosterAllowed&&$('personDialog').open){clearPersonMembership();$('personDialog').close();}
  for(const group of $('app').querySelectorAll('[data-management-group]')){
   const membership=group.parentElement.querySelector('[data-membership-group]');
-  if(rosterAllowed||state.admin){if(group.nextElementSibling!==membership)membership.before(group);}
+  if(rosterAllowed){if(group.nextElementSibling!==membership)membership.before(group);}
   else if(membership.nextElementSibling!==group)membership.after(group);
  }
  for(const item of $('app').querySelectorAll('[data-roster-only]'))item.hidden=!rosterAllowed;
- $('membershipManagementShortcuts').hidden=!(rosterAllowed||state.admin);
+ $('membershipManagementShortcuts').hidden=!rosterAllowed;
  if(!rosterAllowed&&$('app').dataset.page==='roster')navigatePortal('home',null,'',true);
  const cardAllowed=canAccessMembershipCard();
  for(const item of $('app').querySelectorAll('[data-hub="card"]'))item.hidden=!cardAllowed;
@@ -2766,8 +2766,8 @@ $('personForm').addEventListener('submit',async e=>{
    if(recognition!==(personMembershipOriginal.recognition_note||''))membership.recognition_note=recognition;
   }
   if(admin){
-   const name=[$('personFirstName').value.trim(),$('personLastName').value.trim()].join(' ');
-   if(name.length>100||!$('personFirstName').value.trim()||(!$('personLastName').value.trim()&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
+   const first=$('personFirstName').value.trim(),last=$('personLastName').value.trim(),name=first+' '+last;
+   if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
    if($('personPassword').value)body.password=$('personPassword').value;
