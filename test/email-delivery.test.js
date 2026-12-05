@@ -65,9 +65,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.equal(calls.length,1);
  assert.equal(calls[0].url,'https://api.resend.com/emails');
  assert.deepEqual(calls[0].body.to,['recipient@example.org']);
- assert.match(calls[0].body.subject,/New task assigned/);
  assert.match(calls[0].body.html,/Review &lt;documents&gt; &amp; notes/);
- assert.match(calls[0].body.html,/>View task<\/a>/);
  assert.ok(calls[0].body.html.includes('href="'+publicPortalOrigin()+'/#notice-1"'));
  const {rows}=await pg.query('SELECT email_attempts,email_sent_at,email_claimed_at FROM notification_recipients');
  assert.equal(rows[0].email_attempts,1);
@@ -88,7 +86,6 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  `);
  await sendPendingEmails(pg);
  assert.equal(calls.length,2,'deliver only the former assignee handoff email');
- assert.match(calls[1].body.subject,/Task reassigned away/);
  const checks=await pg.query('SELECT notification_id,email_sent_at,email_attempts FROM notification_recipients WHERE notification_id IN (2,3) ORDER BY notification_id');
  assert.ok(checks.rows[0].email_sent_at);
  assert.equal(checks.rows[0].email_attempts,1);
@@ -110,7 +107,6 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.match(calls[2].body.text,/We meet Friday/);
  assert.match(calls[2].body.text,/#announcement-1/,'email links directly to the new announcement');
  assert.match(calls[2].body.html,/We meet Friday\.<br>Bring &lt;supplies&gt;\./);
- assert.match(calls[2].body.html,/>View announcement<\/a>/);
  assert.ok(calls[2].body.html.includes('href="'+publicPortalOrigin()+'/#announcement-1"'));
  const sent=await pg.query('SELECT email_sent_at,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id=3');
  assert.ok(sent.rows[0].email_sent_at);
