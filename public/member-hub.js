@@ -434,7 +434,7 @@
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
-    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details(event?'Time zone & participant limit':'Time zone, participant limit & signup options',options)+
+    details('Event photo (optional)',photoEditor(item),false,'hub-event-photo'):'')+details(event?'Time zone & participant limit':'Time zone, participant limit & signup options',options,false,'hub-activity-settings')+
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
@@ -493,8 +493,8 @@
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {
   const existing=recap&&item?.has_photo&&validId(String(item.id))?'/api/hub/events/'+encodeURIComponent(item.id)+'/recap-photo':'';
-  return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use.</p>'+
-   '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'No photo selected; a placeholder will be used.')+'</p>'+
+  return '<div class="hub-event-photo-editor"><p class="muted">Public event photos appear on the website. Only select photos approved for public use. If no photo is selected, a placeholder will be used.</p>'+
+   '<div class="hub-photo-status-row"><p data-photo-status role="status">'+(item?.has_photo?'Existing photo selected.':'')+'</p>'+
    '<button type="button" class="text-btn hub-photo-remove" data-photo-remove aria-label="Remove photo" title="Remove photo"'+(item?.has_photo?'':' hidden')+'>'+controlIcon('remove')+'</button></div>'+
    (recap?'<img class="hub-photo-preview" data-photo-preview alt="Selected event photo"'+(existing?' src="'+existing+'"':' hidden')+'>':'')+
    '<label>Upload photo<input type="file" data-photo-upload accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
@@ -615,7 +615,7 @@
    setPhotoPreview(form);
    syncPhotoHighlight(form);
    form.querySelector('[data-photo-upload]').value='';
-   form.querySelector('[data-photo-status]').textContent='No photo selected; a placeholder will be used when saved.';
+   form.querySelector('[data-photo-status]').textContent='';
    target.hidden=true;
    form.querySelector('[data-photo-upload]').focus();
    return;
@@ -1038,7 +1038,7 @@
    input('minimum_days','Minimum days after activation',item?.minimum_days??0,'type="number" min="0" max="3650" step="1" required')+
    input('minimum_visits','Minimum days with a portal visit',item?.minimum_visits??0,'type="number" min="0" max="3650" step="1" required')+
    '</div><p class="muted">Use 0 for no requirement. Activation counts as the first visit. After that, at most one visit counts per UTC day.</p>'+
-   check('archived','Archive this campaign',item?.archived),item?'Save campaign':'Create campaign',item?.id);
+   (item?check('archived','Archive this campaign',item.archived):''),item?'Save campaign':'Create campaign',item?.id);
  }
 
  function forEachQRRun(rows,draw) {
@@ -1126,7 +1126,7 @@
    ${data.canManage?details('Review submission',form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id)):''}</article>`).join('');
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
    '<div class="hub-poll-options" data-poll-options>'+[1,2,3].map(pollOptionField).join('')+'</div>'+
-   '<button type="button" class="small-btn hub-poll-add" data-poll-add>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
+   '<button type="button" class="small-btn hub-poll-add" data-poll-add><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add option</button><p class="muted">Enter 2 to 8 options. Blank options are ignored.</p>'+select('audience','Audience',audience,'all')+
    check('anonymous','Anonymous voting',true)+input('closes','Ends (optional)','','type="datetime-local"')+
    zoneOptions(displayZone())+occurrenceControl('occurrence','Repeated end time','earlier','',displayZone()),'Create poll')):'';
   return '<h3>Polls</h3>'+editor+(polls||empty('No polls to show.'))+
