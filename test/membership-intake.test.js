@@ -104,6 +104,8 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  adminView=await intake.listPortalApplications(pool,0);
  assert.equal(adminView.unverified[0].verifyStatus,'Sent');
  assert.equal(adminView.emailHistory.length,2);
+ assert.equal(adminView.emailHistory[0].canResend,true);
+ assert.equal(adminView.emailHistory[1].canResend,false,'older sends do not repeat the same resend action');
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
