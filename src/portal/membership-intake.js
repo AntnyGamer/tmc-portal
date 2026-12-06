@@ -186,7 +186,7 @@ async function listPortalApplications(pool,offset,before=null){
  };
  const unverified=unverifiedResult.rows.map(row=>({...mapApplication(row),
   verifyExpiresAt:row.verify_expires_at,verifySentAt:row.verify_sent_at,
-  verifyStatus:row.verify_failed_at?'Delivery failed':row.verify_claimed_until?'Sending':
+  verifyStatus:row.verify_failed_at?'Delivery failed':row.verify_claimed_until&&new Date(row.verify_claimed_until)>new Date()?'Sending':
    row.verify_attempts>0&&!row.verify_current_sent_at?'Retrying':row.verify_current_sent_at?'Sent':
    row.verify_sent_at?'Queued for resend':'Not sent yet',
   verifyError:row.verify_error||null
