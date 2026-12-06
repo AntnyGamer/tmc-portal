@@ -18,7 +18,7 @@ const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
-const {startMembershipDelivery}=require('./src/portal/membership-delivery');
+const {applicationEmail,startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
@@ -804,6 +804,10 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
   if(row.email_address){
    row.email=row.email_address;
+   if(row.is_active){
+    const options=row.emailOptions??=[];
+    for(const kind of ['activate','onboarding'])if((kind!=='activate'||!row.has_password)&&!options.some(o=>o.kind===kind))options.push({kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:false,disabled:false,reason:''});
+   }
    (row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
   }
   delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_for_visit;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
@@ -814,6 +818,23 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  }
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
+app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ const id=safeId(req.params.id),kind=req.body?.kind;
+ if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
+ if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
+ const origin=publicPortalOrigin();
+ const code=String(crypto.randomInt(1_000_000)).padStart(6,'0'),expires=new Date(Date.now()+24*60*60_000);
+ const result=await adminWrite(req.user,async db=>{
+  const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash FROM people WHERE id=$1 AND is_active AND email_address IS NOT NULL FOR UPDATE',[id]);
+  if(!item||(kind==='activate'&&item.password_hash))return null;
+  if(kind==='activate')await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
+  return item;
+ });
+ if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
+ await sendEmail({to:result.email_address,...applicationEmail({kind,person_id:id,portal_type:result.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:'tmc-manual-membership-'+crypto.randomUUID()});
+ await recordActivity(pool,req.user,'membership_email_resent',kind+' email · '+result.name);
+ res.json({ok:true});
+}catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});

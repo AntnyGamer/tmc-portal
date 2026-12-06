@@ -1276,10 +1276,10 @@ function openPerson(p=null,membership=null,roster=null){
   const restoreEmailFocus=document.activeElement===emailSend;
   busy=true;emailEligibilityRevision++;clearTimeout(personEmailRefreshTimer);emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
   try{
-   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
+   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':o.manual?'/api/people/'+encodeURIComponent(p.id)+'/membership-email':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
    if(current()){
-    emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';
-    if(o.kind==='reminder')o.sent=true;else{o.disabled=true;o.reason='Try again in five minutes';}
+    emailStatus.textContent=o.kind==='reminder'||o.manual?'Email sent.':'Email queued.';
+    if(o.kind==='reminder'||o.manual)o.sent=true;else{o.disabled=true;o.reason='Try again in five minutes';}
     emailSelect.value='';renderEmails();sentNow=true;scheduleEmailRefresh();
    }
    if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
