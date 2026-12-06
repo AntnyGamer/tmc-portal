@@ -84,7 +84,23 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(rescheduled.details.reason,candidate.reason);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,1);
- const token=intake.verificationToken(KEY,application.id,application.verify_expires_at);
+ let adminView=await intake.listPortalApplications(pool,0);
+ assert.equal(adminView.unverified.length,1);
+ assert.equal(adminView.unverified[0].email,posted.email);
+ assert.equal(adminView.emailHistory.length,1);
+ assert.equal(adminView.emailHistory[0].kind,'verify');
+ assert.equal(adminView.emailHistory[0].canResend,true);
+ await db.query("UPDATE membership_delivery_history SET sent_at=NOW()-INTERVAL '6 minutes'");
+ await intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
+ const {rows:[resentDelivery]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[application.id]);
+ assert.notEqual(resentDelivery.generation,retry.generation,'a manual resend gets a fresh provider idempotency key');
+ await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
+ assert.equal(mails.length,2);
+ adminView=await intake.listPortalApplications(pool,0);
+ assert.equal(adminView.emailHistory.length,2);
+ const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
+ const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
  assert.ok(mails[0].text.includes('#'+token));
  assert.ok(mails[0].html.includes('href="'+mails[0].text.split('\n\n')[1]+'"'));
  assert.match(mails[0].html,/>Confirm my email<\/a>/);
