@@ -76,7 +76,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.ok(!JSON.stringify(backup.body).includes('portal_sessions'));
   assert.equal((await request('/api/email-preferences/skip','POST',{},member)).status,200);
   assert.equal((await request('/api/session','GET',undefined,member)).body.emailPrompt,false);
-  assert.equal((await request('/api/email-preferences','POST',{enabled:true,announcementsEnabled:false,email:'invalid'},member)).status,400);
+  assert.equal((await request('/api/email-preferences','POST',{enabled:true,announcementsEnabled:false,inactivityEnabled:false,email:'invalid'},member)).status,400);
   const changed=await request('/api/email-preferences','POST',{enabled:true,announcementsEnabled:false,inactivityEnabled:true,email:'person@example.org'},member);
   assert.equal(changed.status,200);assert.equal(changed.body.pending,'person@example.org');assert.equal(changed.body.pendingInactivity,true);assert.equal(deliveries.length,1);
   assert.ok(deliveries[0].text.includes('https://portal.example.org/email/verify?token='));
@@ -102,8 +102,8 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.equal((await visit.json()).portalVisitRecorded,true);
   assert.ok((await database.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at>Date.now()-60000);
   assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false,inactivityEnabled:true,email:'person@example.org'},member)).body.inactivityEnabled,true);
-  assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false},member)).status,200);
-  assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.inactivityEnabled,true,'legacy clients preserve an existing opt-in');
+  assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false},member)).status,400);
+  assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.inactivityEnabled,true,'invalid requests preserve an existing opt-in');
   assert.equal((await request('/api/admin/export','GET',undefined,admin)).body.data.people.find(p=>p.id==='2').email_inactivity_enabled,true);
   assert.equal((await request('/api/email-preferences','POST',{enabled:false,announcementsEnabled:false,inactivityEnabled:false},member)).status,200);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,false);
