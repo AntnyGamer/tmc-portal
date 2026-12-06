@@ -169,7 +169,7 @@ async function listPortalApplications(pool,offset,before=null){
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
    WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`),
   pool.query(`SELECT h.id,h.application_id,h.kind,h.recipient,h.sent_at,a.details,a.status,
-    ROW_NUMBER() OVER (PARTITION BY h.application_id,h.kind ORDER BY h.sent_at DESC,h.id DESC) AS send_rank,
+    (ROW_NUMBER() OVER (PARTITION BY h.application_id,h.kind ORDER BY h.sent_at DESC,h.id DESC)=1) AS latest_for_kind,
     p.is_active AS person_active,p.email_address AS person_email,(p.password_hash IS NOT NULL) AS activated
    FROM membership_delivery_history h JOIN membership_applications a ON a.id=h.application_id
    LEFT JOIN people p ON p.id=a.person_id
@@ -194,7 +194,7 @@ async function listPortalApplications(pool,offset,before=null){
  const emailHistory=historyResult.rows.map(row=>({
   id:String(row.id),applicationId:row.application_id,name:row.details.first+' '+row.details.last,
   email:row.recipient,kind:row.kind,sentAt:row.sent_at,
-  canResend:row.send_rank===1&&(row.kind==='verify'?row.status==='unverified':
+  canResend:row.latest_for_kind&&(row.kind==='verify'?row.status==='unverified':
    row.kind==='acknowledge'?row.status==='pending':
    row.kind==='activate'?row.status==='approved'&&row.person_active&&row.person_email===row.email&&!row.activated:
    row.kind==='onboarding'&&row.status==='approved'&&row.person_active&&row.person_email===row.email)
