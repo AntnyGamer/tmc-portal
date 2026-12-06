@@ -632,7 +632,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px;margin-top:10px}
 .hub-roster-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
 .hub-roster-search-group{display:flex;align-items:center;gap:12px;flex:1 1 0;min-width:0}
-.hub-roster-search-group>.resources-toolbar,.hub-roster-search-group>[data-roster-count]{align-self:center}
+.hub-roster-search-group>.resources-toolbar{align-self:center;align-items:center;margin:0}
+.hub-roster-search-group>[data-roster-count]{align-self:center}
 .hub-roster-search-group>.resources-toolbar select{min-height:44px}
 .hub-roster-search-group>[data-roster-count]{line-height:1.4}
 .hub-roster-toolbar>[data-hub=roster-add]{margin-inline-start:auto}
