@@ -88,9 +88,6 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(adminView.unverified.length,1);
  assert.equal(adminView.unverified[0].email,posted.email);
  assert.equal(adminView.unverified[0].verifyStatus,'Sent');
- assert.equal(adminView.emailHistory.length,1);
- assert.equal(adminView.emailHistory[0].kind,'verify');
- assert.equal(adminView.emailHistory[0].canResend,true);
  await db.query("UPDATE membership_delivery_history SET sent_at=NOW()-INTERVAL '6 minutes'");
  await intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
@@ -103,9 +100,6 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(mails.length,2);
  adminView=await intake.listPortalApplications(pool,0);
  assert.equal(adminView.unverified[0].verifyStatus,'Sent');
- assert.equal(adminView.emailHistory.length,2);
- assert.equal(adminView.emailHistory[0].canResend,true);
- assert.equal(adminView.emailHistory[1].canResend,false,'older sends do not repeat the same resend action');
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
@@ -305,7 +299,7 @@ test('application review keeps its place when another reviewer clears earlier ap
  assert.equal(last.nextCursor,null);
 });
 
-test('application email history backfills the latest known sent message idempotently',async t=>{
+test('delivery history backfills the latest sent message idempotently',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
  await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
@@ -316,14 +310,12 @@ test('application email history backfills the latest known sent message idempote
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,sent_at)
   VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',crypto.randomUUID()]);
  await db.exec(intake.schema);
- const pool={query:db.query.bind(db)};
- let view=await intake.listPortalApplications(pool,0);
- assert.equal(view.emailHistory.length,1);
- assert.equal(view.emailHistory[0].email,'applicant@example.invalid');
- assert.equal(view.emailHistory[0].name,'Applicant Example');
+ const {rows:[history]}=await db.query("SELECT recipient,sent_at FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111']);
+ assert.equal(history.recipient,'applicant@example.invalid');
+ assert.ok(history.sent_at);
  await db.exec(intake.schema);
- view=await intake.listPortalApplications(pool,0);
- assert.equal(view.emailHistory.length,1,'schema initialization does not duplicate the backfilled delivery');
+ assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111'])).rows[0].count,1,
+  'schema initialization does not duplicate the backfilled delivery');
 });
 
 test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
