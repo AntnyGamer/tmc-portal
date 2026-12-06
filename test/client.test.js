@@ -5359,7 +5359,7 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),select=content.querySelector('[data-roster-email-kind]');
  assert.ok(select);
- assert.equal(select.options[1].textContent,'Account activation');
+ assert.equal(select.options[1].textContent,'Account activation (not sent)');
  assert.equal(select.options[2].disabled,true);
  select.value='activate';
  content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
