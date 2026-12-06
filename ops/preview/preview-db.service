@@ -14,7 +14,7 @@ TemporaryFileSystem=/var/lib/tmc-preview-db:rw,size=192M,mode=0700
 ExecStartPre=+/usr/bin/chown tmc-preview-db:tmc-preview-db /var/lib/tmc-preview-db
 ExecStartPre=/usr/lib/postgresql/18/bin/initdb -D /var/lib/tmc-preview-db --no-sync --username=tmc_preview --auth-local=trust --auth-host=reject
 ExecStart=/usr/lib/postgresql/18/bin/postgres -D /var/lib/tmc-preview-db -c listen_addresses= -c unix_socket_directories=/run/tmc-preview-db -c unix_socket_group=tmc-preview-db -c unix_socket_permissions=0770 -c max_connections=12 -c shared_buffers=16MB -c work_mem=1MB -c maintenance_work_mem=16MB -c temp_file_limit=32MB -c max_wal_size=32MB -c log_min_messages=warning
-ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do /usr/lib/postgresql/18/bin/pg_isready -h /run/tmc-preview-db -d postgres >/dev/null 2>&1 && /usr/lib/postgresql/18/bin/createdb -h /run/tmc-preview-db -U tmc_preview tmc_preview && exit 0; sleep 1; done; exit 1'
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do /usr/lib/postgresql/18/bin/pg_isready -h /run/tmc-preview-db -U tmc_preview -d postgres >/dev/null 2>&1 && /usr/lib/postgresql/18/bin/createdb -h /run/tmc-preview-db -U tmc_preview tmc_preview && exit 0; sleep 1; done; exit 1'
 Restart=on-failure
 RestartSec=2
 TimeoutStartSec=90
