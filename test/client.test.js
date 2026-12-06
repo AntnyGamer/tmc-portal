@@ -5337,6 +5337,20 @@ test('roster search ranks names beginning with the query ahead of surname matche
  assert.deepEqual(results,['Jan Miller','Janet Smith','Aaron Janes']);
 });
 
+test('roster search prioritizes the best match across active and other-account groups',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({
+  items:[{id:'1',name:'Aaron Janes',roles:[],portal_type:'other'}],
+  otherAccounts:[{id:'2',name:'Jan Miller',roles:[],portal_type:'other',is_active:false}]
+ }):undefined,{withHub:true});
+ p.activate();
+ p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),search=content.querySelector('[name="rosterSearch"]');
+ search.value='jan';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ const results=[...content.querySelectorAll('[data-roster-member]:not([hidden])')].map(row=>row.dataset.memberName);
+ assert.deepEqual(results,['Jan Miller','Aaron Janes']);
+ assert.match(content.querySelector('[data-roster-group]').textContent,/Other accounts/);
+});
+
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
  const p=await portal(t,url=>url==='/api/hub/members/2'?json({id:'2',member_since:'2026-01-01',recognition_note:''}):url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
