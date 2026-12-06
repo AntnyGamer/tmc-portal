@@ -101,9 +101,9 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(adminView.emailHistory.length,2);
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
  const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
- assert.ok(mails[0].text.includes('#'+token));
- assert.ok(mails[0].html.includes('href="'+mails[0].text.split('\n\n')[1]+'"'));
- assert.match(mails[0].html,/>Confirm my email<\/a>/);
+ assert.ok(mails[1].text.includes('#'+token));
+ assert.ok(mails[1].html.includes('href="'+mails[1].text.split('\n\n')[1]+'"'));
+ assert.match(mails[1].html,/>Confirm my email<\/a>/);
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
