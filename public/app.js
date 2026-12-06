@@ -2505,7 +2505,7 @@ async function loadPhoneNotifications(){
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
   const needsRepair=status.subscribed&&!pushKeyMatches(subscription,config.publicKey);
-  $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save choices':'Enable notifications';
+  $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
   pushStatus(needsRepair?'Notifications need to be repaired on this device.':status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
@@ -2544,9 +2544,10 @@ $('pushEnable').addEventListener('click',async()=>{
    keys:subscription.toJSON?.().keys
   })});
   if(version!==sessionVersion)return;
-  $('pushEnable').textContent='Save choices';
+  $('pushEnable').textContent='Save preferences';
   $('pushDisable').classList.remove('hidden');
-  pushStatus('Push notifications are enabled. You can close the portal.');
+  pushStatus('Push notifications are enabled.');
+  $('pushDialog').close();
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)setPushWriting(false);}
