@@ -28,6 +28,7 @@ const schema=`
   wix_contact_id UUID
  );
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
+ CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
   kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
@@ -160,7 +161,7 @@ async function listPortalApplications(pool,offset,before=null){
     COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
-   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id LIMIT 50`),
+   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`),
   pool.query(`SELECT h.id,h.application_id,h.kind,h.recipient,h.sent_at,a.details,a.status,
     (p.password_hash IS NOT NULL) AS activated
    FROM membership_delivery_history h JOIN membership_applications a ON a.id=h.application_id
