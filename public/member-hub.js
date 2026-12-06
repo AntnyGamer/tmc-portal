@@ -1748,8 +1748,12 @@
   const matchRank=row=>{
    const name=row.querySelector('.hub-roster-name');
    const searchableName=personSearchText(name.firstElementChild?.textContent||name.textContent);
+   const words=searchableName.split(' ');
+   if(searchableName===query)return 0;
+   if(words[0]===query)return 1;
+   if(words.includes(query))return 2;
    const score=nameMatchScore(query,searchableName,tokens);
-   return Number.isFinite(score)?score:personSearchText(name.textContent).includes(query)?100:Infinity;
+   return Number.isFinite(score)?score+2:personSearchText(name.textContent).includes(query)?100:Infinity;
   };
   const groups=Array.from(content.querySelectorAll('[data-roster-group]'));
   if(query)groups.sort((a,b)=>{
