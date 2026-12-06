@@ -763,7 +763,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    const last=[item.last_sent_at,item.failed_at,item.admin_resend_at].filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0];
    if(last&&Date.now()-new Date(last).getTime()<300000)reason='Try again in five minutes';
   }
-  const option={kind:item.kind,label:labels[item.kind],disabled:Boolean(reason),reason};
+  const option={kind:item.kind,label:labels[item.kind],sent:Boolean(item.last_sent_at||item.sent_at),deliveryFailed:Boolean(item.failed_at),disabled:Boolean(reason),reason};
   const current=emailOptions.get(item.person_id)||{applicationId:item.application_id,email:item.email,options:[]};
   if(!current.options.some(existing=>existing.kind===option.kind))current.options.push(option);
   emailOptions.set(item.person_id,current);
