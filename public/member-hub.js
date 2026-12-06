@@ -1259,7 +1259,8 @@
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   const emailOptions=state.admin&&item.emailOptions?.length?'<div class="hub-roster-email"><select aria-label="Email options for '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.emailOptions.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.id)+'">Send</button></div>':'';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
@@ -1271,23 +1272,14 @@
   const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   const unverified=data.unverified||[];
-  const history=data.emailHistory||[];
-  const emailLabels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
-  const emailSubjects={verify:'Verify your TMC membership application',acknowledge:'TMC membership application received',activate:'Your TMC Portal activation code',onboarding:'Getting started with The Moral Coalition'};
-  const waiting=details('Awaiting email verification ('+unverified.length+')',unverified.map(item=>
-   details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+  const waiting='<details class="archive-toggle hub-application-waiting"><summary>Awaiting email verification ('+unverified.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+
+   (unverified.length?unverified.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     '<p class="hub-application-field"><strong>Verification delivery:</strong> '+esc(item.verifyStatus)+'</p>'+
     (item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'')+
     (item.verifyError?'<p class="hub-application-field"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':'')+
-    (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'')+
-    button('application-resend',item.verifySentAt||item.verifyStatus==='Delivery failed'?'Resend verification email':'Send verification email',item.id,'verify')
-   )).join('')||empty('No applicants are waiting for email verification.'));
-  const sent=details('Recent application email history ('+history.length+' shown; latest 100)',history.map(item=>
-   '<div class="hub-application-field"><strong>'+esc(emailSubjects[item.kind]||emailLabels[item.kind]||item.kind)+'</strong>'+
-   '<p>Type: '+esc(emailLabels[item.kind]||item.kind)+' · To: '+esc(item.name)+' · '+esc(item.email)+'</p><p>Sent: '+esc(dateTimeString(item.sentAt))+'</p>'+
-   (item.canResend?button('application-resend','Resend email',item.applicationId,item.kind):'<p class="muted">Earlier send; only the latest message of this type can be resent.</p>')+
-   '</div>').join('')||empty('No application emails have been sent yet.'));
-  return applicationControls()+waiting+sent+
+    (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':''),false,'hub-application-person')).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
+   '</div></details>';
+  return applicationControls()+waiting+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
@@ -1570,17 +1562,15 @@
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }
-  if(code==='application-resend'&&state.admin&&view==='applications'){
-   const person=(data?.unverified||[]).find(item=>item.id===id)|| (data?.emailHistory||[]).find(item=>item.applicationId===id);
-   if(!person||!['verify','acknowledge','activate','onboarding'].includes(value))return;
-   const verb=value==='verify'&&!person.verifySentAt&&person.verifyStatus!=='Delivery failed'&&!person.applicationId?'Send':'Resend';
-   if(!window.confirm(verb+' the '+({verify:'verification',acknowledge:'application received',activate:'account activation',onboarding:'getting started'}[value]||'')+' email to '+person.email+'?'))return;
+  if(code==='roster-email'&&state.admin&&view==='roster'){
+   const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id));
+   const select=target.closest('.hub-roster-row')?.querySelector('[data-roster-email-kind]');
+   const kind=select?.value,option=person?.emailOptions?.find(item=>item.kind===kind);
+   if(!person?.applicationId||!option||option.disabled)return;
+   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+id+'/resend','POST',{kind:value});
-   if(fresh(token,version)&&state.admin){
-    await open('applications');
-    if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status('Email queued for delivery.',5000);
-   }
+   await request('portal-applications/'+person.applicationId+'/resend','POST',{kind});
+   if(fresh(token,version)&&state.admin){await open('roster');if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status('Email queued for delivery.',5000);}
    return;
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
@@ -1916,7 +1906,7 @@
   for(const button of enabled)button.disabled=true;
   return ()=>{for(const button of enabled)if(button.isConnected)button.disabled=false;};
  }
- const applicationActions='button[data-hub="application-decision"],button[data-hub="application-resend"],button[data-hub="applications-next"],button[data-hub="applications"]';
+ const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
@@ -1924,7 +1914,7 @@
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
   const code=target.dataset.hub;
-  const buttons=content.contains(target)&&['application-decision','application-resend','applications-next'].includes(code)?content.querySelectorAll(applicationActions):
+  const buttons=content.contains(target)&&['application-decision','applications-next','roster-email'].includes(code)?content.querySelectorAll(applicationActions):
    content.contains(target)&&code==='review-opportunity'?content.querySelectorAll(reviewActions+',form[data-hub-form="activity"] button[type="submit"]'):
    target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(code)?[target]:[];
   const restore=temporarilyDisable(buttons);
