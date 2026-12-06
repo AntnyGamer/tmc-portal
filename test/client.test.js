@@ -5323,6 +5323,20 @@ test('membership applications show unverified applicants and allow admins to res
  assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+failedId+'/resend'&&request.options.method==='POST'));
 });
 
+test('roster search ranks names beginning with the query ahead of surname matches',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[
+  {id:'1',name:'Aaron Janes',roles:[],portal_type:'other'},
+  {id:'2',name:'Jan Miller',roles:[],portal_type:'other'},
+  {id:'3',name:'Janet Smith',roles:[],portal_type:'other'}
+ ]}):undefined,{withHub:true});
+ p.activate();
+ p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),search=content.querySelector('[name="rosterSearch"]');
+ search.value='jan';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ const results=[...content.querySelectorAll('[data-roster-member]:not([hidden])')].map(row=>row.dataset.memberName);
+ assert.deepEqual(results,['Jan Miller','Janet Smith','Aaron Janes']);
+});
+
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
  const p=await portal(t,url=>url==='/api/hub/members/2'?json({id:'2',member_since:'2026-01-01',recognition_note:''}):url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
