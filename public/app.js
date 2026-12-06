@@ -484,7 +484,9 @@ function setTaskActionPending(id,pending){
  if(undo?.dataset.undoId===key)undo.disabled=pending;
 }
 function finishTaskAction(id,version){if(version===sessionVersion)setTaskActionPending(id,false);}
+let personEmailRefreshTimer;
 function resetPersonEmailControls(){
+ clearTimeout(personEmailRefreshTimer);
  const emailSelect=$('personEmailKind'),emailSend=$('personEmailSend');
  emailSelect.onchange=null;emailSend.onclick=null;
  emailSelect.disabled=false;emailSend.disabled=true;
@@ -1229,11 +1231,53 @@ function openPerson(p=null,membership=null,roster=null){
  personEditorRevision++;
  $('personForm').reset();
  const emailControls=$('personEmailControls'),emailSelect=$('personEmailKind'),emailSend=$('personEmailSend'),emailStatus=$('personEmailStatus');
- const options=state.admin?(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind)):[];
- emailControls.classList.toggle('hidden',!options.length);resetPersonEmailControls();emailSelect.add(new Option('Choose an email\u2026',''));
- for(const o of options){const option=new Option(o.label+(o.deliveryFailed?' (failed)':o.sent?' (sent)':' (not sent)')+(o.reason?' \u00b7 '+o.reason:''),o.kind);option.disabled=Boolean(o.disabled);emailSelect.add(option);}
- emailSelect.onchange=()=>{emailSend.disabled=!emailSelect.value;};
- emailSend.onclick=async()=>{const o=options.find(x=>x.kind===emailSelect.value);if(!state.admin||!authenticated()||!$('personDialog').open||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;const revision=personEditorRevision,version=sessionVersion;const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;try{await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});if(current()){emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;const selected=emailSelect.selectedOptions[0];selected.disabled=true;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)')+' \u00b7 Try again in five minutes';emailSelect.value='';sentNow=true;setTimeout(()=>{if(!current())return;o.disabled=false;o.reason='';selected.disabled=false;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)');},300000);}if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();}catch(e){if(current())emailStatus.textContent=e.message;}finally{if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow)emailSelect.focus({preventScroll:true});}}};
+ let options=state.admin?(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind)):[];
+ resetPersonEmailControls();
+ const revision=personEditorRevision,version=sessionVersion;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;
+ let busy=false;
+ const renderEmails=()=>{
+  const value=emailSelect.value;
+  emailControls.classList.toggle('hidden',!options.length);
+  emailSelect.replaceChildren(new Option('Choose an email\u2026',''));
+  for(const o of options){const option=new Option(o.label+(o.deliveryFailed?' (failed)':o.sent?' (sent)':' (not sent)')+(o.reason?' \u00b7 '+o.reason:''),o.kind);option.disabled=Boolean(o.disabled);emailSelect.add(option);}
+  emailSelect.value=options.some(o=>o.kind===value&&!o.disabled)?value:'';
+  emailSend.disabled=busy||!emailSelect.value;
+ };
+ const scheduleEmailRefresh=()=>{
+  clearTimeout(personEmailRefreshTimer);
+  if(!options.some(o=>o.disabled))return;
+  personEmailRefreshTimer=setTimeout(async()=>{
+   if(!current())return;
+   if(!busy)try{
+    const data=await api('/api/hub/roster');
+    if(!current())return;
+    if(!busy){
+     roster=[...(data.items||[]),...(data.otherAccounts||[])].find(row=>same(row.id,p.id));
+     options=(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind));
+     renderEmails();
+    }
+   }catch{}
+   if(current())scheduleEmailRefresh();
+  },30000);
+ };
+ renderEmails();scheduleEmailRefresh();
+ emailSelect.onchange=()=>{emailSend.disabled=busy||!emailSelect.value;};
+ emailSend.onclick=async()=>{
+  const o=options.find(x=>x.kind===emailSelect.value);
+  if(!current()||!authenticated()||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;
+  busy=true;emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
+  try{
+   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
+   if(current()){
+    emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';
+    o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;
+    emailSelect.value='';renderEmails();sentNow=true;scheduleEmailRefresh();
+   }
+   if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
+  }catch(e){if(current())emailStatus.textContent=e.message;}
+  finally{busy=false;if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow)emailSelect.focus({preventScroll:true});}}
+ };
  for(const id of ['issueActivation','personActiveToggle','deletePerson'])$(id).disabled=false;
  const account=$('personAccountFields'),details=$('personMembershipFields');
  for(const fields of [account,$('personAccessFields')]){
