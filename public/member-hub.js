@@ -1307,7 +1307,7 @@
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('Membership applications are currently unavailable.');
-  const next=data.nextCursor??data.nextOffset,now=Date.now();
+  const next=data.nextCursor,now=Date.now();
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   const unverified=data.unverified||[];
   const failedCount=unverified.filter(item=>item.verifyStatus==='Delivery failed').length;
@@ -1600,8 +1600,7 @@
   }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const parameter=data.nextCursor?'before':'offset';
-   const page=await request('portal-applications?'+parameter+'='+encodeURIComponent(value));
+   const page=await request('portal-applications?before='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }

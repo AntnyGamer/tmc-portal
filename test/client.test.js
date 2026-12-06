@@ -5159,7 +5159,7 @@ test('application review is admin-only, escapes application text and clears it o
  let pending=true;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:pending?1:0});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextCursor:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5204,7 +5204,7 @@ test('application decisions and pagination cannot overlap and failed decisions r
  let finish,decisions=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:11});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextOffset:10});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextCursor:id});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){decisions++;return new Promise(resolve=>{finish=resolve;});}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5225,7 +5225,7 @@ test('refreshing membership applications and a competing decision also refresh t
  let count=2;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:count});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextOffset:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextCursor:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){count=0;return json({error:'This application is no longer pending. Refresh the list.'},409);}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5243,8 +5243,8 @@ test('refreshing membership applications and a competing decision also refresh t
 test('a failed application request shows errors only in the view that started it',async t=>{
  let finish;
  const p=await portal(t,url=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:10});
-  if(url==='/api/hub/portal-applications?offset=10')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextCursor:'00000000-0000-4000-8000-000000000010'});
+  if(url==='/api/hub/portal-applications?before=00000000-0000-4000-8000-000000000010')return new Promise(resolve=>{finish=resolve;});
   if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
  },{withHub:true});
  p.activate();
@@ -5267,9 +5267,9 @@ test('a failed application request shows errors only in the view that started it
 test('application review follows the last application cursor through later pages',async t=>{
  const first='11111111-1111-4111-8111-111111111111', second='11111111-1111-4111-8111-111111111112';
  const p=await portal(t,url=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id:first,name:'First application'}],nextOffset:10,nextCursor:first});
-  if(url==='/api/hub/portal-applications?before='+first)return json({configured:true,canDecide:true,items:[{id:second,name:'Second application'}],nextOffset:null,nextCursor:second});
-  if(url==='/api/hub/portal-applications?before='+second)return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id:first,name:'First application'}],nextCursor:first});
+  if(url==='/api/hub/portal-applications?before='+first)return json({configured:true,canDecide:true,items:[{id:second,name:'Second application'}],nextCursor:second});
+  if(url==='/api/hub/portal-applications?before='+second)return json({configured:true,canDecide:true,items:[],nextCursor:null});
  },{withHub:true});
  p.activate();p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),more=()=>content.querySelector('[data-hub="applications-next"]');
@@ -5283,7 +5283,7 @@ test('application review follows the last application cursor through later pages
 test('membership applications show unverified applicants below pending applications',async t=>{
  const id='11111111-1111-4111-8111-111111111111',failedId='11111111-1111-4111-8111-111111111112';
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null,
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextCursor:null,
    unverified:[
     {id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
      address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',

@@ -82,7 +82,7 @@ function registerMemberContent(app,{pool,member,admin,changes}){
  });
  app.post('/api/rules/acknowledge',...member,async(req,res)=>{
   const token=await getRulesToken(pool,scope),version=rulesVersion(token);
-  if((token||req.body?.version!==undefined)&&req.body?.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
+  if(req.body?.version!==version)throw problem('The rules changed. Read the current version before acknowledging.',409);
   await pool.query(`WITH acknowledged AS (
     INSERT INTO portal_acknowledgments(person_id,kind,item_id,revision)
     VALUES($1,'rules',$3,$2) ON CONFLICT(person_id,kind,item_id)

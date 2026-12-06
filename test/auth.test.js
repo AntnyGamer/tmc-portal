@@ -256,7 +256,7 @@ test('membership applications are administrator-only and disabled without produc
  assert.equal((await request(base,path+'/'+id+'/resend','POST',{kind:'verify'},member.cookie)).status,403);
  const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.242'});
  assert.equal(admin.status,200);
- assert.deepEqual((await request(base,path,'GET',null,admin.cookie)).json,{configured:false,canDecide:false,items:[],nextOffset:null});
+ assert.deepEqual((await request(base,path,'GET',null,admin.cookie)).json,{configured:false,canDecide:false,items:[],nextCursor:null});
  assert.equal((await request(base,path+'/'+id,'POST',{decision:'approve'},admin.cookie)).status,503);
  assert.equal((await request(base,path+'/'+id+'/resend','POST',{kind:'verify'},admin.cookie)).status,503);
 }));
