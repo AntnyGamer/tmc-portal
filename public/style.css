@@ -829,7 +829,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-member-summary button:where(:not(:disabled)):hover{background:#f2e9f6}
 #login.center-screen,#identity.center-screen,#activation.center-screen{background:radial-gradient(ellipse at 20% 10%,#efe5f6 0,transparent 55%),#f7f6fa;padding:28px 16px}
 #login .login-card,#identity .login-card,#activation .login-card{width:min(100%,410px);padding:30px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
-#login .login-card h1,#identity .login-card h1,#activation .login-card :is(h1,h2){font-size:28px;letter-spacing:-.9px;color:#42294f}
+#login .login-card :is(h1,h2),#identity .login-card :is(h1,h2),#activation .login-card :is(h1,h2){font-size:28px;letter-spacing:-.9px;color:#42294f}
 #login .login-card .primary,#identity .login-card .primary,#activation .login-card .primary{min-height:46px;border-radius:10px}
 :root[data-theme=dark] :is(#login,#identity,#activation).center-screen{background:#18141f}
 :root[data-theme=dark] :is(#login,#identity,#activation) .login-card{background:#292232;border-color:#44374e}
