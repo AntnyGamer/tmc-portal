@@ -1738,15 +1738,25 @@
   const sort=content.querySelector('[name=rosterSort]')?.value||'name';
   const participation=content.querySelector('[name=rosterParticipation]')?.value||'all';
   let count=0,total=0;
+  const compareRosterOrder=(a,b)=>{
+   if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   const left=a.dataset.memberDate,right=b.dataset.memberDate;
+   if(!left&&!right)return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   if(!left)return 1;if(!right)return -1;
+   return (sort==='newest'?-1:1)*left.localeCompare(right);
+  };
+  const matchRank=row=>{
+   const name=row.querySelector('.hub-roster-name');
+   const searchableName=personSearchText(name.firstElementChild?.textContent||name.textContent);
+   const score=nameMatchScore(query,searchableName,tokens);
+   return Number.isFinite(score)?score:personSearchText(name.textContent).includes(query)?100:Infinity;
+  };
   for(const group of content.querySelectorAll('[data-roster-group]')){
    const list=group.querySelector('ul');
    const rows=Array.from(list.querySelectorAll('[data-roster-member]'));
    rows.sort((a,b)=>{
-    if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
-    const left=a.dataset.memberDate,right=b.dataset.memberDate;
-    if(!left&&!right)return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
-    if(!left)return 1;if(!right)return -1;
-    return (sort==='newest'?-1:1)*left.localeCompare(right);
+    if(query){const relevance=matchRank(a)-matchRank(b);if(relevance)return relevance;}
+    return compareRosterOrder(a,b);
    });
    for(const row of rows){
     const name=row.querySelector('.hub-roster-name');
