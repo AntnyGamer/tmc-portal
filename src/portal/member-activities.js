@@ -33,10 +33,12 @@ const schema = `
   recap_photo_data TEXT NOT NULL DEFAULT '',
   event_tag TEXT,
   CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
-    OR (kind='opportunity' AND deadline IS NOT NULL)),
+    OR kind='opportunity'),
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
+ ALTER TABLE hub_activities DROP CONSTRAINT IF EXISTS hub_activities_check;
+ ALTER TABLE hub_activities ADD CONSTRAINT hub_activities_check CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at)) OR kind='opportunity');
  ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'approved'
   CHECK(review_status IN ('approved','pending','denied'));
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
@@ -127,7 +129,7 @@ function activityInput(body, kind) {
  if (isEvent && mode !== 'in_person' && !meetingUrl) throw problem('Enter an HTTPS meeting link.');
  const starts = isEvent ? zonedInstant(body.starts, zone, occurrence) : null;
  const ends = isEvent && body.ends != null && body.ends !== '' ? zonedInstant(body.ends, zone, body.end_occurrence ?? occurrence) : null;
- const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence);
+ const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence, true);
  if (ends && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
  if (isEvent && body.published !== undefined && typeof body.published !== 'boolean')
@@ -235,6 +237,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
    AND (a.archived_at IS NULL OR ($3 AND $8) OR ($5::bigint IS NOT NULL AND ((a.kind='event' AND p.response IN ('going','maybe')) OR (a.kind='opportunity' AND p.response IN ('pending','approved')))))
    AND ($5::bigint IS NULL OR a.id=$5)
    AND ($10 OR ($3 AND $8 AND a.archived_at IS NOT NULL) OR
+    (a.kind='opportunity' AND a.deadline IS NULL AND $7::timestamptz IS NULL) OR
     (COALESCE(a.ends_at,a.starts_at,a.deadline)>=COALESCE($6::timestamptz,'-infinity') AND
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
   ORDER BY CASE WHEN $10 AND a.review_status='pending' THEN 0 ELSE 1 END,
@@ -330,7 +333,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const item = await transaction(pool, req.user, async (db, actor) => {
     const reviewStatus=canManage(actor,area)?'approved':'pending';
     if(reviewStatus==='pending'){
-     if(values.deadline<=new Date())throw problem('The signup deadline must be in the future.');
+     if(values.deadline&&values.deadline<=new Date())throw problem('The signup deadline must be in the future.');
      await db.query('SELECT pg_advisory_xact_lock(218,hashtext($1))',[actor.personId]);
      const {rows:[recent]}=await db.query(`SELECT count(*)::int AS count FROM (
       SELECT 1 FROM hub_activities WHERE kind='opportunity' AND creator_id=$1
@@ -361,7 +364,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item=await lockedActivity(db,actor,id,kind,true,true);
     if(item.review_status!=='pending'||item.archived_at||item.revision!==req.body.revision)
      throw problem('This submission changed. Reopen it before reviewing.',409);
-    if(decision==='approved'&&new Date(item.deadline)<=new Date())throw problem('Update the signup deadline before approving.',409);
+    if(decision==='approved'&&item.deadline&&new Date(item.deadline)<=new Date())throw problem('Update the signup deadline before approving.',409);
     await db.query('UPDATE hub_activities SET review_status=$2,revision=revision+1,updated_at=NOW() WHERE id=$1',[id,decision]);
     await db.query(`UPDATE hub_notices SET read_at=COALESCE(read_at,NOW())
      WHERE kind='opportunity' AND target_id=$1 AND reason='submission_pending'`,[id]);
@@ -429,7 +432,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const updated = await transaction(pool, req.user, async (db, actor) => {
     const item = await lockedActivity(db, actor, id, kind, canManage(actor, area));
     const {rows:[previous]} = await db.query('SELECT response,task_id::text FROM hub_participation WHERE item_id=$1 AND person_id=$2', [id, actor.personId]);
-    if (item.archived_at || new Date(item.starts_at || item.deadline) <= new Date()) throw problem('Responses are closed.', 409);
+    const responseDeadline=item.starts_at||item.deadline;
+    if (item.archived_at || (responseDeadline && new Date(responseDeadline) <= new Date())) throw problem('Responses are closed.', 409);
     if (kind === 'opportunity' && requested === 'join' && ['approved','pending'].includes(previous?.response)) return previous;
     if (previous?.response === 'denied' && kind === 'opportunity') throw problem('Contact the organizer about this signup.', 409);
     if (requested === 'withdrawn' && previous?.task_id) throw problem('Contact the organizer to withdraw after an assignment has been created.', 409);
