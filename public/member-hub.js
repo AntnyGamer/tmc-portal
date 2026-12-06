@@ -1274,11 +1274,11 @@
   const history=data.emailHistory||[];
   const emailLabels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
   const waiting=details('Awaiting email verification ('+unverified.length+')',unverified.map(item=>
-   '<div class="hub-application-field"><strong>'+esc(item.name)+'</strong><p>'+esc(item.email)+'</p>'+
-   '<p>Submitted: '+esc(dateTimeString(item.submitted))+'</p>'+
-   '<p>Verification email: '+esc(item.verifySentAt?dateTimeString(item.verifySentAt):item.verifyFailed?'Delivery failed':'Not sent yet')+'</p>'+
-   (item.verifyExpiresAt?'<p>Link expires: '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'')+
-   button('application-resend','Resend verification email',item.id,'verify')+'</div>').join('')||empty('No applicants are waiting for email verification.'));
+   details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+    '<p class="hub-application-field"><strong>Email verification:</strong> '+esc(item.verifySentAt?dateTimeString(item.verifySentAt):item.verifyFailed?'Delivery failed':'Not sent yet')+'</p>'+
+    (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'')+
+    button('application-resend',item.verifySentAt||item.verifyFailed?'Resend verification email':'Send verification email',item.id,'verify')
+   )).join('')||empty('No applicants are waiting for email verification.'));
   const sent=details('Application email history ('+history.length+')',history.map(item=>
    '<div class="hub-application-field"><strong>'+esc(emailLabels[item.kind]||item.kind)+'</strong>'+
    '<p>To: '+esc(item.name)+' · '+esc(item.email)+'</p><p>Sent: '+esc(dateTimeString(item.sentAt))+'</p>'+
