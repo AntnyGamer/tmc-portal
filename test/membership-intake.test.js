@@ -93,6 +93,8 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await db.query("UPDATE membership_delivery_history SET sent_at=NOW()-INTERVAL '6 minutes'");
  await intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a queued resend is rate-limited before the worker sends it');
  const {rows:[resentDelivery]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[application.id]);
  assert.notEqual(resentDelivery.generation,retry.generation,'a manual resend gets a fresh provider idempotency key');
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
