@@ -54,6 +54,11 @@ const schema=`
   UNIQUE(application_id,kind,generation)
  );
  CREATE INDEX IF NOT EXISTS membership_delivery_history_recent ON membership_delivery_history(sent_at DESC,id DESC);
+ INSERT INTO membership_delivery_history(application_id,kind,recipient,generation,sent_at)
+ SELECT d.application_id,d.kind,a.email,d.generation,d.sent_at
+ FROM membership_delivery d JOIN membership_applications a ON a.id=d.application_id
+ WHERE d.sent_at IS NOT NULL AND d.kind IN ('verify','acknowledge','activate','onboarding')
+ ON CONFLICT(application_id,kind,generation) DO NOTHING;
 `;
 
 function settings(){
