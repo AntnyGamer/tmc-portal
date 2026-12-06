@@ -1054,7 +1054,7 @@ function render(){
   query&&!matchedPeople?'No people match your search.':state.upcomingOnly?'No deadlines in the next 7 days.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
   state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
-  const roles=(p.roles?.length?p.roles:[personCategory(p)]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
+  const roles=(p.roles?.length?p.roles:[personCategory(p)]).map((role,i,roles)=>`<span class="role">${escapeHtml(roleLabel(role))}${i<roles.length-1?",":""}</span>`).join('')+
    (p.participation_mode==='in_person'||p.participation_mode==='remote'?`<span class="role participation-label">${participationLabel(p.participation_mode)}</span>`:'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p.id,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p.id,state.view);
