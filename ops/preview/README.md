@@ -23,15 +23,47 @@ sudo bash install.sh /path/to/ops/preview
 
 The installer adds only the `acl` package when needed, creates a dedicated unprivileged receiver, installs the receiver and reconciler units, configures GitHub OIDC public-key refresh, and adds a separate Caddy site for the upload API. It does not change the production portal's service or database. It prints a random HTTP Basic Auth password once and stores its hash under `/etc/tmc-preview/`; the app service cannot read that directory.
 
-Create this DNS record in the authoritative DNS provider before previews can become public:
+## DNS setup (one time)
+
+The preview system needs one wildcard record, not a DNS record for each PR. Wix publishes an account-level [Domain DNS API](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/introduction.md) that can add and remove DNS records. Its [`updateDnsZone` method](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/update-dns-zone.md) accepts a generic `hostName` string (up to 256 characters) and writes records to Google Cloud DNS. Wix's API documentation does not explicitly state that wildcard names are accepted, but it does not document a wildcard restriction; [Google Cloud DNS supports wildcard records for all record types except `NS`](https://cloud.google.com/dns/docs/records-overview#supported_dns_record_types). This is strong support for using a wildcard through the API, but the API has not been tested against this account because doing so would change DNS.
+
+The API is available for domains registered through Wix or connected to Wix by nameservers; it is not available for domains connected by pointing ([Wix API requirements](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/introduction.md), [Wix DNS guidance](https://support.wix.com/en/article/managing-dns-records-in-your-wix-account)). Check that `themoralcoalition.org` is in the supported category before proceeding.
+
+Create a Wix account-level API key with the `Manage Domains` scope ([API-key guide](https://dev.wix.com/docs/api-reference/articles/authentication/api-keys/generate-an-api-key.md)), set `WIX_ACCOUNT_ID` and `WIX_API_KEY` in your shell, and inspect the existing zone first:
+
+```sh
+curl --fail --silent --show-error \
+  -H "wix-account-id: $WIX_ACCOUNT_ID" \
+  -H "Authorization: $WIX_API_KEY" \
+  "https://www.wixapis.com/domains/v1/dns-zones/themoralcoalition.org" |
+  jq '.dnsZone.records[] | select(.hostName == "*.preview.themoralcoalition.org")'
+```
+
+If that returns no record, add the wildcard A record. If one already exists, confirm its type and value instead of adding or replacing it blindly:
 
 ```text
 *.preview.themoralcoalition.org  A  150.136.178.194
 ```
 
-The API uses the existing `portal-origin.themoralcoalition.org` A record and Caddy's automatic HTTPS. The controller waits for each PR hostname to resolve to that server before activating a preview. DNS is controlled by Wix for this domain and is not changed by the installer.
+```sh
+curl --fail-with-body --silent --show-error \
+  -X PATCH \
+  -H "wix-account-id: $WIX_ACCOUNT_ID" \
+  -H "Authorization: $WIX_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"additions":[{"type":"A","hostName":"*.preview.themoralcoalition.org","ttl":300,"values":["150.136.178.194"]}],"deletions":[]}' \
+  "https://www.wixapis.com/domains/v1/dns-zones/themoralcoalition.org"
+```
 
-If a preview was queued before DNS was available, the host activates it automatically once the record resolves. Re-run that PR's `Preview build` workflow afterward to mark its check successful and trigger the PR-link comment.
+This only adds the `*.preview` name and leaves the root website, email records, and `portal-origin` record unchanged. Revoke the API key after the one-time setup; no Wix credential is needed in GitHub Actions or on the Oracle host. Verify that `pr-109.preview.themoralcoalition.org` resolves to `150.136.178.194` before relying on the preview.
+
+The API's `updateDnsZone` endpoint also supports adding and removing individual CNAME records, but doing that for every PR would require a persistent account-level API key, trusted DNS workflows, and extra handling for concurrent updates and cleanup. A static wildcard avoids those credentials and per-PR DNS mutations.
+
+Delegating only `preview.themoralcoalition.org` to Cloudflare is not a suitable free option: Cloudflare documents [subdomain-zone setup as Enterprise-only](https://developers.cloudflare.com/dns/zone-setups/subdomain-setup/setup/). Moving the whole domain to Cloudflare's free primary DNS would replace Wix as the DNS provider for the entire domain, risking Wix website and email records. Services such as [`nip.io`/`sslip.io`](https://nip.io/) can provide IP-derived hostnames and HTTP-01 certificates, but they replace the owned preview domain with a third-party DNS dependency.
+
+The controller waits for each PR hostname to resolve to the Oracle server before activation. Caddy then obtains HTTPS certificates automatically. DNS is controlled by Wix for this domain and is not changed by the installer.
+
+If a preview was queued before DNS was available, the host retries activation every minute and activates it automatically once the record resolves. The GitHub build job waits up to 10 minutes; if DNS propagates later, the host still deploys the retained archive, but that run may need to be rerun to mark its check successful and trigger the PR-link comment. Once the one-time record is active, PR deployments and cleanup require no DNS changes.
 
 ## Operations and verification
 

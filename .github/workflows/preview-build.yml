@@ -54,18 +54,26 @@ jobs:
           archive="$RUNNER_TEMP/preview-artifact/preview-runtime.tar.gz"
           test "$(stat -c%s "$archive")" -le 104857600
           audience='https://portal-origin.themoralcoalition.org/preview'
-          id_token="$(curl --fail --silent --show-error --get \
-            --data-urlencode "audience=$audience" \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
+          get_id_token() {
+            curl --fail --silent --show-error --get \
+              --data-urlencode "audience=$audience" \
+              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value
+          }
+          id_token="$(get_id_token)"
+          token_issued_at=$SECONDS
           api='https://portal-origin.themoralcoalition.org/preview-api'
           curl --fail-with-body --silent --show-error --max-time 180 \
             -X POST "$api/v1/deploy" \
             -H "Authorization: Bearer $id_token" \
             -H 'Content-Type: application/gzip' \
             --data-binary "@$archive"
-          deadline=$((SECONDS + 300))
+          deadline=$((SECONDS + 600))
           while (( SECONDS < deadline )); do
+            if (( SECONDS - token_issued_at >= 180 )); then
+              id_token="$(get_id_token)"
+              token_issued_at=$SECONDS
+            fi
             status="$(curl --fail --silent --show-error \
               -H "Authorization: Bearer $id_token" \
               "$api/v1/status?pull_request=$PREVIEW_PR&run_id=$GITHUB_RUN_ID&run_attempt=$GITHUB_RUN_ATTEMPT")"
@@ -76,7 +84,7 @@ jobs:
                 printf '## Preview ready\n\n[%s](%s) (HTTP Basic Auth protected)\n' "$url" "$url" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
                 ;;
-              pending)
+              pending|waiting_dns)
                 sleep 10
                 ;;
               *)
@@ -85,5 +93,6 @@ jobs:
                 ;;
             esac
           done
-          echo 'Preview deployment timed out; inspect the manager status and DNS configuration.' >&2
+          echo 'Preview deployment timed out; the host retains DNS-waiting archives and retries activation every minute.' >&2
+          printf '## Preview still provisioning\n\nThe host retains this archive and retries activation every minute. Check DNS and the manager status; if DNS became ready after this run timed out, rerun Preview build to refresh the check and preview comment.\n' >> "$GITHUB_STEP_SUMMARY"
           exit 1
