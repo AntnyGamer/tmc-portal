@@ -5351,7 +5351,7 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  let resent=null,confirmation='';
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/roster')return json({items:[{id:personId,name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',
-   applicationId,emailOptions:[{kind:'activate',label:'Account activation',disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
+   applicationId,emailOptions:[{kind:'activate',label:'Account activation',sent:true,deliveryFailed:true,disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
   if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
   return undefined;
  },{withHub:true});
@@ -5359,7 +5359,7 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),select=content.querySelector('[data-roster-email-kind]');
  assert.ok(select);
- assert.equal(select.options[1].textContent,'Account activation (not sent)');
+ assert.equal(select.options[1].textContent,'Account activation (failed)');
  assert.equal(select.options[2].disabled,true);
  select.value='activate';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
