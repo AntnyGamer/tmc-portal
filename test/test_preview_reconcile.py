@@ -1,0 +1,87 @@
+import importlib.util
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+
+MODULE_PATH = Path(__file__).parents[1] / 'ops' / 'preview' / 'reconcile.py'
+SPEC = importlib.util.spec_from_file_location('preview_reconcile', MODULE_PATH)
+reconcile = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(reconcile)
+
+
+def make_archive(entries):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+        for name, kind, value in entries:
+            info = tarfile.TarInfo(name)
+            if kind == 'file':
+                content = value.encode()
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            else:
+                info.type = tarfile.SYMTYPE
+                info.linkname = value
+                archive.addfile(info)
+    return buffer.getvalue()
+
+
+class SafeExtractTests(unittest.TestCase):
+    def extract(self, entries):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        archive = Path(root.name) / 'bundle.tar.gz'
+        archive.write_bytes(make_archive(entries))
+        destination = Path(root.name) / 'staging'
+        return root, destination, archive
+
+    def test_extracts_only_the_expected_runtime_files(self):
+        _, destination, archive = self.extract([
+            ('server.js', 'file', 'server'),
+            ('package.json', 'file', '{}'),
+            ('scripts/seed-preview.js', 'file', 'seed'),
+            ('public/index.html', 'file', 'preview'),
+        ])
+
+        self.assertEqual(reconcile.safe_extract(archive, destination), 19)
+        self.assertEqual((destination / 'public' / 'index.html').read_text(), 'preview')
+
+    def test_rejects_parent_paths_before_writing_archive_contents(self):
+        _, destination, archive = self.extract([
+            ('server.js', 'file', 'server'),
+            ('package.json', 'file', '{}'),
+            ('scripts/seed-preview.js', 'file', 'seed'),
+            ('../outside', 'file', 'escape'),
+        ])
+
+        with self.assertRaisesRegex(ValueError, 'unsafe_archive_path'):
+            reconcile.safe_extract(archive, destination)
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_rejects_symbolic_links(self):
+        _, destination, archive = self.extract([
+            ('server.js', 'file', 'server'),
+            ('package.json', 'file', '{}'),
+            ('scripts/seed-preview.js', 'file', 'seed'),
+            ('public/link', 'symlink', '../../outside'),
+        ])
+
+        with self.assertRaisesRegex(ValueError, 'unsafe_archive_entry'):
+            reconcile.safe_extract(archive, destination)
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_rejects_archives_missing_required_runtime_files(self):
+        _, destination, archive = self.extract([
+            ('package.json', 'file', '{}'),
+            ('scripts/seed-preview.js', 'file', 'seed'),
+        ])
+
+        with self.assertRaisesRegex(ValueError, 'incomplete_preview_bundle'):
+            reconcile.safe_extract(archive, destination)
+        self.assertEqual(list(destination.iterdir()), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

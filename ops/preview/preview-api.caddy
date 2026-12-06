@@ -1,0 +1,12 @@
+portal-origin.themoralcoalition.org {
+	@previewApi path /preview-api/*
+	handle @previewApi {
+		uri strip_prefix /preview-api
+		reverse_proxy unix//run/tmc-preview-manager/api.sock
+	}
+	handle {
+		respond "Not found" 404
+	}
+}
+
+import /etc/caddy/preview-routes/*.caddy

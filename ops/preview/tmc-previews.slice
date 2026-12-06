@@ -1,0 +1,10 @@
+[Unit]
+Description=Resource limits for isolated TMC pull request previews
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+CPUQuota=80%
+MemoryMax=2G
+TasksMax=512

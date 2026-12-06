@@ -86,6 +86,7 @@ app.use((req,res,next)=>{
  servePublic(req,res,next);
 });
 const PORT=Number(process.env.PORT)||3000;
+const PREVIEW_SOCKET=process.env.TMC_PREVIEW_SOCKET||'';
 const SESSION_KEY=process.env.SESSION_KEY||'';
 const HOUR=60*60_000;
 const PERSONAL_SESSION_DURATION=7*24*HOUR;
@@ -1802,8 +1803,13 @@ app.use((err,req,res,next)=>{
  if(status===500)console.error('Request error:',err.code||err.name||'Error');
  res.status(status).json({error:status===500?'Something went wrong.':err.message});
 });
+if(require.main===module&&PREVIEW_SOCKET&&process.env.TMC_DEPLOYMENT_PREVIEW!=='true'){
+ console.error('TMC_PREVIEW_SOCKET requires TMC_DEPLOYMENT_PREVIEW=true');process.exit(1);
+}
 if(require.main===module)initDb().then(()=>{
- const server=app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
+ const server=PREVIEW_SOCKET
+  ?app.listen(PREVIEW_SOCKET,()=>console.log('TMC Portal listening on a Unix socket'))
+  :app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
  serverMetrics.start();
  const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;

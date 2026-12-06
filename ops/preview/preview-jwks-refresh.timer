@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh GitHub Actions OIDC signing keys hourly
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+AccuracySec=1min
+Persistent=true
+Unit=preview-jwks-refresh.service
+
+[Install]
+WantedBy=timers.target

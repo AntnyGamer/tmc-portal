@@ -1,0 +1,44 @@
+[Unit]
+Description=TMC preview OIDC receiver
+After=network.target caddy.service
+
+[Service]
+Type=simple
+User=tmc-preview-manager
+Group=tmc-preview-manager
+WorkingDirectory=/opt/tmc-preview
+Environment=TMC_PREVIEW_API_SOCKET=/run/tmc-preview-manager/api.sock
+Environment=TMC_PREVIEW_STATE_DIRECTORY=/var/lib/tmc-preview-manager
+Environment=TMC_PREVIEW_JWKS_PATH=/etc/tmc-preview/github-oidc-jwks.json
+RuntimeDirectory=tmc-preview-manager
+RuntimeDirectoryMode=0750
+StateDirectory=tmc-preview-manager
+StateDirectoryMode=0750
+UMask=0007
+ExecStart=/opt/tmc-node/node-v26.14.0-linux-arm64/bin/node /opt/tmc-preview/receiver.js
+ExecStartPost=/usr/bin/setfacl -m u:caddy:rx /run/tmc-preview-manager
+ExecStartPost=/usr/bin/setfacl -m u:caddy:rw /run/tmc-preview-manager/api.sock
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+MemoryHigh=96M
+MemoryMax=128M
+CPUQuota=10%
+TasksMax=64
+LimitNOFILE=128
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
