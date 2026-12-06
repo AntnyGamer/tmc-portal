@@ -1280,7 +1280,7 @@
     (item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'')+
     (item.verifyError?'<p class="hub-application-field"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':'')+
     (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'')+
-    button('application-resend',item.verifySentAt||item.verifyFailed?'Resend verification email':'Send verification email',item.id,'verify')
+    button('application-resend',item.verifySentAt||item.verifyStatus==='Delivery failed'?'Resend verification email':'Send verification email',item.id,'verify')
    )).join('')||empty('No applicants are waiting for email verification.'));
   const sent=details('Recent application email history ('+history.length+' shown; latest 100)',history.map(item=>
    '<div class="hub-application-field"><strong>'+esc(emailSubjects[item.kind]||emailLabels[item.kind]||item.kind)+'</strong>'+
