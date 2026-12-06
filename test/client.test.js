@@ -5354,7 +5354,7 @@ test('person editor email controls send reminders, preserve focus/filters, guard
  const rosterItem={id:'2',name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',has_password:true,
   emailOptions:[{kind:'reminder',label:'Inactivity reminder',sent:false,disabled:false}]};
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/roster')return json({items:[rosterItem]});
+  if(url==='/api/hub/roster'||url==='/api/hub/roster?person=2')return json({items:[rosterItem]});
   if(url==='/api/hub/members/2')return json({member_since:'2026-01-01',recognition_note:''});
   if(url==='/api/people/2/reminder'&&options?.method==='POST'){
    if(failReminder)return json({error:'Reminder unavailable.'},409);
@@ -5376,9 +5376,11 @@ test('person editor email controls send reminders, preserve focus/filters, guard
  assert.match(confirmation,/inactivity reminder email to member@example\.invalid/i);
  assert.equal(p.requests.some(r=>r.url==='/api/people/2/reminder'),false,'declining confirmation never sends');
  p.w.confirm=()=>true;failReminder=true;
+ send.focus();
  send.click();await turn();await turn();
  assert.equal(p.$('personEmailStatus').textContent,'Reminder unavailable.');
  assert.equal(send.disabled,false,'failed send re-enables the button for retry');
+ assert.equal(p.w.document.activeElement,select,'keyboard focus returns to the email selector after a failed send');
  failReminder=false;
  send.click();await turn();
  assert.equal(typeof resolveReminder,'function');
@@ -5398,6 +5400,55 @@ test('person editor email controls send reminders, preserve focus/filters, guard
  p.client.state.people=[{id:'1',name:'Director',roles:['Membership Director']},{id:'2',name:'Example Member'}];
  p.client.openPerson(p.client.state.people[1],{member_since:'2026-01-01'},rosterItem);
  assert.equal(p.$('personEmailControls').classList.contains('hidden'),true,'non-admins never see email controls');
+});
+
+test('person email refresh ignores stale polling responses and refreshes eligibility after failure',async t=>{
+ let finishStale,rosterReads=0,sendFails=false;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/roster?person=2'){
+   rosterReads++;
+   if(rosterReads===1)return new Promise(resolve=>{finishStale=resolve;});
+   return json({items:[{id:'2',email:'member@example.invalid',emailOptions:[
+    {kind:'reminder',label:'Inactivity reminder',sent:false,disabled:true,reason:'Try again in five minutes'}
+   ]}]});
+  }
+  if(url==='/api/people/2/reminder'&&options?.method==='POST')
+   return sendFails?json({error:'Reminder unavailable.'},409):json({ok:true});
+  return undefined;
+ });
+ p.w.confirm=()=>true;
+ p.activate();
+ const originalTimer=p.w.setTimeout.bind(p.w);
+ let poll;
+ p.w.setTimeout=(callback,delay,...args)=>delay===30000?(poll=callback,123456):originalTimer(callback,delay,...args);
+ p.client.openPerson(p.client.state.people[1],null,{id:'2',email:'member@example.invalid',emailOptions:[
+  {kind:'onboarding',label:'Getting started',disabled:true,reason:'Try again in five minutes'},
+  {kind:'reminder',label:'Inactivity reminder',disabled:false}
+ ]});
+ poll();await turn();
+ assert.equal(typeof finishStale,'function');
+ p.$('personEmailKind').value='reminder';
+ p.$('personEmailKind').dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ p.$('personEmailSend').click();await turn();await turn();await turn();
+ finishStale(json({items:[{id:'2',email:'member@example.invalid',emailOptions:[
+  {kind:'reminder',label:'Inactivity reminder',disabled:false}
+ ]}]}));
+ await turn();await turn();
+ assert.equal(p.$('personEmailKind').querySelector('option[value="reminder"]').disabled,true,'an older poll cannot overwrite the post-send server state');
+ assert.equal(p.requests.some(request=>request.url==='/api/hub/roster'),false,'eligibility checks never fetch the full roster');
+ assert.equal(rosterReads,2,'one targeted poll and one post-send eligibility refresh');
+
+ p.$('personDialog').close();
+ p.client.openPerson(p.client.state.people[1],null,{id:'2',email:'member@example.invalid',emailOptions:[
+  {kind:'reminder',label:'Inactivity reminder',disabled:false}
+ ]});
+ sendFails=true;
+ p.$('personEmailKind').value='reminder';
+ p.$('personEmailKind').dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ p.$('personEmailSend').click();await turn();await turn();await turn();
+ assert.equal(p.$('personEmailKind').querySelector('option[value="reminder"]').disabled,true,'a failed request refreshes server eligibility');
+ assert.equal(rosterReads,3);
+ assert.match(p.$('personEmailStatus').textContent,/Reminder unavailable\./);
 });
 
 test('roster applicant dropdown exposes verification but not acknowledgement emails',async t=>{

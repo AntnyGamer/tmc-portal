@@ -758,9 +758,12 @@ function paginateTimestampRows(rows,limit,omitId=false){
 app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
+ const personId=req.query.person===undefined?null:safeId(req.query.person);
+ if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
  const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,email_inactivity_enabled,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,inactivity_attempted_at,inactivity_manual_attempted_at,portal_last_visit_at,email_pending,email_verify_expires,(password_hash IS NOT NULL) AS has_password':''}
-  FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
+  FROM people ${personId?'WHERE id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`,personId?[personId]:[]);
  if(!admin)return res.json({items:rows});
+ const applicationFilter=personId?' AND a.person_id=$1::bigint':'';
  const {rows:applications}=await pool.query(`
   SELECT a.id::text AS application_id,a.person_id::text,a.email,a.details,a.submitted_at,a.status,
    d.kind,d.sent_at,d.failed_at,d.claimed_until,d.attempts,d.admin_resend_at,
@@ -772,8 +775,8 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
      AND (d.kind='onboarding' OR (d.kind='activate' AND p.password_hash IS NULL))))
   LEFT JOIN LATERAL (SELECT sent_at FROM membership_delivery_history
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
-  WHERE a.status IN ('unverified','approved')
-  ORDER BY a.submitted_at DESC,a.id,d.kind`);
+  WHERE a.status IN ('unverified','approved')${applicationFilter}
+  ORDER BY a.submitted_at DESC,a.id,d.kind`,personId?[personId]:[]);
  const emailOptions=new Map(),applicantOptions=new Map();
  const now=Date.now();
  for(const item of applications){

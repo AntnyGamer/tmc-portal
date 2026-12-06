@@ -979,12 +979,18 @@ test('member hub supports authenticated member and organizer workflows',async t 
   });
   await database.query(`UPDATE people SET is_active=TRUE,other_label='member',email_address='eligible@example.invalid',
    email_inactivity_enabled=TRUE,portal_last_visit_at=NOW()-INTERVAL '8 days',inactivity_reminder_for=NOW()-INTERVAL '30 days',
-   inactivity_sent_at=NOW()-INTERVAL '23 days',inactivity_manual_sent_at=NOW()-INTERVAL '23 days',
+   inactivity_sent_at=NOW()-INTERVAL '23 days',
    inactivity_attempted_at=NULL,inactivity_manual_attempted_at=NULL,email_pending=NULL,email_verify_expires=NULL WHERE id=4`);
   const before=await hub('roster','admin');
   const memberRow=before.body.items.find(row=>row.id==='4');
   assert.deepEqual(memberRow.emailOptions,[{kind:'reminder',label:'Inactivity reminder',sent:false,disabled:false,reason:''}],
    'a prior absence reminder must not mark a new absence as sent');
+  const targeted=await hub('roster?person=4','admin');
+  assert.equal(targeted.body.items.length+targeted.body.otherAccounts.length,1);
+  assert.equal(targeted.body.items[0].id,'4');
+  assert.deepEqual(targeted.body.items[0].emailOptions,memberRow.emailOptions);
+  assert.equal((await hub('roster?person=invalid','admin')).status,400);
+  assert.equal((await hub('roster?person=4','membership')).status,400);
   const membershipView=await hub('roster','membership');
   const nonAdminRow=membershipView.body.items.find(row=>row.id==='4');
   assert.equal(Object.hasOwn(nonAdminRow,'emailOptions'),false);
@@ -1055,5 +1061,5 @@ test('initializeDatabase idempotently adds manual reminder columns to legacy peo
  await initializeDatabase();
  await initializeDatabase();
  const {rows}=await legacy.query("SELECT column_name FROM information_schema.columns WHERE table_name='people' AND column_name IN ('inactivity_manual_attempted_at','inactivity_manual_sent_at') ORDER BY column_name");
- assert.deepEqual(rows.map(r=>r.column_name),['inactivity_manual_attempted_at','inactivity_manual_sent_at']);
+ assert.deepEqual(rows.map(r=>r.column_name),['inactivity_manual_attempted_at']);
 });

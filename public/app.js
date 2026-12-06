@@ -1235,7 +1235,7 @@ function openPerson(p=null,membership=null,roster=null){
  resetPersonEmailControls();
  const revision=personEditorRevision,version=sessionVersion;
  const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;
- let busy=false;
+ let busy=false,emailEligibilityRevision=0;
  const renderEmails=()=>{
   const value=emailSelect.value;
   emailControls.classList.toggle('hidden',!options.length);
@@ -1244,21 +1244,28 @@ function openPerson(p=null,membership=null,roster=null){
   emailSelect.value=options.some(o=>o.kind===value&&!o.disabled)?value:'';
   emailSend.disabled=busy||!emailSelect.value;
  };
+ async function refreshEmailOptions(reportFailure=false){
+  clearTimeout(personEmailRefreshTimer);
+  const request=++emailEligibilityRevision;
+  try{
+   const data=await api('/api/hub/roster?person='+encodeURIComponent(p.id));
+   if(!current()||busy||request!==emailEligibilityRevision)return;
+   roster=[...(data.items||[]),...(data.otherAccounts||[])].find(row=>same(row.id,p.id));
+   options=(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind));
+   renderEmails();
+  }catch(error){
+   if(reportFailure&&current()&&request===emailEligibilityRevision)emailStatus.textContent+=' Eligibility refresh failed: '+error.message;
+  }finally{
+   if(current()&&request===emailEligibilityRevision)scheduleEmailRefresh();
+  }
+ }
  const scheduleEmailRefresh=()=>{
   clearTimeout(personEmailRefreshTimer);
   if(!options.some(o=>o.disabled))return;
   personEmailRefreshTimer=setTimeout(async()=>{
    if(!current())return;
-   if(!busy)try{
-    const data=await api('/api/hub/roster');
-    if(!current())return;
-    if(!busy){
-     roster=[...(data.items||[]),...(data.otherAccounts||[])].find(row=>same(row.id,p.id));
-     options=(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind));
-     renderEmails();
-    }
-   }catch{}
-   if(current())scheduleEmailRefresh();
+   if(busy){scheduleEmailRefresh();return;}
+   await refreshEmailOptions();
   },30000);
  };
  renderEmails();scheduleEmailRefresh();
@@ -1266,7 +1273,8 @@ function openPerson(p=null,membership=null,roster=null){
  emailSend.onclick=async()=>{
   const o=options.find(x=>x.kind===emailSelect.value);
   if(!current()||!authenticated()||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;
-  busy=true;emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
+  const restoreEmailFocus=document.activeElement===emailSend;
+  busy=true;emailEligibilityRevision++;clearTimeout(personEmailRefreshTimer);emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
   try{
    await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
    if(current()){
@@ -1276,7 +1284,7 @@ function openPerson(p=null,membership=null,roster=null){
    }
    if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
   }catch(e){if(current())emailStatus.textContent=e.message;}
-  finally{busy=false;if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow)emailSelect.focus({preventScroll:true});}}
+  finally{busy=false;if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow||restoreEmailFocus)emailSelect.focus({preventScroll:true});void refreshEmailOptions(!sentNow);}}
  };
  for(const id of ['issueActivation','personActiveToggle','deletePerson'])$(id).disabled=false;
  const account=$('personAccountFields'),details=$('personMembershipFields');
