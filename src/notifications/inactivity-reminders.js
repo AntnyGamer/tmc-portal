@@ -12,7 +12,6 @@ const peopleColumns=`
  inactivity_attempted_at TIMESTAMPTZ,
  inactivity_attempts INTEGER NOT NULL DEFAULT 0,
  inactivity_manual_attempted_at TIMESTAMPTZ,
- inactivity_manual_sent_at TIMESTAMPTZ,
  inactivity_sent_at TIMESTAMPTZ
 `;
 async function recordPortalVisit(pool,personId){
