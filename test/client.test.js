@@ -5285,34 +5285,42 @@ test('application review follows the last application cursor through later pages
 });
 
 test('membership applications show unverified applicants and allow admins to resend verification',async t=>{
- const id='11111111-1111-4111-8111-111111111111';
- let resent=null;
+ const id='11111111-1111-4111-8111-111111111111',failedId='11111111-1111-4111-8111-111111111112';
+ let resent=null,confirmation='';
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null,
-   unverified:[{id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
-    address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
-    subscription:'No newsletter opt-in recorded',verifyStatus:'Sent',verifySentAt:'2026-12-06T12:01:00Z',
-    verifyExpiresAt:'2026-12-07T12:01:00Z'}],
+   unverified:[
+    {id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
+     address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
+     subscription:'No newsletter opt-in recorded',verifyStatus:'Sent',verifySentAt:'2026-12-06T12:01:00Z',
+     verifyExpiresAt:'2026-12-07T12:01:00Z'},
+    {id:failedId,name:'Failed Applicant',email:'failed@example.invalid',phone:'',birthdate:'2000-01-01',
+     address:'',reason:'',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
+     subscription:'No newsletter opt-in recorded',verifyStatus:'Delivery failed',verifySentAt:null,
+     verifyExpiresAt:'2026-12-07T12:01:00Z',verifyError:'delivery_failed'}
+   ],
    emailHistory:[{id:'1',applicationId:id,name:'Waiting Applicant',email:'waiting@example.invalid',
     kind:'verify',sentAt:'2026-12-06T12:01:00Z',canResend:true}]
   });
-  if(url==='/api/hub/portal-applications/'+id+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+failedId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
   return undefined;
  },{withHub:true});
- p.w.confirm=()=>true;
+ p.w.confirm=message=>{confirmation=message;return true;};
  p.activate();
  p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
- assert.match(content.textContent,/Awaiting email verification \(1\)/);
+ assert.match(content.textContent,/Awaiting email verification \(2\)/);
  assert.match(content.textContent,/Waiting Applicant/);
+ assert.match(content.textContent,/Failed Applicant/);
  assert.match(content.textContent,/waiting@example.invalid/);
  assert.match(content.textContent,/Recent application email history/);
- const resend=content.querySelector('button[data-hub="application-resend"][data-value="verify"]');
+ const resend=content.querySelector('button[data-hub="application-resend"][data-item="'+failedId+'"]');
  assert.ok(resend);
  assert.match(resend.textContent,/Resend verification email/);
  resend.click();await turn();await turn();await turn();
+ assert.match(confirmation,/Resend the verification email to failed@example\.invalid/);
  assert.deepEqual(resent,{kind:'verify'});
- assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+id+'/resend'&&request.options.method==='POST'));
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+failedId+'/resend'&&request.options.method==='POST'));
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
