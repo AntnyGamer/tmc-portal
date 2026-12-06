@@ -457,7 +457,7 @@ test('person editor splits and recombines the full name',async t=>{
 });
 
 
-test('push notifications require an explicit click and save choices for this device',async t=>{
+test('push notifications require an explicit click and save preferences for this device',async t=>{
  let permissionRequests=0,saved=null,finishDisable,unsubscribed=0,holdStatus=false,finishStatus;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>{unsubscribed++;return true;}};
@@ -492,7 +492,8 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(saved.tasksEnabled,true);
  assert.equal(saved.announcementsEnabled,true);
  assert.match(p.$('pushMessage').textContent,/enabled/);
- assert.equal(p.$('pushEnable').textContent,'Save choices');
+ assert.equal(p.$('pushEnable').textContent,'Save preferences');
+ assert.equal(p.$('pushDialog').open,false,'saving preferences closes the dialog');
  assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
  p.$('pushDialog').close();holdStatus=true;
  p.$('pushSettingsButton').click();await turn();await turn();
@@ -5281,6 +5282,119 @@ test('application review follows the last application cursor through later pages
  assert.match(content.textContent,/Second application/);
  more().click();await turn();await turn();
  assert.equal(more(),null);
+});
+
+test('membership applications show unverified applicants and allow admins to resend verification',async t=>{
+ const id='11111111-1111-4111-8111-111111111111',failedId='11111111-1111-4111-8111-111111111112';
+ let resent=null,confirmation='';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null,
+   unverified:[
+    {id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
+     address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
+     subscription:'No newsletter opt-in recorded',verifyStatus:'Sent',verifySentAt:'2026-12-06T12:01:00Z',
+     verifyExpiresAt:'2026-12-07T12:01:00Z'},
+    {id:failedId,name:'Failed Applicant',email:'failed@example.invalid',phone:'',birthdate:'2000-01-01',
+     address:'',reason:'',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
+     subscription:'No newsletter opt-in recorded',verifyStatus:'Delivery failed',verifySentAt:null,
+     verifyExpiresAt:'2026-12-07T12:01:00Z',verifyError:'delivery_failed'}
+   ],
+   emailHistory:[{id:'1',applicationId:id,name:'Waiting Applicant',email:'waiting@example.invalid',
+    kind:'verify',sentAt:'2026-12-06T12:01:00Z',canResend:true}]
+  });
+  if(url==='/api/hub/portal-applications/'+failedId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=message=>{confirmation=message;return true;};
+ p.activate();
+ p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Awaiting email verification \(2\)/);
+ assert.match(content.textContent,/Waiting Applicant/);
+ assert.match(content.textContent,/Failed Applicant/);
+ assert.match(content.textContent,/waiting@example.invalid/);
+ assert.doesNotMatch(content.textContent,/Recent application email history/);
+ assert.ok(content.querySelector('.hub-application-waiting.archive-toggle'));
+ assert.equal(content.querySelector('button[data-hub="application-resend"]'),null);
+});
+
+test('roster search ranks names beginning with the query ahead of surname matches',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({items:[
+  {id:'1',name:'Aaron Janes',roles:[],portal_type:'other'},
+  {id:'2',name:'Jan Miller',roles:[],portal_type:'other'},
+  {id:'3',name:'Janet Smith',roles:[],portal_type:'other'}
+ ]}):undefined,{withHub:true});
+ p.activate();
+ p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),search=content.querySelector('[name="rosterSearch"]');
+ search.value='jan';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ const results=[...content.querySelectorAll('[data-roster-member]:not([hidden])')].map(row=>row.dataset.memberName);
+ assert.deepEqual(results,['Jan Miller','Janet Smith','Aaron Janes']);
+});
+
+test('roster search prioritizes the best match across active and other-account groups',async t=>{
+ const p=await portal(t,url=>url==='/api/hub/roster'?json({
+  items:[{id:'1',name:'Aaron Janes',roles:[],portal_type:'other'}],
+  otherAccounts:[{id:'2',name:'Jan Miller',roles:[],portal_type:'other',is_active:false}]
+ }):undefined,{withHub:true});
+ p.activate();
+ p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),search=content.querySelector('[name="rosterSearch"]');
+ search.value='jan';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ const results=[...content.querySelectorAll('[data-roster-member]:not([hidden])')].map(row=>row.dataset.memberName);
+ assert.deepEqual(results,['Jan Miller','Aaron Janes']);
+ assert.match(content.querySelector('[data-roster-group]').textContent,/Other accounts/);
+});
+
+test('roster email dropdown sends an applicable email and disables automatic retries',async t=>{
+ const personId='2',applicationId='11111111-1111-4111-8111-111111111111';
+ let resent=null,confirmation='';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/roster')return json({items:[{id:personId,name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',
+   applicationId,emailOptions:[{kind:'activate',label:'Account activation',sent:true,deliveryFailed:true,disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=message=>{confirmation=message;return true;};
+ p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),select=content.querySelector('[data-roster-email-kind]');
+ assert.ok(select);
+ assert.equal(select.options[1].textContent,'Account activation (failed)');
+ assert.equal(select.options[2].disabled,true);
+ select.value='activate';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
+ assert.match(confirmation,/account activation email to member@example\.invalid/);
+ assert.deepEqual(resent,{kind:'activate'});
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+applicationId+'/resend'&&request.options.method==='POST'));
+});
+
+test('roster applicant dropdown exposes verification and acknowledgement emails',async t=>{
+ const applicationId='11111111-1111-4111-8111-111111111111';
+ let resent=null,confirmation='';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/roster')return json({items:[],applicants:[{
+   applicationId,name:'Waiting Applicant',email:'waiting@example.invalid',status:'unverified',
+   options:[{kind:'verify',label:'Email verification',sent:true,disabled:false}]
+  },{
+   applicationId:'22222222-2222-4222-8222-222222222222',name:'Verified Applicant',email:'verified@example.invalid',status:'pending',
+   options:[{kind:'acknowledge',label:'Application received',sent:false,disabled:false}]
+  }]});
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=message=>{confirmation=message;return true;};
+ p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Applicants \(2\)/);
+ assert.match(content.textContent,/Waiting Applicant/);
+ assert.match(content.textContent,/Verified Applicant/);
+ const verifiedRow=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]');
+ assert.equal(verifiedRow.querySelector('[data-roster-email-kind]').options[1].value,'acknowledge');
+ const row=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]');
+ const select=row.querySelector('[data-roster-email-kind]');select.value='verify';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
+ assert.match(confirmation,/email verification email to waiting@example\.invalid/);
+ assert.deepEqual(resent,{kind:'verify'});
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{

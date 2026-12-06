@@ -28,6 +28,7 @@ const schema=`
   wix_contact_id UUID
  );
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
+ CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
   kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
@@ -41,8 +42,24 @@ const schema=`
   last_error TEXT,
   PRIMARY KEY(application_id,kind)
  );
+ ALTER TABLE membership_delivery ADD COLUMN IF NOT EXISTS admin_resend_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,(kind='contact'),kind)
   WHERE sent_at IS NULL AND failed_at IS NULL;
+ CREATE TABLE IF NOT EXISTS membership_delivery_history (
+  id BIGSERIAL PRIMARY KEY,
+  application_id UUID NOT NULL REFERENCES membership_applications(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding')),
+  recipient VARCHAR(254) NOT NULL,
+  generation UUID NOT NULL,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(application_id,kind,generation)
+ );
+ CREATE INDEX IF NOT EXISTS membership_delivery_history_recent ON membership_delivery_history(sent_at DESC,id DESC);
+ INSERT INTO membership_delivery_history(application_id,kind,recipient,generation,sent_at)
+ SELECT d.application_id,d.kind,a.email,d.generation,d.sent_at
+ FROM membership_delivery d JOIN membership_applications a ON a.id=d.application_id
+ WHERE d.sent_at IS NOT NULL AND d.kind IN ('verify','acknowledge','activate','onboarding')
+ ON CONFLICT(application_id,kind,generation) DO NOTHING;
 `;
 
 function settings(){
@@ -139,24 +156,75 @@ async function verifyApplication(pool,key,token){
 
 async function listPortalApplications(pool,offset,before=null){
  // Decisions leave the application row in place, keeping the cursor stable.
- const {rows}=await pool.query(`SELECT a.id,a.email,a.details,a.submitted_at FROM membership_applications a
-  WHERE a.status='pending' AND ($3::uuid IS NULL OR
-   (a.verified_at IS NULL,COALESCE(a.verified_at,'infinity'::timestamptz),a.id) > (
-    SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$3
-   ))
-  ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset,before]);
+ const [{rows},unverifiedResult]=await Promise.all([
+  pool.query(`SELECT a.id,a.email,a.details,a.submitted_at FROM membership_applications a
+   WHERE a.status='pending' AND ($3::uuid IS NULL OR
+    (a.verified_at IS NULL,COALESCE(a.verified_at,'infinity'::timestamptz),a.id) > (
+     SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$3
+    ))
+   ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset,before]),
+  pool.query(`SELECT a.id,a.email,a.details,a.submitted_at,a.verify_expires_at,d.sent_at AS verify_current_sent_at,
+    COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
+    d.failed_at AS verify_failed_at,d.last_error AS verify_error,d.attempts AS verify_attempts,d.claimed_until AS verify_claimed_until
+   FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
+   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`)
+ ]);
  const more=rows.length>PAGE_SIZE;
- const items=rows.slice(0,PAGE_SIZE).map(row=>{
+ const mapApplication=row=>{
   const d=row.details;
   return {id:row.id,name:d.first+' '+d.last,email:row.email,phone:d.phone,birthdate:d.birthdate,
    address:d.address,reason:d.reason,referral:d.referral,minor:d.minor,submitted:row.submitted_at,
    consent:'Terms '+d.termsVersion+(d.privacyPolicyVersion?' · Privacy Policy '+d.privacyPolicyVersion:'')+
     (d.minor?(d.parentalPermissionAttested?' · applicant attests parental permission':''):' · adult applicant'),
    subscription:d.newsletter?'Opt-in requested':'No newsletter opt-in recorded'};
- });
- return {items,nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?items.at(-1).id:null};
+ };
+ const unverified=unverifiedResult.rows.map(row=>({...mapApplication(row),
+  verifyExpiresAt:row.verify_expires_at,verifySentAt:row.verify_sent_at,
+  verifyStatus:row.verify_failed_at?'Delivery failed':row.verify_claimed_until&&new Date(row.verify_claimed_until)>new Date()?'Sending':
+   row.verify_attempts>0&&!row.verify_current_sent_at?'Retrying':row.verify_current_sent_at?'Sent':
+   row.verify_sent_at?'Queued for resend':'Not sent yet',
+  verifyError:row.verify_error||null
+ }));
+ return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,
+  nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?mapApplication(rows[PAGE_SIZE-1]).id:null};
 }
 
+async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordActivity}){
+ const kinds=['verify','acknowledge','activate','onboarding'];
+ if(!UUID.test(id)||!kinds.includes(kind))throw problem('Invalid email resend request.');
+ return adminWrite(user,async db=>{
+  const {rows:[item]}=await db.query(`SELECT a.email,a.status,a.verify_expires_at,a.person_id,
+    p.is_active AS person_active,p.email_address AS person_email,p.password_hash IS NOT NULL AS activated
+   FROM membership_applications a LEFT JOIN people p ON p.id=a.person_id
+   WHERE a.id=$1 FOR UPDATE OF a`,[id]);
+  if(!item)throw problem('This application is no longer available.',404);
+  const allowed=kind==='verify'?item.status==='unverified':
+   kind==='acknowledge'?item.status==='pending':
+   kind==='activate'?item.status==='approved'&&!item.activated:item.status==='approved';
+  if(!allowed)throw problem('This email can no longer be resent for this application.',409);
+  if((kind==='activate'||kind==='onboarding')&&(!item.person_active||item.person_email!==item.email))
+   throw problem('The member account is inactive or no longer uses this email address.',409);
+  const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until,attempts,admin_resend_at FROM membership_delivery
+   WHERE application_id=$1 AND kind=$2 FOR UPDATE`,[id,kind]);
+  if(!delivery)throw problem('There is no email delivery to resend.',409);
+  if(delivery.claimed_until&&new Date(delivery.claimed_until)>new Date())throw problem('This email is already being processed.',409);
+  const {rows:[recent]}=await db.query(`SELECT sent_at FROM membership_delivery_history
+   WHERE application_id=$1 AND kind=$2 ORDER BY sent_at DESC LIMIT 1`,[id,kind]);
+  const lastAttempt=[recent?.sent_at,delivery.failed_at,delivery.admin_resend_at].filter(Boolean)
+   .sort((a,b)=>new Date(b)-new Date(a))[0];
+  if(lastAttempt&&Date.now()-new Date(lastAttempt).getTime()<5*60_000)
+   throw problem('This email was sent or attempted recently. Try again in five minutes.',429);
+  if(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)
+   throw problem('This email is still being retried automatically. Check back after delivery completes.',409);
+  if(kind==='verify')await db.query(`UPDATE membership_applications SET verify_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,[id]);
+  if(kind==='activate')await db.query(`UPDATE people SET activation_hash=$2,activation_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,
+   [item.person_id,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
+  await queue(db,id,kind,0,23*3600);
+  await db.query('UPDATE membership_delivery SET admin_resend_at=NOW() WHERE application_id=$1 AND kind=$2',[id,kind]);
+  await recordActivity(db,user,'membership_email_resent',kind+' email · '+item.email);
+  return {status:200,body:{ok:true}};
+ });
+}
 async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
  if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
@@ -257,7 +325,13 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
   const result=await decidePortalApplication({id:req.params.id,body:req.body,user:req.user,key,adminWrite,recordActivity});
   res.status(result.status).json(result.body);
  });
+ app.post('/api/hub/portal-applications/:id/resend',...admin,async(req,res)=>{
+  const {review}=config();
+  if(!review)throw problem('Portal application email management is temporarily unavailable.',503);
+  const result=await resendPortalApplicationEmail({id:req.params.id,kind:req.body?.kind,user:req.user,key,adminWrite,recordActivity});
+  res.status(result.status).json(result.body);
+ });
 }
 
 module.exports={APPLY,CONFIRM,schema,settings,parseApplication,saveApplication,verifyApplication,verificationToken,
- activationCode,listPortalApplications,decidePortalApplication,registerMembershipIntake};
+ activationCode,listPortalApplications,resendPortalApplicationEmail,decidePortalApplication,registerMembershipIntake};

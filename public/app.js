@@ -491,7 +491,7 @@ function clearPrivateData(){
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
  clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
- $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('notice').classList.add('hidden');
+ $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('downloadBackup').removeAttribute('href');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailAddress').value='';$('emailMessage').textContent='';emailPromptShownFor=null;
  emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
@@ -955,7 +955,7 @@ function render(){
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
  $('overdueFilter').classList.toggle('hidden',!state.admin);
- $('downloadBackup').classList.toggle('hidden',!state.admin);
+ const backupLink=$('downloadBackup');backupLink.classList.toggle('hidden',!state.admin);if(state.admin)backupLink.setAttribute('href','/api/admin/export');else backupLink.removeAttribute('href');
  $('areaFilterGroup').classList.toggle('hidden',!state.admin||state.mineOnly);
  $('areaFilter').value=state.admin?state.peopleFilter:'all';
  $('overdueFilter').setAttribute('aria-pressed',String(state.overdueOnly));
@@ -2505,7 +2505,7 @@ async function loadPhoneNotifications(){
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
   const needsRepair=status.subscribed&&!pushKeyMatches(subscription,config.publicKey);
-  $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save choices':'Enable notifications';
+  $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
   pushStatus(needsRepair?'Notifications need to be repaired on this device.':status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
@@ -2544,9 +2544,10 @@ $('pushEnable').addEventListener('click',async()=>{
    keys:subscription.toJSON?.().keys
   })});
   if(version!==sessionVersion)return;
-  $('pushEnable').textContent='Save choices';
+  $('pushEnable').textContent='Save preferences';
   $('pushDisable').classList.remove('hidden');
-  pushStatus('Push notifications are enabled. You can close the portal.');
+  pushStatus('Push notifications are enabled.');
+  $('pushDialog').close();
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)setPushWriting(false);}

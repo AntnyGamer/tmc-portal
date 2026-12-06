@@ -8,13 +8,14 @@
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
  <link rel="manifest" href="/manifest.webmanifest">
  <link rel="apple-touch-icon" href="/assets/tmc-app-192.png">
- <meta name="description" content="The Moral Coalition portal for leaders, members, and volunteers to find events, opportunities, assignments, and resources.">
+ <meta name="description" content="The Moral Coalition member portal for authorized leaders, members, and volunteers.">
+ <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.2cc3887db009.css">
- <script defer src="/assets/app.60e33315688e.js"></script>
+ <link rel="stylesheet" href="/assets/style.168b72a9950c.css">
+ <script defer src="/assets/app.473d69b45b14.js"></script>
  <script defer src="/content-features.js?v=f34cc3e3f18d"></script>
- <script defer src="/member-hub.js?v=401363431051"></script>
+ <script defer src="/member-hub.js?v=3d9ac541003e"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -26,7 +27,7 @@
     <output id="hubReferralCode" class="hub-code"></output>
     <p><a id="hubReferralApply" href="https://www.themoralcoalition.org/apply" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
-   <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
+   <h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p>
    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
    <p id="loginError" class="error" role="alert"></p>
@@ -39,7 +40,7 @@
  <main id="identity" class="center-screen hidden">
   <form id="memberForm" class="login-card">
    <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
-   <h1 id="identityHeading">Personal sign-in</h1>
+   <h2 id="identityHeading">Personal sign-in</h2>
    <label for="signInFullName">Full name</label>
    <div class="sign-in-name-field">
     <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" aria-describedby="signInNameHelp" required>
@@ -64,7 +65,7 @@
  </main>
  <main id="activation" class="center-screen hidden">
   <form id="activationForm" class="login-card">
-   <h1>Activate your account</h1>
+   <h2>Activate your account</h2>
    <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
    <p id="activationName" class="activation-person"></p>
    <div id="activationTypedFields" class="login-typed-fields hidden">
@@ -123,7 +124,7 @@
  </aside>
   <header class="header">
    <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Portal</span></div></div>
-   <p id="portalPageTitle" class="portal-page-title">Home</p>
+   <h1 id="portalPageTitle" class="portal-page-title">Home</h1>
    <nav class="header-actions" aria-label="Account">
     <span id="signedInName" class="signed-in"></span>
     <div class="notifications-area" id="portalNotificationAnchor">
@@ -144,7 +145,7 @@
   <main class="content" id="portalWorkspace">
    <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
     <div class="hub-hero">
-     <h1 id="hubWelcome" tabindex="-1">My dashboard</h1>
+     <h2 id="hubWelcome" tabindex="-1">My dashboard</h2>
      <button type="button" class="small-btn hub-card-button" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">Membership card</button>
     </div>
     <div id="membershipManagementShortcuts" class="hub-tool-grid" role="group" aria-label="Membership management" hidden>
@@ -212,7 +213,7 @@
      <div class="profile-identity">
       <p class="profile-eyebrow">The Moral Coalition</p>
       <div class="profile-name-row">
-       <h1 id="profileHeading"><span id="profileName"></span></h1>
+       <h2 id="profileHeading"><span id="profileName"></span></h2>
        <span id="profileType" class="profile-badge"></span><span id="profileParticipation" class="profile-badge profile-badge-subtle hidden"></span>
       </div>
      </div>
@@ -257,7 +258,7 @@
    </section>
    
    <div id="mainAssignmentsAnchor"><div id="assignmentsWorkspace">
-   <div class="page-heading"><h1 id="taskPageTitle" tabindex="-1">Assignments</h1><div id="adminTools" class="admin-tools hidden"><button id="addTask" type="button" class="small-btn">+ Assignment</button></div></div>
+   <div class="page-heading"><h2 id="taskPageTitle" tabindex="-1">Assignments</h2><div id="adminTools" class="admin-tools hidden"><button id="addTask" type="button" class="small-btn">+ Assignment</button></div></div>
    <div class="task-scope" role="group" aria-label="Assignment scope">
     <button id="mineFilter" class="small-btn" type="button" aria-pressed="true" aria-controls="leaders">Mine</button>
     <button id="teamFilter" class="small-btn" type="button" aria-pressed="false" aria-controls="leaders">Whole team</button>
@@ -277,7 +278,7 @@
    <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed assignments <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
    </div></div>
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle">
-    <h1 id="portalMoreTitle" tabindex="-1">More</h1>
+    <h2 id="portalMoreTitle" tabindex="-1">More</h2>
     <section class="portal-more-group">
      <h2>Activities</h2>
      <div class="portal-more-grid">
@@ -348,7 +349,7 @@
     <section class="settings-group" aria-labelledby="securitySettingsTitle">
      <h3 id="securitySettingsTitle">Account &amp; security</h3>
      <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
-     <a id="downloadBackup" href="/api/admin/export" class="settings-link hidden">Download data backup</a>
+     <a id="downloadBackup" class="settings-link hidden">Download data backup</a>
      <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
     </section>
    </div>

@@ -1251,7 +1251,7 @@
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
  function roster(){
-  const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[];
+  const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[],applicants=state.admin?(data.applicants||[]):[];
   const count=rows.length+others.length;
   const countLabel=state.admin?'account':'active member';
   const row=item=>{
@@ -1259,18 +1259,28 @@
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   const emailOptions=state.admin&&item.emailOptions?.length?'<div class="hub-roster-email"><select aria-label="Email options for '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.emailOptions.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.id)+'" disabled>Send</button></div>':'';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
-  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
-   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'));
+  const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+applicants.map(item=>'<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'"><div class="hub-roster-applicant-identity"><strong>'+esc(item.name)+'</strong><span>'+esc(item.email)+' · '+(item.status==='unverified'?'Awaiting email verification':'Verified · awaiting review')+'</span></div><div class="hub-roster-email"><select aria-label="Email options for applicant '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.applicationId)+'" disabled>Send</button></div></div>').join('')+'</div></details>':'';
+  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
+   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('Membership applications are currently unavailable.');
   const next=data.nextCursor??data.nextOffset;
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
-  return applicationControls()+
+  const unverified=data.unverified||[];
+  const waiting='<details class="archive-toggle hub-application-waiting"><summary>Awaiting email verification ('+unverified.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+
+   (unverified.length?unverified.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+    '<p class="hub-application-field"><strong>Verification delivery:</strong> '+esc(item.verifyStatus)+'</p>'+
+    (item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'')+
+    (item.verifyError?'<p class="hub-application-field"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':'')+
+    (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':''),false,'hub-application-person')).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
+   '</div></details>';
+  return applicationControls()+waiting+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
@@ -1553,6 +1563,18 @@
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }
+  if(code==='roster-email'&&state.admin&&view==='roster'){
+   const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id))||
+    (data?.applicants||[]).find(item=>same(item.applicationId,id));
+   const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
+   const kind=select?.value,option=(person?.emailOptions||person?.options||[]).find(item=>item.kind===kind);
+   if(!person?.applicationId||!option||option.disabled)return;
+   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
+   const token=revision,version=sessionVersion;
+   await request('portal-applications/'+person.applicationId+'/resend','POST',{kind});
+   if(fresh(token,version)&&state.admin){await open('roster');if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status('Email queued for delivery.',5000);}
+   return;
+  }
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
    if(!item||!data.canDecide||!['approve','block'].includes(value))return;
@@ -1702,29 +1724,79 @@
   }else search.field.removeAttribute('aria-activedescendant');
  }
 
- content.addEventListener('input',event=>{
-  if(view==='roster'&&event.target.name==='rosterSearch'){
-   const query=personSearchText(event.target.value),tokens=query.split(' ');
-   let count=0,total=0;
-   for(const group of content.querySelectorAll('[data-roster-group]')){
-    let visible=0;
-    for(const row of group.querySelectorAll('[data-roster-member]')){
-     const name=row.querySelector('.hub-roster-name');
-     const hidden=Boolean(query)&&!personSearchText(name.textContent).includes(query)&&
-      nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)===Infinity;
-     if(row.hidden!==hidden)row.hidden=hidden;
-     total++;
-     if(!hidden)visible++;
-    }
-    group.hidden=visible===0;count+=visible;
+ function updateRoster(){
+  if(view!=='roster')return;
+  const query=personSearchText(content.querySelector('[name=rosterSearch]')?.value||''),tokens=query.split(' ');
+  const sort=content.querySelector('[name=rosterSort]')?.value||'name';
+  const participation=content.querySelector('[name=rosterParticipation]')?.value||'all';
+  let count=0,total=0;
+  const compareRosterOrder=(a,b)=>{
+   if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   const left=a.dataset.memberDate,right=b.dataset.memberDate;
+   if(!left&&!right)return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   if(!left)return 1;if(!right)return -1;
+   return (sort==='newest'?-1:1)*left.localeCompare(right);
+  };
+  const matchRank=row=>{
+   const name=row.querySelector('.hub-roster-name');
+   const searchableName=personSearchText(name.firstElementChild?.textContent||name.textContent);
+   const words=searchableName.split(' ');
+   if(searchableName===query)return 0;
+   if(words[0]===query)return 1;
+   if(words.includes(query))return 2;
+   const score=nameMatchScore(query,searchableName,tokens);
+   return Number.isFinite(score)?score+2:personSearchText(name.textContent).includes(query)?100:Infinity;
+  };
+  const groups=Array.from(content.querySelectorAll('[data-roster-group]'));
+  if(query)groups.sort((a,b)=>{
+   const rank=group=>Math.min(...Array.from(group.querySelectorAll('[data-roster-member]'))
+    .filter(row=>participation==='all'||row.dataset.participation===participation).map(matchRank),Infinity);
+   const left=rank(a),right=rank(b);
+   return left===right?0:left-right;
+  });
+  for(const group of groups){
+   const list=group.querySelector('ul');
+   const rows=Array.from(list.querySelectorAll('[data-roster-member]'));
+   rows.sort((a,b)=>{
+    if(query){const left=matchRank(a),right=matchRank(b);if(left!==right)return left-right;}
+    return compareRosterOrder(a,b);
+   });
+   for(const row of rows){
+    const name=row.querySelector('.hub-roster-name');
+    const matchesName=!query||personSearchText(name.textContent).includes(query)||nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)!==Infinity;
+    const matchesParticipation=participation==='all'||row.dataset.participation===participation;
+    const hidden=!matchesName||!matchesParticipation;
+    if(row.hidden!==hidden)row.hidden=hidden;
+    list.append(row);total++;if(!hidden)count++;
    }
-   const noMatches=content.querySelector('[data-roster-empty]');
-   if(noMatches)noMatches.hidden=count!==0;
-   const label=state.admin?'account':'active member';
-   content.querySelector('[data-roster-count]').textContent=query?count+' of '+total+' '+label+'s':total+' '+label+(total===1?'':'s');
+   group.hidden=!rows.some(row=>!row.hidden);
   }
+  const applicantRows=content.querySelectorAll('[data-roster-applicant]');
+  for(const row of applicantRows){
+   const name=personSearchText(row.dataset.rosterApplicantName||'');
+   row.hidden=Boolean(query)&&!name.includes(query)&&nameMatchScore(query,name,tokens)===Infinity;
+  }
+  const applicantSection=content.querySelector('.hub-roster-applicants');
+  if(applicantSection)applicantSection.hidden=Boolean(query)&&![...applicantRows].some(row=>!row.hidden);
+  const noMatches=content.querySelector('[data-roster-empty]');
+  const rosterList=content.querySelector('.hub-roster-list');
+  if(rosterList&&noMatches)for(const group of groups)rosterList.insertBefore(group,noMatches);
+  if(noMatches)noMatches.hidden=count!==0;
+  const label=state.admin?'account':'active member';
+  const countNode=content.querySelector('[data-roster-count]');
+  if(countNode)countNode.textContent=(query||participation!=='all'?count+' of '+total:total)+' '+label+(total===1?'':'s');
+ }
+ content.addEventListener('input',event=>{
+  if(view==='roster'&&event.target.name==='rosterSearch')updateRoster();
   const element=event.target.form;
   if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
+ });
+ content.addEventListener('change',event=>{
+  if(view==='roster'&&(event.target.name==='rosterSort'||event.target.name==='rosterParticipation'))updateRoster();
+  if(view==='roster'&&event.target.matches('[data-roster-email-kind]')){
+   const button=event.target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
+   if(button)button.disabled=!event.target.value;
+  }
  });
  content.addEventListener('focusout',event=>{
   const locations=locationSearch;
@@ -1847,7 +1919,7 @@
   for(const button of enabled)button.disabled=true;
   return ()=>{for(const button of enabled)if(button.isConnected)button.disabled=false;};
  }
- const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"]';
+ const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
@@ -1855,7 +1927,7 @@
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
   const code=target.dataset.hub;
-  const buttons=content.contains(target)&&['application-decision','applications-next'].includes(code)?content.querySelectorAll(applicationActions):
+  const buttons=content.contains(target)&&['application-decision','applications-next','roster-email'].includes(code)?content.querySelectorAll(applicationActions):
    content.contains(target)&&code==='review-opportunity'?content.querySelectorAll(reviewActions+',form[data-hub-form="activity"] button[type="submit"]'):
    target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(code)?[target]:[];
   const restore=temporarilyDisable(buttons);

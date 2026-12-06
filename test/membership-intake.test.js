@@ -84,13 +84,35 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(rescheduled.details.reason,candidate.reason);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,1);
- const token=intake.verificationToken(KEY,application.id,application.verify_expires_at);
- assert.ok(mails[0].text.includes('#'+token));
- assert.ok(mails[0].html.includes('href="'+mails[0].text.split('\n\n')[1]+'"'));
- assert.match(mails[0].html,/>Confirm my email<\/a>/);
+ let adminView=await intake.listPortalApplications(pool,0);
+ assert.equal(adminView.unverified.length,1);
+ assert.equal(adminView.unverified[0].email,posted.email);
+ assert.equal(adminView.unverified[0].verifyStatus,'Sent');
+ await db.query("UPDATE membership_delivery_history SET sent_at=NOW()-INTERVAL '6 minutes'");
+ await intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a queued resend is rate-limited before the worker sends it');
+ assert.equal((await intake.listPortalApplications(pool,0)).unverified[0].verifyStatus,'Queued for resend');
+ const {rows:[resentDelivery]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[application.id]);
+ assert.notEqual(resentDelivery.generation,retry.generation,'a manual resend gets a fresh provider idempotency key');
+ await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
+ assert.equal(mails.length,2);
+ adminView=await intake.listPortalApplications(pool,0);
+ assert.equal(adminView.unverified[0].verifyStatus,'Sent');
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
+ const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
+ const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
+ assert.ok(mails[1].text.includes('#'+token));
+ assert.ok(mails[1].html.includes('href="'+mails[1].text.split('\n\n')[1]+'"'));
+ assert.match(mails[1].html,/>Confirm my email<\/a>/);
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
+ assert.equal((await intake.listPortalApplications(pool,0)).unverified.length,0);
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:409},'verified applications cannot receive another verification link');
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
  const crmCalls=[];
@@ -135,31 +157,31 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Your TMC Portal activation code']);
+ assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','Verify your TMC membership application','TMC membership application received','Your TMC Portal activation code']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
- assert.ok(mails[2].text.includes(`#${person.id}`));
- assert.match(mails[1].html,/Application received/);
+ assert.ok(mails[3].text.includes(`#${person.id}`));
+ assert.match(mails[2].html,/Application received/);
  const code=intake.activationCode(KEY,application.id);
  assert.match(code,/^[0-9]{6}$/);
- assert.ok(mails[2].text.startsWith('Your one-time activation code:\n'+code+'\n\n'));
- const readableHtml=mails[2].html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ assert.ok(mails[3].text.startsWith('Your one-time activation code:\n'+code+'\n\n'));
+ const readableHtml=mails[3].html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
  assert.ok(readableHtml.includes('Your one-time activation code: '+code+' '));
- assert.ok(!mails[2].subject.includes(code),'Do not expose the code in the subject');
- assert.ok(mails[2].html.includes(`#${person.id}`));
- assert.match(mails[2].html,/>Activate your account<\/a>/);
- assert.ok(mails[2].html.includes('href="'+mails[2].text.match(/Open (https:\/\/[^\n]+)/)[1]+'"'));
- assert.match(mails[2].text,/Type your name, then choose your account/);
- assert.match(mails[2].text,/matching names/);
- assert.match(mails[2].text,/six-digit code/);
- assert.doesNotMatch(mails[2].text,/from the list|type your full name and account number/);
+ assert.ok(!mails[3].subject.includes(code),'Do not expose the code in the subject');
+ assert.ok(mails[3].html.includes(`#${person.id}`));
+ assert.match(mails[3].html,/>Activate your account<\/a>/);
+ assert.ok(mails[3].html.includes('href="'+mails[3].text.match(/Open (https:\/\/[^\n]+)/)[1]+'"'));
+ assert.match(mails[3].text,/Type your name, then choose your account/);
+ assert.match(mails[3].text,/matching names/);
+ assert.match(mails[3].text,/six-digit code/);
+ assert.doesNotMatch(mails[3].text,/from the list|type your full name and account number/);
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
  await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.equal(mails[3].subject,'Getting started with The Moral Coalition');
- assert.match(mails[3].html,/>Get started<\/a>/);
- assert.ok(mails[3].html.includes('href="'+mails[3].text.split('\n\n')[1]+'"'));
+ assert.equal(mails[4].subject,'Getting started with The Moral Coalition');
+ assert.match(mails[4].html,/>Get started<\/a>/);
+ assert.ok(mails[4].html.includes('href="'+mails[4].text.split('\n\n')[1]+'"'));
  crmCalls.length=0;
  await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
  assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
@@ -225,10 +247,25 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
 });
 
+test('expired delivery claims are not shown as currently sending',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
+  ${intake.schema}
+  INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+   VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
+    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours');
+  INSERT INTO membership_delivery(application_id,kind,generation,attempts,claimed_until)
+   VALUES('11111111-1111-4111-8111-111111111111','verify','22222222-2222-4222-8222-222222222222',1,NOW()-INTERVAL '2 minutes')`);
+ const view=await intake.listPortalApplications({query:db.query.bind(db)},0);
+ assert.equal(view.unverified[0].verifyStatus,'Retrying');
+ assert.notEqual(view.unverified[0].verifyStatus,'Sending');
+});
+
 test('application review keeps its place when another reviewer clears earlier applications',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY); ${intake.schema}
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT); ${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at,verified_at)
   SELECT ('11111111-1111-4111-8111-'||lpad(n::text,12,'0'))::uuid,
    n||'@example.invalid','{"first":"Applicant","last":"Example"}','pending',NOW(),
@@ -260,6 +297,25 @@ test('application review keeps its place when another reviewer clears earlier ap
  const last=await (await request('?before='+second.nextCursor)).json();
  assert.deepEqual(last.items.map(lastNumber),[21,22,23]);
  assert.equal(last.nextCursor,null);
+});
+
+test('delivery history backfills the latest sent message idempotently',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
+  ${intake.schema}
+  INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+   VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
+    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours')`);
+ await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,sent_at)
+  VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',crypto.randomUUID()]);
+ await db.exec(intake.schema);
+ const {rows:[history]}=await db.query("SELECT recipient,sent_at FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111']);
+ assert.equal(history.recipient,'applicant@example.invalid');
+ assert.ok(history.sent_at);
+ await db.exec(intake.schema);
+ assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111'])).rows[0].count,1,
+  'schema initialization does not duplicate the backfilled delivery');
 });
 
 test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
