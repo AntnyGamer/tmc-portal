@@ -5368,6 +5368,33 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+applicationId+'/resend'&&request.options.method==='POST'));
 });
 
+test('roster applicant dropdown exposes verification and acknowledgement emails',async t=>{
+ const applicationId='11111111-1111-4111-8111-111111111111';
+ let resent=null,confirmation='';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/roster')return json({items:[],applicants:[{
+   applicationId,name:'Waiting Applicant',email:'waiting@example.invalid',status:'unverified',
+   options:[{kind:'verify',label:'Email verification',sent:true,disabled:false}]
+  },{
+   applicationId:'22222222-2222-4222-8222-222222222222',name:'Verified Applicant',email:'verified@example.invalid',status:'pending',
+   options:[{kind:'acknowledge',label:'Application received',sent:false,disabled:false}]
+  }]});
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=message=>{confirmation=message;return true;};
+ p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Applicants \(2\)/);
+ assert.match(content.textContent,/Waiting Applicant/);
+ assert.match(content.textContent,/Verified Applicant/);
+ const row=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]');
+ const select=row.querySelector('[data-roster-email-kind]');select.value='verify';
+ row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
+ assert.match(confirmation,/email verification email to waiting@example\.invalid/);
+ assert.deepEqual(resent,{kind:'verify'});
+});
+
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
  const p=await portal(t,url=>url==='/api/hub/members/2'?json({id:'2',member_since:'2026-01-01',recognition_note:''}):url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
