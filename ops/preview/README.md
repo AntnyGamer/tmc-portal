@@ -31,6 +31,8 @@ Create this DNS record in the authoritative DNS provider before previews can bec
 
 The API uses the existing `portal-origin.themoralcoalition.org` A record and Caddy's automatic HTTPS. The controller waits for each PR hostname to resolve to that server before activating a preview. DNS is controlled by Wix for this domain and is not changed by the installer.
 
+If a preview was queued before DNS was available, the host activates it automatically once the record resolves. Re-run that PR's `Preview build` workflow afterward to mark its check successful and trigger the PR-link comment.
+
 ## Operations and verification
 
 ```sh

@@ -582,7 +582,10 @@ def process_pending():
         try:
             manifest = valid_manifest(path)
             current = read_status(manifest['pr'])
-            if run_key(manifest) <= (int(current.get('run_id', 0)), int(current.get('run_attempt', 0))):
+            current_key = (int(current.get('run_id', 0)), int(current.get('run_attempt', 0)))
+            if run_key(manifest) < current_key or (
+                run_key(manifest) == current_key and current.get('state') != 'waiting_dns'
+            ):
                 discard_job(path, manifest)
                 continue
             status = activate_bundle(manifest, path.parent / manifest['bundle'])
