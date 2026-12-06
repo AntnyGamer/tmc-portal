@@ -110,6 +110,11 @@ test('preview receiver accepts one matching upload, rejects duplicates, and repo
  };
  assert.deepEqual(await request(upload),{status:202,body:'{"state":"queued","pull_request":109}'});
  assert.equal(await fs.readFile(path.join(stateDirectory,'inbox','pr109-run123456789-attempt1.tar.gz'),'utf8'),'test archive');
+ const manifest=JSON.parse(await fs.readFile(path.join(stateDirectory,'inbox','pr109-run123456789-attempt1.ready'),'utf8'));
+ assert.deepEqual(
+  {pr:manifest.pr,run_id:manifest.run_id,run_attempt:manifest.run_attempt},
+  {pr:109,run_id:123456789,run_attempt:1}
+ );
  assert.equal((await request(upload)).status,409);
  const response=await request({
   method:'GET',url:'/v1/status?pull_request=109&run_id=123456789&run_attempt=1',

@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import tarfile
 import tempfile
 import unittest
@@ -10,6 +11,23 @@ MODULE_PATH = Path(__file__).parents[1] / 'ops' / 'preview' / 'reconcile.py'
 SPEC = importlib.util.spec_from_file_location('preview_reconcile', MODULE_PATH)
 reconcile = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reconcile)
+
+
+class ManifestTests(unittest.TestCase):
+    def test_validates_receiver_run_identity_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'pr109-run123456789-attempt1.ready'
+            manifest = {
+                'pr': 109,
+                'run_id': 123456789,
+                'run_attempt': 1,
+                'sha': '0' * 40,
+                'operation': 'deploy',
+                'bundle': 'pr109-run123456789-attempt1.tar.gz',
+            }
+            path.write_text(json.dumps(manifest), encoding='utf-8')
+
+            self.assertEqual(reconcile.valid_manifest(path), manifest)
 
 
 def make_archive(entries):

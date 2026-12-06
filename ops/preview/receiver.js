@@ -217,8 +217,11 @@ async function enqueue(stateDirectory,manifest){
  await fs.promises.mkdir(directory,{recursive:true,mode:0o700});
  const target=path.join(directory,`${manifest.jobId}.ready`);
  const temp=`${target}.${crypto.randomUUID()}.tmp`;
+ const stored={...manifest,run_id:manifest.runId,run_attempt:manifest.runAttempt};
+ delete stored.runId;
+ delete stored.runAttempt;
  try{
-  await fs.promises.writeFile(temp,JSON.stringify(manifest),{flag:'wx',mode:0o600});
+  await fs.promises.writeFile(temp,JSON.stringify(stored),{flag:'wx',mode:0o600});
   await fs.promises.link(temp,target);
  }finally{
   await fs.promises.unlink(temp).catch(()=>{});
