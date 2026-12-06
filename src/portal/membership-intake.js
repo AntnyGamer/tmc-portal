@@ -156,7 +156,8 @@ async function listPortalApplications(pool,offset,before=null){
      SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$3
     ))
    ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset,before]),
-  pool.query(`SELECT a.id,a.email,a.details,a.submitted_at,a.verify_expires_at,d.sent_at AS verify_sent_at,
+  pool.query(`SELECT a.id,a.email,a.details,a.submitted_at,a.verify_expires_at,
+    COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
    WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id LIMIT 50`),
