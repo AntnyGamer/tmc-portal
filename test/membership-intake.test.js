@@ -99,6 +99,8 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(mails.length,2);
  adminView=await intake.listPortalApplications(pool,0);
  assert.equal(adminView.emailHistory.length,2);
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
  const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
  assert.ok(mails[1].text.includes('#'+token));
@@ -107,6 +109,9 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
+ assert.equal((await intake.listPortalApplications(pool,0)).unverified.length,0);
+ await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:409},'verified applications cannot receive another verification link');
  assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
  const crmCalls=[];
