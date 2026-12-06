@@ -1751,11 +1751,18 @@
    const score=nameMatchScore(query,searchableName,tokens);
    return Number.isFinite(score)?score:personSearchText(name.textContent).includes(query)?100:Infinity;
   };
-  for(const group of content.querySelectorAll('[data-roster-group]')){
+  const groups=Array.from(content.querySelectorAll('[data-roster-group]'));
+  if(query)groups.sort((a,b)=>{
+   const rank=group=>Math.min(...Array.from(group.querySelectorAll('[data-roster-member]'))
+    .filter(row=>participation==='all'||row.dataset.participation===participation).map(matchRank),Infinity);
+   const left=rank(a),right=rank(b);
+   return left===right?0:left-right;
+  });
+  for(const group of groups){
    const list=group.querySelector('ul');
    const rows=Array.from(list.querySelectorAll('[data-roster-member]'));
    rows.sort((a,b)=>{
-    if(query){const relevance=matchRank(a)-matchRank(b);if(relevance)return relevance;}
+    if(query){const left=matchRank(a),right=matchRank(b);if(left!==right)return left-right;}
     return compareRosterOrder(a,b);
    });
    for(const row of rows){
@@ -1769,6 +1776,8 @@
    group.hidden=!rows.some(row=>!row.hidden);
   }
   const noMatches=content.querySelector('[data-roster-empty]');
+  const rosterList=content.querySelector('.hub-roster-list');
+  if(rosterList&&noMatches)for(const group of groups)rosterList.insertBefore(group,noMatches);
   if(noMatches)noMatches.hidden=count!==0;
   const label=state.admin?'account':'active member';
   const countNode=content.querySelector('[data-roster-count]');
