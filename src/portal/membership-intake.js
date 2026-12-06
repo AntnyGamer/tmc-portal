@@ -156,7 +156,7 @@ async function verifyApplication(pool,key,token){
 
 async function listPortalApplications(pool,offset,before=null){
  // Decisions leave the application row in place, keeping the cursor stable.
- const [{rows},unverifiedResult,historyResult]=await Promise.all([
+ const [{rows},unverifiedResult]=await Promise.all([
   pool.query(`SELECT a.id,a.email,a.details,a.submitted_at FROM membership_applications a
    WHERE a.status='pending' AND ($3::uuid IS NULL OR
     (a.verified_at IS NULL,COALESCE(a.verified_at,'infinity'::timestamptz),a.id) > (
@@ -167,13 +167,7 @@ async function listPortalApplications(pool,offset,before=null){
     COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error,d.attempts AS verify_attempts,d.claimed_until AS verify_claimed_until
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
-   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`),
-  pool.query(`SELECT h.id,h.application_id,h.kind,h.recipient,h.sent_at,a.details,a.status,
-    (ROW_NUMBER() OVER (PARTITION BY h.application_id,h.kind ORDER BY h.sent_at DESC,h.id DESC)=1) AS latest_for_kind,
-    p.is_active AS person_active,p.email_address AS person_email,(p.password_hash IS NOT NULL) AS activated
-   FROM membership_delivery_history h JOIN membership_applications a ON a.id=h.application_id
-   LEFT JOIN people p ON p.id=a.person_id
-   ORDER BY h.sent_at DESC,h.id DESC LIMIT 100`)
+   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`)
  ]);
  const more=rows.length>PAGE_SIZE;
  const mapApplication=row=>{
@@ -191,15 +185,7 @@ async function listPortalApplications(pool,offset,before=null){
    row.verify_sent_at?'Queued for resend':'Not sent yet',
   verifyError:row.verify_error||null
  }));
- const emailHistory=historyResult.rows.map(row=>({
-  id:String(row.id),applicationId:row.application_id,name:row.details.first+' '+row.details.last,
-  email:row.recipient,kind:row.kind,sentAt:row.sent_at,
-  canResend:row.latest_for_kind&&(row.kind==='verify'?row.status==='unverified':
-   row.kind==='acknowledge'?row.status==='pending':
-   row.kind==='activate'?row.status==='approved'&&row.person_active&&row.person_email===row.email&&!row.activated:
-   row.kind==='onboarding'&&row.status==='approved'&&row.person_active&&row.person_email===row.email)
- }));
- return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,emailHistory,
+ return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,
   nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?mapApplication(rows[PAGE_SIZE-1]).id:null};
 }
 
