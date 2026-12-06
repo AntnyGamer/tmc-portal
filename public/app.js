@@ -1279,7 +1279,7 @@ function openPerson(p=null,membership=null,roster=null){
    await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
    if(current()){
     emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';
-    o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;
+    if(o.kind==='reminder')o.sent=true;else{o.disabled=true;o.reason='Try again in five minutes';}
     emailSelect.value='';renderEmails();sentNow=true;scheduleEmailRefresh();
    }
    if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
