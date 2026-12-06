@@ -183,7 +183,7 @@ async function listPortalApplications(pool,offset,before=null){
   id:String(row.id),applicationId:row.application_id,name:row.details.first+' '+row.details.last,
   email:row.recipient,kind:row.kind,sentAt:row.sent_at,
   canResend:row.kind==='verify'?row.status==='unverified':
-   row.kind==='acknowledge'?['pending','approved','blocked'].includes(row.status):
+   row.kind==='acknowledge'?row.status==='pending':
    row.kind==='activate'?row.status==='approved'&&!row.activated:row.kind==='onboarding'&&row.status==='approved'
  }));
  return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,emailHistory,
@@ -200,17 +200,18 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
    WHERE a.id=$1 FOR UPDATE OF a`,[id]);
   if(!item)throw problem('This application is no longer available.',404);
   const allowed=kind==='verify'?item.status==='unverified':
-   kind==='acknowledge'?['pending','approved','blocked'].includes(item.status):
+   kind==='acknowledge'?item.status==='pending':
    kind==='activate'?item.status==='approved'&&!item.activated:item.status==='approved';
   if(!allowed)throw problem('This email can no longer be resent for this application.',409);
   const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until FROM membership_delivery
    WHERE application_id=$1 AND kind=$2 FOR UPDATE`,[id,kind]);
-  if(!delivery||(!delivery.sent_at&&!delivery.failed_at))throw problem('There is no previous email to resend.',409);
+  if(!delivery)throw problem('There is no email delivery to resend.',409);
   if(delivery.claimed_until&&new Date(delivery.claimed_until)>new Date())throw problem('This email is already being processed.',409);
   const {rows:[recent]}=await db.query(`SELECT sent_at FROM membership_delivery_history
    WHERE application_id=$1 AND kind=$2 ORDER BY sent_at DESC LIMIT 1`,[id,kind]);
-  if(recent&&Date.now()-new Date(recent.sent_at).getTime()<5*60_000)
-   throw problem('This email was sent recently. Try again in five minutes.',429);
+  const lastAttempt=recent?.sent_at||delivery.failed_at;
+  if(lastAttempt&&Date.now()-new Date(lastAttempt).getTime()<5*60_000)
+   throw problem('This email was sent or attempted recently. Try again in five minutes.',429);
   if(kind==='verify')await db.query(`UPDATE membership_applications SET verify_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,[id]);
   if(kind==='activate')await db.query(`UPDATE people SET activation_hash=$2,activation_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,
    [item.person_id,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
