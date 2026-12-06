@@ -23,8 +23,8 @@ function token(overrides={}){
   exp:now+300,iat:now,nbf:now-1,
   repository:'AntnyGamer/tmc-portal',repository_id:'1458357711',
   repository_owner_id:'79328760',repository_visibility:'private',
-  event_name:'pull_request',ref:'refs/pull/109/merge',
-  workflow_ref:'AntnyGamer/tmc-portal/.github/workflows/preview-build.yml@refs/pull/109/merge',
+  event_name:'pull_request_target',ref:'refs/heads/main',
+  workflow_ref:'AntnyGamer/tmc-portal/.github/workflows/preview-build.yml@refs/heads/main',
   run_id:'123456789',run_attempt:'1',sha:'0123456789abcdef0123456789abcdef01234567',
   ...overrides
  };
@@ -34,13 +34,14 @@ function token(overrides={}){
  return `${signingInput}.${signature}`;
 }
 
-test('preview receiver accepts a signed token only for the matching PR build',()=>{
+test('preview receiver trusts only the protected default-branch workflow',()=>{
  const claims=verifyToken(token(),jwks,now);
- assert.deepEqual(authorize(claims,'deploy',109),{
-  pr:109,runId:123456789,runAttempt:1,sha:'0123456789abcdef0123456789abcdef01234567'
- });
- assert.throws(()=>authorize(claims,'deploy',110),/does not match/);
- assert.throws(()=>authorize({...claims,ref:'refs/pull/110/merge'},'deploy',109),/does not match/);
+ assert.deepEqual(authorize(claims),{runId:123456789,runAttempt:1});
+ assert.deepEqual(authorize({...claims,event_name:'push'}),{runId:123456789,runAttempt:1});
+ assert.throws(()=>authorize({...claims,event_name:'pull_request'}),/trusted preview workflow/);
+ assert.throws(()=>authorize({...claims,ref:'refs/heads/attacker'}),/trusted preview workflow/);
+ assert.throws(()=>authorize({...claims,workflow_ref:'attacker/.github/workflows/preview-build.yml@refs/heads/main'}),
+  /trusted preview workflow/);
 });
 
 test('preview receiver rejects invalid signatures, audience, issuer, and expiry',()=>{
@@ -51,30 +52,16 @@ test('preview receiver rejects invalid signatures, audience, issuer, and expiry'
  assert.throws(()=>verifyToken(token({aud:'https://example.invalid'}),jwks,now),/issuer or audience/);
  assert.throws(()=>verifyToken(token({iss:'https://example.invalid'}),jwks,now),/issuer or audience/);
  assert.throws(()=>verifyToken(token({exp:now,iat:now-301}),jwks,now),/Expired or invalid/);
-});
-
-test('preview receiver restricts deletion and status checks to trusted workflow identities',()=>{
- const cleanup={
-  ...verifyToken(token({
-   event_name:'pull_request_target',ref:'refs/heads/main',
-   workflow_ref:'AntnyGamer/tmc-portal/.github/workflows/preview-cleanup.yml@refs/heads/main'
-  }),jwks,now)
- };
- assert.deepEqual(authorize(cleanup,'close',109).pr,109);
- assert.throws(()=>authorize(cleanup,'deploy',109),/event is not allowed/);
- const status=verifyToken(token(),jwks,now);
- assert.deepEqual(authorize(status,'status',109),{pr:109});
- assert.throws(()=>authorize({...status,workflow_ref:'attacker/.github/workflows/preview-status.yml@refs/heads/main'},'status',109),/matching preview workflow/);
-});
-
-test('preview receiver rejects missing repository identity and invalid PR numbers',()=>{
  assert.throws(()=>verifyToken(token({repository_id:'1'}),jwks,now),/not from the preview repository/);
- assert.throws(()=>verifyToken(token({repository_owner_id:'2'}),jwks,now),/not from the preview repository/);
+});
+
+test('preview receiver validates selected PR identity and status run ids',()=>{
  assert.equal(validPullRequest('109'),109);
  for(const value of ['0','-1','1.5','1e3','99999999999999999999','abc'])assert.equal(validPullRequest(value),0);
+ assert.throws(()=>authorize(verifyToken(token({run_id:'0'}),jwks,now)),/workflow run identity/);
 });
 
-test('preview receiver accepts one matching upload, rejects duplicates, and reports its status',async t=>{
+test('preview receiver queues and idempotently accepts a fixed-host deployment',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'tmc-preview-receiver-'));
  const jwksPath=path.join(directory,'jwks.json');
  const stateDirectory=path.join(directory,'state');
@@ -106,26 +93,34 @@ test('preview receiver accepts one matching upload, rejects duplicates, and repo
  const upload={
   url:'/v1/deploy',
   body:'test archive',
-  headers:{'Content-Type':'application/gzip','Content-Length':12}
+  headers:{
+   'Content-Type':'application/gzip','Content-Length':12,
+   'X-Preview-Pull-Request':'109',
+   'X-Preview-Sha':'0123456789abcdef0123456789abcdef01234567'
+  }
  };
- assert.deepEqual(await request(upload),{status:202,body:'{"state":"queued","pull_request":109}'});
- assert.equal(await fs.readFile(path.join(stateDirectory,'inbox','pr109-run123456789-attempt1.tar.gz'),'utf8'),'test archive');
- const manifest=JSON.parse(await fs.readFile(path.join(stateDirectory,'inbox','pr109-run123456789-attempt1.ready'),'utf8'));
+ assert.deepEqual(await request(upload),{
+  status:202,body:'{"state":"queued","pull_request":109,"url":"https://preview.themoralcoalition.org"}'
+ });
+ const inbox=path.join(stateDirectory,'inbox');
+ assert.equal(await fs.readFile(path.join(inbox,'run123456789-attempt1.tar.gz'),'utf8'),'test archive');
+ const manifest=JSON.parse(await fs.readFile(path.join(inbox,'run123456789-attempt1.ready'),'utf8'));
  assert.deepEqual(
-  {pr:manifest.pr,run_id:manifest.run_id,run_attempt:manifest.run_attempt},
-  {pr:109,run_id:123456789,run_attempt:1}
+  {pr:manifest.pr,run_id:manifest.run_id,run_attempt:manifest.run_attempt,sha:manifest.sha},
+  {pr:109,run_id:123456789,run_attempt:1,sha:'0123456789abcdef0123456789abcdef01234567'}
  );
- assert.equal((await request(upload)).status,409);
+ assert.deepEqual(await request(upload),{
+  status:202,body:'{"state":"queued","pull_request":109,"url":"https://preview.themoralcoalition.org"}'
+ });
  const response=await request({
-  method:'GET',url:'/v1/status?pull_request=109&run_id=123456789&run_attempt=1',
-  claims:{}
+  method:'GET',url:'/v1/status?run_id=123456789&run_attempt=1'
  });
  assert.equal(response.status,200);
- assert.deepEqual(JSON.parse(response.body),{
-  state:'pending',pull_request:109,url:'https://pr-109.preview.themoralcoalition.org'
- });
- const otherPr=await request({
-  method:'GET',url:'/v1/status?pull_request=110&run_id=123456789&run_attempt=1'
- });
- assert.equal(otherPr.status,403);
+ const status=JSON.parse(response.body);
+ assert.equal(status.state,'queued');
+ assert.equal(status.pull_request,109);
+ assert.equal(status.url,'https://preview.themoralcoalition.org');
+ assert.equal((await request({
+  method:'GET',url:'/v1/status?run_id=123456790&run_attempt=1'
+ })).status,403);
 });

@@ -8,5 +8,3 @@ portal-origin.themoralcoalition.org {
 		respond "Not found" 404
 	}
 }
-
-import /etc/caddy/preview-routes/*.caddy

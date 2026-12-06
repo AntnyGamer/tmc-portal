@@ -1,0 +1,10 @@
+[Unit]
+Description=Resource limits for the isolated TMC preview
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+CPUQuota=25%
+MemoryMax=576M
+TasksMax=256

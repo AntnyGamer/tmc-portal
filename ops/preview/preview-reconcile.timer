@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodically reconcile queued TMC previews
+Description=Periodically reconcile the latest TMC preview
 
 [Timer]
 OnBootSec=45s

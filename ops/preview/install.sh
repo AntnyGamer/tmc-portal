@@ -2,62 +2,78 @@
 set -euo pipefail
 
 source_dir="${1:-}"
-if [[ -z "$source_dir" || ! -f "$source_dir/reconcile.py" ]]; then
+[[ -n "$source_dir" && -f "$source_dir/reconcile.py" ]] || {
   echo "Usage: sudo bash install.sh /path/to/ops/preview" >&2
   exit 2
-fi
+}
 
 node=/opt/tmc-node/node-v26.14.0-linux-arm64/bin/node
 [[ -x "$node" ]] || { echo "Expected production Node runtime was not found." >&2; exit 1; }
 command -v caddy >/dev/null
 command -v systemctl >/dev/null
+command -v systemd-analyze >/dev/null
 
-if ! command -v setfacl >/dev/null; then
-  apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends acl
-fi
+command -v setfacl >/dev/null || { echo "The existing acl utilities are required; no packages were installed." >&2; exit 1; }
 
-getent group tmc-preview-manager >/dev/null || groupadd --system tmc-preview-manager
-if ! id -u tmc-preview-manager >/dev/null 2>&1; then
-  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin \
-    --gid tmc-preview-manager tmc-preview-manager
-fi
+for group in tmc-preview-manager tmc-preview-app tmc-preview-db; do
+  getent group "$group" >/dev/null || groupadd --system "$group"
+done
+for user_group in tmc-preview-manager:tmc-preview-manager tmc-preview-app:tmc-preview-app tmc-preview-db:tmc-preview-db; do
+  user="${user_group%%:*}"
+  group="${user_group#*:}"
+  if ! id -u "$user" >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin \
+      --gid "$group" "$user"
+  fi
+done
 
-install -d -o root -g root -m 0755 /opt/tmc-preview /opt/tmc-previews
-install -d -o root -g root -m 0755 /etc/tmc-preview
-install -d -o root -g root -m 0755 /etc/caddy/preview-routes
-if [[ ! -e /etc/caddy/preview-routes/00-empty.caddy ]]; then
-  printf '# Preview routes are installed by the reconciler.\n' > /etc/caddy/preview-routes/00-empty.caddy
-  chown root:caddy /etc/caddy/preview-routes/00-empty.caddy
-  chmod 0640 /etc/caddy/preview-routes/00-empty.caddy
-fi
+install -d -o root -g root -m 0755 /opt/tmc-preview /opt/tmc-preview-runtime
+install -d -o root -g root -m 0700 /var/lib/tmc-preview-db
+install -d -o root -g root -m 0750 /etc/tmc-preview
 install -d -o tmc-preview-manager -g tmc-preview-manager -m 0750 /var/lib/tmc-preview-manager
 install -d -o tmc-preview-manager -g tmc-preview-manager -m 0700 /var/lib/tmc-preview-manager/inbox
 install -d -o root -g root -m 0700 /var/lib/tmc-preview-manager/pending
-install -d -o root -g root -m 0755 /var/lib/tmc-preview-manager/status
+install -d -o tmc-preview-manager -g tmc-preview-manager -m 0750 /var/lib/tmc-preview-manager/status
 
-api_backup="$(mktemp)"
-cleanup_temp_files(){
-  if [[ -n "${api_backup:-}" ]]; then rm -f "$api_backup"; fi
-  if [[ -n "${caddyfile_backup:-}" ]]; then rm -f "$caddyfile_backup"; fi
+backup_dir="$(mktemp -d)"
+for file in /etc/caddy/Caddyfile /etc/caddy/preview-api.caddy /etc/caddy/preview-site.caddy; do
+  name="${file##*/}"
+  if [[ -e "$file" ]]; then
+    cp -a "$file" "$backup_dir/$name"
+  else
+    : > "$backup_dir/missing-$name"
+  fi
+done
+restore_caddy() {
+  for file in /etc/caddy/Caddyfile /etc/caddy/preview-api.caddy /etc/caddy/preview-site.caddy; do
+    name="${file##*/}"
+    if [[ -e "$backup_dir/missing-$name" ]]; then
+      rm -f "$file"
+    else
+      cp -a "$backup_dir/$name" "$file"
+    fi
+  done
 }
-trap cleanup_temp_files EXIT
-if [[ -f /etc/caddy/preview-api.caddy ]]; then
-  cp -a /etc/caddy/preview-api.caddy "$api_backup"
-else
-  rm -f "$api_backup"
-fi
+caddy_changed=0
+completed=0
+cleanup() {
+  if (( caddy_changed && ! completed )); then restore_caddy; fi
+  rm -rf "$backup_dir"
+}
+trap cleanup EXIT
 
 install -o root -g root -m 0644 "$source_dir/receiver.js" /opt/tmc-preview/receiver.js
 install -o root -g root -m 0644 "$source_dir/reconcile.py" /opt/tmc-preview/reconcile.py
 install -o root -g root -m 0644 "$source_dir/update-jwks.py" /opt/tmc-preview/update-jwks.py
-install -o root -g root -m 0644 "$source_dir/preview-api.caddy" /etc/caddy/preview-api.caddy
 install -o root -g root -m 0644 "$source_dir/preview-receiver.service" /etc/systemd/system/preview-receiver.service
 install -o root -g root -m 0644 "$source_dir/preview-reconcile.service" /etc/systemd/system/preview-reconcile.service
 install -o root -g root -m 0644 "$source_dir/preview-reconcile.timer" /etc/systemd/system/preview-reconcile.timer
 install -o root -g root -m 0644 "$source_dir/preview-jwks-refresh.service" /etc/systemd/system/preview-jwks-refresh.service
 install -o root -g root -m 0644 "$source_dir/preview-jwks-refresh.timer" /etc/systemd/system/preview-jwks-refresh.timer
-install -o root -g root -m 0644 "$source_dir/tmc-previews.slice" /etc/systemd/system/tmc-previews.slice
+install -o root -g root -m 0644 "$source_dir/preview-app.service" /etc/systemd/system/preview-app.service
+install -o root -g root -m 0644 "$source_dir/preview-db.service" /etc/systemd/system/preview-db.service
+install -o root -g root -m 0644 "$source_dir/tmc-preview.slice" /etc/systemd/system/tmc-preview.slice
+
 "$node" --check /opt/tmc-preview/receiver.js
 python3 -m py_compile /opt/tmc-preview/reconcile.py /opt/tmc-preview/update-jwks.py
 
@@ -78,6 +94,14 @@ if [[ ! -s /etc/tmc-preview/basic-auth-hash ]]; then
   echo "Preview HTTP Basic Auth password: $password"
 fi
 
+auth_hash="$(cat /etc/tmc-preview/basic-auth-hash)"
+[[ "$auth_hash" == '$2a$'* || "$auth_hash" == '$2b$'* || "$auth_hash" == '$2y$'* ]] || {
+  echo "The saved preview Basic Auth hash is not a bcrypt hash." >&2
+  exit 1
+}
+sed "s|__TMC_PREVIEW_PASSWORD_HASH__|$auth_hash|" "$source_dir/preview-site.caddy" \
+  > "$backup_dir/preview-site.caddy.new"
+
 systemctl daemon-reload
 systemd-analyze verify \
   /etc/systemd/system/preview-receiver.service \
@@ -85,34 +109,32 @@ systemd-analyze verify \
   /etc/systemd/system/preview-reconcile.timer \
   /etc/systemd/system/preview-jwks-refresh.service \
   /etc/systemd/system/preview-jwks-refresh.timer \
-  /etc/systemd/system/tmc-previews.slice
+  /etc/systemd/system/preview-app.service \
+  /etc/systemd/system/preview-db.service \
+  /etc/systemd/system/tmc-preview.slice
 python3 /opt/tmc-preview/update-jwks.py
-had_import=0
-if grep -Fxq 'import /etc/caddy/preview-api.caddy' /etc/caddy/Caddyfile; then
-  had_import=1
-fi
-caddyfile_backup="$(mktemp)"
-cp -a /etc/caddy/Caddyfile "$caddyfile_backup"
-if [[ "$had_import" -eq 0 ]]; then
+
+caddy_changed=1
+install -o root -g caddy -m 0640 "$source_dir/preview-api.caddy" /etc/caddy/preview-api.caddy
+install -o root -g caddy -m 0640 "$backup_dir/preview-site.caddy.new" /etc/caddy/preview-site.caddy
+if ! grep -Fxq 'import /etc/caddy/preview-api.caddy' /etc/caddy/Caddyfile; then
   printf '\nimport /etc/caddy/preview-api.caddy\n' >> /etc/caddy/Caddyfile
 fi
-
+if ! grep -Fxq 'import /etc/caddy/preview-site.caddy' /etc/caddy/Caddyfile; then
+  printf 'import /etc/caddy/preview-site.caddy\n' >> /etc/caddy/Caddyfile
+fi
 if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
-  cp -a "$caddyfile_backup" /etc/caddy/Caddyfile
-  if [[ -f "$api_backup" ]]; then cp -a "$api_backup" /etc/caddy/preview-api.caddy; else rm -f /etc/caddy/preview-api.caddy; fi
-  rm -f "$caddyfile_backup" "$api_backup"
+  restore_caddy
   exit 1
 fi
 systemctl enable --now preview-receiver.service preview-reconcile.timer preview-jwks-refresh.timer
 systemctl start preview-jwks-refresh.service
 if ! systemctl reload caddy.service; then
-  systemctl disable --now preview-receiver.service preview-reconcile.timer preview-jwks-refresh.timer || true
-  cp -a "$caddyfile_backup" /etc/caddy/Caddyfile
-  if [[ -f "$api_backup" ]]; then cp -a "$api_backup" /etc/caddy/preview-api.caddy; else rm -f /etc/caddy/preview-api.caddy; fi
+  restore_caddy
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   systemctl reload caddy.service || true
-  rm -f "$caddyfile_backup" "$api_backup"
   exit 1
 fi
-rm -f "$caddyfile_backup" "$api_backup"
-echo "Preview control plane installed. Wildcard DNS is required before previews can become public."
+completed=1
+
+echo "Single-host preview controller installed for https://preview.themoralcoalition.org."
