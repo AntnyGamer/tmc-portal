@@ -1259,10 +1259,10 @@
    const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   return '<li class="hub-roster-row" data-roster-member><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
-  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
+  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name" autocomplete="off"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
    (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'));
  }
  function applications() {
@@ -1702,29 +1702,45 @@
   }else search.field.removeAttribute('aria-activedescendant');
  }
 
- content.addEventListener('input',event=>{
-  if(view==='roster'&&event.target.name==='rosterSearch'){
-   const query=personSearchText(event.target.value),tokens=query.split(' ');
-   let count=0,total=0;
-   for(const group of content.querySelectorAll('[data-roster-group]')){
-    let visible=0;
-    for(const row of group.querySelectorAll('[data-roster-member]')){
-     const name=row.querySelector('.hub-roster-name');
-     const hidden=Boolean(query)&&!personSearchText(name.textContent).includes(query)&&
-      nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)===Infinity;
-     if(row.hidden!==hidden)row.hidden=hidden;
-     total++;
-     if(!hidden)visible++;
-    }
-    group.hidden=visible===0;count+=visible;
+ function updateRoster(){
+  if(view!=='roster')return;
+  const query=personSearchText(content.querySelector('[name=rosterSearch]')?.value||''),tokens=query.split(' ');
+  const sort=content.querySelector('[name=rosterSort]')?.value||'name';
+  const participation=content.querySelector('[name=rosterParticipation]')?.value||'all';
+  let count=0,total=0;
+  for(const group of content.querySelectorAll('[data-roster-group]')){
+   const list=group.querySelector('ul');
+   const rows=Array.from(list.querySelectorAll('[data-roster-member]'));
+   rows.sort((a,b)=>{
+    if(sort==='name')return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+    const left=a.dataset.memberDate,right=b.dataset.memberDate;
+    if(!left&&!right)return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+    if(!left)return 1;if(!right)return -1;
+    return (sort==='newest'?-1:1)*left.localeCompare(right);
+   });
+   for(const row of rows){
+    const name=row.querySelector('.hub-roster-name');
+    const matchesName=!query||personSearchText(name.textContent).includes(query)||nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)!==Infinity;
+    const matchesParticipation=participation==='all'||row.dataset.participation===participation;
+    const hidden=!matchesName||!matchesParticipation;
+    if(row.hidden!==hidden)row.hidden=hidden;
+    list.append(row);total++;if(!hidden)count++;
    }
-   const noMatches=content.querySelector('[data-roster-empty]');
-   if(noMatches)noMatches.hidden=count!==0;
-   const label=state.admin?'account':'active member';
-   content.querySelector('[data-roster-count]').textContent=query?count+' of '+total+' '+label+'s':total+' '+label+(total===1?'':'s');
+   group.hidden=!rows.some(row=>!row.hidden);
   }
+  const noMatches=content.querySelector('[data-roster-empty]');
+  if(noMatches)noMatches.hidden=count!==0;
+  const label=state.admin?'account':'active member';
+  const countNode=content.querySelector('[data-roster-count]');
+  if(countNode)countNode.textContent=(query||participation!=='all'?count+' of '+total:total)+' '+label+(total===1?'':'s');
+ }
+ content.addEventListener('input',event=>{
+  if(view==='roster'&&event.target.name==='rosterSearch')updateRoster();
   const element=event.target.form;
   if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
+ });
+ content.addEventListener('change',event=>{
+  if(view==='roster'&&(event.target.name==='rosterSort'||event.target.name==='rosterParticipation'))updateRoster();
  });
  content.addEventListener('focusout',event=>{
   const locations=locationSearch;
