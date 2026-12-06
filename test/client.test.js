@@ -5313,14 +5313,9 @@ test('membership applications show unverified applicants and allow admins to res
  assert.match(content.textContent,/Waiting Applicant/);
  assert.match(content.textContent,/Failed Applicant/);
  assert.match(content.textContent,/waiting@example.invalid/);
- assert.match(content.textContent,/Recent application email history/);
- const resend=content.querySelector('button[data-hub="application-resend"][data-item="'+failedId+'"]');
- assert.ok(resend);
- assert.match(resend.textContent,/Resend verification email/);
- resend.click();await turn();await turn();await turn();
- assert.match(confirmation,/Resend the verification email to failed@example\.invalid/);
- assert.deepEqual(resent,{kind:'verify'});
- assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+failedId+'/resend'&&request.options.method==='POST'));
+ assert.doesNotMatch(content.textContent,/Recent application email history/);
+ assert.ok(content.querySelector('.hub-application-waiting.archive-toggle'));
+ assert.equal(content.querySelector('button[data-hub="application-resend"]'),null);
 });
 
 test('roster search ranks names beginning with the query ahead of surname matches',async t=>{
@@ -5349,6 +5344,28 @@ test('roster search prioritizes the best match across active and other-account g
  const results=[...content.querySelectorAll('[data-roster-member]:not([hidden])')].map(row=>row.dataset.memberName);
  assert.deepEqual(results,['Jan Miller','Aaron Janes']);
  assert.match(content.querySelector('[data-roster-group]').textContent,/Other accounts/);
+});
+
+test('roster email dropdown sends an applicable email and disables automatic retries',async t=>{
+ const personId='2',applicationId='11111111-1111-4111-8111-111111111111';
+ let resent=null,confirmation='';
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/roster')return json({items:[{id:personId,name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',
+   applicationId,emailOptions:[{kind:'activate',label:'Account activation',disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=message=>{confirmation=message;return true;};
+ p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent'),select=content.querySelector('[data-roster-email-kind]');
+ assert.ok(select);
+ assert.equal(select.options[1].textContent,'Account activation');
+ assert.equal(select.options[2].disabled,true);
+ select.value='activate';
+ content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
+ assert.match(confirmation,/Account activation email to member@example\.invalid/);
+ assert.deepEqual(resent,{kind:'activate'});
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+applicationId+'/resend'&&request.options.method==='POST'));
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
