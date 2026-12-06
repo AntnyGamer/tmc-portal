@@ -37,13 +37,13 @@ const schema = `
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
- DO $ BEGIN
+ DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_activities'::regclass AND conname='hub_activities_check'
    AND pg_get_constraintdef(oid) ILIKE '%deadline IS NOT NULL%') THEN
    ALTER TABLE hub_activities DROP CONSTRAINT hub_activities_check;
    ALTER TABLE hub_activities ADD CONSTRAINT hub_activities_check CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at)) OR kind='opportunity');
   END IF;
- END $;
+ END $$;
  ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'approved'
   CHECK(review_status IN ('approved','pending','denied'));
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
