@@ -32,7 +32,7 @@ const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
 const {renderEmail}=require('./src/notifications/email-template');
-const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders}=require('./src/notifications/inactivity-reminders');
+const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
@@ -744,7 +744,6 @@ app.post('/api/lock',async(req,res)=>{
 });
 const ROSTER_DELIVERY_LABELS=Object.freeze({
  verify:'Email verification',
- acknowledge:'Application received',
  activate:'Account activation',
  onboarding:'Getting started'
 });
@@ -758,7 +757,7 @@ function paginateTimestampRows(rows,limit,omitId=false){
 app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,(password_hash IS NOT NULL) AS has_password':''}
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,email_inactivity_enabled,inactivity_sent_at,inactivity_attempted_at,inactivity_manual_attempted_at,inactivity_manual_sent_at,portal_last_visit_at,email_pending,email_verify_expires,(password_hash IS NOT NULL) AS has_password':''}
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
  const {rows:applications}=await pool.query(`
@@ -776,7 +775,6 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const now=Date.now();
  for(const item of applications){
   const allowed=item.kind==='verify'?item.status==='unverified':
-   item.kind==='acknowledge'?item.status==='pending':
    item.kind==='activate'?item.status==='approved'&&!item.activated:item.kind==='onboarding'&&item.status==='approved';
   if(!allowed)continue;
   if((item.kind==='activate'||item.kind==='onboarding')&&(!item.is_active||item.email_address!==item.email))continue;
@@ -801,6 +799,8 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  for(const row of rows){
   const email=emailOptions.get(row.id);
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
+  if(row.is_active&&row.has_password&&row.email_address&&row.email_inactivity_enabled&&row.portal_last_visit_at&&timestampMs(row.portal_last_visit_at)<=now-7*86400000&&(!row.email_pending||timestampMs(row.email_verify_expires)<=now)){row.email=row.email_address;const disabled=now-Math.max(timestampMs(row.inactivity_attempted_at),timestampMs(row.inactivity_manual_attempted_at))<300000;(row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_at||row.inactivity_manual_sent_at),disabled,reason:disabled?'Try again in five minutes':''});}
+  delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_at;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.inactivity_manual_sent_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
@@ -808,6 +808,10 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  }
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
+app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ const result=await adminWrite(req.user,async db=>{const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW() WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at<=NOW()-INTERVAL '7 days' AND (inactivity_attempted_at IS NULL OR inactivity_attempted_at<=NOW()-INTERVAL '5 minutes') AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes') RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[req.params.id]);if(!item)return {status:409,body:{error:'Reminder unavailable or recently attempted.'}};await recordActivity(db,req.user,'manual_inactivity_reminder',item.name);return {status:200,body:{ok:true},item};});
+ if(result.item){const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address=$2 AND portal_last_visit_at=$3 AND (email_pending IS NULL OR email_verify_expires<=NOW())`,[result.item.id,result.item.email_address,result.item.visit]);if(!current.rows.length)return res.status(409).json({error:'Reminder eligibility changed.'});await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));await pool.query('UPDATE people SET inactivity_manual_sent_at=NOW(),inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);}res.status(result.status).json(result.body);
+}catch(error){next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'

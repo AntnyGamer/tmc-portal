@@ -1252,6 +1252,7 @@
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
  function rosterEmailControl(label,itemId,options){
+  options=options?.filter(option=>option.kind==='verify');
   if(!options?.length)return '';
   const optionMarkup=options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('');
   return '<div class="hub-roster-email"><select aria-label="'+esc(label)+'" data-roster-email-kind><option value="">Send an email…</option>'+optionMarkup+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(itemId)+'" disabled>Send</button></div>';
@@ -1265,8 +1266,7 @@
    const description=[role,participationLabel(item.participation_mode),item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   const emailOptions=state.admin?rosterEmailControl('Email options for '+item.name,item.id,item.emailOptions):'';
-   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity">'+avatarBadge(item.name)+'<div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity">'+avatarBadge(item.name)+'<div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   const applicantRow=item=>{
@@ -1538,10 +1538,10 @@
     if(!person)throw Error('This account is unavailable. Refresh the roster.');
    }
    if(code==='roster-dashboard'){if(state.admin)openAdminMemberDashboard(person.id);return;}
-   if(person.is_active===false){if(state.admin)openPerson(person);return;}
+   if(person.is_active===false){if(state.admin)openPerson(person,null,item);return;}
    try{
     const membership=await request('members/'+id);
-    if(current())openPerson(person,membership);
+    if(current())openPerson(person,membership,item);
    }catch(error){if(current())throw error;}
    return;
   }

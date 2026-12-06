@@ -12,10 +12,10 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.98cfd27b5d52.css">
- <script defer src="/assets/app.c41249d8ca71.js"></script>
+ <link rel="stylesheet" href="/assets/style.0140d42af6a4.css">
+ <script defer src="/assets/app.ad4560050616.js"></script>
  <script defer src="/content-features.js?v=58895f0be831"></script>
- <script defer src="/member-hub.js?v=150caf0b9001"></script>
+ <script defer src="/member-hub.js?v=613055c1bb82"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -535,7 +535,7 @@
    <button id="pushEnable" type="button" class="primary">Enable notifications</button>
   </div>
  </dialog>
- <dialog id="personDialog" class="modal" aria-labelledby="personHeading">
+ <dialog id="personDialog" class="modal" aria-labelledby="personHeading"><div class="person-dialog-scroll">
   <div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="personForm" class="form-fields">
    <input id="personId" type="hidden">
@@ -590,11 +590,12 @@
     </div>
    </details>
    </fieldset>
+   <div id="personEmailControls" class="hidden"><label for="personEmailKind">Send an email</label><div class="hub-roster-email"><select id="personEmailKind"></select><button id="personEmailSend" type="button" class="small-btn" disabled>Send</button></div><p id="personEmailStatus" role="status" class="muted"></p></div>
    <p id="personVisitStats" class="muted hidden"></p>
    <p id="personError" class="error" role="alert"></p>
    <div class="form-actions"><button type="submit" class="primary">Save</button></div>
   </form>
- </dialog>
+ </div></dialog>
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>Deadline, goal, repeat &amp; notes</summary><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  

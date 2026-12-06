@@ -1218,10 +1218,16 @@ function clearPersonMembership(){personMembershipOriginal=null;$('personMemberSi
 function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
 }
-function openPerson(p=null,membership=null){
+function openPerson(p=null,membership=null,roster=null){
  if(!authenticated()||(!state.admin&&(!membership||!canAccessRoster())))return;
  personEditorRevision++;
  $('personForm').reset();
+ const emailControls=$('personEmailControls'),emailSelect=$('personEmailKind'),emailSend=$('personEmailSend'),emailStatus=$('personEmailStatus');
+ const options=state.admin?(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind)):[];
+ emailControls.classList.toggle('hidden',!options.length);emailStatus.textContent='';emailSelect.replaceChildren(new Option('Choose an email?',''));emailSend.disabled=true;
+ for(const o of options){const option=new Option(o.label+(o.deliveryFailed?' (failed)':o.sent?' (sent)':' (not sent)')+(o.reason?' ? '+o.reason:''),o.kind);option.disabled=Boolean(o.disabled);emailSelect.add(option);}
+ emailSelect.onchange=()=>{emailSend.disabled=!emailSelect.value;};
+ emailSend.onclick=async()=>{const o=options.find(x=>x.kind===emailSelect.value);if(!state.admin||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;const revision=personEditorRevision;emailSend.disabled=true;emailSelect.disabled=true;try{await api(o.kind==='reminder'?'/api/people/'+p.id+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});if(revision===personEditorRevision){emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';o.disabled=true;const selected=emailSelect.selectedOptions[0];selected.disabled=true;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)')+' - Try again in five minutes';emailSelect.value='';}void window.TMCHub?.refreshRoster();}catch(e){if(revision===personEditorRevision)emailStatus.textContent=e.message;}finally{if(revision===personEditorRevision){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;}}};emailSelect.disabled=false;
  const account=$('personAccountFields'),details=$('personMembershipFields');
  for(const fields of [account,$('personAccessFields')]){
   fields.disabled=!state.admin;fields.classList.toggle('hidden',!state.admin);

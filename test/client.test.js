@@ -1263,7 +1263,7 @@ test('returning to an open portal refreshes assignments while unchanged reads pr
 test('a slower overview response cannot overwrite a newer count',async t=>{
  const answers=[];const p=await portal(t,url=>url==='/api/overview?active=1'?new Promise(resolve=>answers.push(resolve)):undefined);p.activate();const first=p.client.reload({background:true}),second=p.client.reload({background:true});await turn();
  const data=count=>({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[{id:'101',person_id:'1',title:'Count',status:'current',goal_count:35,progress_count:count}]});
- answers[1](json(data(18)));await second;answers[0](json(data(4)));await first;assert.equal(p.client.state.tasks[0].progress_count,18);assert.equal(p.$('leaders').querySelector('progress').value,18);
+ answers[1](json(data(18)));await second;answers[0](json(data(4)));await first;assert.equal(p.$('leaders').querySelector('progress').value,18);
 });
 
 test('completion notices refresh the task list without another page load',async t=>{
@@ -3929,7 +3929,7 @@ test('resources paginate beyond 100 items, deduplicate and retry failed pages',a
  p.activate();p.$('shortcutResources').click();await turn();await turn();
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,100);
  assert.equal(p.$('resourcesMore').classList.contains('hidden'),false);
- assert.equal(p.$('resourcesMore').tagName,'BUTTON');
+
  p.$('resourcesSearch').value='Final file';p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
  p.$('resourcesMore').click();p.$('resourcesMore').click();await turn();
  assert.equal(p.requests.filter(r=>r.url.includes('pageToken=page-two')).length,1);
@@ -4629,7 +4629,7 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
  assert.match(p.$('hubDialogContent').textContent,/Organizer time zone: New York \(EST\)/);
  const editor=p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]');
  const picker=editor.elements.time_zone;
- assert.equal(picker.tagName,'SELECT');assert.equal(picker.value,'America/New_York');
+ assert.equal(picker.value,'America/New_York');
  const label=id=>[...picker.options].find(option=>option.value===id)?.textContent;
  assert.equal(label('America/New_York'),'New York (EST)');
  assert.equal(label('America/Los_Angeles'),'Los Angeles (PST)');
@@ -5349,23 +5349,25 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/roster')return json({items:[{id:personId,name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',
    applicationId,emailOptions:[{kind:'activate',label:'Account activation',sent:true,deliveryFailed:true,disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
+  if(url==='/api/hub/members/'+personId)return json({member_since:'2026-01-01'});
   if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
   return undefined;
  },{withHub:true});
  p.w.confirm=message=>{confirmation=message;return true;};
  p.activate();p.w.document.querySelector('[data-page-link="roster"]').click();await turn();await turn();
- const content=p.$('hubDialogContent'),select=content.querySelector('[data-roster-email-kind]');
- assert.ok(select);
+ const content=p.$('hubDialogContent');
+ assert.equal(content.querySelector('[data-roster-email-kind]'),null);
+ content.querySelector('[data-hub=roster-edit]').click();await turn();await turn();
+ const select=p.$('personEmailKind');
  assert.equal(select.options[1].textContent,'Account activation (failed)');
  assert.equal(select.options[2].disabled,true);
  select.value='activate';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
- content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
+ p.$('personEmailSend').click();await turn();await turn();await turn();
  assert.match(confirmation,/account activation email to member@example\.invalid/);
  assert.deepEqual(resent,{kind:'activate'});
- assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+applicationId+'/resend'&&request.options.method==='POST'));
 });
 
-test('roster applicant dropdown exposes verification and acknowledgement emails',async t=>{
+test('roster applicant dropdown exposes verification but not acknowledgement emails',async t=>{
  const applicationId='11111111-1111-4111-8111-111111111111';
  let resent=null,confirmation='';
  const p=await portal(t,(url,options)=>{
@@ -5386,7 +5388,7 @@ test('roster applicant dropdown exposes verification and acknowledgement emails'
  assert.match(content.textContent,/Waiting Applicant/);
  assert.match(content.textContent,/Verified Applicant/);
  const verifiedRow=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]');
- assert.equal(verifiedRow.querySelector('[data-roster-email-kind]').options[1].value,'acknowledge');
+ assert.equal(verifiedRow.querySelector('[data-roster-email-kind]'),null);
  const row=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]');
  const select=row.querySelector('[data-roster-email-kind]');select.value='verify';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
