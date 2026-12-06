@@ -163,7 +163,7 @@ async function listPortalApplications(pool,offset,before=null){
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
    WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`),
   pool.query(`SELECT h.id,h.application_id,h.kind,h.recipient,h.sent_at,a.details,a.status,
-    (p.password_hash IS NOT NULL) AS activated
+    p.is_active AS person_active,p.email_address AS person_email,(p.password_hash IS NOT NULL) AS activated
    FROM membership_delivery_history h JOIN membership_applications a ON a.id=h.application_id
    LEFT JOIN people p ON p.id=a.person_id
    ORDER BY h.sent_at DESC,h.id DESC LIMIT 100`)
@@ -186,7 +186,8 @@ async function listPortalApplications(pool,offset,before=null){
   email:row.recipient,kind:row.kind,sentAt:row.sent_at,
   canResend:row.kind==='verify'?row.status==='unverified':
    row.kind==='acknowledge'?row.status==='pending':
-   row.kind==='activate'?row.status==='approved'&&!row.activated:row.kind==='onboarding'&&row.status==='approved'
+   row.kind==='activate'?row.status==='approved'&&row.person_active&&row.person_email===row.email&&!row.activated:
+   row.kind==='onboarding'&&row.status==='approved'&&row.person_active&&row.person_email===row.email
  }));
  return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,emailHistory,
   nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?mapApplication(rows[PAGE_SIZE-1]).id:null};
@@ -197,7 +198,7 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
  if(!UUID.test(id)||!kinds.includes(kind))throw problem('Invalid email resend request.');
  return adminWrite(user,async db=>{
   const {rows:[item]}=await db.query(`SELECT a.email,a.status,a.verify_expires_at,a.person_id,
-    p.password_hash IS NOT NULL AS activated
+    p.is_active AS person_active,p.email_address AS person_email,p.password_hash IS NOT NULL AS activated
    FROM membership_applications a LEFT JOIN people p ON p.id=a.person_id
    WHERE a.id=$1 FOR UPDATE OF a`,[id]);
   if(!item)throw problem('This application is no longer available.',404);
@@ -205,15 +206,20 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
    kind==='acknowledge'?item.status==='pending':
    kind==='activate'?item.status==='approved'&&!item.activated:item.status==='approved';
   if(!allowed)throw problem('This email can no longer be resent for this application.',409);
-  const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until FROM membership_delivery
+  if((kind==='activate'||kind==='onboarding')&&(!item.person_active||item.person_email!==item.email))
+   throw problem('The member account is inactive or no longer uses this email address.',409);
+  const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until,attempts FROM membership_delivery
    WHERE application_id=$1 AND kind=$2 FOR UPDATE`,[id,kind]);
   if(!delivery)throw problem('There is no email delivery to resend.',409);
   if(delivery.claimed_until&&new Date(delivery.claimed_until)>new Date())throw problem('This email is already being processed.',409);
   const {rows:[recent]}=await db.query(`SELECT sent_at FROM membership_delivery_history
    WHERE application_id=$1 AND kind=$2 ORDER BY sent_at DESC LIMIT 1`,[id,kind]);
-  const lastAttempt=recent?.sent_at||delivery.failed_at;
+  const lastAttempt=[recent?.sent_at,delivery.failed_at].filter(Boolean)
+   .sort((a,b)=>new Date(b)-new Date(a))[0];
   if(lastAttempt&&Date.now()-new Date(lastAttempt).getTime()<5*60_000)
    throw problem('This email was sent or attempted recently. Try again in five minutes.',429);
+  if(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)
+   throw problem('This email is still being retried automatically. Check back after delivery completes.',409);
   if(kind==='verify')await db.query(`UPDATE membership_applications SET verify_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,[id]);
   if(kind==='activate')await db.query(`UPDATE people SET activation_hash=$2,activation_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,
    [item.person_id,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
