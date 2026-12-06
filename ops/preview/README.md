@@ -25,45 +25,28 @@ The installer adds only the `acl` package when needed, creates a dedicated unpri
 
 ## DNS setup (one time)
 
-The preview system needs one wildcard record, not a DNS record for each PR. Wix publishes an account-level [Domain DNS API](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/introduction.md) that can add and remove DNS records. Its [`updateDnsZone` method](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/update-dns-zone.md) accepts a generic `hostName` string (up to 256 characters) and writes records to Google Cloud DNS. Wix's API documentation does not explicitly state that wildcard names are accepted, but it does not document a wildcard restriction; [Google Cloud DNS supports wildcard records for all record types except `NS`](https://cloud.google.com/dns/docs/records-overview#supported_dns_record_types). This is strong support for using a wildcard through the API, but the API has not been tested against this account because doing so would change DNS.
+**Wix rejects wildcard hostnames through its DNS API.** The account-level [`updateDnsZone` method](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/update-dns-zone.md) returned `DOMAIN_HOSTNAME_INVALID` when the wildcard A record was tested. The earlier recommendation to add `*.preview.themoralcoalition.org` directly in Wix is not valid and must not be used.
 
-The API is available for domains registered through Wix or connected to Wix by nameservers; it is not available for domains connected by pointing ([Wix API requirements](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/introduction.md), [Wix DNS guidance](https://support.wix.com/en/article/managing-dns-records-in-your-wix-account)). Check that `themoralcoalition.org` is in the supported category before proceeding.
+The simplest no-monthly-cost option found is to delegate only `preview.themoralcoalition.org` to [deSEC's free DNS hosting](https://desec.io/), leaving the root domain, website, email records, and `portal-origin` record in Wix. deSEC explicitly supports independently managed zones, wildcard record names, and hyphens in record names ([zone API](https://desec.readthedocs.io/en/latest/dns/domains.html), [RRset API and name syntax](https://desec.readthedocs.io/en/latest/dns/rrsets.html)). Hurricane Electric also offers free DNS hosting and documents creating a domain or subdomain zone, but its service is described as an open beta with account eligibility requirements; deSEC's public documentation is clearer for this use case ([HE DNS](https://dns.he.net/), [HE DNS docs](https://dns.he.net/docs.html)).
 
-Create a Wix account-level API key with the `Manage Domains` scope ([API-key guide](https://dev.wix.com/docs/api-reference/articles/authentication/api-keys/generate-an-api-key.md)), set `WIX_ACCOUNT_ID` and `WIX_API_KEY` in your shell, and inspect the existing zone first:
+### One-time setup
 
-```sh
-curl --fail --silent --show-error \
-  -H "wix-account-id: $WIX_ACCOUNT_ID" \
-  -H "Authorization: $WIX_API_KEY" \
-  "https://www.wixapis.com/domains/v1/dns-zones/themoralcoalition.org" |
-  jq '.dnsZone.records[] | select(.hostName == "*.preview.themoralcoalition.org")'
-```
+These are instructions only. No DNS records have been changed. The Wix API supports `NS` records, so the delegation can be made without moving the whole domain:
 
-If that returns no record, add the wildcard A record. If one already exists, confirm its type and value instead of adding or replacing it blindly:
+1. Create a deSEC account and add the zone `preview.themoralcoalition.org`. Use the nameservers returned for that zone (the API examples show `ns1.desec.io` and `ns2.desec.org`; confirm the assigned values in the zone status).
+2. Inspect the existing Wix DNS zone. Add an `NS` record at `preview.themoralcoalition.org` whose values are exactly the deSEC nameservers. If an `NS` record already exists, preserve any required values and follow Wix's replace-the-full-record semantics; do not overwrite unrelated records. Wix's [`updateDnsZone` API](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/update-dns-zone.md) documents `NS` as a supported record type.
+3. In the deSEC `preview.themoralcoalition.org` zone, add `* A 150.136.178.194`. deSEC explicitly permits `*` as the first subname component and supports hyphens, so existing URLs such as `pr-109.preview.themoralcoalition.org` remain unchanged.
+4. Wait for delegation to propagate and verify both `pr-109.preview.themoralcoalition.org` resolving to `150.136.178.194` and deSEC reporting the zone as delegated. Caddy then obtains HTTPS certificates automatically. Revoke any temporary Wix API key after creating the delegation; no DNS credential is needed in GitHub Actions or on Oracle.
 
-```text
-*.preview.themoralcoalition.org  A  150.136.178.194
-```
+This adds authority only for the `preview` child zone. It does not change the root zone or existing records outside that subtree. deSEC supports DNSSEC; the zone's delegation status reports whether it is secure. No DNS provider or Oracle changes have been made by this repository update.
 
-```sh
-curl --fail-with-body --silent --show-error \
-  -X PATCH \
-  -H "wix-account-id: $WIX_ACCOUNT_ID" \
-  -H "Authorization: $WIX_API_KEY" \
-  -H "Content-Type: application/json" \
-  --data '{"additions":[{"type":"A","hostName":"*.preview.themoralcoalition.org","ttl":300,"values":["150.136.178.194"]}],"deletions":[]}' \
-  "https://www.wixapis.com/domains/v1/dns-zones/themoralcoalition.org"
-```
+### Wix API alternatives and hostname validation
 
-This only adds the `*.preview` name and leaves the root website, email records, and `portal-origin` record unchanged. Revoke the API key after the one-time setup; no Wix credential is needed in GitHub Actions or on the Oracle host. Verify that `pr-109.preview.themoralcoalition.org` resolves to `150.136.178.194` before relying on the preview.
+Wix's API documents adding and removing individual `A`/`CNAME` records, so per-PR records are possible in principle. Automating that would require a persistent account-level DNS key in a trusted workflow, strict isolation from untrusted PR code, and reliable concurrent add/delete handling. The API schema describes `hostName` as a string but does not document its character pattern. The reported `DOMAIN_HOSTNAME_INVALID` message lists letters, numbers, periods, and underscores but omits hyphens; that wildcard request does not conclusively establish whether a hyphen-only hostname is accepted. No hyphen test or DNS write has been performed. Treat Wix hyphen support as unverified unless a separate, approved API test confirms it.
 
-The API's `updateDnsZone` endpoint also supports adding and removing individual CNAME records, but doing that for every PR would require a persistent account-level API key, trusted DNS workflows, and extra handling for concurrent updates and cleanup. A static wildcard avoids those credentials and per-PR DNS mutations.
+Delegating a child zone to Cloudflare is not a free alternative because Cloudflare documents [subdomain-zone setup as Enterprise-only](https://developers.cloudflare.com/dns/zone-setups/subdomain-setup/setup/). Moving the whole domain to Cloudflare would replace Wix DNS for the website and email and is out of scope. Services such as [`nip.io`/`sslip.io`](https://nip.io/) avoid owned-domain DNS but add a third-party hostname dependency.
 
-Delegating only `preview.themoralcoalition.org` to Cloudflare is not a suitable free option: Cloudflare documents [subdomain-zone setup as Enterprise-only](https://developers.cloudflare.com/dns/zone-setups/subdomain-setup/setup/). Moving the whole domain to Cloudflare's free primary DNS would replace Wix as the DNS provider for the entire domain, risking Wix website and email records. Services such as [`nip.io`/`sslip.io`](https://nip.io/) can provide IP-derived hostnames and HTTP-01 certificates, but they replace the owned preview domain with a third-party DNS dependency.
-
-The controller waits for each PR hostname to resolve to the Oracle server before activation. Caddy then obtains HTTPS certificates automatically. DNS is controlled by Wix for this domain and is not changed by the installer.
-
-If a preview was queued before DNS was available, the host retries activation every minute and activates it automatically once the record resolves. The GitHub build job waits up to 10 minutes; if DNS propagates later, the host still deploys the retained archive, but that run may need to be rerun to mark its check successful and trigger the PR-link comment. Once the one-time record is active, PR deployments and cleanup require no DNS changes.
+The controller waits for each PR hostname to resolve to the Oracle server before activation. If a preview is queued before DNS is available, the host retries activation every minute. The GitHub build job waits up to 10 minutes; if it times out before DNS propagates, the retained archive can still activate and the build should be rerun to refresh its check and post the PR-link comment. After the one-time child-zone delegation and wildcard record, preview deployments and cleanup require no per-PR DNS changes.
 
 ## Operations and verification
 
