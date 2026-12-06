@@ -31,14 +31,14 @@ The simplest no-monthly-cost option found is to delegate only `preview.themoralc
 
 ### One-time setup
 
-These are instructions only. No DNS records have been changed. The Wix API supports `NS` records, so the delegation can be made without moving the whole domain:
+These are instructions only; this repository does not perform DNS changes automatically. The Wix API supports `NS` records, so the delegation can be made without moving the whole domain:
 
 1. Create a deSEC account and add the zone `preview.themoralcoalition.org`. Use the nameservers returned for that zone (the API examples show `ns1.desec.io` and `ns2.desec.org`; confirm the assigned values in the zone status).
 2. Inspect the existing Wix DNS zone. Add an `NS` record at `preview.themoralcoalition.org` whose values are exactly the deSEC nameservers. If an `NS` record already exists, preserve any required values and follow Wix's replace-the-full-record semantics; do not overwrite unrelated records. Wix's [`updateDnsZone` API](https://dev.wix.com/docs/api-reference/account-level/domains/domain-dns/update-dns-zone.md) documents `NS` as a supported record type.
 3. In the deSEC `preview.themoralcoalition.org` zone, add `* A 150.136.178.194`. deSEC explicitly permits `*` as the first subname component and supports hyphens, so existing URLs such as `pr-109.preview.themoralcoalition.org` remain unchanged.
 4. Wait for delegation to propagate and verify both `pr-109.preview.themoralcoalition.org` resolving to `150.136.178.194` and deSEC reporting the zone as delegated. Caddy then obtains HTTPS certificates automatically. Revoke any temporary Wix API key after creating the delegation; no DNS credential is needed in GitHub Actions or on Oracle.
 
-This adds authority only for the `preview` child zone. It does not change the root zone or existing records outside that subtree. deSEC supports DNSSEC; the zone's delegation status reports whether it is secure. No DNS provider or Oracle changes have been made by this repository update.
+This adds authority only for the `preview` child zone. It does not change the root zone or existing records outside that subtree. deSEC supports DNSSEC; the zone's delegation status reports whether it is secure. No Wix DNS credential is needed in GitHub Actions or on Oracle.
 
 ### Wix API alternatives and hostname validation
 
