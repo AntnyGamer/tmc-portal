@@ -258,7 +258,7 @@
    dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
   updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
-   (labels[item.response] || 'Sign up by '+dateTimeString(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
+   (labels[item.response] || opportunityDeadline(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
  }
 
  async function refreshDashboard(force=false) {
@@ -427,7 +427,7 @@
    input('starts_time','Start time',startValue.slice(11),'type="time" required')+
    input('ends','End date (optional)',endValue.slice(0,10),'type="date"')+
    input('ends_time','End time (optional)',endValue.slice(11),'type="time"'):
-   input('deadline','Signup deadline',deadlineValue,'type="datetime-local" required');
+   input('deadline','Signup deadline (optional)',deadlineValue,'type="datetime-local"');
   const options=zoneOptions(timeZone,item?.starts_at || item?.deadline)+
    input('capacity','Maximum participants (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
    occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
@@ -725,11 +725,12 @@
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
+ function opportunityDeadline(deadline){return deadline?'Sign up by '+dateTimeString(deadline):'No signup deadline';}
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline, now=Date.now(), pastStart=Date.parse(time)<=now;
   const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||pastStart;
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
-  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
+  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):opportunityDeadline(time);
   const seats=review||item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responsePending=pendingEventResponses.has(item.id)?' aria-disabled="true"':'';
   const responses=closed?'':event?
@@ -1306,7 +1307,7 @@
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('Membership applications are currently unavailable.');
-  const next=data.nextCursor??data.nextOffset,now=Date.now();
+  const next=data.nextCursor,now=Date.now();
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   const unverified=data.unverified||[];
   const failedCount=unverified.filter(item=>item.verifyStatus==='Delivery failed').length;
@@ -1314,11 +1315,11 @@
   const waiting='<details class="archive-toggle hub-application-waiting">'+waitingSummary+'<div class="archive-list">'+
    (unverified.length?unverified.map(item=>unverifiedCard(item,fields,now)).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
    '</div></details>';
-  return applicationControls()+waiting+
+  return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
-   (next!=null?button('applications-next','Load more','',String(next)):'');
+   (next!=null?button('applications-next','Load more','',String(next)):'')+waiting;
  }
  function renderView() {
   content.innerHTML=renderers[view]();
@@ -1599,8 +1600,7 @@
   }
   if(code==='applications-next'&&state.admin&&view==='applications'){
    const token=revision,version=sessionVersion;
-   const parameter=data.nextCursor?'before':'offset';
-   const page=await request('portal-applications?'+parameter+'='+encodeURIComponent(value));
+   const page=await request('portal-applications?before='+encodeURIComponent(value));
    if(fresh(token,version)&&state.admin){data={...page,items:[...new Map([...data.items,...page.items].map(item=>[item.id,item])).values()]};renderView();}
    return;
   }

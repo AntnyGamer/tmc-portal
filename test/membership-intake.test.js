@@ -60,7 +60,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(intake.parseApplication({...minor,parentalPermissionAttested:true},reviewedAt).details.parentalPermissionAttested,true);
  await intake.saveApplication(pool,posted);
  await intake.saveApplication(pool,intake.parseApplication({...candidate,reason:'A duplicate must not replace the first submission.'}));
- assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
+ assert.deepEqual((await intake.listPortalApplications(pool)).items,[]);
  const {rows:[application]}=await db.query('SELECT * FROM membership_applications');
  assert.equal(application.details.reason,candidate.reason);
  const mails=[];
@@ -84,7 +84,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(rescheduled.details.reason,candidate.reason);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,1);
- let adminView=await intake.listPortalApplications(pool,0);
+ let adminView=await intake.listPortalApplications(pool);
  assert.equal(adminView.unverified.length,1);
  assert.equal(adminView.unverified[0].email,posted.email);
  assert.equal(adminView.unverified[0].verifyStatus,'Sent');
@@ -93,12 +93,12 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a queued resend is rate-limited before the worker sends it');
- assert.equal((await intake.listPortalApplications(pool,0)).unverified[0].verifyStatus,'Queued for resend');
+ assert.equal((await intake.listPortalApplications(pool)).unverified[0].verifyStatus,'Queued for resend');
  const {rows:[resentDelivery]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[application.id]);
  assert.notEqual(resentDelivery.generation,retry.generation,'a manual resend gets a fresh provider idempotency key');
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,2);
- adminView=await intake.listPortalApplications(pool,0);
+ adminView=await intake.listPortalApplications(pool);
  assert.equal(adminView.unverified[0].verifyStatus,'Sent');
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
@@ -110,10 +110,10 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
- assert.equal((await intake.listPortalApplications(pool,0)).unverified.length,0);
+ assert.equal((await intake.listPortalApplications(pool)).unverified.length,0);
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:409},'verified applications cannot receive another verification link');
- assert.equal((await intake.listPortalApplications(pool,0)).items.length,1);
+ assert.equal((await intake.listPortalApplications(pool)).items.length,1);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery WHERE kind='newsletter'")).rows[0].count,1);
  const crmCalls=[];
  const contact={id:CONTACT,info:{name:{first:posted.details.first,last:posted.details.last},
@@ -141,7 +141,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{minor}','true') WHERE id=$1",[application.id]);
  await assert.rejects(intake.decidePortalApplication(input),{status:400});
  await db.query("UPDATE membership_applications SET details=jsonb_set(details,'{parentalPermissionAttested}','true') WHERE id=$1",[application.id]);
- const pendingConsent=(await intake.listPortalApplications(pool,0)).items[0].consent;
+ const pendingConsent=(await intake.listPortalApplications(pool)).items[0].consent;
  assert.match(pendingConsent,/applicant attests parental permission/);
  assert.doesNotMatch(pendingConsent,/unverified/);
  const approval=input;
@@ -155,7 +155,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(membership.correct,true);
  assert.equal((await db.query('SELECT parental_permission_confirmed_at FROM membership_applications WHERE id=$1',[application.id])).rows[0].parental_permission_confirmed_at,null);
  assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
- assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
+ assert.deepEqual((await intake.listPortalApplications(pool)).items,[]);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','Verify your TMC membership application','TMC membership application received','Your TMC Portal activation code']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
@@ -257,7 +257,7 @@ test('expired delivery claims are not shown as currently sending',async t=>{
     '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours');
   INSERT INTO membership_delivery(application_id,kind,generation,attempts,claimed_until)
    VALUES('11111111-1111-4111-8111-111111111111','verify','22222222-2222-4222-8222-222222222222',1,NOW()-INTERVAL '2 minutes')`);
- const view=await intake.listPortalApplications({query:db.query.bind(db)},0);
+ const view=await intake.listPortalApplications({query:db.query.bind(db)});
  assert.equal(view.unverified[0].verifyStatus,'Retrying');
  assert.notEqual(view.unverified[0].verifyStatus,'Sending');
 });
@@ -285,10 +285,8 @@ test('application review keeps its place when another reviewer clears earlier ap
  const first=await (await request('')).json();
  assert.deepEqual(first.items.map(lastNumber),Array.from({length:10},(_,i)=>i+1));
  assert.equal(first.canDecide,true);
- assert.equal(first.nextOffset,10,'older clients can continue to use offsets');
  assert.equal(first.nextCursor,first.items.at(-1).id);
- const legacyPage=await (await request('?offset='+first.nextOffset)).json();
- assert.equal(lastNumber(legacyPage.items[0]),11);
+ assert.equal((await request('?offset=10')).status,400);
  assert.equal((await request('?before=bad')).status,400);
  assert.equal((await request('?before='+first.nextCursor+'&offset=1')).status,400);
  await db.query("UPDATE membership_applications SET status='blocked' WHERE id IN ($1,$2)",[first.items[0].id,first.nextCursor]);

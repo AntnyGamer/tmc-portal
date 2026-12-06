@@ -149,7 +149,7 @@ test('rules acknowledgement is per person and review is admin-only',async t=>{
  const initialRules=await req('/api/rules','volunteer');
  assert.equal(initialRules.body.url,'/member-rules');
  assert.equal(initialRules.body.acknowledged,false);
- assert.equal((await req('/api/rules/acknowledge','volunteer','POST')).status,200);
+ assert.equal((await req('/api/rules/acknowledge','volunteer','POST',{version:initialRules.body.version})).status,200);
  assert.equal((await req('/api/rules','volunteer')).body.acknowledged,true);
  assert.equal((await req('/api/rules','leader')).body.acknowledged,false);
  const review=await req('/api/rules/acknowledgments','admin');
@@ -263,7 +263,7 @@ test('migrated rules and offer images require a signed-in portal account',async 
  assert.deepEqual(await req('/API/HUB/Rules/','volunteer'),r);
  const summary=await req('/API/Rules/','volunteer');
  assert.equal(summary.status,200);assert.equal(summary.body.rules,undefined);
- await req('/api/rules/acknowledge','volunteer','POST');
+ await req('/api/rules/acknowledge','volunteer','POST',{version:summary.body.version});
  assert.equal((await req('/api/hub/rules','volunteer')).body.acknowledged,true);
  const offers=await req('/api/hub/offers','volunteer');
  assert.deepEqual(offers.body.items.map(x=>x.id),['recruitment','donation']);

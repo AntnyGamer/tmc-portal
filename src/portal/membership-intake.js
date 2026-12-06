@@ -157,15 +157,15 @@ async function verifyApplication(pool,key,token){
  });
 }
 
-async function listPortalApplications(pool,offset,before=null){
+async function listPortalApplications(pool,before=null){
  // Decisions leave the application row in place, keeping the cursor stable.
  const [{rows},unverifiedResult]=await Promise.all([
   pool.query(`SELECT a.id,a.email,a.details,a.submitted_at FROM membership_applications a
-   WHERE a.status='pending' AND ($3::uuid IS NULL OR
+   WHERE a.status='pending' AND ($2::uuid IS NULL OR
     (a.verified_at IS NULL,COALESCE(a.verified_at,'infinity'::timestamptz),a.id) > (
-     SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$3
+     SELECT verified_at IS NULL,COALESCE(verified_at,'infinity'::timestamptz),id FROM membership_applications WHERE id=$2
     ))
-   ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1 OFFSET $2`,[PAGE_SIZE+1,offset,before]),
+   ORDER BY a.verified_at NULLS LAST,a.id LIMIT $1`,[PAGE_SIZE+1,before]),
   pool.query(`SELECT a.id,a.email,a.details,a.submitted_at,a.verify_expires_at,d.sent_at AS verify_current_sent_at,
     COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error,d.attempts AS verify_attempts,d.claimed_until AS verify_claimed_until
@@ -189,7 +189,7 @@ async function listPortalApplications(pool,offset,before=null){
   verifyError:row.verify_error||null
  }));
  return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,
-  nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?rows[PAGE_SIZE-1].id:null};
+  nextCursor:more?rows[PAGE_SIZE-1].id:null};
 }
 
 async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordActivity}){
@@ -316,11 +316,10 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  const admin=[session,requireMember,requireAdmin];
  app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
   const {review}=config();
-  if(!review)return res.json({configured:false,canDecide:false,items:[],nextOffset:null});
-  const offset=req.query.offset??'0',before=req.query.before??null;
-  if(typeof offset!=='string'||!/^\d{1,6}$/.test(offset)||
-   (before!==null&&(typeof before!=='string'||!UUID.test(before)||req.query.offset!==undefined)))throw problem('Invalid application page.');
-  res.json({configured:true,canDecide:true,...await listPortalApplications(pool,Number(offset),before)});
+  if(!review)return res.json({configured:false,canDecide:false,items:[],nextCursor:null});
+  const before=req.query.before??null;
+  if(req.query.offset!==undefined||(before!==null&&(typeof before!=='string'||!UUID.test(before))))throw problem('Invalid application page.');
+  res.json({configured:true,canDecide:true,...await listPortalApplications(pool,before)});
  });
  app.post('/api/hub/portal-applications/:id',...admin,async(req,res)=>{
   const {review}=config();

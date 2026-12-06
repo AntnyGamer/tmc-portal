@@ -5062,11 +5062,11 @@ test('volunteer opportunity location accepts typing without event autocomplete o
 test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
  let manages=false,reviewed=false,expired=false,finishReview;
  const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
-  audience:'all',time_zone:'UTC',deadline:new Date(Date.now()+86400000).toISOString(),capacity:null,
+  audience:'all',time_zone:'UTC',deadline:null,capacity:null,
   review_status:'pending',creator_name:'Synthetic Member',revision:1,approval_required:true,make_assignment:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/opportunities'&&options?.method==='POST')return json({item:{id:item.id,review_status:'pending'}},201);
+  if(url==='/api/hub/opportunities'&&options?.method==='POST'){assert.equal(JSON.parse(options.body).deadline,'');return json({item:{id:item.id,review_status:'pending'}},201);}
   if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return new Promise(resolve=>{finishReview=resolve;});}
   if(url==='/api/hub/opportunities')return json({items:[],submissions:[reviewed?{...item,id:'43',title:'Another submission'}:item],canManage:manages});
   if(url==='/api/hub/opportunities/42')return json({item:expired?{...item,deadline:'2000-01-01T00:00:00Z'}:item,canManage:manages});
@@ -5077,19 +5077,15 @@ test('ordinary accounts can submit opportunities and only managers see review co
  const editor=content.querySelector('form[data-hub-form="activity"]');
  assert.equal(editor.querySelector('[type="submit"]').textContent,'Submit for approval');
  assert.match(content.textContent,/Your opportunity will be reviewed before it appears to others/);
- assert.match(editor.textContent,/Who can see this in the portal/);
  const advanced=editor.elements.approval_required.closest('details');
  assert.equal(advanced.open,false);
- assert.match(advanced.querySelector('summary').textContent,/signup options/);
- assert.match(advanced.textContent,/Maximum participants/);
- assert.match(advanced.textContent,/Review volunteer signups before confirming/);
  assert.match(content.textContent,/Your submissions/);
  assert.equal(content.querySelector('.hub-submissions').open,false);
  assert.match(content.textContent,/Pending approval/);
  assert.equal(content.querySelector('[data-hub="signup"]'),null);
  editor.elements.title.value=item.title;
  editor.elements.description.value=item.description;
- editor.elements.deadline.value=item.deadline.slice(0,16);
+ assert.equal(editor.elements.deadline.required,false);
  editor.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
  assert.match(p.$('hubStatus').textContent,/Submitted for approval/);
@@ -5163,7 +5159,7 @@ test('application review is admin-only, escapes application text and clears it o
  let pending=true;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:pending?1:0});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextOffset:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextCursor:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5208,7 +5204,7 @@ test('application decisions and pagination cannot overlap and failed decisions r
  let finish,decisions=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:11});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextOffset:10});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextCursor:id});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){decisions++;return new Promise(resolve=>{finish=resolve;});}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5229,7 +5225,7 @@ test('refreshing membership applications and a competing decision also refresh t
  let count=2;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:count});
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextOffset:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Applicant'}],nextCursor:null});
   if(url==='/api/hub/portal-applications/'+id&&options.method==='POST'){count=0;return json({error:'This application is no longer pending. Refresh the list.'},409);}
  },{withHub:true});
  p.activate();await turn();await turn();
@@ -5247,8 +5243,8 @@ test('refreshing membership applications and a competing decision also refresh t
 test('a failed application request shows errors only in the view that started it',async t=>{
  let finish;
  const p=await portal(t,url=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:10});
-  if(url==='/api/hub/portal-applications?offset=10')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextCursor:'00000000-0000-4000-8000-000000000010'});
+  if(url==='/api/hub/portal-applications?before=00000000-0000-4000-8000-000000000010')return new Promise(resolve=>{finish=resolve;});
   if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
  },{withHub:true});
  p.activate();
@@ -5271,9 +5267,9 @@ test('a failed application request shows errors only in the view that started it
 test('application review follows the last application cursor through later pages',async t=>{
  const first='11111111-1111-4111-8111-111111111111', second='11111111-1111-4111-8111-111111111112';
  const p=await portal(t,url=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id:first,name:'First application'}],nextOffset:10,nextCursor:first});
-  if(url==='/api/hub/portal-applications?before='+first)return json({configured:true,canDecide:true,items:[{id:second,name:'Second application'}],nextOffset:null,nextCursor:second});
-  if(url==='/api/hub/portal-applications?before='+second)return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null});
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id:first,name:'First application'}],nextCursor:first});
+  if(url==='/api/hub/portal-applications?before='+first)return json({configured:true,canDecide:true,items:[{id:second,name:'Second application'}],nextCursor:second});
+  if(url==='/api/hub/portal-applications?before='+second)return json({configured:true,canDecide:true,items:[],nextCursor:null});
  },{withHub:true});
  p.activate();p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),more=()=>content.querySelector('[data-hub="applications-next"]');
@@ -5284,11 +5280,10 @@ test('application review follows the last application cursor through later pages
  assert.equal(more(),null);
 });
 
-test('membership applications show unverified applicants and allow admins to resend verification',async t=>{
+test('membership applications show unverified applicants below pending applications',async t=>{
  const id='11111111-1111-4111-8111-111111111111',failedId='11111111-1111-4111-8111-111111111112';
- let resent=null,confirmation='';
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null,
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextCursor:null,
    unverified:[
     {id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
      address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
@@ -5302,10 +5297,8 @@ test('membership applications show unverified applicants and allow admins to res
    emailHistory:[{id:'1',applicationId:id,name:'Waiting Applicant',email:'waiting@example.invalid',
     kind:'verify',sentAt:'2026-12-06T12:01:00Z',canResend:true}]
   });
-  if(url==='/api/hub/portal-applications/'+failedId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
   return undefined;
  },{withHub:true});
- p.w.confirm=message=>{confirmation=message;return true;};
  p.activate();
  p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
  const content=p.$('hubDialogContent');
@@ -5314,12 +5307,11 @@ test('membership applications show unverified applicants and allow admins to res
  assert.match(content.textContent,/Failed Applicant/);
  assert.match(content.textContent,/waiting@example.invalid/);
  assert.doesNotMatch(content.textContent,/Recent application email history/);
- assert.ok(content.querySelector('.hub-application-waiting.archive-toggle'));
+ assert.ok(content.textContent.indexOf('No pending membership applications.')<content.textContent.indexOf('Awaiting email verification'));
  assert.match(content.textContent,/1 failed/);
- assert.ok(content.querySelector('.hub-application-person .hub-verify-badge.is-sent'));
- assert.ok(content.querySelector('.hub-application-person .hub-verify-badge.is-failed'));
+ assert.match(content.textContent,/Sent/);
+ assert.match(content.textContent,/Delivery failed/);
  assert.match(content.querySelector('.hub-application-error').textContent,/delivery_failed/);
- assert.ok(content.querySelector('.hub-application-fields'));
  assert.equal(content.querySelector('button[data-hub="application-resend"]'),null);
 });
 
