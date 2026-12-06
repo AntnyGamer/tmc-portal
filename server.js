@@ -1382,21 +1382,11 @@ app.post('/api/email-preferences/skip',session,requireMember,async(req,res)=>{
 });
 app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{try{
  const enabled=req.body?.enabled,announcementsEnabled=req.body?.announcementsEnabled;
- let inactivityEnabled=req.body?.inactivityEnabled;
- if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean'||(inactivityEnabled!==undefined&&typeof inactivityEnabled!=='boolean'))
+ const inactivityEnabled=req.body?.inactivityEnabled;
+ if(typeof enabled!=='boolean'||typeof announcementsEnabled!=='boolean'||typeof inactivityEnabled!=='boolean')
   return res.status(400).json({error:'Choose which email alerts you want.'});
- // Old cached clients do not know about inactivity reminders. Preserve the
- // existing consent (including a pending opt-in) instead of silently clearing it.
- const current=(await pool.query('SELECT email_address,email_pending,email_inactivity_enabled,email_pending_inactivity FROM people WHERE id=$1',[req.user.personId])).rows[0]||{};
+ const current=(await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId])).rows[0]||{};
  const address=emailAddress(req.body?.email);
- if(inactivityEnabled===undefined){
-  if(!enabled&&!announcementsEnabled&&(current.email_inactivity_enabled||(current.email_pending&&current.email_pending_inactivity))){
-   await pool.query(`UPDATE people SET email_enabled=FALSE,email_enabled_at=NULL,email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,
-    email_pending_tasks=FALSE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1`,[req.user.personId]);
-   return res.json({ok:true,enabled:false,announcementsEnabled:false,inactivityEnabled:Boolean(current.email_inactivity_enabled)});
-  }
-  inactivityEnabled=Boolean(current.email_pending&&current.email_pending===address?current.email_pending_inactivity:current.email_inactivity_enabled);
- }
  const disabled=!enabled&&!announcementsEnabled&&!inactivityEnabled;
  if(!disabled&&!emailAvailable())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
  if(!disabled&&!address)return res.status(400).json({error:'Enter a valid email address.'});
