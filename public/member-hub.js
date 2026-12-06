@@ -1570,7 +1570,8 @@
   if(code==='application-resend'&&state.admin&&view==='applications'){
    const person=(data?.unverified||[]).find(item=>item.id===id)|| (data?.emailHistory||[]).find(item=>item.applicationId===id);
    if(!person||!['verify','acknowledge','activate','onboarding'].includes(value))return;
-   if(!window.confirm('Resend the '+({verify:'email verification',acknowledge:'application received',activate:'account activation',onboarding:'getting started'}[value]||'')+' email to '+person.email+'?'))return;
+   const verb=value==='verify'&&!person.verifySentAt&&!person.verifyFailed&&!person.applicationId?'Send':'Resend';
+   if(!window.confirm(verb+' the '+({verify:'verification',acknowledge:'application received',activate:'account activation',onboarding:'getting started'}[value]||'')+' email to '+person.email+'?'))return;
    const token=revision,version=sessionVersion;
    await request('portal-applications/'+id+'/resend','POST',{kind:value});
    if(fresh(token,version)&&state.admin){
