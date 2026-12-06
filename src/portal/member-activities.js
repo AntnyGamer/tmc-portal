@@ -85,8 +85,13 @@ const schema = `
   read_at TIMESTAMPTZ,
   UNIQUE(person_id,kind,target_id,reason)
  );
- ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
- ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
+ DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
+   AND pg_get_constraintdef(oid) NOT LIKE '%integration%') THEN
+   ALTER TABLE hub_notices DROP CONSTRAINT hub_notices_kind_check;
+   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
+  END IF;
+ END $$;
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
 `;
