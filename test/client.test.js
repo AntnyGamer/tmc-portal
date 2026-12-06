@@ -5363,7 +5363,7 @@ test('roster email dropdown sends an applicable email and disables automatic ret
  assert.equal(select.options[2].disabled,true);
  select.value='activate';
  content.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
- assert.match(confirmation,/Account activation email to member@example\.invalid/);
+ assert.match(confirmation,/account activation email to member@example\.invalid/);
  assert.deepEqual(resent,{kind:'activate'});
  assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+applicationId+'/resend'&&request.options.method==='POST'));
 });
