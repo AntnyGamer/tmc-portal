@@ -288,6 +288,27 @@ test('application review keeps its place when another reviewer clears earlier ap
  assert.equal(last.nextCursor,null);
 });
 
+test('application email history backfills the latest known sent message idempotently',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
+  ${intake.schema}
+  INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+   VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
+    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours')`);
+ await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,sent_at)
+  VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',crypto.randomUUID()]);
+ await db.exec(intake.schema);
+ const pool={query:db.query.bind(db)};
+ let view=await intake.listPortalApplications(pool,0);
+ assert.equal(view.emailHistory.length,1);
+ assert.equal(view.emailHistory[0].email,'applicant@example.invalid');
+ assert.equal(view.emailHistory[0].name,'Applicant Example');
+ await db.exec(intake.schema);
+ view=await intake.listPortalApplications(pool,0);
+ assert.equal(view.emailHistory.length,1,'schema initialization does not duplicate the backfilled delivery');
+});
+
 test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
  const calls=[];
  const pool={query:async(sql,values)=>calls.push(['cache',values])};
