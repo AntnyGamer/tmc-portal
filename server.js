@@ -761,7 +761,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const admin=req.user.level==='admin';
  const personId=req.query.person===undefined?null:safeId(req.query.person);
  if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,email_inactivity_enabled,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,inactivity_attempted_at,inactivity_manual_attempted_at,portal_last_visit_at,email_pending,email_verify_expires,(password_hash IS NOT NULL) AS has_password':''}
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_onboarding\' AND l.detail=people.id::text || \':\' || people.email_address) AS onboarding_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text || \':\' || people.email_address) AS activation_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text || \':\' || people.email_address AND l.created_at>NOW()-INTERVAL \'5 minutes\') AS activation_recent':''}
   FROM people ${personId?'WHERE id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`,personId?[personId]:[]);
  if(!admin)return res.json({items:rows});
  const applicationFilter=personId?' AND a.person_id=$1::bigint':'';
@@ -806,11 +806,18 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    row.email=row.email_address;
    if(row.is_active){
     const options=row.emailOptions??=[];
-    for(const kind of ['activate','onboarding'])if((kind!=='activate'||!row.has_password)&&!options.some(o=>o.kind===kind))options.push({kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:false,disabled:false,reason:''});
+    for(const kind of ['activate','onboarding']){
+     if(kind==='activate'&&row.has_password)continue;
+     const existing=options.find(o=>o.kind===kind);
+     if(existing&&kind==='activate')continue;
+     const reason=kind==='activate'&&row.activation_recent?'Try again in five minutes':existing&&['Already sending','Automatic retry in progress'].includes(existing.reason)?existing.reason:'';
+     const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||(kind==='activate'?row.activation_sent:row.onboarding_sent)),disabled:Boolean(reason),reason};
+     if(existing)Object.assign(existing,option,{deliveryFailed:false});else options.push(option);
+    }
    }
    (row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
   }
-  delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_for_visit;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
+  delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.activation_sent;delete row.activation_recent;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
@@ -827,13 +834,18 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
  const result=await adminWrite(req.user,async db=>{
   const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash FROM people WHERE id=$1 AND is_active AND email_address IS NOT NULL FOR UPDATE',[id]);
   if(!item||(kind==='activate'&&item.password_hash))return null;
-  if(kind==='activate')await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
-  return item;
+  const detail=id+':'+item.email_address;
+  if(kind==='activate'){
+   const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[detail]);
+   if(recent)return {status:429,body:{error:'Try again in five minutes.'}};
+   await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
+  }
+  await sendEmail({to:item.email_address,...applicationEmail({kind,person_id:id,portal_type:item.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:'tmc-manual-membership-'+crypto.randomUUID()});
+  await recordActivity(db,req.user,'manual_membership_'+kind,item.name,detail);
+  return {status:200,body:{ok:true}};
  });
  if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
- await sendEmail({to:result.email_address,...applicationEmail({kind,person_id:id,portal_type:result.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:'tmc-manual-membership-'+crypto.randomUUID()});
- await recordActivity(pool,req.user,'membership_email_resent',kind+' email · '+result.name);
- res.json({ok:true});
+ res.status(result.status).json(result.body);
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
