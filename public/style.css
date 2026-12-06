@@ -632,6 +632,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px;margin-top:10px}
 .hub-roster-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
 .hub-roster-search-group{display:flex;align-items:center;gap:12px;flex:1 1 0;min-width:0}
+.hub-roster-search-group>.resources-toolbar,.hub-roster-search-group>[data-roster-count]{align-self:center}
+.hub-roster-search-group>.resources-toolbar select{min-height:44px}
+.hub-roster-search-group>[data-roster-count]{line-height:1.4}
 .hub-roster-toolbar>[data-hub=roster-add]{margin-inline-start:auto}
 .hub-roster-toolbar p{margin:0;font-size:13px;flex:none;white-space:nowrap}
 .hub-roster-search{display:flex;align-items:center;position:relative;flex:1 1 230px;max-width:420px;min-width:0}
@@ -643,6 +646,14 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-heading>span:last-child{text-align:right}
 .hub-roster-group:not([hidden])~.hub-roster-group:not([hidden]){border-top:1px solid var(--portal-line)}
 .hub-roster-meta{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0}
+.hub-roster-email{display:flex;align-items:center;gap:6px;min-width:0}
+.hub-roster-email select{max-width:190px;min-width:0;min-height:38px;padding:6px 8px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-bg);color:var(--portal-text);font:inherit;font-size:12px}
+.hub-roster-email button{min-height:38px;white-space:nowrap}
+.hub-application-waiting{margin:0 0 12px}
+.hub-application-waiting>summary{padding-block:12px}
+.hub-application-waiting>.archive-list{margin:0 0 12px}
+.hub-application-waiting .hub-application-person{margin:8px 0;border:0;border-bottom:1px solid var(--portal-line);border-radius:0;padding:8px 0}
+.hub-application-waiting .hub-application-person:last-child{border-bottom:0}
 .hub-roster-meta>.icon-control{flex:none;min-width:40px;min-height:40px}
 .hub-roster-group:has(.hub-roster-meta>.icon-control) .hub-roster-heading>span:last-child{padding-inline-end:52px}
 .hub-roster-list ul{list-style:none;margin:0;padding:0}
@@ -659,8 +670,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-empty{margin:0;padding:20px;text-align:center}
 @media(max-width:550px){
  .hub-roster-toolbar{gap:9px}
- .hub-roster-search-group{flex-basis:100%;gap:9px}
- .hub-roster-search{max-width:none;flex-basis:0}
+ .hub-roster-search-group{flex-basis:100%;gap:9px;flex-wrap:wrap}
+ .hub-roster-search{max-width:none;flex:1 1 100%}
+ .hub-roster-search-group>.resources-toolbar{display:flex;flex:1 1 auto;justify-content:flex-start}
+ .hub-roster-search-group>[data-roster-count]{margin-inline-start:auto}
+ .hub-roster-email{flex-wrap:wrap}
+ .hub-roster-email select{max-width:100%}
  .hub-roster-heading{display:block;padding:9px 12px}
  .hub-roster-heading>span:last-child{display:none}
  .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
@@ -1012,7 +1027,14 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 @media(max-width:690px){
  .tour-resume{bottom:calc(77px + env(safe-area-inset-bottom,0px))}
 }
-.admin-member-dashboard{width:min(94vw,670px);max-height:calc(100dvh - 24px)}
+.admin-member-dashboard{width:min(96vw,960px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}
+.admin-member-dashboard #adminMemberBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;align-items:start}
+.admin-member-dashboard #adminMemberBody>.admin-member-details{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin:8px 0}
+.admin-member-dashboard #adminMemberBody>section{min-width:0;margin:0}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]{border-top:1px solid var(--surface-edge);padding-top:8px}
+.admin-member-dashboard .admin-assignment-list{max-height:230px;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
+.admin-member-dashboard .admin-contribution-list{max-height:180px;overflow:auto;overscroll-behavior:contain}
+.admin-member-dashboard .admin-member-actions{position:sticky;bottom:-22px;background:var(--portal-surface,#fff);padding:10px 0 0}
 .admin-member-dashboard h2{overflow-wrap:anywhere}
 .admin-member-dashboard h3{margin:14px 0 8px;font-size:15px}
 .admin-member-dashboard h3 span{margin-inline-start:4px;font-weight:500}
@@ -1030,7 +1052,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme=dark] :is(.ios-install-guide li,.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li){border-color:#4b3e54}
 :root[data-theme=dark] .install-promo{background:var(--portal-soft,#312639);border-color:var(--portal-line,#52445c)}
 :root[data-theme=dark] .tour-target{outline-color:#efafff!important}
+@media(max-width:700px){
+ .admin-member-dashboard #adminMemberBody{grid-template-columns:minmax(0,1fr)}
+ .admin-member-dashboard #adminMemberBody>.admin-member-details{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media(max-width:440px){
+ .admin-member-dashboard #adminMemberBody>.admin-member-details{grid-template-columns:minmax(0,1fr)}
  .ios-install-guide li{grid-template-columns:minmax(96px,.8fr) minmax(0,1fr);gap:9px}
  .safari-address{padding-inline:4px;font-size:10px}
  .safari-sheet strong{font-size:10px}
