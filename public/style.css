@@ -650,6 +650,11 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-email{display:flex;align-items:center;gap:6px;min-width:0}
 .hub-roster-email select{max-width:190px;min-width:0;min-height:38px;padding:6px 8px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-bg);color:var(--portal-text);font:inherit;font-size:12px}
 .hub-roster-email button{min-height:38px;white-space:nowrap}
+.hub-roster-applicant{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--portal-line)}
+.hub-roster-applicant:last-child{border-bottom:0}
+.hub-roster-applicant-identity{display:grid;gap:3px;min-width:0}
+.hub-roster-applicant-identity strong{font-size:14px}
+.hub-roster-applicant-identity span{font-size:12px;color:var(--portal-muted);overflow-wrap:anywhere}
 .hub-application-waiting{margin:0 0 12px}
 .hub-application-waiting>summary{padding-block:12px}
 .hub-application-waiting>.archive-list{margin:0 0 12px}
@@ -676,7 +681,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-search-group>.resources-toolbar{display:flex;flex:1 1 auto;justify-content:flex-start}
  .hub-roster-search-group>[data-roster-count]{margin-inline-start:auto}
  .hub-roster-email{flex-wrap:wrap}
- .hub-roster-email select{max-width:100%}
+ .hub-roster-email select{max-width:100%;flex:1 1 150px}
+ .hub-roster-applicant{align-items:flex-start;flex-direction:column}
+ .hub-roster-applicant .hub-roster-email{width:100%}
  .hub-roster-heading{display:block;padding:9px 12px}
  .hub-roster-heading>span:last-child{display:none}
  .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
