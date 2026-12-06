@@ -5284,6 +5284,37 @@ test('application review follows the last application cursor through later pages
  assert.equal(more(),null);
 });
 
+test('membership applications show unverified applicants and allow admins to resend verification',async t=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ let resent=null;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextOffset:null,nextCursor:null,
+   unverified:[{id,name:'Waiting Applicant',email:'waiting@example.invalid',phone:'+15555550100',birthdate:'2000-01-01',
+    address:'South Jersey',reason:'I want to help.',submitted:'2026-12-06T12:00:00Z',consent:'Terms 2026',
+    subscription:'No newsletter opt-in recorded',verifyStatus:'Sent',verifySentAt:'2026-12-06T12:01:00Z',
+    verifyExpiresAt:'2026-12-07T12:01:00Z'}],
+   emailHistory:[{id:'1',applicationId:id,name:'Waiting Applicant',email:'waiting@example.invalid',
+    kind:'verify',sentAt:'2026-12-06T12:01:00Z',canResend:true}]
+  });
+  if(url==='/api/hub/portal-applications/'+id+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  return undefined;
+ },{withHub:true});
+ p.w.confirm=()=>true;
+ p.activate();
+ p.$('portalMore').querySelector('[data-page-link="applications"]').click();await turn();await turn();
+ const content=p.$('hubDialogContent');
+ assert.match(content.textContent,/Awaiting email verification \(1\)/);
+ assert.match(content.textContent,/Waiting Applicant/);
+ assert.match(content.textContent,/waiting@example.invalid/);
+ assert.match(content.textContent,/Recent application email history/);
+ const resend=content.querySelector('button[data-hub="application-resend"][data-value="verify"]');
+ assert.ok(resend);
+ assert.match(resend.textContent,/Resend verification email/);
+ resend.click();await turn();await turn();await turn();
+ assert.deepEqual(resent,{kind:'verify'});
+ assert.ok(p.requests.some(request=>request.url==='/api/hub/portal-applications/'+id+'/resend'&&request.options.method==='POST'));
+});
+
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
  const p=await portal(t,url=>url==='/api/hub/members/2'?json({id:'2',member_since:'2026-01-01',recognition_note:''}):url==='/api/hub/roster'?json({items:[
   {id:'1',name:'Example Leader',roles:['President'],portal_type:'leadership'},
