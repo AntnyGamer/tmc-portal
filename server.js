@@ -258,7 +258,7 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_manual_attempted_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS inactivity_manual_sent_at TIMESTAMPTZ;
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_manual_attempted_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -826,7 +826,7 @@ app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req
  });
  if(result.item){
   await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));
-  await pool.query('UPDATE people SET inactivity_manual_sent_at=NOW(),inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);
+  await pool.query('UPDATE people SET inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);
   await recordActivity(pool,req.user,'manual_inactivity_reminder',result.item.name);
  }
  res.status(result.status).json(result.body);
