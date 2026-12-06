@@ -663,12 +663,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme="dark"] .hub-verify-badge.is-sent{background:#213a2a;color:#9de0b2}
 :root[data-theme="dark"] .hub-verify-badge.is-pending{background:#47381e;color:#f5d593}
 :root[data-theme="dark"] .hub-verify-badge.is-failed{background:#49252d;color:#ffb4be}
-.hub-application-waiting{margin:0 0 16px;padding:0 16px;border:1px solid var(--portal-line);border-radius:12px;background:var(--portal-surface)}
+.hub-application-waiting{margin:16px 0 0;padding:0 16px;border:1px solid var(--portal-line);border-radius:12px;background:var(--portal-surface)}
 .hub-application-waiting>summary{width:100%;justify-content:space-between;padding-block:14px;font-size:14px;font-weight:650;color:var(--portal-text)}
 .hub-application-waiting-title{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px}
 .hub-application-waiting>.archive-list{display:grid;gap:10px;margin:0 0 16px}
 .hub-application-person{margin:0;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg);overflow:hidden}
-.hub-application-person-summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px}
+.hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;width:100%;box-sizing:border-box}
 .hub-application-person-summary::-webkit-details-marker{display:none}
 .hub-application-person[open]>.hub-application-person-summary{border-bottom:1px solid var(--portal-line)}
 .hub-application-person[open] .arrow{transform:rotate(180deg)}
@@ -711,7 +711,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-email select{max-width:100%;flex:1 1 150px}
  .hub-roster-applicant{align-items:flex-start;flex-direction:column}
  .hub-roster-applicant .hub-roster-email{width:100%}
- .hub-application-person-summary{align-items:flex-start;flex-direction:column}
+ .hub-application-person>summary.hub-application-person-summary{align-items:flex-start;flex-direction:column}
  .hub-application-person-meta{justify-content:flex-start}
  .hub-roster-heading{display:block;padding:9px 12px}
  .hub-roster-heading>span:last-child{display:none}
