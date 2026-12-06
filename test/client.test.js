@@ -457,7 +457,7 @@ test('person editor splits and recombines the full name',async t=>{
 });
 
 
-test('push notifications require an explicit click and save choices for this device',async t=>{
+test('push notifications require an explicit click and save preferences for this device',async t=>{
  let permissionRequests=0,saved=null,finishDisable,unsubscribed=0,holdStatus=false,finishStatus;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>{unsubscribed++;return true;}};
@@ -492,7 +492,8 @@ test('push notifications require an explicit click and save choices for this dev
  assert.equal(saved.tasksEnabled,true);
  assert.equal(saved.announcementsEnabled,true);
  assert.match(p.$('pushMessage').textContent,/enabled/);
- assert.equal(p.$('pushEnable').textContent,'Save choices');
+ assert.equal(p.$('pushEnable').textContent,'Save preferences');
+ assert.equal(p.$('pushDialog').open,false,'saving preferences closes the dialog');
  assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
  p.$('pushDialog').close();holdStatus=true;
  p.$('pushSettingsButton').click();await turn();await turn();
