@@ -12,7 +12,7 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.9f5e40c547fe.css">
+ <link rel="stylesheet" href="/assets/style.98cfd27b5d52.css">
  <script defer src="/assets/app.c41249d8ca71.js"></script>
  <script defer src="/content-features.js?v=58895f0be831"></script>
  <script defer src="/member-hub.js?v=150caf0b9001"></script>
@@ -544,18 +544,20 @@
     <div><label for="personFirstName">First name</label><input id="personFirstName" autocomplete="given-name" maxlength="100" required></div>
     <div><label for="personLastName">Last name</label><input id="personLastName" autocomplete="family-name" maxlength="100" required></div>
    </div>
-   <label for="personPortalType">Login area</label>
-   <select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select>
+   <div class="person-editor-fields">
+    <div class="person-select-field"><label for="personPortalType">Login area</label>
+   <select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select></div>
    <div id="otherLabelFields" class="person-select-field hidden">
     <label for="personOtherLabel">Member type</label>
     <select id="personOtherLabel"><option value="member">Member</option><option value="volunteer">Volunteer</option></select>
    </div>
-   <label for="personParticipationMode">Participation</label>
+   <div class="person-select-field"><label for="personParticipationMode">Participation</label>
    <select id="personParticipationMode">
     <option value="">Not specified</option>
     <option value="in_person">In-person</option>
     <option value="remote">Remote</option>
-   </select>
+   </select></div>
+   </div>
    <details id="leadershipRoleFields" class="person-details">
     <summary>Leadership Roles <span id="personRolesSummary" class="muted">Optional</span></summary>
     <div id="personRoles" class="roles-checkboxes"></div>

@@ -27,6 +27,10 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-details[open] summary{margin-bottom:12px}
 .person-details-content{display:grid;gap:12px}
 .person-account-fields{display:contents}
+#personDialog{width:min(92vw,720px)}
+.person-editor-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.person-editor-fields>div{min-width:0}
+@media(max-width:520px){.person-editor-fields{grid-template-columns:minmax(0,1fr)}}
 .person-name-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .person-name-fields>div{min-width:0;display:flex;flex-direction:column;gap:6px}
 .person-name-fields input{min-width:0;width:100%;box-sizing:border-box}
