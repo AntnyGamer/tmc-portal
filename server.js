@@ -738,17 +738,17 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
  const {rows:applications}=await pool.query(`
-  SELECT a.id::text AS application_id,a.person_id::text,a.email,a.status,
+  SELECT a.id::text AS application_id,a.person_id::text,a.email,a.details,a.submitted_at,a.status,
    p.is_active,p.email_address,p.password_hash IS NOT NULL AS activated,
    d.kind,d.sent_at,d.failed_at,d.claimed_until,d.attempts,d.admin_resend_at,
    h.sent_at AS last_sent_at
-  FROM membership_applications a JOIN people p ON p.id=a.person_id
+  FROM membership_applications a LEFT JOIN people p ON p.id=a.person_id
   LEFT JOIN membership_delivery d ON d.application_id=a.id
   LEFT JOIN LATERAL (SELECT sent_at FROM membership_delivery_history
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
-  WHERE a.person_id IS NOT NULL
+  WHERE a.person_id IS NOT NULL OR a.status IN ('unverified','pending')
   ORDER BY a.submitted_at DESC,a.id,d.kind`);
- const emailOptions=new Map();
+ const emailOptions=new Map(),applicantOptions=new Map();
  const labels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
  for(const item of applications){
   const allowed=item.kind==='verify'?item.status==='unverified':
@@ -756,6 +756,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    item.kind==='activate'?item.status==='approved'&&!item.activated:item.kind==='onboarding'&&item.status==='approved';
   if(!allowed||!['verify','acknowledge','activate','onboarding'].includes(item.kind))continue;
   if((item.kind==='activate'||item.kind==='onboarding')&&(!item.is_active||item.email_address!==item.email))continue;
+  if(!item.person_id&&!['unverified','pending'].includes(item.status))continue;
   let reason='';
   if(item.claimed_until&&new Date(item.claimed_until)>new Date())reason='Already sending';
   else if(!item.sent_at&&!item.failed_at&&item.attempts>0)reason='Automatic retry in progress';
@@ -764,22 +765,27 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    if(last&&Date.now()-new Date(last).getTime()<300000)reason='Try again in five minutes';
   }
   const option={kind:item.kind,label:labels[item.kind],sent:Boolean(item.last_sent_at||item.sent_at),deliveryFailed:Boolean(item.failed_at),disabled:Boolean(reason),reason};
-  const current=emailOptions.get(item.person_id)||{applicationId:item.application_id,email:item.email,options:[]};
+  const key=item.person_id||'application:'+item.application_id;
+  const collection=item.person_id?emailOptions:applicantOptions;
+  const current=collection.get(key)||{applicationId:item.application_id,email:item.email,options:[]};
   if(!current.options.some(existing=>existing.kind===option.kind))current.options.push(option);
-  emailOptions.set(item.person_id,current);
+  collection.set(key,current);
  }
  for(const row of rows){
   const email=emailOptions.get(row.id);
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
  }
- const items=[],otherAccounts=[];
+ const applicants=[...applicantOptions.values()].map(item=>{
+  const application=applications.find(row=>row.application_id===item.applicationId);
+  return {...item,name:application.details.first+' '+application.details.last,status:application.status,submitted_at:application.submitted_at};
+ }); const items=[],otherAccounts=[];
  for(const row of rows){
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
   }else otherAccounts.push(row);
  }
- res.json({items,otherAccounts});
+ res.json({items,otherAccounts,applicants});
 });
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
