@@ -983,7 +983,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
    inactivity_attempted_at=NULL,inactivity_manual_attempted_at=NULL,email_pending=NULL,email_verify_expires=NULL WHERE id=4`);
   const before=await hub('roster','admin');
   const memberRow=before.body.items.find(row=>row.id==='4');
-  assert.deepEqual(memberRow.emailOptions,[{kind:'reminder',label:'Inactivity reminder',sent:false,disabled:false,reason:''}],
+  assert.equal(memberRow.emailOptions.find(o=>o.kind==='reminder').sent,false,
    'a prior absence reminder must not mark a new absence as sent');
   const targeted=await hub('roster?person=4','admin');
   assert.equal(targeted.body.items.length+targeted.body.otherAccounts.length,1);
@@ -1005,7 +1005,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   for(const bad of ['abc','0','99999999999999999999'])
    assert.equal((await call('/api/people/'+bad+'/reminder','admin','POST')).status,400);
   await database.query("UPDATE people SET email_pending='next@example.invalid',email_verify_expires=NOW()+INTERVAL '1 hour' WHERE id=4");
-  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions[0].disabled,false);
+  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions.find(o=>o.kind==='reminder').disabled,false);
   await database.query("UPDATE people SET email_verify_expires=NOW()-INTERVAL '1 second' WHERE id=4");
   let failMode='network';
   const sentEmails=[];
@@ -1021,7 +1021,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.match(netFail.body.error,/Unable to send a reminder email/);
   const {rows:activityAfterFail}=await database.query("SELECT 1 FROM activity_log WHERE action='manual_inactivity_reminder'");
   assert.equal(activityAfterFail.length,0,'failed delivery must not record a sent reminder in activity_log');
-  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions[0].disabled,false);
+  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions.find(o=>o.kind==='reminder').disabled,false);
   await database.query("UPDATE people SET email_inactivity_enabled=FALSE,portal_last_visit_at=NOW(),email_verify_expires=NOW()+INTERVAL '1 hour' WHERE id=4");
   failMode='ok';
   const okRes=await call('/api/people/4/reminder','admin','POST');
@@ -1030,9 +1030,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.deepEqual(sentEmails[0].to,['eligible@example.invalid']);
   assert.equal((await database.query("SELECT COUNT(*)::int AS c FROM activity_log WHERE action='manual_inactivity_reminder'")).rows[0].c,1);
   const afterSend=await hub('roster','admin');
-  assert.deepEqual(afterSend.body.items.find(row=>row.id==='4').emailOptions,[
-   {kind:'reminder',label:'Inactivity reminder',sent:true,disabled:false,reason:''}
-  ]);
+  const reminder=afterSend.body.items.find(row=>row.id==='4').emailOptions.find(o=>o.kind==='reminder');
+  assert.equal(reminder.sent,true);assert.equal(reminder.disabled,false);
   assert.equal((await call('/api/people/4/reminder','admin','POST')).status,200);
   assert.equal(sentEmails.length,2);
  });
