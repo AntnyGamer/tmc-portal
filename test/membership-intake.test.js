@@ -253,6 +253,21 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
 });
 
+test('expired delivery claims are not shown as currently sending',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
+  ${intake.schema}
+  INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+   VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
+    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours');
+  INSERT INTO membership_delivery(application_id,kind,generation,attempts,claimed_until)
+   VALUES('11111111-1111-4111-8111-111111111111','verify','22222222-2222-4222-8222-222222222222',1,NOW()-INTERVAL '2 minutes')`);
+ const view=await intake.listPortalApplications({query:db.query.bind(db)},0);
+ assert.equal(view.unverified[0].verifyStatus,'Retrying');
+ assert.notEqual(view.unverified[0].verifyStatus,'Sending');
+});
+
 test('application review keeps its place when another reviewer clears earlier applications',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
