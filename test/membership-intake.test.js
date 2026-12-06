@@ -151,31 +151,31 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(person.activation_hash,crypto.createHmac('sha256',KEY).update(intake.activationCode(KEY,application.id)).digest('hex'));
  assert.deepEqual((await intake.listPortalApplications(pool,0)).items,[]);
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','TMC membership application received','Your TMC Portal activation code']);
+ assert.deepEqual(mails.map(m=>m.subject),['Verify your TMC membership application','Verify your TMC membership application','TMC membership application received','Your TMC Portal activation code']);
  assert.equal(new Set(mails.map(m=>m.idempotencyKey)).size,mails.length);
- assert.ok(mails[2].text.includes(`#${person.id}`));
- assert.match(mails[1].html,/Application received/);
+ assert.ok(mails[3].text.includes(`#${person.id}`));
+ assert.match(mails[2].html,/Application received/);
  const code=intake.activationCode(KEY,application.id);
  assert.match(code,/^[0-9]{6}$/);
- assert.ok(mails[2].text.startsWith('Your one-time activation code:\n'+code+'\n\n'));
- const readableHtml=mails[2].html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ assert.ok(mails[3].text.startsWith('Your one-time activation code:\n'+code+'\n\n'));
+ const readableHtml=mails[3].html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
  assert.ok(readableHtml.includes('Your one-time activation code: '+code+' '));
- assert.ok(!mails[2].subject.includes(code),'Do not expose the code in the subject');
- assert.ok(mails[2].html.includes(`#${person.id}`));
- assert.match(mails[2].html,/>Activate your account<\/a>/);
- assert.ok(mails[2].html.includes('href="'+mails[2].text.match(/Open (https:\/\/[^\n]+)/)[1]+'"'));
- assert.match(mails[2].text,/Type your name, then choose your account/);
- assert.match(mails[2].text,/matching names/);
- assert.match(mails[2].text,/six-digit code/);
- assert.doesNotMatch(mails[2].text,/from the list|type your full name and account number/);
+ assert.ok(!mails[3].subject.includes(code),'Do not expose the code in the subject');
+ assert.ok(mails[3].html.includes(`#${person.id}`));
+ assert.match(mails[3].html,/>Activate your account<\/a>/);
+ assert.ok(mails[3].html.includes('href="'+mails[3].text.match(/Open (https:\/\/[^\n]+)/)[1]+'"'));
+ assert.match(mails[3].text,/Type your name, then choose your account/);
+ assert.match(mails[3].text,/matching names/);
+ assert.match(mails[3].text,/six-digit code/);
+ assert.doesNotMatch(mails[3].text,/from the list|type your full name and account number/);
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
  await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.equal(mails[3].subject,'Getting started with The Moral Coalition');
- assert.match(mails[3].html,/>Get started<\/a>/);
- assert.ok(mails[3].html.includes('href="'+mails[3].text.split('\n\n')[1]+'"'));
+ assert.equal(mails[4].subject,'Getting started with The Moral Coalition');
+ assert.match(mails[4].html,/>Get started<\/a>/);
+ assert.ok(mails[4].html.includes('href="'+mails[4].text.split('\n\n')[1]+'"'));
  crmCalls.length=0;
  await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
  assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
@@ -244,7 +244,7 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
 test('application review keeps its place when another reviewer clears earlier applications',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY); ${intake.schema}
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT); ${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at,verified_at)
   SELECT ('11111111-1111-4111-8111-'||lpad(n::text,12,'0'))::uuid,
    n||'@example.invalid','{"first":"Applicant","last":"Example"}','pending',NOW(),
