@@ -635,6 +635,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-toolbar>[data-hub=roster-add]{margin-inline-start:auto}
 .hub-roster-toolbar p{margin:0;font-size:13px;flex:none;white-space:nowrap}
 .hub-roster-search{display:flex;align-items:center;position:relative;flex:1 1 230px;max-width:420px;min-width:0}
+.hub-roster-toolbar select{min-height:42px;max-width:100%;padding:8px 30px 8px 10px;border:1px solid var(--portal-line);border-radius:9px;background:var(--portal-bg);color:var(--portal-text);font:inherit}
 .hub-roster-search>svg{position:absolute;inset-inline-start:12px;color:var(--portal-muted);pointer-events:none}
 #app .hub-roster-search input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:10px 40px 10px 38px;background:var(--portal-bg);color:var(--portal-text);border:1px solid var(--portal-line);border-radius:9px;font:inherit}
 .hub-roster-list{border:1px solid var(--portal-line);border-radius:12px;overflow:hidden;background:var(--portal-surface)}
