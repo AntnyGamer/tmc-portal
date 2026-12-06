@@ -42,6 +42,7 @@ const schema=`
   last_error TEXT,
   PRIMARY KEY(application_id,kind)
  );
+ ALTER TABLE membership_delivery ADD COLUMN IF NOT EXISTS admin_resend_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,(kind='contact'),kind)
   WHERE sent_at IS NULL AND failed_at IS NULL;
  CREATE TABLE IF NOT EXISTS membership_delivery_history (
@@ -213,13 +214,13 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
   if(!allowed)throw problem('This email can no longer be resent for this application.',409);
   if((kind==='activate'||kind==='onboarding')&&(!item.person_active||item.person_email!==item.email))
    throw problem('The member account is inactive or no longer uses this email address.',409);
-  const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until,attempts FROM membership_delivery
+  const {rows:[delivery]}=await db.query(`SELECT sent_at,failed_at,claimed_until,attempts,admin_resend_at FROM membership_delivery
    WHERE application_id=$1 AND kind=$2 FOR UPDATE`,[id,kind]);
   if(!delivery)throw problem('There is no email delivery to resend.',409);
   if(delivery.claimed_until&&new Date(delivery.claimed_until)>new Date())throw problem('This email is already being processed.',409);
   const {rows:[recent]}=await db.query(`SELECT sent_at FROM membership_delivery_history
    WHERE application_id=$1 AND kind=$2 ORDER BY sent_at DESC LIMIT 1`,[id,kind]);
-  const lastAttempt=[recent?.sent_at,delivery.failed_at].filter(Boolean)
+  const lastAttempt=[recent?.sent_at,delivery.failed_at,delivery.admin_resend_at].filter(Boolean)
    .sort((a,b)=>new Date(b)-new Date(a))[0];
   if(lastAttempt&&Date.now()-new Date(lastAttempt).getTime()<5*60_000)
    throw problem('This email was sent or attempted recently. Try again in five minutes.',429);
@@ -229,6 +230,7 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
   if(kind==='activate')await db.query(`UPDATE people SET activation_hash=$2,activation_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,
    [item.person_id,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
   await queue(db,id,kind,0,23*3600);
+  await db.query('UPDATE membership_delivery SET admin_resend_at=NOW() WHERE application_id=$1 AND kind=$2',[id,kind]);
   await recordActivity(db,user,'membership_email_resent',kind+' email · '+item.email);
   return {status:200,body:{ok:true}};
  });
