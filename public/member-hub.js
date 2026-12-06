@@ -1275,7 +1275,9 @@
   const emailLabels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
   const waiting=details('Awaiting email verification ('+unverified.length+')',unverified.map(item=>
    details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
-    '<p class="hub-application-field"><strong>Email verification:</strong> '+esc(item.verifySentAt?dateTimeString(item.verifySentAt):item.verifyFailed?'Delivery failed':'Not sent yet')+'</p>'+
+    '<p class="hub-application-field"><strong>Verification delivery:</strong> '+esc(item.verifyStatus)+'</p>'+
+    (item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'')+
+    (item.verifyError?'<p class="hub-application-field"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':'')+
     (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'')+
     button('application-resend',item.verifySentAt||item.verifyFailed?'Resend verification email':'Send verification email',item.id,'verify')
    )).join('')||empty('No applicants are waiting for email verification.'));
