@@ -87,6 +87,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  let adminView=await intake.listPortalApplications(pool,0);
  assert.equal(adminView.unverified.length,1);
  assert.equal(adminView.unverified[0].email,posted.email);
+ assert.equal(adminView.unverified[0].verifyStatus,'Sent');
  assert.equal(adminView.emailHistory.length,1);
  assert.equal(adminView.emailHistory[0].kind,'verify');
  assert.equal(adminView.emailHistory[0].canResend,true);
@@ -95,11 +96,13 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}});
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a queued resend is rate-limited before the worker sends it');
+ assert.equal((await intake.listPortalApplications(pool,0)).unverified[0].verifyStatus,'Queued for resend');
  const {rows:[resentDelivery]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[application.id]);
  assert.notEqual(resentDelivery.generation,retry.generation,'a manual resend gets a fresh provider idempotency key');
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  assert.equal(mails.length,2);
  adminView=await intake.listPortalApplications(pool,0);
+ assert.equal(adminView.unverified[0].verifyStatus,'Sent');
  assert.equal(adminView.emailHistory.length,2);
  await assert.rejects(intake.resendPortalApplicationEmail({id:application.id,kind:'verify',user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}}),{status:429},'a recent resend is rate-limited');
