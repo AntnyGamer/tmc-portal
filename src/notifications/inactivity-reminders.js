@@ -25,7 +25,7 @@ let processing=false;
 async function sendInactivityReminders(pool){
  if(!emailAvailable()||processing)return;
  processing=true;
- const message='It has been a week since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
+ const message='It has been a while since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
  const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
  try{
   let origin;
