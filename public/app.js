@@ -1233,7 +1233,7 @@ function openPerson(p=null,membership=null,roster=null){
  emailControls.classList.toggle('hidden',!options.length);resetPersonEmailControls();emailSelect.add(new Option('Choose an email\u2026',''));
  for(const o of options){const option=new Option(o.label+(o.deliveryFailed?' (failed)':o.sent?' (sent)':' (not sent)')+(o.reason?' \u00b7 '+o.reason:''),o.kind);option.disabled=Boolean(o.disabled);emailSelect.add(option);}
  emailSelect.onchange=()=>{emailSend.disabled=!emailSelect.value;};
- emailSend.onclick=async()=>{const o=options.find(x=>x.kind===emailSelect.value);if(!state.admin||!authenticated()||!$('personDialog').open||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;const revision=personEditorRevision,version=sessionVersion;const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;try{await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});if(current()){emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;const selected=emailSelect.selectedOptions[0];selected.disabled=true;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)')+' \u00b7 Try again in five minutes';emailSelect.value='';sentNow=true;}if(current())void window.TMCHub?.refreshRoster();}catch(e){if(current())emailStatus.textContent=e.message;}finally{if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow)emailSelect.focus({preventScroll:true});}}};
+ emailSend.onclick=async()=>{const o=options.find(x=>x.kind===emailSelect.value);if(!state.admin||!authenticated()||!$('personDialog').open||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;const revision=personEditorRevision,version=sessionVersion;const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;try{await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});if(current()){emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;const selected=emailSelect.selectedOptions[0];selected.disabled=true;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)')+' \u00b7 Try again in five minutes';emailSelect.value='';sentNow=true;setTimeout(()=>{if(!current())return;o.disabled=false;o.reason='';selected.disabled=false;selected.textContent=o.label+(o.kind==='reminder'?' (sent)':' (queued)');},300000);}if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();}catch(e){if(current())emailStatus.textContent=e.message;}finally{if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow)emailSelect.focus({preventScroll:true});}}};
  for(const id of ['issueActivation','personActiveToggle','deletePerson'])$(id).disabled=false;
  const account=$('personAccountFields'),details=$('personMembershipFields');
  for(const fields of [account,$('personAccessFields')]){
@@ -1318,8 +1318,8 @@ $('personActiveToggle').addEventListener('click',async()=>{
  button.disabled=true;
  try{
   await api('/api/people/'+encodeURIComponent(id)+'/active',{method:'PATCH',body:JSON.stringify({active})});
-  if(!current())return;
-  $('personDialog').close();
+  if(version!==sessionVersion||!state.admin||!authenticated())return;
+  if(current())$('personDialog').close();
   notice(active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
   await reload();window.TMCHub?.refreshRoster();
  }catch(error){
@@ -2867,8 +2867,8 @@ $('deletePerson').addEventListener('click',async()=>{
  button.disabled=true;
  try{
   await api('/api/people/'+encodeURIComponent(id),{method:'DELETE'});
-  if(!current())return;
-  $('personDialog').close();
+  if(version!==sessionVersion||!state.admin||!authenticated())return;
+  if(current())$('personDialog').close();
   notice('Person removed.');
   await reload();window.TMCHub?.refreshRoster();
  }catch(err){
