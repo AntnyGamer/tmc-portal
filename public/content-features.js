@@ -20,9 +20,7 @@
   const now=Date.now(),week=now+7*86400000,tasks=tasksFor(state.personId,'current');
   let overdue=0,upcoming=0;
   for(const task of tasks){
-   const date=task.due_at?task.due_at:task.due_date?task.due_date+'T23:59:59':null;
-   if(!date)continue;
-   const due=Date.parse(date);
+   const due=taskDueTimestamp(task);
    if(!Number.isFinite(due))continue;
    if(due<now)overdue++;
    else if(due<=week)upcoming++;

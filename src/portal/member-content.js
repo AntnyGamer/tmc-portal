@@ -7,6 +7,8 @@ const crypto=require('node:crypto');
 const {problem,field}=require('./member-hub-common');
 const defaultRules=require('../../content/member-rules.json');
 const defaultOffers=Object.freeze([{id:'recruitment',title:'Membership recruitment drive'},{id:'donation',title:'Fundraising promo'}]);
+const DEFAULT_OFFERS_BY_ID=new Map(defaultOffers.map(x=>[x.id,x]));
+const PNG_MAGIC=Buffer.from('89504e470d0a1a0a','hex');
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_member_content (
   scope TEXT NOT NULL,
@@ -38,7 +40,7 @@ function validateImage(value){
  if(typeof value!=='string'||value.length>Math.ceil(MAX_IMAGE/3)*4)throw problem('Choose a PNG, JPEG or WebP image up to 4 MB.');
  const bytes=Buffer.from(value,'base64');
  if(!bytes.length||bytes.length>MAX_IMAGE||bytes.toString('base64')!==value)throw problem('Invalid image.');
- const mime=bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))&&bytes.toString('ascii',12,16)==='IHDR'?'image/png':
+ const mime=bytes.length>=24&&bytes.subarray(0,8).equals(PNG_MAGIC)&&bytes.toString('ascii',12,16)==='IHDR'?'image/png':
   bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217?'image/jpeg':
   bytes.length>=16&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'image/webp':null;
  if(!mime)throw problem('Choose a PNG, JPEG or WebP image.');
@@ -112,11 +114,11 @@ function registerMemberContent(app,{pool,member,admin,changes}){
   if(!/^[a-z0-9-]{1,40}$/.test(id))throw problem('Offer not found.',404);
   const {rows:[row]}=await pool.query(`SELECT (SELECT value FROM jsonb_array_elements(body) WHERE value->>'id'=$2 LIMIT 1) AS item
     FROM portal_member_content WHERE scope=$1 AND kind='offers'`,[scope,id]);
-  const item=row?row.item:defaultOffers.find(x=>x.id===id);
+  const item=row?row.item:DEFAULT_OFFERS_BY_ID.get(id);
   if(!item)throw problem('Offer not found.',404);
   res.setHeader('Cache-Control','private, no-store');
   if(item.image)return res.type(item.mime).send(Buffer.from(item.image,'base64'));
-  if(!defaultOffers.some(x=>x.id===id))throw problem('Offer not found.',404);
+  if(!DEFAULT_OFFERS_BY_ID.has(id))throw problem('Offer not found.',404);
   res.sendFile(id+'.png',{root:path.resolve(__dirname,'../../content/offers'),cacheControl:false},error=>{if(error)next(error);});
  });
  app.patch('/api/hub/offers',...admin,express.json({limit:'6mb'}),async(req,res)=>{

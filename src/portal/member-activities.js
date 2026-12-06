@@ -135,8 +135,45 @@ function activityInput(body, kind) {
  if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
  const published = isEvent && audience === 'all' && body.published !== false;
  const tag = isEvent && body.event_tag != null && body.event_tag !== '' ? choice(body.event_tag,['tmc_hosted','outside_event','member_hosted'],'event type') : null;
- return [title, description, audience, mode, location, meetingUrl, zone, starts, ends, deadline,
-  capacity, !isEvent && body.approval_required === true, !isEvent && body.make_assignment === true, published, tag, isEvent ? eventPhoto(body.photo_data) : ''];
+ return {
+  title,
+  description,
+  audience,
+  mode,
+  location,
+  meetingUrl,
+  zone,
+  starts,
+  ends,
+  deadline,
+  capacity,
+  approvalRequired: !isEvent && body.approval_required === true,
+  makeAssignment: !isEvent && body.make_assignment === true,
+  published,
+  tag,
+  photoData: isEvent ? eventPhoto(body.photo_data) : ''
+ };
+}
+
+function activitySqlParams(values) {
+ return [
+  values.title,
+  values.description,
+  values.audience,
+  values.mode,
+  values.location,
+  values.meetingUrl,
+  values.zone,
+  values.starts,
+  values.ends,
+  values.deadline,
+  values.capacity,
+  values.approvalRequired,
+  values.makeAssignment,
+  values.published,
+  values.tag,
+  values.photoData
+ ];
 }
 
 const activeSlot = "response IN ('going','approved')";
@@ -293,7 +330,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const item = await transaction(pool, req.user, async (db, actor) => {
     const reviewStatus=canManage(actor,area)?'approved':'pending';
     if(reviewStatus==='pending'){
-     if(values[9]<=new Date())throw problem('The signup deadline must be in the future.');
+     if(values.deadline<=new Date())throw problem('The signup deadline must be in the future.');
      await db.query('SELECT pg_advisory_xact_lock(218,hashtext($1))',[actor.personId]);
      const {rows:[recent]}=await db.query(`SELECT count(*)::int AS count FROM (
       SELECT 1 FROM hub_activities WHERE kind='opportunity' AND creator_id=$1
@@ -305,14 +342,14 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
       deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,review_status)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id::text,review_status`,
-    [kind, actor.personId, ...values, reviewStatus]);
+    [kind, actor.personId, ...activitySqlParams(values), reviewStatus]);
     if(reviewStatus==='pending'){
      await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
       SELECT id,'opportunity',$1,'submission_pending' FROM people
       WHERE is_active AND password_hash IS NOT NULL AND (is_admin OR (portal_type='leadership' AND roles && $2::text[]))
       ON CONFLICT DO NOTHING`,[created.id,managerRoles.opportunities]);
     }
-    await recordActivity(db, actor, kind + '_added', values[0],reviewStatus==='pending'?'Submitted for approval':'');
+    await recordActivity(db, actor, kind + '_added', values.title,reviewStatus==='pending'?'Submitted for approval':'');
     return created;
    }, kind==='event'?area:undefined);
    res.status(201).json({item});
@@ -339,10 +376,10 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    await transaction(pool, req.user, async (db, actor) => {
     const item = await lockedEditableActivity(db, actor, id, kind);
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
-    if (kind==='event' && req.body.published===undefined && values[2]==='all') values[13]=item.published;
-    if (kind==='event' && req.body.event_tag===undefined) values[14]=item.event_tag;
-    if (req.body.photo_data===undefined || kind!=='event') values[15]=null;
-    const audience=values[2],capacity=values[10];
+    if (kind==='event' && req.body.published===undefined && values.audience==='all') values.published=item.published;
+    if (kind==='event' && req.body.event_tag===undefined) values.tag=item.event_tag;
+    if (req.body.photo_data===undefined || kind!=='event') values.photoData=null;
+    const {audience, capacity} = values;
     if (capacity !== null || audience !== 'all') {
      const {rows:[conflicts]} = await db.query(`SELECT
       ($3::int IS NOT NULL AND EXISTS (
@@ -356,22 +393,22 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
      if (conflicts.over_capacity) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
      if (conflicts.excluded) throw problem('The new audience excludes confirmed participants.', 409);
     }
-    const moved = kind === 'event' && (+item.starts_at !== +values[7] || (item.ends_at?.getTime() ?? null) !== (values[8]?.getTime() ?? null));
+    const moved = kind === 'event' && (+item.starts_at !== +values.starts || (item.ends_at?.getTime() ?? null) !== (values.ends?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
      make_assignment=$14,published=$15,event_tag=$16,photo_data=COALESCE($17,photo_data),revision=revision+1,schedule_revision=schedule_revision+$18,updated_at=NOW()
-     WHERE id=$1`, [id, ...values, moved ? 1 : 0]);
-    if (item.published && !values[13]) {
+     WHERE id=$1`, [id, ...activitySqlParams(values), moved ? 1 : 0]);
+    if (item.published && !values.published) {
      // Cancel the formerly public UID without revealing any new private details.
      await db.query(`INSERT INTO hub_calendar_withdrawals(item_id,starts_at,ends_at,withdrawn_at,revision)
       VALUES($1,$2,$3,NOW(),$4) ON CONFLICT(item_id) DO UPDATE SET starts_at=EXCLUDED.starts_at,
       ends_at=EXCLUDED.ends_at,withdrawn_at=EXCLUDED.withdrawn_at,revision=EXCLUDED.revision`,
      [id,item.starts_at,item.ends_at,item.revision+1]);
-    } else if (values[13]) {
+    } else if (values.published) {
      await db.query('DELETE FROM hub_calendar_withdrawals WHERE item_id=$1',[id]);
     }
     if (moved) await notifyParticipants(db, id, kind, 'rescheduled-' + (item.schedule_revision + 1));
-    await recordActivity(db, actor, kind + '_updated', values[0]);
+    await recordActivity(db, actor, kind + '_updated', values.title);
    }, area);
    res.json({ok:true});
   });

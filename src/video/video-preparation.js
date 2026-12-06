@@ -32,23 +32,32 @@ function extractPoster(input,poster,signal){
   '-vf','scale=480:-2','-frames:v','1','-update','1','-threads','1',poster],signal);
 }
 
+function videoDemuxerArgs(mimeType){
+ return mimeType==='video/webm'?['-f','matroska']:['-f','mov','-enable_drefs','0'];
+}
+
+async function downloadVerifiedVideo(stream,destPath,expectedSize,expectedMd5,signal,{mode,overflowMessage='Drive returned more bytes than expected.'}={}){
+ const expected=Number(expectedSize),hash=createHash('md5');
+ let bytes=0;
+ await pipeline(stream,new Transform({transform(chunk,encoding,done){
+  bytes+=chunk.length;
+  if(bytes>expected)return done(Error(overflowMessage));
+  hash.update(chunk);done(null,chunk);
+ }}),createWriteStream(destPath,mode!==undefined?{mode,flags:'wx'}:{flags:'wx'}),{signal});
+ return bytes===expected&&hash.digest('hex')===expectedMd5;
+}
+
 async function prepareVideo(source,{download,publish,workspace=os.tmpdir(),maxOutputBytes=MAX_PREVIEW_BYTES}){
  const directory=await mkdtemp(path.join(workspace,'tmc-video-'));
  const input=path.join(directory,'original'),video=path.join(directory,'playback.mp4'),poster=path.join(directory,'poster.jpg');
  const signal=AbortSignal.timeout(PREPARATION_TIMEOUT);
  try{
   const started=performance.now();
-  const stream=await download(signal),hash=createHash('md5');
-  let bytes=0;
-  await pipeline(stream,new Transform({transform(chunk,encoding,done){
-   bytes+=chunk.length;
-   if(bytes>Number(source.size))return done(Error('Drive returned more bytes than expected.'));
-   hash.update(chunk);done(null,chunk);
-  }}),createWriteStream(input,{flags:'wx'}),{signal});
-  if(bytes!==Number(source.size)||hash.digest('hex')!==source.md5Checksum)
-   throw Error('The original video changed during preparation.');
+  const stream=await download(signal);
+  const verified=await downloadVerifiedVideo(stream,input,source.size,source.md5Checksum,signal);
+  if(!verified)throw Error('The original video changed during preparation.');
   const downloaded=performance.now();
-  const inputFormat=source.mimeType==='video/webm'?['-f','matroska']:['-f','mov','-enable_drefs','0'];
+  const inputFormat=videoDemuxerArgs(source.mimeType);
   // Stop an unexpectedly large encode instead of publishing a truncated MP4
   // or letting it consume the disk needed by the rest of the portal.
   const capacity=new AbortController();
@@ -117,4 +126,4 @@ function createVideoPreparationQueue(){
  };
 }
 
-module.exports={MAX_SOURCE_BYTES,MAX_PREVIEW_BYTES,prepareVideo,createVideoPreparationQueue};
+module.exports={MAX_SOURCE_BYTES,MAX_PREVIEW_BYTES,prepareVideo,createVideoPreparationQueue,downloadVerifiedVideo,videoDemuxerArgs};

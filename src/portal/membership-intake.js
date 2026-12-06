@@ -104,6 +104,9 @@ function activationCode(key,id){
  const n=Number.parseInt(keyed(key,'membership-activation',id).slice(0,8),16);
  return String(n%1_000_000).padStart(6,'0');
 }
+function activationDigest(key,id){
+ return crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex');
+}
 
 async function queue(db,id,kind,delaySeconds=0,lifetimeSeconds=null){
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,run_at,expires_at)
@@ -186,7 +189,7 @@ async function listPortalApplications(pool,offset,before=null){
   verifyError:row.verify_error||null
  }));
  return {items:rows.slice(0,PAGE_SIZE).map(mapApplication),unverified,
-  nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?mapApplication(rows[PAGE_SIZE-1]).id:null};
+  nextOffset:more&&before===null?offset+PAGE_SIZE:null,nextCursor:more?rows[PAGE_SIZE-1].id:null};
 }
 
 async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordActivity}){
@@ -210,15 +213,13 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
   if(delivery.claimed_until&&new Date(delivery.claimed_until)>new Date())throw problem('This email is already being processed.',409);
   const {rows:[recent]}=await db.query(`SELECT sent_at FROM membership_delivery_history
    WHERE application_id=$1 AND kind=$2 ORDER BY sent_at DESC LIMIT 1`,[id,kind]);
-  const lastAttempt=[recent?.sent_at,delivery.failed_at,delivery.admin_resend_at].filter(Boolean)
-   .sort((a,b)=>new Date(b)-new Date(a))[0];
-  if(lastAttempt&&Date.now()-new Date(lastAttempt).getTime()<5*60_000)
+  if([recent?.sent_at,delivery.failed_at,delivery.admin_resend_at].some(at=>at&&Date.now()-new Date(at).getTime()<5*60_000))
    throw problem('This email was sent or attempted recently. Try again in five minutes.',429);
   if(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)
    throw problem('This email is still being retried automatically. Check back after delivery completes.',409);
   if(kind==='verify')await db.query(`UPDATE membership_applications SET verify_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,[id]);
   if(kind==='activate')await db.query(`UPDATE people SET activation_hash=$2,activation_expires_at=NOW()+INTERVAL '24 hours' WHERE id=$1`,
-   [item.person_id,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
+   [item.person_id,activationDigest(key,id)]);
   await queue(db,id,kind,0,23*3600);
   await db.query('UPDATE membership_delivery SET admin_resend_at=NOW() WHERE application_id=$1 AND kind=$2',[id,kind]);
   await recordActivity(db,user,'membership_email_resent',kind+' email · '+item.email);
@@ -240,7 +241,7 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    if(conflict.rows.length)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
    const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since)
     VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date) RETURNING id`,
-   [name,item.email,crypto.createHmac('sha256',key).update(activationCode(key,id)).digest('hex')]);
+   [name,item.email,activationDigest(key,id)]);
    personId=person.id;
    await queue(db,id,'activate',0,23*3600);
    await queue(db,id,'onboarding',3*24*3600,23*3600);
@@ -280,13 +281,15 @@ function applicationOrigin(req,res,next){
 }
 
 function verificationPage(state){
+ const eyebrow={confirm:'Email verification',done:'Verification complete',invalid:'Verification issue'}[state];
  const title={confirm:'Verify your email',done:'Email verified',invalid:'This link is invalid or expired'}[state];
  const content={
-  confirm:'<p id="verificationInstructions">Confirm your email address to send your TMC membership application for review.</p><form method="post"><input type="hidden" name="token"><button type="submit" class="button" disabled>Confirm my email</button></form><noscript><p>Enable JavaScript and reopen the link from your email.</p></noscript>',
-  done:'<p>Your application is ready for review. If approved, you’ll receive an email with instructions to activate your TMC Portal account.</p>',
-  invalid:'<p>Check the most recent message or return to the application form to request a new link.</p>'
+  confirm:'<p id="verificationInstructions">Confirm your email address to send your TMC membership application for review.</p><div class="note">After you confirm, TMC leadership will review your application and follow up by email.</div><form method="post"><input type="hidden" name="token"><button type="submit" class="button" disabled>Confirm my email</button></form><noscript><p class="note">Enable JavaScript and reopen the link from your email.</p></noscript>',
+  done:'<p>Your application is ready for review. If approved, you’ll receive an email with instructions to activate your TMC Portal account.</p><a class="button" href="https://www.themoralcoalition.org/apply">Back to the application</a>',
+  invalid:'<p>Check the most recent message or return to the application form to request a new link.</p><a class="button" href="https://www.themoralcoalition.org/apply">Request a new link</a>'
  }[state];
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · TMC</title><link rel="stylesheet" href="/verify-email.css">${state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':''}</head><body><main><h1>${title}</h1>${content}<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a></main></body></html>`;
+ const script=state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':'';
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css">${script}</head><body><main><div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1>${content}${state==='confirm'?'<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a>':''}</main></body></html>`;
 }
 
 function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,requireMember,requireAdmin,
@@ -334,4 +337,4 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
 }
 
 module.exports={APPLY,CONFIRM,schema,settings,parseApplication,saveApplication,verifyApplication,verificationToken,
- activationCode,listPortalApplications,resendPortalApplicationEmail,decidePortalApplication,registerMembershipIntake};
+ activationCode,activationDigest,listPortalApplications,resendPortalApplicationEmail,decidePortalApplication,registerMembershipIntake};

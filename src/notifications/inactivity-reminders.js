@@ -25,7 +25,10 @@ let processing=false;
 async function sendInactivityReminders(pool){
  if(!emailAvailable()||processing)return;
  processing=true;
+ const message='It has been a week since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
+ const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
  try{
+  let origin;
   for(let i=0;i<20;i++){
    const {rows:[item]}=await pool.query(`WITH next AS (
     SELECT id FROM people WHERE is_active AND password_hash IS NOT NULL
@@ -47,10 +50,9 @@ async function sendInactivityReminders(pool){
    const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL
     AND email_inactivity_enabled AND email_address=$2 AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at=$3`,[item.id,item.email_address,item.visit]);
    if(!current.rows.length)continue;
-   const portal=publicPortalOrigin()+'/';
+   origin??=publicPortalOrigin();
+   const portal=origin+'/';
    const greeting='Hi '+item.name+',';
-   const message='It has been a week since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
-   const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
    try{
     await sendEmail({to:item.email_address,subject:'A reminder from The Moral Coalition',
      text:[greeting,message,'Open the TMC Portal: '+portal,help,'-The Moral Coalition'].join('\n\n'),

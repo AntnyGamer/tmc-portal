@@ -1,25 +1,25 @@
 'use strict';
-const {mkdtemp,readdir,stat,statfs,rename,rm,open}=require('node:fs/promises');
+const {mkdtemp,stat,statfs,rename,rm,open}=require('node:fs/promises');
 const {rmSync}=require('node:fs');
 const {createHash}=require('node:crypto');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {pipeline}=require('node:stream/promises');
-const {processAlive}=require('../process-utils');
+const {processAlive,reapPidDirectories}=require('../process-utils');
 const {parseRange}=require('../../video-worker/index.mjs');
 const {MAX_PREVIEW_BYTES}=require('./video-preparation');
 
 const PREFIX='.tmc-local-video-';
+const ABANDONED_VIDEO_PATTERN=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/;
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
-async function clearAbandoned(base){
- for(const entry of await readdir(base,{withFileTypes:true})){
-  const match=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name);
-  if(!entry.isDirectory()||!match||processAlive(Number(match[1])))continue;
-  const dir=join(base,entry.name),info=await stat(dir).catch(()=>null);
-  if(!info||process.getuid&&info.uid!==process.getuid())continue;
-  await rm(dir,{recursive:true,force:true}).catch(error=>console.error('Abandoned video cleanup failed:',error.code||error.name));
- }
+function clearAbandoned(base){
+ return reapPidDirectories({
+  base,
+  pattern:ABANDONED_VIDEO_PATTERN,
+  isAlive:processAlive,
+  errorLabel:'Abandoned video cleanup failed:'
+ });
 }
 // One process-private directory, never under public/ or addressed by user input.
 // Files are indexed by original checksum and scope, not by client-supplied paths.

@@ -75,7 +75,8 @@ const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path===APPLY&&req.method==='POST'?applicationJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
-const servePublic=express.static(path.join(__dirname,'public'),{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
+const publicRoot=path.join(__dirname,'public');
+const servePublic=express.static(publicRoot,{index:false,redirect:false,dotfiles:'deny',maxAge:'1h',setHeaders:(res,file)=>{
  if(file.endsWith('.html'))res.setHeader('Cache-Control','no-cache');
  else if(/\.[a-f0-9]{12}\.(?:js|css|png|webp)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');
 }});
@@ -91,9 +92,15 @@ const PERSONAL_SESSION_DURATION=7*24*HOUR;
 const donationSheet=createDonationSheet({credentialJson:process.env.GOOGLE_SHEETS_CREDENTIALS_JSON,signingKey:SESSION_KEY});
 const driveCredentials=process.env.GOOGLE_DRIVE_CREDENTIALS_JSON||process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 const resourcePreviewCache=createPreviewCache();
+const sharedDriveOptions={
+ previewCache:resourcePreviewCache,
+ videoPoster:videoPosterAvailable?renderVideoPoster:null,
+ pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,
+ credentialJson:driveCredentials
+};
 const resourceDrives=Object.freeze({
- member:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:createResourceDrive({previewCache:resourcePreviewCache,videoPoster:videoPosterAvailable?renderVideoPoster:null,pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,credentialJson:driveCredentials,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -142,12 +149,16 @@ async function setSession(req,res,person){
  writeSessionCookie(res,payload);
  await recordPortalVisit(pool,person.id).catch(error=>console.error('Portal activity update failed:',error.code||error.name));
 }
-function writeSessionCookie(res,payload){
- const cookie=sign(payload);const secure=process.env.NODE_ENV==='production'?'; Secure':'';
- const maxAge=Math.max(0,Math.ceil((payload.exp-Date.now())/1000));
- res.setHeader('Set-Cookie',`tmc_session=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
+function setSessionCookie(res,value,maxAge){
+ const secure=process.env.NODE_ENV==='production'?'; Secure':'';
+ res.setHeader('Set-Cookie',`tmc_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
 }
-function clearSession(res){res.setHeader('Set-Cookie',`tmc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);}
+function writeSessionCookie(res,payload){
+ setSessionCookie(res,sign(payload),Math.max(0,Math.ceil((payload.exp-Date.now())/1000)));
+}
+function clearSession(res){
+ setSessionCookie(res,'',0);
+}
 function currentUser(req){return unsign(cookies(req).tmc_session||'');}
 const attempts=new Map();
 let nextAttemptCleanup=0;
@@ -699,7 +710,7 @@ app.post('/api/account/password',session,requireMember,throttle('password-change
  correctLogin(req);clearSession(res);res.json({ok:true});
 });
 app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),async(req,res)=>{
- if(req.body?.confirm!=='DEACTIVATE'||typeof req.body?.password!=='string'||req.body.password.length<8||req.body.password.length>128)
+ if(req.body?.confirm!=='DEACTIVATE'||!validNewPassword(req.body?.password))
   return res.status(400).json({error:'Enter your personal password and type DEACTIVATE to confirm.'});
  const response=await withTransaction(pool,async client=>{
   // Match administrator changes, preventing two admins from retiring together.
@@ -731,6 +742,19 @@ app.post('/api/lock',async(req,res)=>{
  if(user){await initDb();await pool.query('DELETE FROM portal_sessions WHERE id=$1',[user.sid]);}
  clearSession(res);res.json({ok:true});
 });
+const ROSTER_DELIVERY_LABELS=Object.freeze({
+ verify:'Email verification',
+ acknowledge:'Application received',
+ activate:'Account activation',
+ onboarding:'Getting started'
+});
+const timestampMs=value=>value instanceof Date?value.getTime():value?Date.parse(value):NaN;
+function paginateTimestampRows(rows,limit,omitId=false){
+ const page=rows.slice(0,limit);
+ const nextCursor=rows.length>limit?makeTimestampCursor(page[limit-1]):null;
+ const items=page.map(({id,cursor_at,...rest})=>omitId?rest:{id,...rest});
+ return {items,nextCursor};
+}
 app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
@@ -749,43 +773,40 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
   WHERE a.person_id IS NOT NULL OR a.status IN ('unverified','pending')
   ORDER BY a.submitted_at DESC,a.id,d.kind`);
  const emailOptions=new Map(),applicantOptions=new Map();
- const labels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
+ const now=Date.now();
  for(const item of applications){
   const allowed=item.kind==='verify'?item.status==='unverified':
    item.kind==='acknowledge'?item.status==='pending':
    item.kind==='activate'?item.status==='approved'&&!item.activated:item.kind==='onboarding'&&item.status==='approved';
-  if(!allowed||!['verify','acknowledge','activate','onboarding'].includes(item.kind))continue;
+  if(!allowed)continue;
   if((item.kind==='activate'||item.kind==='onboarding')&&(!item.is_active||item.email_address!==item.email))continue;
-  if(!item.person_id&&!['unverified','pending'].includes(item.status))continue;
   let reason='';
-  if(item.claimed_until&&new Date(item.claimed_until)>new Date())reason='Already sending';
+  if(timestampMs(item.claimed_until)>now)reason='Already sending';
   else if(!item.sent_at&&!item.failed_at&&item.attempts>0)reason='Automatic retry in progress';
-  else{
-   const last=[item.last_sent_at,item.failed_at,item.admin_resend_at].filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0];
-   if(last&&Date.now()-new Date(last).getTime()<300000)reason='Try again in five minutes';
-  }
-  const option={kind:item.kind,label:labels[item.kind],sent:Boolean(item.last_sent_at||item.sent_at),deliveryFailed:Boolean(item.failed_at),disabled:Boolean(reason),reason};
+  else if(now-timestampMs(item.last_sent_at)<300000||now-timestampMs(item.failed_at)<300000||now-timestampMs(item.admin_resend_at)<300000)
+   reason='Try again in five minutes';
+  const option={kind:item.kind,label:ROSTER_DELIVERY_LABELS[item.kind],sent:Boolean(item.last_sent_at||item.sent_at),deliveryFailed:Boolean(item.failed_at),disabled:Boolean(reason),reason};
   const key=item.person_id||'application:'+item.application_id;
   const collection=item.person_id?emailOptions:applicantOptions;
-  const current=collection.get(key)||{applicationId:item.application_id,email:item.email,options:[]};
+  let current=collection.get(key);
+  if(!current){
+   current=item.person_id
+    ?{applicationId:item.application_id,email:item.email,options:[]}
+    :{applicationId:item.application_id,email:item.email,name:item.details.first+' '+item.details.last,status:item.status,submitted_at:item.submitted_at,options:[]};
+   collection.set(key,current);
+  }
   if(!current.options.some(existing=>existing.kind===option.kind))current.options.push(option);
-  collection.set(key,current);
  }
+ const items=[],otherAccounts=[];
  for(const row of rows){
   const email=emailOptions.get(row.id);
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
- }
- const applicants=[...applicantOptions.values()].map(item=>{
-  const application=applications.find(row=>row.application_id===item.applicationId);
-  return {...item,name:application.details.first+' '+application.details.last,status:application.status,submitted_at:application.submitted_at};
- }); const items=[],otherAccounts=[];
- for(const row of rows){
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
   }else otherAccounts.push(row);
  }
- res.json({items,otherAccounts,applicants});
+ res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
@@ -813,9 +834,7 @@ app.get('/api/archive',session,requireMember,async(req,res)=>{
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
  WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($4::bigint IS NULL OR person_id=$4::bigint) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
  ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user),personalProfileId(req.user)]);
- const page=result.rows.slice(0,50),last=page.at(-1);
- const tasks=page.map(({cursor_at,...task})=>task);
- const nextCursor=result.rows.length>50?makeTimestampCursor(last):null;
+ const {items:tasks,nextCursor}=paginateTimestampRows(result.rows,50);
  res.json({tasks,nextCursor});
 });
 app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{try{
@@ -972,12 +991,20 @@ function parseTask(b,existing={}){
  if(repeatDays!==null&&goalCount===null)goalCount=1;
  const storedDueAt=existing.due_at instanceof Date?existing.due_at.toISOString():(existing.due_at??null);
  const dueAt=b?.due_at===undefined?storedDueAt:b.due_at;
+ let normalizedDueAt=null;
  if(dueAt!==null){
-  if(typeof dueAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt)||!Number.isFinite(new Date(dueAt).getTime()))return {error:'Choose a valid deadline date and time.'};
-  const day=new Date(dueAt.slice(0,10)+'T12:00:00Z');if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==dueAt.slice(0,10)||dueAt.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
-  const normalized=new Date(dueAt).toISOString();if(normalized.length!==24||normalized.slice(0,10)<'0001-01-01')return {error:'Choose a valid deadline date and time.'};
+  if(typeof dueAt!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt))
+   return {error:'Choose a valid deadline date and time.'};
+  const parsed=new Date(dueAt);
+  const datePart=dueAt.slice(0,10);
+  const day=new Date(datePart+'T12:00:00Z');
+  if(!Number.isFinite(parsed.getTime())||!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==datePart||datePart<'0001-01-01')
+   return {error:'Choose a valid deadline date and time.'};
+  normalizedDueAt=parsed.toISOString();
+  if(normalizedDueAt.length!==24||normalizedDueAt.slice(0,10)<'0001-01-01')
+   return {error:'Choose a valid deadline date and time.'};
  }
- return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null&&dueAt!==null?new Date(dueAt).toISOString():null,repeatDays,goalCount};
+ return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null?normalizedDueAt:null,repeatDays,goalCount};
 }
 app.post('/api/tasks',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
@@ -1142,8 +1169,8 @@ app.get('/api/tasks/:id/history',session,requireMember,async(req,res)=>{
   WHERE h.task_id=$1 AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3::bigint)
    AND ($4::timestamptz IS NULL OR (h.ended_at,h.id)<($4::timestamptz,$5::bigint))
   ORDER BY h.ended_at DESC,h.id DESC LIMIT 13`,[id,group,self,cursor.beforeDate,cursor.beforeId]);
- const cycles=rows.slice(0,12).map(({id,cursor_at,...cycle})=>cycle);
- res.json({cycles,nextCursor:rows.length>12?makeTimestampCursor(rows[11]):null});
+ const {items:cycles,nextCursor}=paginateTimestampRows(rows,12,true);
+ res.json({cycles,nextCursor});
 });
 app.post('/api/tasks/:id/complete',session,requireMember,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
@@ -1169,8 +1196,7 @@ app.get('/api/trash',session,requireMember,requireAdmin,async(req,res)=>{
   WHERE t.deleted_at IS NOT NULL AND t.deleted_at>=NOW()-INTERVAL '30 days'
     AND ($1::timestamptz IS NULL OR (t.deleted_at,t.id)<($1::timestamptz,$2::bigint))
   ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
- const page=rows.slice(0,30),last=page.at(-1);
- res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(last):null});
+ res.json(paginateTimestampRows(rows,30));
 });
 app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
@@ -1411,7 +1437,7 @@ function emailVerifyPage({kind='confirm',token=null}={}){
   '<a class="button" href="/">Return to portal</a>';
  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><title>${title} · The Moral Coalition</title>
+<meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title>
 <link rel="stylesheet" href="/verify-email.css"></head>
 <body><main>
 <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>
@@ -1749,8 +1775,8 @@ registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceCo
 registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
  adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
-app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','roles.html'));});
-app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile(path.join(__dirname,'public','index.html'));});
+app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile('roles.html',{root:publicRoot});});
+app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile('index.html',{root:publicRoot});});
 app.use((req,res)=>res.status(404).type('text').send('Not found.'));
 app.use((err,req,res,next)=>{
  if(res.headersSent)return next(err);
