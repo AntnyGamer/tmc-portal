@@ -194,6 +194,8 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
     if((item.kind==='verify'&&item.status==='unverified')||item.kind==='acknowledge'||
      (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount)){
      await deliver({to:item.email,...applicationEmail(item,key,publicPortalOrigin()),idempotencyKey:'tmc-membership-'+item.generation});
+     await pool.query(`INSERT INTO membership_delivery_history(application_id,kind,recipient,generation)
+      VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING`,[item.id,item.kind,item.email,item.generation]);
     }
    }
    await pool.query(`UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL
