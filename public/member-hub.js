@@ -1567,7 +1567,7 @@
    const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id))||
     (data?.applicants||[]).find(item=>same(item.applicationId,id));
    const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
-   const kind=select?.value,option=person?.emailOptions?.find(item=>item.kind===kind);
+   const kind=select?.value,option=(person?.emailOptions||person?.options||[]).find(item=>item.kind===kind);
    if(!person?.applicationId||!option||option.disabled)return;
    if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
    const token=revision,version=sessionVersion;
