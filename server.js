@@ -258,6 +258,7 @@ async function initializeDatabase(){await pool.query(`
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_manual_attempted_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS inactivity_manual_sent_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -799,7 +800,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  for(const row of rows){
   const email=emailOptions.get(row.id);
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
-  if(row.is_active&&row.has_password&&row.email_address&&row.email_inactivity_enabled&&row.portal_last_visit_at&&timestampMs(row.portal_last_visit_at)<=now-7*86400000&&(!row.email_pending||timestampMs(row.email_verify_expires)<=now)){row.email=row.email_address;const disabled=now-Math.max(timestampMs(row.inactivity_attempted_at),timestampMs(row.inactivity_manual_attempted_at))<300000;(row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_at||row.inactivity_manual_sent_at),disabled,reason:disabled?'Try again in five minutes':''});}
+  if(row.is_active&&row.has_password&&row.email_address&&row.email_inactivity_enabled&&row.portal_last_visit_at&&timestampMs(row.portal_last_visit_at)<=now-7*86400000&&(!row.email_pending||timestampMs(row.email_verify_expires)<=now)){row.email=row.email_address;const disabled=now-timestampMs(row.inactivity_attempted_at)<300000||now-timestampMs(row.inactivity_manual_attempted_at)<300000;(row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_at||row.inactivity_manual_sent_at),disabled,reason:disabled?'Try again in five minutes':''});}
   delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_at;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.inactivity_manual_sent_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
@@ -809,6 +810,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
  const result=await adminWrite(req.user,async db=>{const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW() WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at<=NOW()-INTERVAL '7 days' AND (inactivity_attempted_at IS NULL OR inactivity_attempted_at<=NOW()-INTERVAL '5 minutes') AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes') RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[req.params.id]);if(!item)return {status:409,body:{error:'Reminder unavailable or recently attempted.'}};await recordActivity(db,req.user,'manual_inactivity_reminder',item.name);return {status:200,body:{ok:true},item};});
  if(result.item){const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address=$2 AND portal_last_visit_at=$3 AND (email_pending IS NULL OR email_verify_expires<=NOW())`,[result.item.id,result.item.email_address,result.item.visit]);if(!current.rows.length)return res.status(409).json({error:'Reminder eligibility changed.'});await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));await pool.query('UPDATE people SET inactivity_manual_sent_at=NOW(),inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);}res.status(result.status).json(result.body);
 }catch(error){next(error);}});
