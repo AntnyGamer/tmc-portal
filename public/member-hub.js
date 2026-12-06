@@ -1314,11 +1314,11 @@
   const waiting='<details class="archive-toggle hub-application-waiting">'+waitingSummary+'<div class="archive-list">'+
    (unverified.length?unverified.map(item=>unverifiedCard(item,fields,now)).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
    '</div></details>';
-  return applicationControls()+waiting+
+  return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
-   (next!=null?button('applications-next','Load more','',String(next)):'');
+   (next!=null?button('applications-next','Load more','',String(next)):'')+waiting;
  }
  function renderView() {
   content.innerHTML=renderers[view]();
