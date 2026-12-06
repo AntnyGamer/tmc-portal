@@ -1437,7 +1437,7 @@ function emailVerifyPage({kind='confirm',token=null}={}){
   '<a class="button" href="/">Return to portal</a>';
  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><title>${title} · The Moral Coalition</title>
+<meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title>
 <link rel="stylesheet" href="/verify-email.css"></head>
 <body><main>
 <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>
