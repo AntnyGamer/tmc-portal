@@ -1273,6 +1273,7 @@
   const unverified=data.unverified||[];
   const history=data.emailHistory||[];
   const emailLabels={verify:'Email verification',acknowledge:'Application received',activate:'Account activation',onboarding:'Getting started'};
+  const emailSubjects={verify:'Verify your TMC membership application',acknowledge:'TMC membership application received',activate:'Your TMC Portal activation code',onboarding:'Getting started with The Moral Coalition'};
   const waiting=details('Awaiting email verification ('+unverified.length+')',unverified.map(item=>
    details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
     '<p class="hub-application-field"><strong>Verification delivery:</strong> '+esc(item.verifyStatus)+'</p>'+
@@ -1282,9 +1283,9 @@
     button('application-resend',item.verifySentAt||item.verifyFailed?'Resend verification email':'Send verification email',item.id,'verify')
    )).join('')||empty('No applicants are waiting for email verification.'));
   const sent=details('Recent application email history ('+history.length+' shown; latest 100)',history.map(item=>
-   '<div class="hub-application-field"><strong>'+esc(emailLabels[item.kind]||item.kind)+'</strong>'+
-   '<p>To: '+esc(item.name)+' · '+esc(item.email)+'</p><p>Sent: '+esc(dateTimeString(item.sentAt))+'</p>'+
-   (item.canResend?button('application-resend','Resend email',item.applicationId,item.kind):'<p class="muted">Resending is no longer available for this application.</p>')+
+   '<div class="hub-application-field"><strong>'+esc(emailSubjects[item.kind]||emailLabels[item.kind]||item.kind)+'</strong>'+
+   '<p>Type: '+esc(emailLabels[item.kind]||item.kind)+' · To: '+esc(item.name)+' · '+esc(item.email)+'</p><p>Sent: '+esc(dateTimeString(item.sentAt))+'</p>'+
+   (item.canResend?button('application-resend','Resend email',item.applicationId,item.kind):'<p class="muted">Earlier send; only the latest message of this type can be resent.</p>')+
    '</div>').join('')||empty('No application emails have been sent yet.'));
   return applicationControls()+waiting+sent+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
