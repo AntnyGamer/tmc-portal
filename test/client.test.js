@@ -5388,6 +5388,8 @@ test('roster applicant dropdown exposes verification and acknowledgement emails'
  assert.match(content.textContent,/Applicants \(2\)/);
  assert.match(content.textContent,/Waiting Applicant/);
  assert.match(content.textContent,/Verified Applicant/);
+ const verifiedRow=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]');
+ assert.equal(verifiedRow.querySelector('[data-roster-email-kind]').options[1].value,'acknowledge');
  const row=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]');
  const select=row.querySelector('[data-roster-email-kind]');select.value='verify';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
