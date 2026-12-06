@@ -14,5 +14,4 @@ p{font-size:15px;line-height:1.65;color:#66596b;margin:0 0 18px}
 .return-link:focus-visible{outline:3px solid #be8ecd;outline-offset:3px}
 .return-link{display:block;width:fit-content;margin:20px auto 0;font-size:13px;color:#65436f;text-decoration:none}
 .return-link:hover{text-decoration:underline}
-footer{text-align:center;margin-top:22px;font-size:12px;color:#877a8d}
 @media(max-width:450px){main{padding:28px 22px;border-radius:14px}}

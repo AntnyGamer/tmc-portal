@@ -3,19 +3,20 @@ const {fork}=require('node:child_process');
 const {join}=require('node:path');
 const {readFileSync}=require('node:fs');
 const GiB=1024**3, CHUNK=64*1024**2, MAX=3*GiB, TARGET=0.30;
+const MEM_TOTAL_RE=/^MemTotal:\s+(\d+)\s+kB$/m;
+const MEM_AVAILABLE_RE=/^MemAvailable:\s+(\d+)\s+kB$/m;
 function hostMemory(){
  if(process.platform!=='linux')return null;
  try{
   const data=readFileSync('/proc/meminfo','utf8');
-  const value=key=>Number(new RegExp('^'+key+':\\s+(\\d+)\\s+kB$','m').exec(data)?.[1])*1024;
-  const total=value('MemTotal'),available=value('MemAvailable');
+  const total=Number(MEM_TOTAL_RE.exec(data)?.[1])*1024;
+  const available=Number(MEM_AVAILABLE_RE.exec(data)?.[1])*1024;
   if(!Number.isSafeInteger(total)||!Number.isSafeInteger(available)||available<0||available>total)return null;
   return {total,available};
  }catch{return null;}
 }
 // Refuse constrained cgroups and unrecognized systems rather than risk OOM.
-function supportedHost(){
- const memory=hostMemory();
+function supportedHost(memory=hostMemory()){
  if(!memory||memory.total<10*GiB||memory.total>16*GiB)return false;
  try{
   const group=/^0::(\/[^\r\n]*)$/m.exec(readFileSync('/proc/self/cgroup','utf8'))?.[1];
@@ -70,8 +71,9 @@ function worker(){
  process.on('disconnect',()=>process.exit(0));
  process.on('SIGTERM',()=>process.exit(0));
  const tick=()=>{
-  const action=nextStep(hostMemory(),reserved,underPressure());
-  if(action==='release'||!supportedHost())return process.exit(0);
+  const memory=hostMemory();
+  const action=nextStep(memory,reserved,underPressure());
+  if(action==='release'||!supportedHost(memory))return process.exit(0);
   if(action==='allocate'){
    try{buffers.push(Buffer.alloc(CHUNK,1));reserved+=CHUNK;}
    catch{return process.exit(1);}

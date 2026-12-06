@@ -37,10 +37,21 @@ async function sendEmail({to,subject,text,html,idempotencyKey}){
 }
 
 let processing=false,providerRetryUntil=0;
+function emailRetryArgs(error){
+ return [error.retryAfter||0,[400,422].includes(error.providerStatus)];
+}
+function applyRateLimitPause(error){
+ if(error.providerStatus!==429)return false;
+ providerRetryUntil=Date.now()+Math.max(30,error.retryAfter||0)*1000;
+ return true;
+}
 async function sendPendingEmails(pool){
  if(!emailAvailable()||processing||Date.now()<providerRetryUntil)return;
  processing=true;
  try{
+  let origin;
+  const taskFooter='Manage or disable these emails in your portal account menu.';
+  const announcementFooter='Change announcement emails in Settings > Email alerts.';
   // Claim rows atomically. Multiple app instances cannot send the same job concurrently.
   for(let i=0;i<20;i++){
    const {rows:[item]}=await pool.query(`WITH next AS (
@@ -65,11 +76,11 @@ async function sendPendingEmails(pool){
     JOIN task_notifications n ON n.id=c.notification_id JOIN people actor ON actor.id=n.actor_id`);
    if(!item)break;
    try{
+    origin??=publicPortalOrigin();
     const verb=EMAIL_VERBS[item.kind]||'Task update';
-    const link=publicPortalOrigin()+'/#notice-'+item.notification_id;
-    const footer='Manage or disable these emails in your portal account menu.';
-    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${link}\n\n${footer}`,
-     html:renderEmail({title:verb,details:[['Task',item.task_title],['From',item.actor_name]],action:{label:'View task',url:link},footer:[footer]}),
+    const link=origin+'/#notice-'+item.notification_id;
+    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${link}\n\n${taskFooter}`,
+     html:renderEmail({title:verb,details:[['Task',item.task_title],['From',item.actor_name]],action:{label:'View task',url:link},footer:[taskFooter]}),
      idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
     await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz',[item.notification_id,item.person_id,item.claim]);
    }catch(error){
@@ -77,8 +88,8 @@ async function sendPendingEmails(pool){
     await pool.query(`UPDATE notification_recipients SET email_claimed_at=NULL,
       email_attempts=CASE WHEN $5 THEN 10 ELSE email_attempts END,
       email_next_retry_at=NOW()+GREATEST($4::double precision,LEAST(3600,POWER(3,LEAST(email_attempts,7))*30))*INTERVAL '1 second'
-      WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz`,[item.notification_id,item.person_id,item.claim,error.retryAfter||0,[400,422].includes(error.providerStatus)]);
-    if(error.providerStatus===429){providerRetryUntil=Date.now()+Math.max(30,error.retryAfter||0)*1000;return;}
+      WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz`,[item.notification_id,item.person_id,item.claim,...emailRetryArgs(error)]);
+    if(applyRateLimitPause(error))return;
    }
   }
   for(let i=0;i<20;i++){
@@ -105,11 +116,11 @@ async function sendPendingEmails(pool){
      JOIN portal_announcements a ON a.id=c.announcement_id`);
    if(!item)break;
    try{
-    const link=publicPortalOrigin()+'/#announcement-'+item.announcement_id;
-    const footer='Change announcement emails in Settings > Email alerts.';
+    origin??=publicPortalOrigin();
+    const link=origin+'/#announcement-'+item.announcement_id;
     await sendEmail({to:item.email_address,subject:'TMC Portal announcement: '+item.title,
-     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+link+'\n\n'+footer,
-     html:renderEmail({title:item.title,paragraphs:['From: '+item.creator_name,item.body],action:{label:'View announcement',url:link},footer:[footer]}),
+     text:item.title+'\nFrom: '+item.creator_name+'\n\n'+item.body+'\n\nOpen your portal: '+link+'\n\n'+announcementFooter,
+     html:renderEmail({title:item.title,paragraphs:['From: '+item.creator_name,item.body],action:{label:'View announcement',url:link},footer:[announcementFooter]}),
      idempotencyKey:'tmc-announcement-'+item.announcement_id+'-'+item.person_id+'-'+item.revision});
     await pool.query('UPDATE portal_announcement_email_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz',[item.announcement_id,item.person_id,item.revision,item.claim]);
    }catch(error){
@@ -117,8 +128,8 @@ async function sendPendingEmails(pool){
     await pool.query(`UPDATE portal_announcement_email_recipients SET email_claimed_at=NULL,
      email_attempts=CASE WHEN $6 THEN 10 ELSE email_attempts END,
      email_next_retry_at=NOW()+GREATEST($5::double precision,LEAST(3600,POWER(3,LEAST(email_attempts,7))*30))*INTERVAL '1 second'
-     WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz`,[item.announcement_id,item.person_id,item.revision,item.claim,error.retryAfter||0,[400,422].includes(error.providerStatus)]);
-    if(error.providerStatus===429){providerRetryUntil=Date.now()+Math.max(30,error.retryAfter||0)*1000;return;}
+     WHERE announcement_id=$1 AND person_id=$2 AND revision=$3 AND email_claimed_at=$4::timestamptz`,[item.announcement_id,item.person_id,item.revision,item.claim,...emailRetryArgs(error)]);
+    if(applyRateLimitPause(error))return;
    }
   }
  }catch(error){console.error('Email queue processing failed:',error.code||error.name||'Error');}

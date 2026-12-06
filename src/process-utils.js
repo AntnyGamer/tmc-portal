@@ -1,5 +1,7 @@
 'use strict';
 const {accessSync,constants}=require('node:fs');
+const {lstat,readdir,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
 const {delimiter,isAbsolute,join}=require('node:path');
 
 function executable(name){
@@ -12,20 +14,36 @@ function processAlive(pid){
  try{process.kill(pid,0);return true;}
  catch(error){return error.code!=='ESRCH';}
 }
-// Bound decoder output and accept only a successful JPEG result.
-function collectJpeg(child){
+function collectStdout(child,maxBytes){
  return new Promise(resolve=>{
-  const chunks=[];let size=0,failed=false;
+  const chunks=[];
+  let size=0,failed=false;
   child.on('error',()=>{failed=true;});
   child.stdout.on('data',chunk=>{
    size+=chunk.length;
-   if(size>512*1024){failed=true;child.kill('SIGKILL');}
+   if(size>maxBytes){failed=true;child.kill('SIGKILL');}
    else if(!failed)chunks.push(chunk);
   });
-  child.on('close',code=>{
-   const bytes=!failed&&code===0?Buffer.concat(chunks):null;
-   resolve(bytes?.[0]===255&&bytes[1]===216?bytes:null);
-  });
+  child.on('close',code=>resolve(!failed&&code===0?Buffer.concat(chunks):null));
  });
 }
-module.exports={executable,processAlive,collectJpeg};
+// Bound decoder output and accept only a successful JPEG result.
+async function collectJpeg(child){
+ const bytes=await collectStdout(child,512*1024);
+ return bytes?.[0]===255&&bytes[1]===216?bytes:null;
+}
+async function reapPidDirectories({base=tmpdir(),pattern,isAlive=processAlive,requirePrivateMode=false,errorLabel}){
+ for(const entry of await readdir(base,{withFileTypes:true})){
+  const match=pattern.exec(entry.name);
+  if(!entry.isDirectory()||!match)continue;
+  const pid=Number(match[1]);
+  if(!Number.isSafeInteger(pid)||pid>2147483647||isAlive(pid))continue;
+  const dir=join(base,entry.name);
+  const info=await lstat(dir).catch(()=>null);
+  if(!info?.isDirectory())continue;
+  if(requirePrivateMode&&(info.mode&0o077)!==0)continue;
+  if(process.getuid&&info.uid!==process.getuid())continue;
+  await rm(dir,{recursive:true,force:true}).catch(error=>console.error(errorLabel,error.code||error.name));
+ }
+}
+module.exports={executable,processAlive,collectStdout,collectJpeg,reapPidDirectories};

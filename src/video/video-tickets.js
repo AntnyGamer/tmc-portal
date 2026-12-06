@@ -4,6 +4,7 @@ const {workerOrigin,configuredWorkerOrigin,isVideoMime}=require('../../video-wor
 const PREVIEW_ASSET_PREFIX='.tmc-preview-';
 const PREVIEW_ASSET=/^\.tmc-preview-([A-Za-z0-9_-]{10,120})-([a-f0-9]{32})\.(mp4|jpg)$/;
 const TICKET_LIFETIME=10*60*1000;
+const userAgentHash=userAgent=>crypto.createHash('sha256').update(userAgent||'').digest('hex').slice(0,32);
 
 function isVideo(file){
  if(!file||!isVideoMime(file.mimeType))return false;
@@ -28,7 +29,7 @@ function signTicket({file,scope,mode,user,userAgent,secret,now=Date.now()}){
  const payload={
   v:1,id:file.id,scope,mode,sid:user.sid,personId:String(user.personId),
   version:user.version,gateType:user.gateType,exp:now+TICKET_LIFETIME,
-  ua:crypto.createHash('sha256').update(userAgent||'').digest('hex').slice(0,32)
+  ua:userAgentHash(userAgent)
  };
  const raw=Buffer.from(JSON.stringify(payload)).toString('base64url');
  const signature=crypto.createHmac('sha256',secret).update(raw).digest('base64url');
@@ -49,7 +50,7 @@ function verifyTicket(ticket,secret,userAgent='',now=Date.now()){
    typeof payload.personId!=='string'||!/^[0-9]+$/.test(payload.personId)||
    !Number.isSafeInteger(payload.version)||!['leadership','other'].includes(payload.gateType)||
    !Number.isSafeInteger(payload.exp)||payload.exp<=now||payload.exp>now+TICKET_LIFETIME||
-   payload.ua!==crypto.createHash('sha256').update(userAgent||'').digest('hex').slice(0,32))return null;
+   payload.ua!==userAgentHash(userAgent))return null;
   return payload;
  }catch{return null;}
 }

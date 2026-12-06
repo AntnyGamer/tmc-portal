@@ -4,7 +4,7 @@ const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../not
 const {renderEmail}=require('../notifications/email-template');
 const {discardResponseBody}=require('../notifications/provider-response');
 const {productionMain}=require('./deployment-env');
-const {CONFIRM,verificationToken,activationCode}=require('./membership-intake');
+const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
 const CONTACTS='https://www.wixapis.com/contacts/v4/contacts';
 const NEWSLETTER_FORM='https://www.wixapis.com/form-submission-service/v4/submissions';
@@ -165,6 +165,7 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
   WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at<=NOW()
   AND (claimed_until IS NULL OR claimed_until<=NOW())`);
  if(expired.rowCount)console.error('Membership delivery expired:',expired.rowCount);
+ let origin;
  for(let i=0;i<15;i++){
   const {rows:[item]}=await pool.query(`WITH next AS (
    SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
@@ -189,11 +190,11 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
     await syncNewsletter(item,wixKey,request);
    }else{
     const matchesAccount=item.person_active&&item.person_email===item.email;
-    const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===
-     crypto.createHmac('sha256',key).update(activationCode(key,item.id)).digest('hex');
+    const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===activationDigest(key,item.id);
     if((item.kind==='verify'&&item.status==='unverified')||item.kind==='acknowledge'||
      (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount)){
-     await deliver({to:item.email,...applicationEmail(item,key,publicPortalOrigin()),idempotencyKey:'tmc-membership-'+item.generation});
+     origin??=publicPortalOrigin();
+     await deliver({to:item.email,...applicationEmail(item,key,origin),idempotencyKey:'tmc-membership-'+item.generation});
      await pool.query(`INSERT INTO membership_delivery_history(application_id,kind,recipient,generation)
       VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING`,[item.id,item.kind,item.email,item.generation]);
     }

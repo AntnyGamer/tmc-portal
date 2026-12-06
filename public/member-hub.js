@@ -18,6 +18,13 @@
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
+ const rosterNameOrder=new Intl.Collator(undefined,{sensitivity:'base'});
+ const rosterSearchCache=new WeakMap();
+ const calendarMonthFormat=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'});
+ const calendarDateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'long',timeZone:'UTC'});
+ const calendarWeekdayFormat=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
+ const disclosureArrow='<svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>';
+ const avatarBadge=name=>'<span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(name))+'</span>';
  const zoneLabelCaches=new Map();
  const zoneFormatters=new Map();
  function zoneFormatter(id) {
@@ -92,6 +99,7 @@
   }
  }
  const esc = escapeHtml;
+ const calendarWeekdays=Array.from({length:7},(_,i)=>`<span>${esc(calendarWeekdayFormat.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
  const apiRoot = '/api/hub/';
  const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^portal-applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
@@ -142,8 +150,8 @@
   renderedLists.set(target,next);
  }
 
- function eventUrgency(start) {
-  const minutes=Math.ceil((start-Date.now())/60000);
+ function eventUrgency(start,now=Date.now()) {
+  const minutes=Math.ceil((start-now)/60000);
   if(minutes<=0||minutes>1440||!Number.isFinite(minutes))return '';
   return 'Starts in '+(minutes<60?minutes+'m':Math.floor(minutes/60)+'h'+(minutes%60?' '+minutes%60+'m':''));
  }
@@ -153,8 +161,9 @@
    (!item.archived_at&&Number.isFinite(start)?'<span class="hub-event-urgent hidden" data-event-start="'+start+'"></span>':'');
  }
  function updateEventUrgency(container) {
+  const now=Date.now();
   for(const badge of container.querySelectorAll('[data-event-start]')){
-   const label=eventUrgency(Number(badge.dataset.eventStart));
+   const label=eventUrgency(Number(badge.dataset.eventStart),now);
    if(badge.textContent!==label)badge.textContent=label;
    badge.classList.toggle('hidden',!label);
   }
@@ -406,9 +415,8 @@
 
  function activityEditor(item) {
   const event=view==='events', timeZone=item?.time_zone || displayZone();
-  let formatter;
-  const wallTime=date=>date?(formatter??=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
-   .format(new Date(date)).replace(' ','T'):'';
+  const formatter=zoneFormatter(timeZone);
+  const wallTime=date=>date?zoneWallTime(formatter,+new Date(date)):'';
   const startValue=item?.starts_at?wallTime(item.starts_at):'';
   const endValue=item?.ends_at?wallTime(item.ends_at):'';
   const deadlineValue=item?.deadline?wallTime(item.deadline):'';
@@ -456,8 +464,7 @@
   element.dataset.saving='true';
   const id=element.dataset.item,version=sessionVersion;
   const error=element.querySelector('.hub-form-error');
-  const controls=recapDialog.querySelectorAll('button');
-  for(const control of controls)control.disabled=true;
+  const restore=temporarilyDisable(recapDialog.querySelectorAll('button'));
   error.textContent='';
   try{
    const body=snooze?{snooze:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
@@ -468,7 +475,7 @@
    if(view==='events'&&dialog.open&&!snooze&&(!focused||focused===id))await open('events',focused,true);
    void refreshDashboard(true);
   }catch(e){if(element.isConnected)error.textContent=e.message;}
-  finally{delete element.dataset.saving;for(const control of controls)control.disabled=false;}
+  finally{delete element.dataset.saving;restore();}
  }
  function applyPhoto(element,body) {
   const photo=photoSelections.get(element);
@@ -685,7 +692,7 @@
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
  function calendarView(items) {
-  const name=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(month);
+  const name=calendarMonthFormat.format(month);
   const start=month.getUTCDay(), count= new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).getUTCDate();
   // Map local dates to day indices without assuming local days are 24 hours long.
   const dayIndex=instant=>{
@@ -703,27 +710,24 @@
    if(first<count&&last>=0)visibleItems.push(item);
    for(let i=from;i<=to;i++)byDay[i+start].push(item);
   }
-  const dateLabel=new Intl.DateTimeFormat(undefined,{dateStyle:'long',timeZone:'UTC'});
   const days=byDay.map((matches,i)=>{
    const day=i-start, outside=day<0||day>=count;
    const date=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),day+1));
    const events=matches.map(item=>outside?
     `<span class="hub-cal-event hub-cal-event-preview" title="${esc(item.title)}">${esc(item.title)}</span>`:
     button('events',item.title,item.id,'','hub-cal-event')).join('');
-   return `<li class="hub-calendar-day${outside?' hub-calendar-outside':''}"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(dateLabel.format(date))}">${date.getUTCDate()}</time>${events}</li>`;
+   return `<li class="hub-calendar-day${outside?' hub-calendar-outside':''}"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(calendarDateFormat.format(date))}">${date.getUTCDate()}</time>${events}</li>`;
   }).join('');
-  const weekday=new Intl.DateTimeFormat(undefined,{weekday:'short',timeZone:'UTC'});
-  const weekdays=Array.from({length:7},(_,i)=>`<span>${esc(weekday.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
    <p class="muted">${esc(zoneLabel(displayZone(),month))}</p>
-   <div class="hub-weekday" aria-hidden="true">${weekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
+   <div class="hub-weekday" aria-hidden="true">${calendarWeekdays}</div><ol class="hub-calendar" aria-label="${esc(name)}">
     ${days}</ol>
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
  function activityCard(item,expanded) {
-  const event=item.kind==='event', time=item.starts_at||item.deadline;
-  const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||+new Date(time)<=Date.now();
+  const event=item.kind==='event', time=item.starts_at||item.deadline, now=Date.now(), pastStart=Date.parse(time)<=now;
+  const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||pastStart;
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
   const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):'Sign up by '+dateTimeString(time);
   const seats=review||item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
@@ -738,7 +742,7 @@
   const calendar=event&&expanded&&!archived?
    details('Add to calendar','<div class="hub-tools">'+calendarLinks('event',item.id)+'</div>',false,'hub-add-calendar'):'';
   const tools=event&&!expanded?'':responses+calendar;
-  const expiredSubmission=review&&+new Date(time)<=Date.now();
+  const expiredSubmission=review&&pastStart;
   const reviewTools=expanded&&data.canManage&&review&&item.review_status==='pending'?
    (expiredSubmission?'<p class="muted">The signup deadline has passed. Edit it before approving.</p>':'')+
    '<div class="hub-tools">'+(expiredSubmission?'':button('review-opportunity','Approve and publish',item.id,'approved','primary'))+
@@ -767,7 +771,7 @@
      (item.make_assignment?'Created on confirmation':'Not created')+'</dd></dl>':''): '')+
    (expanded||tools?'<div class="hub-event-actions">'+(expanded&&item.meeting_url&&!archived?link(item.meeting_url,review?'Meeting link':'Join online'):'')+tools+
     (expanded&&item.task_id?button('task','Open assignment',item.task_id):'')+'</div>':'')+
-   (event&&!archived&&data.canManage&&+new Date(item.ends_at||item.starts_at)<=Date.now()?
+   (event&&!archived&&data.canManage&&Date.parse(item.ends_at||item.starts_at)<=now?
     '<div class="hub-tools">'+button('event-recap',item.recap_description?'Edit event recap':'Add event recap',item.id)+'</div>':'')+
    reviewTools+manage+'</article>';
  }
@@ -1070,11 +1074,7 @@
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.fillStyle='black';
   forEachQRRun(rows,(x,y,width)=>ctx.fillRect(x*scale,y*scale,width*scale,scale));
-  const link=document.createElement('a');
-  link.href=canvas.toDataURL('image/png');
-  link.download='TMC-recruitment-QR.png';
-  document.body.appendChild(link);
-  try { link.click(); } finally { link.remove(); }
+  startResourceDownload(canvas.toDataURL('image/png'),'TMC-recruitment-QR.png');
  }
 
  function recruitment() {
@@ -1250,39 +1250,73 @@
   });
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
+ function rosterEmailControl(label,itemId,options){
+  if(!options?.length)return '';
+  const optionMarkup=options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('');
+  return '<div class="hub-roster-email"><select aria-label="'+esc(label)+'" data-roster-email-kind><option value="">Send an email…</option>'+optionMarkup+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(itemId)+'" disabled>Send</button></div>';
+ }
  function roster(){
   const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[],applicants=state.admin?(data.applicants||[]):[];
   const count=rows.length+others.length;
   const countLabel=state.admin?'account':'active member';
   const row=item=>{
-   const role=item.roles?.length?item.roles.join(', '):item.portal_type==='leadership'?'Leadership':item.other_label==='volunteer'?'Volunteer':'Member';
-   const description=[role,item.participation_mode==='in_person'?'In-person':item.participation_mode==='remote'?'Remote':'',item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
+   const role=item.roles?.length?item.roles.join(', '):personCategory(item);
+   const description=[role,participationLabel(item.participation_mode),item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   const emailOptions=state.admin&&item.emailOptions?.length?'<div class="hub-roster-email"><select aria-label="Email options for '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.emailOptions.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.id)+'" disabled>Send</button></div>':'';
-   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   const emailOptions=state.admin?rosterEmailControl('Email options for '+item.name,item.id,item.emailOptions):'';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity">'+avatarBadge(item.name)+'<div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
-  const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+applicants.map(item=>'<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'"><div class="hub-roster-applicant-identity"><strong>'+esc(item.name)+'</strong><span>'+esc(item.email)+' · '+(item.status==='unverified'?'Awaiting email verification':'Verified · awaiting review')+'</span></div><div class="hub-roster-email"><select aria-label="Email options for applicant '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.applicationId)+'" disabled>Send</button></div></div>').join('')+'</div></details>':'';
+  const applicantRow=item=>{
+   const unverified=item.status==='unverified';
+   const statusLabel=unverified?'Awaiting email verification':'Verified · awaiting review';
+   const badgeClass='hub-verify-badge '+(unverified?'is-pending':'is-sent');
+   const submitted=item.submitted_at?'<span>Applied '+esc(dateString(item.submitted_at))+'</span>':'';
+   return '<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'" data-roster-applicant-email="'+esc(item.email||'')+'">'+
+    '<div class="hub-roster-applicant-identity">'+avatarBadge(item.name)+'<div class="hub-roster-applicant-copy"><strong>'+esc(item.name)+'</strong><span class="hub-roster-applicant-email">'+esc(item.email)+'</span><div class="hub-roster-applicant-meta"><span class="'+badgeClass+'">'+esc(statusLabel)+'</span>'+submitted+'</div></div></div>'+
+    rosterEmailControl('Email options for applicant '+item.name,item.applicationId,item.options)+'</div>';
+  };
+  const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') '+disclosureArrow+'</summary><div class="archive-list">'+applicants.map(applicantRow).join('')+'</div></details>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
    (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
+ }
+ function applicationFields(item,fields){
+  return '<dl class="hub-application-fields">'+fields.map(([label,key])=>'<div class="hub-application-field"><dt>'+esc(label)+'</dt><dd>'+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</dd></div>').join('')+'</dl>';
+ }
+ function verifyTone(status){
+  if(status==='Delivery failed')return 'is-failed';
+  if(status==='Sent')return 'is-sent';
+  if(status==='Sending'||status==='Retrying'||status==='Queued for resend')return 'is-pending';
+  return 'is-neutral';
+ }
+ function unverifiedCard(item,fields,now){
+  const status=item.verifyStatus||'Not sent yet';
+  const expired=Boolean(item.verifyExpiresAt&&Date.parse(item.verifyExpiresAt)<=now);
+  const tone=verifyTone(status);
+  const summary='<summary class="hub-application-person-summary"><div class="hub-application-person-identity">'+avatarBadge(item.name)+'<div class="hub-application-person-copy"><strong>'+esc(item.name)+'</strong><span>'+esc(item.email||'No email')+'</span></div></div><div class="hub-application-person-meta"><span class="hub-verify-badge '+tone+'">'+esc(status)+'</span>'+(expired?'<span class="hub-verify-badge is-failed">Link expired</span>':'')+disclosureArrow+'</div></summary>';
+  const verificationMeta=[
+   '<div class="hub-application-verification-row"><strong>Verification delivery</strong><span class="hub-verify-badge '+tone+'">'+esc(status)+'</span></div>',
+   item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'',
+   item.verifyExpiresAt?'<p class="hub-application-field"><strong>'+(expired?'Link expired':'Link expires')+':</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'',
+   item.verifyError?'<p class="hub-application-error"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':''
+  ].filter(Boolean).join('');
+  return '<details class="hub-application-person">'+summary+'<div class="hub-application-person-body"><div class="hub-application-verification">'+verificationMeta+'</div>'+applicationFields(item,fields)+'</div></details>';
  }
  function applications() {
   if(!state.admin)return '';
   if(!data.configured)return applicationControls()+empty('Membership applications are currently unavailable.');
-  const next=data.nextCursor??data.nextOffset;
+  const next=data.nextCursor??data.nextOffset,now=Date.now();
   const fields=[['Email','email'],['Phone','phone'],['Birthday','birthdate'],['Address','address'],['Reason for joining','reason'],['Terms / Privacy consent','consent'],['Email subscription status','subscription'],['Referral code','referral'],['Submitted','submitted']];
   const unverified=data.unverified||[];
-  const waiting='<details class="archive-toggle hub-application-waiting"><summary>Awaiting email verification ('+unverified.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+
-   (unverified.length?unverified.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
-    '<p class="hub-application-field"><strong>Verification delivery:</strong> '+esc(item.verifyStatus)+'</p>'+
-    (item.verifySentAt?'<p class="hub-application-field"><strong>Last successfully sent:</strong> '+esc(dateTimeString(item.verifySentAt))+'</p>':'')+
-    (item.verifyError?'<p class="hub-application-field"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':'')+
-    (item.verifyExpiresAt?'<p class="hub-application-field"><strong>Link expires:</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':''),false,'hub-application-person')).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
+  const failedCount=unverified.filter(item=>item.verifyStatus==='Delivery failed').length;
+  const waitingSummary='<summary><span class="hub-application-waiting-title"><span>Awaiting email verification ('+unverified.length+')</span>'+(failedCount?'<span class="hub-verify-badge is-failed">'+failedCount+' failed</span>':'')+'</span>'+disclosureArrow+'</summary>';
+  const waiting='<details class="archive-toggle hub-application-waiting">'+waitingSummary+'<div class="archive-list">'+
+   (unverified.length?unverified.map(item=>unverifiedCard(item,fields,now)).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
    '</div></details>';
   return applicationControls()+waiting+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
-   (data.items.length?data.items.map(item=>details(item.name,fields.map(([label,key])=>'<p class="hub-application-field"><strong>'+esc(label)+':</strong> '+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</p>').join('')+
+   (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
     (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'');
  }
@@ -1352,9 +1386,9 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
-   ...announcementNotices.map(item=>({...item,action:'announcement',message:'Announcement: '+item.title}))
-  ].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...announcementNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'announcement',message:'Announcement: '+item.title}))
+  ].sort((a,b)=>b.at-a.at);
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
@@ -1482,10 +1516,17 @@
   $('hubDashboardSetupCount').textContent='';
  }
 
+ function findRosterRecord(id,includeOther=true){
+  return data?.items?.find(item=>same(item.id,id))||(includeOther&&data?.otherAccounts?.find(item=>same(item.id,id)));
+ }
+ async function reopenWithStatus(token,version,args,message,timeout=0,guard=()=>true){
+  await open(...args);
+  if(fresh(token+1,version)&&guard()&&!$('hubStatus').textContent)status(message,timeout);
+ }
  async function action({hub:code,item:id,value},target) {
   if(view==='roster'&&canAccessRoster()&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
    if(code==='roster-add'){if(state.admin)openPerson();return;}
-   const item=[...(data?.items||[]),...(state.admin?data?.otherAccounts||[]:[])].find(p=>same(p.id,id));
+   const item=findRosterRecord(id,state.admin);
    if(!item)return;
    const version=sessionVersion,token=revision,editRevision=++rosterEditRevision,editorRevision=personEditorRevision;
    const current=()=>fresh(token,version)&&view==='roster'&&canAccessRoster()&&editRevision===rosterEditRevision&&editorRevision===personEditorRevision;
@@ -1564,15 +1605,14 @@
    return;
   }
   if(code==='roster-email'&&state.admin&&view==='roster'){
-   const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id))||
-    (data?.applicants||[]).find(item=>same(item.applicationId,id));
+   const person=findRosterRecord(id)||(data?.applicants||[]).find(item=>same(item.applicationId,id));
    const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
    const kind=select?.value,option=(person?.emailOptions||person?.options||[]).find(item=>item.kind===kind);
    if(!person?.applicationId||!option||option.disabled)return;
    if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
    const token=revision,version=sessionVersion;
    await request('portal-applications/'+person.applicationId+'/resend','POST',{kind});
-   if(fresh(token,version)&&state.admin){await open('roster');if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status('Email queued for delivery.',5000);}
+   if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],'Email queued for delivery.',5000,()=>state.admin);
    return;
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
@@ -1586,8 +1626,7 @@
     throw error;
    }
    if(fresh(token,version)&&state.admin){
-    await open('applications');
-    if(fresh(token+1,version)&&state.admin&&!$('hubStatus').textContent)status(value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0);
+    await reopenWithStatus(token,version,['applications'],value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0,()=>state.admin);
    }else if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    return;
   }
@@ -1697,8 +1736,7 @@
   }
   if (!fresh(token,version)) return;
   if(code==='review-opportunity'){
-   await open('opportunities','',false,true);
-   if(fresh(token+1,version)&&!$('hubStatus').textContent)status(value==='approved'?'Opportunity published.':'Submission declined.');
+   await reopenWithStatus(token,version,['opportunities','',false,true],value==='approved'?'Opportunity published.':'Submission declined.');
    return;
   }
   void refreshDashboard(true);
@@ -1724,6 +1762,26 @@
   }else search.field.removeAttribute('aria-activedescendant');
  }
 
+ function cachedRosterText(row){
+  let cached=rosterSearchCache.get(row);
+  if(!cached){
+   const name=row.querySelector('.hub-roster-name');
+   cached={
+    searchableName:personSearchText(name.firstElementChild?.textContent||name.textContent),
+    fullText:personSearchText(name.textContent)
+   };
+   rosterSearchCache.set(row,cached);
+  }
+  return cached;
+ }
+ function syncChildOrder(parent,nodes,anchor=null){
+  let next=anchor;
+  for(let i=nodes.length-1;i>=0;i--){
+   const node=nodes[i];
+   if(node.nextElementSibling!==next)parent.insertBefore(node,next);
+   next=node;
+  }
+ }
  function updateRoster(){
   if(view!=='roster')return;
   const query=personSearchText(content.querySelector('[name=rosterSearch]')?.value||''),tokens=query.split(' ');
@@ -1731,56 +1789,71 @@
   const participation=content.querySelector('[name=rosterParticipation]')?.value||'all';
   let count=0,total=0;
   const compareRosterOrder=(a,b)=>{
-   if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*rosterNameOrder.compare(a.dataset.memberName,b.dataset.memberName);
    const left=a.dataset.memberDate,right=b.dataset.memberDate;
-   if(!left&&!right)return a.dataset.memberName.localeCompare(b.dataset.memberName,undefined,{sensitivity:'base'});
+   if(!left&&!right)return rosterNameOrder.compare(a.dataset.memberName,b.dataset.memberName);
    if(!left)return 1;if(!right)return -1;
    return (sort==='newest'?-1:1)*left.localeCompare(right);
   };
+  const rankCache=new Map();
   const matchRank=row=>{
-   const name=row.querySelector('.hub-roster-name');
-   const searchableName=personSearchText(name.firstElementChild?.textContent||name.textContent);
+   if(rankCache.has(row))return rankCache.get(row);
+   const {searchableName,fullText}=cachedRosterText(row);
    const words=searchableName.split(' ');
-   if(searchableName===query)return 0;
-   if(words[0]===query)return 1;
-   if(words.includes(query))return 2;
-   const score=nameMatchScore(query,searchableName,tokens);
-   return Number.isFinite(score)?score+2:personSearchText(name.textContent).includes(query)?100:Infinity;
+   let rank=Infinity;
+   if(searchableName===query)rank=0;
+   else if(words[0]===query)rank=1;
+   else if(words.includes(query))rank=2;
+   else{
+    const score=nameMatchScore(query,searchableName,tokens);
+    rank=Number.isFinite(score)?score+2:fullText.includes(query)?100:Infinity;
+   }
+   rankCache.set(row,rank);
+   return rank;
   };
-  const groups=Array.from(content.querySelectorAll('[data-roster-group]'));
+  const groups=Array.from(content.querySelectorAll('[data-roster-group]'),group=>({
+   group,
+   list:group.querySelector('ul'),
+   rows:Array.from(group.querySelectorAll('[data-roster-member]'))
+  }));
   if(query)groups.sort((a,b)=>{
-   const rank=group=>Math.min(...Array.from(group.querySelectorAll('[data-roster-member]'))
+   const rank=entry=>Math.min(...entry.rows
     .filter(row=>participation==='all'||row.dataset.participation===participation).map(matchRank),Infinity);
    const left=rank(a),right=rank(b);
    return left===right?0:left-right;
   });
-  for(const group of groups){
-   const list=group.querySelector('ul');
-   const rows=Array.from(list.querySelectorAll('[data-roster-member]'));
+  for(const {group,list,rows} of groups){
    rows.sort((a,b)=>{
     if(query){const left=matchRank(a),right=matchRank(b);if(left!==right)return left-right;}
     return compareRosterOrder(a,b);
    });
    for(const row of rows){
-    const name=row.querySelector('.hub-roster-name');
-    const matchesName=!query||personSearchText(name.textContent).includes(query)||nameMatchScore(query,personSearchText(name.firstElementChild.textContent),tokens)!==Infinity;
+    const matchesName=!query||matchRank(row)!==Infinity;
     const matchesParticipation=participation==='all'||row.dataset.participation===participation;
     const hidden=!matchesName||!matchesParticipation;
     if(row.hidden!==hidden)row.hidden=hidden;
-    list.append(row);total++;if(!hidden)count++;
+    total++;if(!hidden)count++;
    }
+   syncChildOrder(list,rows);
    group.hidden=!rows.some(row=>!row.hidden);
   }
   const applicantRows=content.querySelectorAll('[data-roster-applicant]');
+  let anyVisibleApplicant=false;
   for(const row of applicantRows){
-   const name=personSearchText(row.dataset.rosterApplicantName||'');
-   row.hidden=Boolean(query)&&!name.includes(query)&&nameMatchScore(query,name,tokens)===Infinity;
+   let hidden=false;
+   if(query){
+    const name=personSearchText(row.dataset.rosterApplicantName||'');
+    const email=personSearchText(row.dataset.rosterApplicantEmail||'');
+    hidden=!name.includes(query)&&!email.includes(query)&&nameMatchScore(query,name,tokens)===Infinity;
+   }
+   if(row.hidden!==hidden)row.hidden=hidden;
+   if(!hidden)anyVisibleApplicant=true;
   }
   const applicantSection=content.querySelector('.hub-roster-applicants');
-  if(applicantSection)applicantSection.hidden=Boolean(query)&&![...applicantRows].some(row=>!row.hidden);
+  if(applicantSection)applicantSection.hidden=Boolean(query)&&!anyVisibleApplicant;
   const noMatches=content.querySelector('[data-roster-empty]');
   const rosterList=content.querySelector('.hub-roster-list');
-  if(rosterList&&noMatches)for(const group of groups)rosterList.insertBefore(group,noMatches);
+  if(rosterList&&noMatches)syncChildOrder(rosterList,groups.map(entry=>entry.group),noMatches);
   if(noMatches)noMatches.hidden=count!==0;
   const label=state.admin?'account':'active member';
   const countNode=content.querySelector('[data-roster-count]');
@@ -1790,13 +1863,17 @@
   if(view==='roster'&&event.target.name==='rosterSearch')updateRoster();
   const element=event.target.form;
   if(view==='events'&&element?.dataset.hubForm==='activity'&&event.target.name==='location')lookupLocations(element);
+  updateSchedulingFields(event);
  });
  content.addEventListener('change',event=>{
-  if(view==='roster'&&(event.target.name==='rosterSort'||event.target.name==='rosterParticipation'))updateRoster();
-  if(view==='roster'&&event.target.matches('[data-roster-email-kind]')){
-   const button=event.target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
-   if(button)button.disabled=!event.target.value;
+  if(view==='roster'){
+   if(event.target.name==='rosterSort'||event.target.name==='rosterParticipation')updateRoster();
+   if(event.target.matches('[data-roster-email-kind]')){
+    const button=event.target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
+    if(button)button.disabled=!event.target.value;
+   }
   }
+  updateSchedulingFields(event);
  });
  content.addEventListener('focusout',event=>{
   const locations=locationSearch;
@@ -1903,8 +1980,6 @@
    if(field)refreshZoneLabels(element,field);
   }
  }
- content.addEventListener('input',updateSchedulingFields);
- content.addEventListener('change',updateSchedulingFields);
  content.addEventListener('invalid',event=>{
   const element=event.target.form;
   if(element?.dataset.hubForm!=='activity')return;
@@ -1995,9 +2070,9 @@
     if (!fresh(token,version)) return;
     void refreshDashboard(true);
     const nextId=id||result.item.id;
-    await open(section,nextId,true);
-    if(fresh(token+1,version)&&view===section&&focused===nextId&&!$('hubStatus').textContent)
-     status(id?'Changes saved.':section==='events'?'Event created.':result.item.review_status==='pending'?'Submitted for approval.':'Opportunity posted.');
+    await reopenWithStatus(token,version,[section,nextId,true],
+     id?'Changes saved.':section==='events'?'Event created.':result.item.review_status==='pending'?'Submitted for approval.':'Opportunity posted.',
+     0,()=>view===section&&focused===nextId);
     return;
    }
    if (mode==='minutes') {

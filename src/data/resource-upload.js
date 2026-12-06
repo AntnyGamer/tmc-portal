@@ -1,11 +1,11 @@
 'use strict';
 const {createWriteStream}=require('node:fs');
-const {mkdtemp,rm,readdir,lstat}=require('node:fs/promises');
+const {mkdtemp,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
-const {processAlive}=require('../process-utils');
+const {processAlive,reapPidDirectories}=require('../process-utils');
 
 const MEMBER_UPLOAD_BYTES=40*1024*1024;
 const LEADERSHIP_UPLOAD_BYTES=100*1024*1024;
@@ -13,19 +13,17 @@ const MAX_UPLOADS=3;
 const UPLOAD_TIMEOUT=15*60_000;
 const activeUploads=new Set();
 const UPLOAD_PREFIX='tmc-upload-';
+const ABANDONED_UPLOAD_PATTERN=/^tmc-(?:upload|poster)-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/;
 // Only remove our exact private staging directories from a dead process.
 // A live process, an unrelated name or a symbolic link is never touched.
-async function reapAbandonedUploads({base=tmpdir(),isAlive=processAlive}={}){
- for(const entry of await readdir(base,{withFileTypes:true})){
-  const match=/^tmc-(?:upload|poster)-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name);
-  if(!entry.isDirectory()||!match)continue;
-  const pid=Number(match[1]);
-  if(!Number.isSafeInteger(pid)||pid>2147483647||isAlive(pid))continue;
-  const dir=join(base,entry.name);
-  const info=await lstat(dir).catch(()=>null);
-  if(!info?.isDirectory()||(info.mode&0o077)!==0||(process.getuid&&info.uid!==process.getuid()))continue;
-  await rm(dir,{recursive:true,force:true}).catch(error=>console.error('Abandoned upload cleanup failed:',error.code||error.name));
- }
+function reapAbandonedUploads({base=tmpdir(),isAlive=processAlive}={}){
+ return reapPidDirectories({
+  base,
+  pattern:ABANDONED_UPLOAD_PATTERN,
+  isAlive,
+  requirePrivateMode:true,
+  errorLabel:'Abandoned upload cleanup failed:'
+ });
 }
 
 function uploadPolicy(user){

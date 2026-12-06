@@ -5315,6 +5315,11 @@ test('membership applications show unverified applicants and allow admins to res
  assert.match(content.textContent,/waiting@example.invalid/);
  assert.doesNotMatch(content.textContent,/Recent application email history/);
  assert.ok(content.querySelector('.hub-application-waiting.archive-toggle'));
+ assert.match(content.textContent,/1 failed/);
+ assert.ok(content.querySelector('.hub-application-person .hub-verify-badge.is-sent'));
+ assert.ok(content.querySelector('.hub-application-person .hub-verify-badge.is-failed'));
+ assert.match(content.querySelector('.hub-application-error').textContent,/delivery_failed/);
+ assert.ok(content.querySelector('.hub-application-fields'));
  assert.equal(content.querySelector('button[data-hub="application-resend"]'),null);
 });
 
@@ -5395,6 +5400,10 @@ test('roster applicant dropdown exposes verification and acknowledgement emails'
  row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();
  assert.match(confirmation,/email verification email to waiting@example\.invalid/);
  assert.deepEqual(resent,{kind:'verify'});
+ const search=content.querySelector('[name="rosterSearch"]');
+ search.value='verified@example.invalid';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]').hidden,true);
+ assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]').hidden,false);
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{
