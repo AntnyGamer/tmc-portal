@@ -484,6 +484,14 @@ function setTaskActionPending(id,pending){
  if(undo?.dataset.undoId===key)undo.disabled=pending;
 }
 function finishTaskAction(id,version){if(version===sessionVersion)setTaskActionPending(id,false);}
+let personEmailRefreshTimer;
+function resetPersonEmailControls(){
+ clearTimeout(personEmailRefreshTimer);
+ const emailSelect=$('personEmailKind'),emailSend=$('personEmailSend');
+ emailSelect.onchange=null;emailSend.onclick=null;
+ emailSelect.disabled=false;emailSend.disabled=true;
+ emailSelect.replaceChildren();$('personEmailStatus').textContent='';
+}
 function clearPrivateData(){
  videoPreviewRequest++;
  sessionVersion++;
@@ -528,7 +536,7 @@ function clearPrivateData(){
  navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
  for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- clearPersonMembership();clearActivationCode();$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ clearPersonMembership();clearActivationCode();resetPersonEmailControls();for(const id of ['issueActivation','personActiveToggle','deletePerson','emailPendingResend'])$(id).disabled=false;$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
  $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('downloadBackup').removeAttribute('href');$('notice').classList.add('hidden');
  $('emailDialog').close();$('emailForm').reset();$('emailMessage').textContent='';emailPromptShownFor=null;
@@ -1218,10 +1226,67 @@ function clearPersonMembership(){personMembershipOriginal=null;$('personMemberSi
 function clearActivationCode(){
  $('activationIssued').classList.add('hidden');$('activationIssuedCode').textContent='';
 }
-function openPerson(p=null,membership=null){
+function openPerson(p=null,membership=null,roster=null){
  if(!authenticated()||(!state.admin&&(!membership||!canAccessRoster())))return;
  personEditorRevision++;
  $('personForm').reset();
+ const emailControls=$('personEmailControls'),emailSelect=$('personEmailKind'),emailSend=$('personEmailSend'),emailStatus=$('personEmailStatus');
+ let options=state.admin?(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind)):[];
+ resetPersonEmailControls();
+ const revision=personEditorRevision,version=sessionVersion;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open;
+ let busy=false,emailEligibilityRevision=0;
+ const renderEmails=()=>{
+  const value=emailSelect.value;
+  emailControls.classList.toggle('hidden',!options.length);
+  emailSelect.replaceChildren(new Option('Choose an email\u2026',''));
+  for(const o of options){const option=new Option(o.label+(o.deliveryFailed?' (failed)':o.sent?' (sent)':' (not sent)')+(o.reason?' \u00b7 '+o.reason:''),o.kind);option.disabled=Boolean(o.disabled);emailSelect.add(option);}
+  emailSelect.value=options.some(o=>o.kind===value&&!o.disabled)?value:'';
+  emailSend.disabled=busy||!emailSelect.value;
+ };
+ async function refreshEmailOptions(reportFailure=false){
+  clearTimeout(personEmailRefreshTimer);
+  const request=++emailEligibilityRevision;
+  try{
+   const data=await api('/api/hub/roster?person='+encodeURIComponent(p.id));
+   if(!current()||busy||request!==emailEligibilityRevision)return;
+   roster=[...(data.items||[]),...(data.otherAccounts||[])].find(row=>same(row.id,p.id));
+   options=(roster?.emailOptions||[]).filter(o=>['activate','onboarding','reminder'].includes(o.kind));
+   renderEmails();
+  }catch(error){
+   if(reportFailure&&current()&&request===emailEligibilityRevision)emailStatus.textContent+=' Eligibility refresh failed: '+error.message;
+  }finally{
+   if(current()&&request===emailEligibilityRevision)scheduleEmailRefresh();
+  }
+ }
+ const scheduleEmailRefresh=()=>{
+  clearTimeout(personEmailRefreshTimer);
+  if(!options.some(o=>o.disabled))return;
+  personEmailRefreshTimer=setTimeout(async()=>{
+   if(!current())return;
+   if(busy){scheduleEmailRefresh();return;}
+   await refreshEmailOptions();
+  },30000);
+ };
+ renderEmails();scheduleEmailRefresh();
+ emailSelect.onchange=()=>{emailSend.disabled=busy||!emailSelect.value;};
+ emailSend.onclick=async()=>{
+  const o=options.find(x=>x.kind===emailSelect.value);
+  if(!current()||!authenticated()||emailSend.disabled||!o||o.disabled||!confirm('Send the '+o.label.toLowerCase()+' email to '+roster.email+'?'))return;
+  const restoreEmailFocus=document.activeElement===emailSend;
+  busy=true;emailEligibilityRevision++;clearTimeout(personEmailRefreshTimer);emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
+  try{
+   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
+   if(current()){
+    emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';
+    o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;
+    emailSelect.value='';renderEmails();sentNow=true;scheduleEmailRefresh();
+   }
+   if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
+  }catch(e){if(current())emailStatus.textContent=e.message;}
+  finally{busy=false;if(current()){emailSelect.disabled=false;emailSend.disabled=!emailSelect.value;if(sentNow||restoreEmailFocus)emailSelect.focus({preventScroll:true});void refreshEmailOptions(!sentNow);}}
+ };
+ for(const id of ['issueActivation','personActiveToggle','deletePerson'])$(id).disabled=false;
  const account=$('personAccountFields'),details=$('personMembershipFields');
  for(const fields of [account,$('personAccessFields')]){
   fields.disabled=!state.admin;fields.classList.toggle('hidden',!state.admin);
@@ -1296,17 +1361,23 @@ $('copyActivation').addEventListener('click',async()=>{
  catch{if(current())window.prompt('Copy this one-time activation code',code);}
 });
 $('personActiveToggle').addEventListener('click',async()=>{
- const id=$('personId').value,profile=state.people.find(p=>same(p.id,id));
- if(!state.admin||!profile||same(id,state.personId))return;
+ const id=$('personId').value,profile=state.people.find(p=>same(p.id,id)),button=$('personActiveToggle');
+ if(!state.admin||!authenticated()||!$('personDialog').open||!profile||same(id,state.personId)||button.disabled)return;
  const active=profile.is_active===false;
  if(!window.confirm(active?'Reactivate this account?':'Deactivate this account? They will be signed out, but their tasks and history will remain.'))return;
- const button=$('personActiveToggle');button.disabled=true;
+ const version=sessionVersion,revision=personEditorRevision;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('personId').value===id;
+ button.disabled=true;
  try{
   await api('/api/people/'+encodeURIComponent(id)+'/active',{method:'PATCH',body:JSON.stringify({active})});
-  $('personDialog').close();await reload();window.TMCHub?.refreshRoster();
+  if(version!==sessionVersion||!state.admin||!authenticated())return;
+  if(current())$('personDialog').close();
   notice(active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
- }catch(error){showError('personError',error);}
- finally{button.disabled=false;}
+  await reload();window.TMCHub?.refreshRoster();
+ }catch(error){
+  if(current())showError('personError',error);
+  else if(version===sessionVersion)notice(error.message||'Could not refresh portal data.');
+ }finally{if(version===sessionVersion&&revision===personEditorRevision)button.disabled=false;}
 });
 function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
 let taskEditorRevision=0;
@@ -1338,7 +1409,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
  const bounds=d.getBoundingClientRect();
  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
- $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();resetPersonEmailControls();$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
@@ -1362,7 +1433,7 @@ $('signInFullName').addEventListener('keydown',event=>{
   event.preventDefault();chooseSignInSuggestion(signInActive);
  }
 });
-$('signInSuggestions').addEventListener('pointerdown',event=>{if(event.target.closest('[data-name-option]'))event.preventDefault();});
+$('signInSuggestions').addEventListener('pointerdown',event=>{event.preventDefault();});
 $('signInSuggestions').addEventListener('click',event=>{
  const option=event.target.closest('[data-name-option]');
  if(option)chooseSignInSuggestion(Number(option.dataset.nameOption));
@@ -2090,6 +2161,45 @@ $('resourcesList').addEventListener('click',async event=>{
   finally{download.disabled=false;}
   return;
  }
+ const actionButton=event.target.closest('button[data-resource-action]');
+ if(actionButton){
+  const id=actionButton.dataset.id,record=resources.fileById.get(decodeURIComponent(id));
+  if(!record||!state.admin)return;
+  const action=actionButton.dataset.resourceAction;
+  const menu=actionButton.closest('.resource-file-actions');
+  menu.open=false;
+  menu.querySelector('summary').focus({preventScroll:true});
+  let name;
+  if(action==='rename'){
+   name=window.prompt(record.mimeType===RESOURCE_FOLDER_TYPE?'New folder name':'New file name',record.name);
+   if(!name||name===record.name)return;
+  }else if(action==='remove'){
+   if(!window.confirm(record.mimeType===RESOURCE_FOLDER_TYPE?'Move folder "'+record.name+'" and all its contents to Google Drive trash?':'Move "'+record.name+'" to Google Drive trash?'))return;
+  }
+  const version=sessionVersion,scope=resources.scope,folder=resources.folderId;
+  const sameFolder=()=>isCurrentResourceFolder(version,scope,folder);
+  actionButton.disabled=true;$('resourcesMessage').textContent='Saving…';
+  try{
+   if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
+   else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
+   else return;
+   if(version!==sessionVersion)return;
+   if(scope==='member'){
+    if(!folder)memberResourcesRequest=null;
+    if(action==='remove'&&(folder||!sameFolder()))window.TMCContent?.onResources();
+   }
+   if(sameFolder()){
+    await loadResources();
+    if(sameFolder()&&document.activeElement===document.body){
+     const replacement=$('resource-'+id)?.querySelector('.resource-file-actions summary');
+     (replacement??$('resourcesSearch')).focus({preventScroll:true});
+    }
+   }
+   if(version===sessionVersion&&state.admin&&resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
+  }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
+  finally{actionButton.disabled=false;}
+  return;
+ }
  const folderButton=event.target.closest('button[data-resource-open]');
  if(folderButton){
   const folder=resources.fileById.get(folderButton.dataset.resourceOpen);
@@ -2165,46 +2275,6 @@ $('resourcePreviewDownload').addEventListener('click',async event=>{
   if(version===sessionVersion&&requestNumber===videoPreviewRequest)
    $('resourcePreviewMessage').textContent=error.message;
  }finally{delete button.dataset.loading;}
-});
-$('resourcesList').addEventListener('click',async event=>{
- const button=event.target.closest('button[data-resource-action]');
- if(!button||!authenticated())return;
- const id=button.dataset.id,record=resources.fileById.get(decodeURIComponent(id));
- if(!record)return;
- const action=button.dataset.resourceAction;
- if(!state.admin)return;
- const menu=button.closest('.resource-file-actions');
- menu.open=false;
- menu.querySelector('summary').focus({preventScroll:true});
- let name;
- if(action==='rename'){
-  name=window.prompt(record.mimeType===RESOURCE_FOLDER_TYPE?'New folder name':'New file name',record.name);
-  if(!name||name===record.name)return;
- }else if(action==='remove'){
-  if(!window.confirm(record.mimeType===RESOURCE_FOLDER_TYPE?'Move folder "'+record.name+'" and all its contents to Google Drive trash?':'Move "'+record.name+'" to Google Drive trash?'))return;
- }
- const version=sessionVersion,scope=resources.scope,folder=resources.folderId;
- const sameFolder=()=>isCurrentResourceFolder(version,scope,folder);
- button.disabled=true;$('resourcesMessage').textContent='Saving…';
- try{
-  if(action==='rename')await api(resourcePath('/'+id),{method:'PATCH',body:JSON.stringify({name})});
-  else if(action==='remove')await api(resourcePath('/'+id),{method:'DELETE'});
-  else return;
-  if(version!==sessionVersion)return;
-  if(scope==='member'){
-   if(!folder)memberResourcesRequest=null;
-   if(action==='remove'&&(folder||!sameFolder()))window.TMCContent?.onResources();
-  }
-  if(sameFolder()){
-   await loadResources();
-   if(sameFolder()&&document.activeElement===document.body){
-    const replacement=$('resource-'+id)?.querySelector('.resource-file-actions summary');
-    (replacement??$('resourcesSearch')).focus({preventScroll:true});
-   }
-  }
-  if(version===sessionVersion&&state.admin&&resources.historyLoaded&&$('resourcesDialog').open)void loadResourceActivity(false,true);
- }catch(error){if(sameFolder())$('resourcesMessage').textContent=error.message;}
- finally{button.disabled=false;}
 });
 $('resourcesList').addEventListener('keydown',event=>{
  const menu=event.target.closest('.resource-file-actions[open]');
@@ -2371,7 +2441,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
   $('emailPendingMessage').textContent=error.message;
   await refreshEmailStatus();
   if(version===sessionVersion)$('emailPendingMessage').textContent=error.message;
- }finally{if(version===sessionVersion&&!emailPendingState)button.disabled=false;}
+ }finally{if(version===sessionVersion){if(emailPendingState)showPendingEmail(emailPendingState);else button.disabled=false;}}
 });
 async function openEmailPreferences(){
  toggleAccountMenu(false);
@@ -2822,7 +2892,7 @@ $('personForm').addEventListener('submit',async e=>{
    if(recognition!==(personMembershipOriginal.recognition_note||''))membership.recognition_note=recognition;
   }
   if(admin){
-   const first=$('personFirstName').value.trim(),last=$('personLastName').value.trim(),name=first+' '+last;
+   const first=$('personFirstName').value.trim(),last=$('personLastName').value.trim(),name=last?first+' '+last:first;
    if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:$('personAdmin').checked,portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
@@ -2835,9 +2905,29 @@ $('personForm').addEventListener('submit',async e=>{
   if(changesOwnPassword){await refreshSession();notice('Password updated. Please sign in again.');}
   else if(admin){await refreshSession();if(authenticated()){await reload();window.TMCHub?.refreshRoster();}notice(id?'Person updated.':'Person added.');}
   else {await window.TMCHub?.refreshRoster();if(version===sessionVersion)notice('Membership details saved.');}
- }catch(err){if(current())showError('personError',err);}finally{if(current()||!$('personDialog').open)b.disabled=false;}
+ }catch(err){
+  if(current())showError('personError',err);
+  else if(version===sessionVersion&&!$('personDialog').open)notice(err.message||'Could not refresh portal data.');
+ }finally{if(current()||!$('personDialog').open)b.disabled=false;}
 });
-$('deletePerson').addEventListener('click',async()=>{const id=$('personId').value;if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;try{await api(`/api/people/${id}`,{method:'DELETE'});$('personDialog').close();await reload();window.TMCHub?.refreshRoster();}catch(err){showError('personError',err);}});
+$('deletePerson').addEventListener('click',async()=>{
+ const id=$('personId').value,button=$('deletePerson');
+ if(!state.admin||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
+ if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;
+ const version=sessionVersion,revision=personEditorRevision;
+ const current=()=>version===sessionVersion&&revision===personEditorRevision&&state.admin&&$('personDialog').open&&$('personId').value===id;
+ button.disabled=true;
+ try{
+  await api('/api/people/'+encodeURIComponent(id),{method:'DELETE'});
+  if(version!==sessionVersion||!state.admin||!authenticated())return;
+  if(current())$('personDialog').close();
+  notice('Person removed.');
+  await reload();window.TMCHub?.refreshRoster();
+ }catch(err){
+  if(current())showError('personError',err);
+  else if(version===sessionVersion)notice(err.message||'Could not refresh portal data.');
+ }finally{if(version===sessionVersion&&revision===personEditorRevision)button.disabled=false;}
+});
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
 async function mutateTaskEditor(work,deleted=false){

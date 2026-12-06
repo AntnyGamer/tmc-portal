@@ -12,10 +12,10 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.9f5e40c547fe.css">
- <script defer src="/assets/app.c41249d8ca71.js"></script>
- <script defer src="/content-features.js?v=58895f0be831"></script>
- <script defer src="/member-hub.js?v=150caf0b9001"></script>
+ <link rel="stylesheet" href="/assets/style.ff9f069bf8d0.css">
+ <script defer src="/assets/app.81dd2a630e93.js"></script>
+ <script defer src="/content-features.js?v=8abb195a9d55"></script>
+ <script defer src="/member-hub.js?v=97b1a118c77f"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -172,8 +172,8 @@
     <div class="dashboard-grid">
      <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current assignments</span></button>
      <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
-     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
-     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-haspopup="dialog" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New files (last 7 days)</span></button>
+     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
+     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New files (last 7 days)</span></button>
     </div>
     <p id="dashboardNotice" class="dashboard-notice muted" hidden></p>
    </section>
@@ -198,7 +198,7 @@
     <nav class="hub-utility" aria-labelledby="hubToolsHeading">
      <h2 id="hubToolsHeading">Member tools</h2>
      <div class="hub-tool-grid">
-      <button type="button" class="text-btn hub-tool-card" id="shortcutResources" aria-haspopup="dialog" aria-controls="resourcesDialog"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span class="hub-tool-copy"><strong>Resources</strong><small>Browse shared files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+      <button type="button" class="text-btn hub-tool-card" id="shortcutResources" aria-controls="resourcesDialog"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span class="hub-tool-copy"><strong>Resources</strong><small>Browse shared files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="profile"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span><span class="hub-tool-copy"><strong>Membership history</strong><small>View your contributions</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="resources"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg></span><span class="hub-tool-copy"><strong>Saved files</strong><small>Favorites and recent files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="engagement"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg></span><span class="hub-tool-copy"><strong>Polls &amp; feedback</strong><small>Vote and give feedback</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
@@ -535,7 +535,7 @@
    <button id="pushEnable" type="button" class="primary">Enable notifications</button>
   </div>
  </dialog>
- <dialog id="personDialog" class="modal" aria-labelledby="personHeading">
+ <dialog id="personDialog" class="modal" aria-labelledby="personHeading"><div class="person-dialog-scroll">
   <div class="dialog-heading"><h2 id="personHeading">Add person</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="personForm" class="form-fields">
    <input id="personId" type="hidden">
@@ -544,18 +544,20 @@
     <div><label for="personFirstName">First name</label><input id="personFirstName" autocomplete="given-name" maxlength="100" required></div>
     <div><label for="personLastName">Last name</label><input id="personLastName" autocomplete="family-name" maxlength="100" required></div>
    </div>
-   <label for="personPortalType">Login area</label>
-   <select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select>
+   <div class="person-editor-fields">
+    <div class="person-select-field"><label for="personPortalType">Login area</label>
+   <select id="personPortalType"><option value="leadership">Leadership</option><option value="other">Members &amp; volunteers</option></select></div>
    <div id="otherLabelFields" class="person-select-field hidden">
     <label for="personOtherLabel">Member type</label>
     <select id="personOtherLabel"><option value="member">Member</option><option value="volunteer">Volunteer</option></select>
    </div>
-   <label for="personParticipationMode">Participation</label>
+   <div class="person-select-field"><label for="personParticipationMode">Participation</label>
    <select id="personParticipationMode">
     <option value="">Not specified</option>
     <option value="in_person">In-person</option>
     <option value="remote">Remote</option>
-   </select>
+   </select></div>
+   </div>
    <details id="leadershipRoleFields" class="person-details">
     <summary>Leadership Roles <span id="personRolesSummary" class="muted">Optional</span></summary>
     <div id="personRoles" class="roles-checkboxes"></div>
@@ -588,11 +590,12 @@
     </div>
    </details>
    </fieldset>
+   <div id="personEmailControls" class="hidden"><label for="personEmailKind">Send an email</label><div class="hub-roster-email"><select id="personEmailKind"></select><button id="personEmailSend" type="button" class="small-btn" disabled>Send</button></div><p id="personEmailStatus" role="status" class="muted"></p></div>
    <p id="personVisitStats" class="muted hidden"></p>
    <p id="personError" class="error" role="alert"></p>
    <div class="form-actions"><button type="submit" class="primary">Save</button></div>
   </form>
- </dialog>
+ </div></dialog>
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>Deadline, goal, repeat &amp; notes</summary><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
  

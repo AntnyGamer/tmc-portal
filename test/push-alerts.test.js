@@ -8,6 +8,15 @@ const {PGlite}=require('@electric-sql/pglite');
 const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('../src/notifications/push-alerts');
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
+function withVapidKeys(t,configure=true){
+ const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
+ t.after(()=>restoreVapidKeys(previous));
+ if(!configure)return null;
+ const keys=generateKeys();
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+ process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ return keys;
+}
 const CLAIM='2026-12-02 12:00:00.123456+00';
 function restoreVapidKeys(previous){
  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
@@ -28,64 +37,48 @@ test('push key generation preserves leading zero bytes in a P-256 private key',t
  const pair=crypto.createECDH('prime256v1');
  t.mock.method(pair,'generateKeys',()=>pair.setPrivateKey(Buffer.from([1])));
  t.mock.method(crypto,'createECDH',()=>pair);
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- try{
-  const keys=generateKeys();
-  const bytes=Buffer.from(keys.privateKey,'base64url');
-  assert.equal(bytes.toString('hex'),'00'.repeat(31)+'01');
-  process.env.VAPID_PUBLIC_KEY=keys.publicKey;
-  process.env.VAPID_PRIVATE_KEY=keys.privateKey;
-  assert.equal(available(),true);
- }finally{restoreVapidKeys(previous);}
+ withVapidKeys(t,false);
+ const keys=generateKeys();
+ const bytes=Buffer.from(keys.privateKey,'base64url');
+ assert.equal(bytes.toString('hex'),'00'.repeat(31)+'01');
+ process.env.VAPID_PUBLIC_KEY=keys.publicKey;
+ process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ assert.equal(available(),true);
 });
-test('push VAPID keys are valid and unsupported endpoints cannot reach the server',()=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- try{
-  const keys=generateKeys();
-  process.env.VAPID_PUBLIC_KEY=keys.publicKey;
-  process.env.VAPID_PRIVATE_KEY=keys.privateKey;
-  assert.equal(available(),true);
-  assert.equal(vapidKey().publicKey,keys.publicKey);
-  for(const uri of [
-   'https://localhost/private','http://fcm.googleapis.com/fcm/send/x',
-   'https://fcm.googleapis.com.evil.example/send/x',
-   'https://fcm.googleapis.com:444/send/x',
-   'https://user@fcm.googleapis.com/send/x','https://example.com/send/x'
-  ])assert.equal(validEndpoint(uri),false,uri);
-  assert.equal(validEndpoint(ENDPOINT),true);
-  process.env.VAPID_PRIVATE_KEY=generateKeys().privateKey;
-  assert.equal(available(),false,'Mismatched keys must not activate push delivery');
- }finally{
-  restoreVapidKeys(previous);
- }
+test('push VAPID keys are valid and unsupported endpoints cannot reach the server',t=>{
+ const keys=withVapidKeys(t);
+ assert.equal(available(),true);
+ assert.equal(vapidKey().publicKey,keys.publicKey);
+ for(const uri of [
+  'https://localhost/private','http://fcm.googleapis.com/fcm/send/x',
+  'https://fcm.googleapis.com.evil.example/send/x',
+  'https://fcm.googleapis.com:444/send/x',
+  'https://user@fcm.googleapis.com/send/x','https://example.com/send/x'
+ ])assert.equal(validEndpoint(uri),false,uri);
+ assert.equal(validEndpoint(ENDPOINT),true);
+ process.env.VAPID_PRIVATE_KEY=generateKeys().privateKey;
+ assert.equal(available(),false,'Mismatched keys must not activate push delivery');
 });
-test('push VAPID validation follows credential changes',()=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- try{
-  const first=generateKeys();
-  process.env.VAPID_PUBLIC_KEY=first.publicKey;
-  process.env.VAPID_PRIVATE_KEY=first.privateKey;
-  assert.equal(vapidKey().publicKey,first.publicKey);
-  assert.equal(available(),true);
+test('push VAPID validation follows credential changes',t=>{
+ const first=withVapidKeys(t);
+ assert.equal(vapidKey().publicKey,first.publicKey);
+ assert.equal(available(),true);
 
-  const second=generateKeys();
-  process.env.VAPID_PRIVATE_KEY=second.privateKey;
-  assert.equal(available(),false,'mismatched rotation must not reuse a stale key');
-  process.env.VAPID_PUBLIC_KEY=second.publicKey;
-  assert.equal(vapidKey().publicKey,second.publicKey);
-  delete process.env.VAPID_PRIVATE_KEY;
-  assert.equal(available(),false,'unconfigured keys must invalidate the cache');
-  process.env.VAPID_PRIVATE_KEY=second.privateKey;
-  assert.equal(available(),true);
- }finally{
-  restoreVapidKeys(previous);
- }
+ const second=generateKeys();
+ process.env.VAPID_PRIVATE_KEY=second.privateKey;
+ assert.equal(available(),false,'mismatched rotation must not reuse a stale key');
+ process.env.VAPID_PUBLIC_KEY=second.publicKey;
+ assert.equal(vapidKey().publicKey,second.publicKey);
+ delete process.env.VAPID_PRIVATE_KEY;
+ assert.equal(available(),false,'unconfigured keys must invalidate the cache');
+ process.env.VAPID_PRIVATE_KEY=second.privateKey;
+ assert.equal(available(),true);
 });
 
-test('push queue signs each generic request and advances its cursor only after delivery',async()=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY],oldFetch=global.fetch;
- const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;
- process.env.VAPID_PRIVATE_KEY=pair.privateKey;
+test('push queue signs each generic request and advances its cursor only after delivery',async t=>{
+ const oldFetch=global.fetch;
+ t.after(()=>{global.fetch=oldFetch;});
+ const pair=withVapidKeys(t);
  let sent=0,taskCursor='4',announcementCursor='2';
  const queries=[];
  const pool={query:async(sql,params=[])=>{
@@ -98,11 +91,10 @@ test('push queue signs each generic request and advances its cursor only after d
   }
   return {rowCount:1,rows:[]};
  }};
- try{
-  global.fetch=async(url,options)=>{
-   sent++;
-   assert.equal(url,ENDPOINT);
-   assert.equal(options.method,'POST');
+ global.fetch=async(url,options)=>{
+  sent++;
+  assert.equal(url,ENDPOINT);
+  assert.equal(options.method,'POST');
    assert.equal(options.body,undefined);
    assert.equal(options.headers.TTL,'86400');
    assert.equal(options.redirect,'error');
@@ -129,16 +121,10 @@ test('push queue signs each generic request and advances its cursor only after d
   assert.deepEqual(lookups[0].params,[]);
   assert.deepEqual(lookups[1].params,['1',CLAIM]);
   assert.ok(queries.some(q=>q.sql.includes('last_checked_at=NOW()')));
- }finally{
-  global.fetch=oldFetch;
-  restoreVapidKeys(previous);
- }
 });
 
 test('encrypted pushes keep each notice private and advance the matching cursor',async t=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- const pair=generateKeys();process.env.VAPID_PUBLIC_KEY=pair.publicKey;process.env.VAPID_PRIVATE_KEY=pair.privateKey;
+ withVapidKeys(t);
  const receiver=crypto.createECDH('prime256v1'),pub=receiver.generateKeys(),auth=crypto.randomBytes(16);
  const keys={p256dh:pub.toString('base64url'),auth:auth.toString('base64url')};
  assert.ok(validEncryptionKeys(keys));
@@ -187,11 +173,7 @@ test('encrypted pushes keep each notice private and advance the matching cursor'
 });
 
 test('changing a push subscription during a sweep cancels stale delivery and cleanup',async t=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- const keys=generateKeys();
- process.env.VAPID_PUBLIC_KEY=keys.publicKey;
- process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ withVapidKeys(t);
  const db=await PGlite.create();
  t.after(()=>db.close());
  await db.exec(`
@@ -233,10 +215,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
 });
 
 test('push sweeps isolate device failures, bound parallel sends and honor provider retry timing',async t=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- const keys=generateKeys();
- process.env.VAPID_PUBLIC_KEY=keys.publicKey;process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ withVapidKeys(t);
  const rows=Array.from({length:9},(_,index)=>({id:String(index+1)}));
  const advanced=[],retried=[],deleted=[],released=[];
  let active=0,peak=0;
@@ -273,10 +252,7 @@ test('push sweeps isolate device failures, bound parallel sends and honor provid
 });
 
 test('successful category advances independently when another category fails',async t=>{
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- const keys=generateKeys();
- process.env.VAPID_PUBLIC_KEY=keys.publicKey;process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ withVapidKeys(t);
  const advances=[],retries=[];
  let attempt=0;
  const pool={query:async(sql,params=[])=>{

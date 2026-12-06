@@ -42,7 +42,7 @@
   if(id==='UTC')return 'UTC (Coordinated Universal Time)';
   try{
    const formatter=zoneFormatter(id);
-   let instant=+new Date(date);
+   let instant=date?+new Date(date):Date.now();
    if(!Number.isFinite(instant))instant=Date.now();
    if(local){
     const value=new Date(instant).toISOString().slice(0,16);
@@ -631,8 +631,8 @@
   if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
+  form.querySelector('[data-photo-upload]').value='';
   const recap=form.dataset.hubForm==='recap';
-  if(recap)form.querySelector('[data-photo-upload]').value='';
   const pending=beginPhotoSelection(form,'Loading shared photo...',recap?target.dataset.photoResource:undefined);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -1252,6 +1252,7 @@
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
  function rosterEmailControl(label,itemId,options){
+  options=options?.filter(option=>option.kind==='verify');
   if(!options?.length)return '';
   const optionMarkup=options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('');
   return '<div class="hub-roster-email"><select aria-label="'+esc(label)+'" data-roster-email-kind><option value="">Send an email…</option>'+optionMarkup+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(itemId)+'" disabled>Send</button></div>';
@@ -1265,8 +1266,7 @@
    const description=[role,participationLabel(item.participation_mode),item.is_active===false?'Inactive':item.has_password===false?'Awaiting activation':''].filter(Boolean).join(' · ');
    const edit=iconButton('roster-edit','Edit '+item.name,'edit',item.id);
    const name=state.admin?'<button type="button" class="hub-roster-dashboard" data-hub="roster-dashboard" data-item="'+esc(item.id)+'" aria-label="View dashboard for '+esc(item.name)+'" aria-haspopup="dialog" aria-controls="adminMemberDashboard">'+esc(item.name)+'</button>':'<strong>'+esc(item.name)+'</strong>';
-   const emailOptions=state.admin?rosterEmailControl('Email options for '+item.name,item.id,item.emailOptions):'';
-   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity">'+avatarBadge(item.name)+'<div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
+   return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity">'+avatarBadge(item.name)+'<div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta"><div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   const applicantRow=item=>{
@@ -1538,10 +1538,10 @@
     if(!person)throw Error('This account is unavailable. Refresh the roster.');
    }
    if(code==='roster-dashboard'){if(state.admin)openAdminMemberDashboard(person.id);return;}
-   if(person.is_active===false){if(state.admin)openPerson(person);return;}
+   if(person.is_active===false){if(state.admin)openPerson(person,null,item);return;}
    try{
     const membership=await request('members/'+id);
-    if(current())openPerson(person,membership);
+    if(current())openPerson(person,membership,item);
    }catch(error){if(current())throw error;}
    return;
   }
@@ -1605,13 +1605,13 @@
    return;
   }
   if(code==='roster-email'&&state.admin&&view==='roster'){
-   const person=findRosterRecord(id)||(data?.applicants||[]).find(item=>same(item.applicationId,id));
-   const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
-   const kind=select?.value,option=(person?.emailOptions||person?.options||[]).find(item=>item.kind===kind);
-   if(!person?.applicationId||!option||option.disabled)return;
-   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
+   const applicant=(data?.applicants||[]).find(item=>same(item.applicationId,id));
+   const select=target.closest('[data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
+   const kind=select?.value,option=(applicant?.options||[]).find(item=>item.kind===kind);
+   if(!applicant?.applicationId||!option||option.disabled)return;
+   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+applicant.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+person.applicationId+'/resend','POST',{kind});
+   await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
    if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],'Email queued for delivery.',5000,()=>state.admin);
    return;
   }
@@ -1869,7 +1869,7 @@
   if(view==='roster'){
    if(event.target.name==='rosterSort'||event.target.name==='rosterParticipation')updateRoster();
    if(event.target.matches('[data-roster-email-kind]')){
-    const button=event.target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
+    const button=event.target.closest('[data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
     if(button)button.disabled=!event.target.value;
    }
   }
@@ -1897,15 +1897,6 @@
    chooseLocation(search,search.active);
   }
  });
- document.addEventListener('click',event=>{
-  const locations=locationSearch;
-  if(locations){
-   const option=event.target.closest('[data-location-option]');
-   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
-   else if(!locations.element.contains(event.target))closeLocationSearch();
-  }
- });
-
  function closeLocationSearch() {
   closeSearch(locationSearch);
   locationSearch=null;
@@ -1997,6 +1988,12 @@
  const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
+  const locations=locationSearch;
+  if(locations){
+   const option=event.target.closest('[data-location-option]');
+   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
+   else if(!locations.element.contains(event.target))closeLocationSearch();
+  }
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
@@ -2121,6 +2118,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeLocationSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]');if(search&&query){search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}));}},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',sort=content.querySelector('[name=rosterSort]')?.value||'name',participation=content.querySelector('[name=rosterParticipation]')?.value||'all',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]'),sortSelect=content.querySelector('[name=rosterSort]'),participationSelect=content.querySelector('[name=rosterParticipation]');if(search)search.value=query;if(sortSelect)sortSelect.value=sort;if(participationSelect)participationSelect.value=participation;if(query||sort!=='name'||participation!=='all')updateRoster();},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

@@ -969,4 +969,97 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await call(card.verification)).status,404);
   assert.equal((await hub('card','member')).status,401);
  });
+
+ await t.test('roster inactivity reminder options and manual reminders enforce eligibility, permissions and cooldowns',async t2=>{
+  const env={RESEND_API_KEY:process.env.RESEND_API_KEY,EMAIL_FROM:process.env.EMAIL_FROM,PUBLIC_BASE_URL:process.env.PUBLIC_BASE_URL};
+  const originalFetch=global.fetch;
+  t2.after(()=>{
+   global.fetch=originalFetch;
+   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  await database.query(`UPDATE people SET is_active=TRUE,other_label='member',email_address='eligible@example.invalid',
+   email_inactivity_enabled=TRUE,portal_last_visit_at=NOW()-INTERVAL '8 days',inactivity_reminder_for=NOW()-INTERVAL '30 days',
+   inactivity_sent_at=NOW()-INTERVAL '23 days',
+   inactivity_attempted_at=NULL,inactivity_manual_attempted_at=NULL,email_pending=NULL,email_verify_expires=NULL WHERE id=4`);
+  const before=await hub('roster','admin');
+  const memberRow=before.body.items.find(row=>row.id==='4');
+  assert.deepEqual(memberRow.emailOptions,[{kind:'reminder',label:'Inactivity reminder',sent:false,disabled:false,reason:''}],
+   'a prior absence reminder must not mark a new absence as sent');
+  const targeted=await hub('roster?person=4','admin');
+  assert.equal(targeted.body.items.length+targeted.body.otherAccounts.length,1);
+  assert.equal(targeted.body.items[0].id,'4');
+  assert.deepEqual(targeted.body.items[0].emailOptions,memberRow.emailOptions);
+  assert.equal((await hub('roster?person=invalid','admin')).status,400);
+  assert.equal((await hub('roster?person=4','membership')).status,400);
+  const membershipView=await hub('roster','membership');
+  const nonAdminRow=membershipView.body.items.find(row=>row.id==='4');
+  assert.equal(Object.hasOwn(nonAdminRow,'emailOptions'),false);
+  assert.equal(Object.hasOwn(nonAdminRow,'email'),false);
+  delete process.env.RESEND_API_KEY;
+  assert.equal((await call('/api/people/4/reminder','admin','POST')).status,503);
+  process.env.RESEND_API_KEY='synthetic-resend-key';
+  process.env.EMAIL_FROM='TMC <notifications@example.invalid>';
+  process.env.PUBLIC_BASE_URL='https://portal.example';
+  assert.equal((await call('/api/people/4/reminder',null,'POST')).status,401);
+  assert.equal((await call('/api/people/4/reminder','membership','POST')).status,403);
+  for(const bad of ['abc','0','99999999999999999999'])
+   assert.equal((await call('/api/people/'+bad+'/reminder','admin','POST')).status,400);
+  await database.query("UPDATE people SET email_pending='next@example.invalid',email_verify_expires=NOW()+INTERVAL '1 hour' WHERE id=4");
+  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions,undefined);
+  assert.equal((await call('/api/people/4/reminder','admin','POST')).status,409);
+  await database.query("UPDATE people SET email_verify_expires=NOW()-INTERVAL '1 second' WHERE id=4");
+  let failMode='network';
+  const sentEmails=[];
+  global.fetch=async(url,options)=>{
+   if(url!=='https://api.resend.com/emails')return originalFetch(url,options);
+   if(failMode==='network')throw Object.assign(Error('network failure'),{name:'TypeError'});
+   if(failMode==='503')return new Response(null,{status:503});
+   sentEmails.push(JSON.parse(options.body));
+   return {ok:true};
+  };
+  const netFail=await call('/api/people/4/reminder','admin','POST');
+  assert.equal(netFail.status,503);
+  assert.match(netFail.body.error,/Unable to send a reminder email/);
+  const {rows:activityAfterFail}=await database.query("SELECT 1 FROM activity_log WHERE action='manual_inactivity_reminder'");
+  assert.equal(activityAfterFail.length,0,'failed delivery must not record a sent reminder in activity_log');
+  assert.equal((await call('/api/people/4/reminder','admin','POST')).status,409,'failed attempt enforces 5-minute cooldown');
+  assert.equal((await hub('roster','admin')).body.items.find(row=>row.id==='4').emailOptions[0].disabled,true);
+  await database.query("UPDATE people SET inactivity_manual_attempted_at=NOW()-INTERVAL '6 minutes' WHERE id=4");
+  failMode='ok';
+  const okRes=await call('/api/people/4/reminder','admin','POST');
+  assert.equal(okRes.status,200);
+  assert.equal(sentEmails.length,1);
+  assert.deepEqual(sentEmails[0].to,['eligible@example.invalid']);
+  assert.equal((await database.query("SELECT COUNT(*)::int AS c FROM activity_log WHERE action='manual_inactivity_reminder'")).rows[0].c,1);
+  const afterSend=await hub('roster','admin');
+  assert.deepEqual(afterSend.body.items.find(row=>row.id==='4').emailOptions,[
+   {kind:'reminder',label:'Inactivity reminder',sent:true,disabled:true,reason:'Try again in five minutes'}
+  ]);
+  assert.equal((await call('/api/people/4/reminder','admin','POST')).status,409);
+ });
+});
+
+test('initializeDatabase idempotently adds manual reminder columns to legacy people tables',async t=>{
+ const legacy=await PGlite.create();
+ const previous=database;
+ database=legacy;
+ t.after(async()=>{database=previous;await legacy.close();});
+ await legacy.exec(`CREATE TABLE people(
+  id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',
+  password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership',other_label VARCHAR(9),participation_mode VARCHAR(9),member_since DATE,
+  email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE,
+  portal_last_visit_at TIMESTAMPTZ,portal_activity_at TIMESTAMPTZ,portal_visit_count INTEGER NOT NULL DEFAULT 0,
+  inactivity_reminder_for TIMESTAMPTZ,inactivity_first_attempt_at TIMESTAMPTZ,inactivity_attempted_at TIMESTAMPTZ,
+  inactivity_attempts INTEGER NOT NULL DEFAULT 0,inactivity_sent_at TIMESTAMPTZ,email_address VARCHAR(254),
+  email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_enabled_at TIMESTAMPTZ,email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  email_announcements_enabled_at TIMESTAMPTZ,email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE,email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE,
+  email_pending VARCHAR(254),email_verify_hash VARCHAR(64),email_verify_expires TIMESTAMPTZ,email_verification_sent_at TIMESTAMPTZ,
+  email_prompt_dismissed_at TIMESTAMPTZ,is_active BOOLEAN NOT NULL DEFAULT TRUE,ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  activation_hash VARCHAR(64),activation_expires_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ )`);
+ await initializeDatabase();
+ await initializeDatabase();
+ const {rows}=await legacy.query("SELECT column_name FROM information_schema.columns WHERE table_name='people' AND column_name IN ('inactivity_manual_attempted_at','inactivity_manual_sent_at') ORDER BY column_name");
+ assert.deepEqual(rows.map(r=>r.column_name),['inactivity_manual_attempted_at']);
 });

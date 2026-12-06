@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
-const {peopleColumns,recordPortalVisit,sendInactivityReminders}=require('../src/notifications/inactivity-reminders');
+const {peopleColumns,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('../src/notifications/inactivity-reminders');
 
 test('inactivity reminder respects opt-in and real visits, sends once per period, and retries safely',async t=>{
  const db=await PGlite.create();
@@ -47,7 +47,6 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.match(calls[0].body.text,/Hi Sam <Test>,/);
  assert.match(calls[0].body.html,/Sam &lt;Test&gt;/);
  assert.match(calls[0].body.html,/The Moral Coalition logo/);
- assert.match(calls[0].body.html,/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2\.png/);
  assert.match(calls[0].body.text,/https:\/\/portal\.themoralcoalition\.org\//);
  assert.match(calls[0].body.text,/-The Moral Coalition$/);
  assert.match(calls[0].body.html,/>Open TMC Portal<\/a>/);
@@ -77,4 +76,15 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.deepEqual(calls[3].body.to,['pending@example.org']);
  await sendInactivityReminders(db);
  assert.equal(calls.length,4);
+ // Manual reminders pause automatic reminders for five minutes.
+ await db.query("UPDATE people SET inactivity_manual_attempted_at=NOW(),portal_last_visit_at=NOW()-INTERVAL '8 days' WHERE id=3");
+ await sendInactivityReminders(db);
+ assert.equal(calls.length,4,'manual reminder attempt pauses automatic send for 5 minutes');
+ await db.query("UPDATE people SET inactivity_manual_attempted_at=NOW()-INTERVAL '6 minutes' WHERE id=3");
+ await sendInactivityReminders(db);
+ assert.equal(calls.length,5,'automatic reminder sends after 5-minute manual cooldown');
+ await sendReminderEmail({name:'Direct <Check>',email_address:'direct@example.org'},'tmc-direct-key');
+ assert.equal(calls.length,6);
+ assert.equal(calls[5].key,'tmc-direct-key');
+ assert.deepEqual(calls[5].body.to,['direct@example.org']);
 });

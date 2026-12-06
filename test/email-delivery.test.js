@@ -183,6 +183,8 @@ test('email delivery releases unused provider response bodies on success and rej
  await sendEmail(message);assert.equal(cancelled,1);
  accepted=false;
  await assert.rejects(sendEmail(message),{status:503});assert.equal(cancelled,2);
+ t.mock.method(global,'fetch',async()=>{throw Object.assign(Error('network timeout'),{name:'TimeoutError'});});
+ await assert.rejects(sendEmail(message),{status:503,code:'TimeoutError'});
 });
 
 test('portal email links default to the custom domain and honor configured overrides',t=>{

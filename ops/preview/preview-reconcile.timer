@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically reconcile the latest TMC preview
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Persistent=true
+Unit=preview-reconcile.service
+
+[Install]
+WantedBy=timers.target

@@ -210,6 +210,12 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await assert.rejects(intake.decidePortalApplication({...approval,id:pending.id}),{status:409});
  assert.equal((await db.query('SELECT status FROM membership_applications WHERE id=$1',[pending.id])).rows[0].status,'pending');
  assert.equal((await db.query('SELECT id FROM people WHERE lower(email_address)=$1',[conflicting.email])).rows.length,1);
+ const resendAdmin={id:'1',personId:'1',level:'admin'},noopWrite=(user,fn)=>fn(db);
+ const resend=(id,kind)=>intake.resendPortalApplicationEmail({id,kind,user:resendAdmin,key:KEY,adminWrite:noopWrite,recordActivity:async()=>{}});
+ await assert.rejects(resend('not-a-uuid','verify'),{status:400});
+ await assert.rejects(resend(pending.id,'acknowledge'),{status:400});
+ await db.query("UPDATE people SET password_hash='hash' WHERE id=$1",[person.id]);
+ await assert.rejects(resend(application.id,'activate'),{status:409});
 });
 
 test('public intake has scoped CORS and rejects missing or mismatched Turnstile claims',async t=>{
@@ -245,6 +251,10 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal(invalid.status,400);
  assert.equal(captures,1);
  assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
+ assert.match(await (await fetch(origin+intake.CONFIRM)).text(),/Confirm my email/);
+ const badVerify=await fetch(origin+intake.CONFIRM,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'token=invalid'});
+ assert.equal(badVerify.status,400);
+ assert.match(await badVerify.text(),/invalid or expired/i);
 });
 
 test('expired delivery claims are not shown as currently sending',async t=>{

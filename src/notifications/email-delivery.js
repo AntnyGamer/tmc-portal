@@ -24,10 +24,15 @@ function publicPortalOrigin(){
 }
 async function sendEmail({to,subject,text,html,idempotencyKey}){
  if(!emailAvailable())throw Error('Email delivery is not configured.');
- const response=await fetch('https://api.resend.com/emails',{
-  method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
-  body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text,...(html?{html}:{})}),signal:AbortSignal.timeout(10000)
- });
+ let response;
+ try{
+  response=await fetch('https://api.resend.com/emails',{
+   method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':idempotencyKey},
+   body:JSON.stringify({from:process.env.EMAIL_FROM,to:[to],subject,text,...(html?{html}:{})}),signal:AbortSignal.timeout(10000)
+  });
+ }catch(error){
+  throw Object.assign(Error('Email provider request failed.'),{status:503,code:error.code||error.name,cause:error});
+ }
  // Delivery only uses the HTTP status. Release the unread response stream.
  discardResponseBody(response);
  if(!response.ok){

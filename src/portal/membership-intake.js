@@ -193,7 +193,7 @@ async function listPortalApplications(pool,before=null){
 }
 
 async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordActivity}){
- const kinds=['verify','acknowledge','activate','onboarding'];
+ const kinds=['verify','activate','onboarding'];
  if(!UUID.test(id)||!kinds.includes(kind))throw problem('Invalid email resend request.');
  return adminWrite(user,async db=>{
   const {rows:[item]}=await db.query(`SELECT a.email,a.status,a.verify_expires_at,a.person_id,
@@ -202,7 +202,6 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
    WHERE a.id=$1 FOR UPDATE OF a`,[id]);
   if(!item)throw problem('This application is no longer available.',404);
   const allowed=kind==='verify'?item.status==='unverified':
-   kind==='acknowledge'?item.status==='pending':
    kind==='activate'?item.status==='approved'&&!item.activated:item.status==='approved';
   if(!allowed)throw problem('This email can no longer be resent for this application.',409);
   if((kind==='activate'||kind==='onboarding')&&(!item.person_active||item.person_email!==item.email))

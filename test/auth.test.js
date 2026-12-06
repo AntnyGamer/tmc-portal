@@ -582,6 +582,9 @@ test('database TLS settings preserve certificate and hostname verification',()=>
   const ssl=parse(result).ssl;assert.ok(ssl);assert.notEqual(ssl.rejectUnauthorized,false);assert.equal(ssl.checkServerIdentity,undefined);
  }
  for(const suffix of ['', '?sslmode=verify-full','?sslmode=disable','?sslmode=require&uselibpqcompat=true']){const raw='postgres://test:unused@localhost/db'+suffix;assert.equal(databaseUrl(raw),raw);}
+ const previewUrl='postgres://preview@localhost/preview?host=%2Frun%2Ftmc-preview-109-db';
+ assert.equal(databaseUrl(previewUrl),previewUrl);
+ assert.equal(parse(previewUrl).host,'/run/tmc-preview-109-db');
  assert.equal(databaseUrl(''),'');assert.throws(()=>databaseUrl('bad secret connection value'),error=>error.message==='Invalid database connection URL');
 });
 

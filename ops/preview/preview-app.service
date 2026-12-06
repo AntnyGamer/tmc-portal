@@ -1,0 +1,46 @@
+[Unit]
+Description=Isolated TMC latest-PR preview application
+Requires=preview-db.service
+After=preview-db.service
+PartOf=preview-db.service
+
+[Service]
+Type=simple
+User=tmc-preview-app
+Group=tmc-preview-app
+SupplementaryGroups=tmc-preview-db
+Slice=tmc-preview.slice
+WorkingDirectory=/opt/tmc-preview-runtime/app
+EnvironmentFile=/etc/tmc-preview/preview.env
+RuntimeDirectory=tmc-preview-app
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+ExecStartPre=/opt/tmc-node/node-v26.14.0-linux-arm64/bin/node scripts/seed-preview.js
+ExecStart=/opt/tmc-node/node-v26.14.0-linux-arm64/bin/node server.js
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do [ -S /run/tmc-preview-app/http.sock ] && exit 0; sleep 1; done; exit 1'
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+MemoryHigh=320M
+MemoryMax=384M
+CPUQuota=15%
+TasksMax=96
+LimitNOFILE=512
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/etc/caddy /var/lib/caddy /var/log/caddy /etc/tmc-preview /var/lib/tmc-preview-manager /etc/tmc-portal /opt/tmc-portal /opt/tmc-preview /home /root
+CapabilityBoundingSet=
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target
