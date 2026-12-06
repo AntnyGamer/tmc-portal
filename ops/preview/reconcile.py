@@ -286,6 +286,8 @@ def activate_bundle(manifest, bundle_path):
         service('enable', 'preview-app.service')
         service('restart', 'preview-db.service')
         service('restart', 'preview-app.service')
+        command(['/usr/bin/setfacl', '-m', 'u:caddy:rx,m::rx', '/run/tmc-preview-app'])
+        command(['/usr/bin/setfacl', '-m', 'u:caddy:rw,m::rwx', '/run/tmc-preview-app/http.sock'])
         probe_preview()
     except Exception:
         try:

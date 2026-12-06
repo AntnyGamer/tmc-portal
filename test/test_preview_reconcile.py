@@ -102,10 +102,13 @@ class ActivationTests(unittest.TestCase):
                   patch.object(reconcile, 'dns_ready', return_value=True),
                   patch.object(reconcile, 'make_users'), patch.object(reconcile, 'safe_extract', side_effect=extract),
                   patch.object(reconcile, 'secure_bundle'), patch.object(reconcile, 'service') as service,
+                  patch.object(reconcile, 'command') as command,
                   patch.object(reconcile, 'probe_preview', side_effect=RuntimeError('health check failed'))):
                 with self.assertRaisesRegex(RuntimeError, 'health check failed'):
                     reconcile.activate_bundle(manifest, bundle)
 
+            command.assert_any_call(['/usr/bin/setfacl', '-m', 'u:caddy:rx,m::rx', '/run/tmc-preview-app'])
+            command.assert_any_call(['/usr/bin/setfacl', '-m', 'u:caddy:rw,m::rwx', '/run/tmc-preview-app/http.sock'])
             self.assertEqual((app / 'server.js').read_text(encoding='utf-8'), 'previous version')
             self.assertEqual(env_file.read_text(encoding='utf-8'), 'SESSION_KEY=previous')
             self.assertFalse((root / '.previous').exists())
