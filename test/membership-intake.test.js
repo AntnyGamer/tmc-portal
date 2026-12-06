@@ -249,7 +249,7 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
 test('application review keeps its place when another reviewer clears earlier applications',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT); ${intake.schema}
+ await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT); ${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at,verified_at)
   SELECT ('11111111-1111-4111-8111-'||lpad(n::text,12,'0'))::uuid,
    n||'@example.invalid','{"first":"Applicant","last":"Example"}','pending',NOW(),
