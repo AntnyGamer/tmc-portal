@@ -13,11 +13,11 @@ const PREFIX='.tmc-local-video-';
 const ABANDONED_VIDEO_PATTERN=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/;
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
-function clearAbandoned(base){
+function clearAbandoned({base=tmpdir(),isAlive=processAlive}={}){
  return reapPidDirectories({
   base,
   pattern:ABANDONED_VIDEO_PATTERN,
-  isAlive:processAlive,
+  isAlive,
   errorLabel:'Abandoned video cleanup failed:'
  });
 }
@@ -27,7 +27,7 @@ function createLocalVideoStore(){
  const entries=new Map();
  let rootPromise,bytes=0;
  const key=(scope,source)=>scope+':'+source.id+':'+source.md5Checksum;
- const reapAbandoned=()=>clearAbandoned(tmpdir());
+ const reapAbandoned=options=>clearAbandoned(options);
  async function workspace(){
   if(!rootPromise){
    rootPromise=(async()=>{

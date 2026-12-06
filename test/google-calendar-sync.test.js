@@ -82,7 +82,9 @@ test('unrelated entries are never overwritten or deleted and API errors are retr
  await assert.rejects(syncEvent(async()=>{throw error(403);},calendar,row),/synthetic API error/);
 });
 
-test('persistent calendar queue backfills, retries, withdraws and republishes without leaking restricted events',async t=>{
+const CREDENTIALS={GOOGLE_CALENDAR_ID:calendar,
+ GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
+async function setupQueue(t,rowsSql){
  const db=await PGlite.create();
  t.after(()=>db.close());
  let transactionOpen=false;
@@ -99,17 +101,22 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
   id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
   published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
   starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,location TEXT NOT NULL DEFAULT '');
- `+schema);
- await db.exec(`INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
-  (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NULL),
-  (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
-  (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
-  (4,'opportunity','Opportunity','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
- await db.exec("UPDATE hub_activities SET location='Private staff room' WHERE id=2");
+ `+schema+rowsSql);
+ return {db,pool,isTransactionOpen:()=>transactionOpen};
+}
+
+test('persistent calendar queue backfills, retries, withdraws and republishes without leaking restricted events',async t=>{
+ const {db,pool,isTransactionOpen}=await setupQueue(t,`
+  INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
+   (1,'event','Public original','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NULL),
+   (2,'event','Restricted title','leadership',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+   (3,'event','Unpublished title','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days'),
+   (4,'opportunity','Opportunity','all',FALSE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days');
+  UPDATE hub_activities SET location='Private staff room' WHERE id=2;`);
  const remote=new Map(),calls=[];
  let fail=true,access='writer';
  const request=async(method,id,data)=>{
-  assert.equal(transactionOpen,false,'Google Calendar API requests must run outside database transactions');
+  assert.equal(isTransactionOpen(),false,'Google Calendar API requests must run outside database transactions');
   calls.push({method,id,data});
   if(method==='GET'&&!id)return {accessRole:access};
   if(method==='GET'){if(!remote.has(id))throw error(404);return remote.get(id);}
@@ -128,9 +135,7 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  assert.equal(rows.length,1);assert.equal(rows[0].synced_revision,0);
  assert.equal(rows[0].claim_token,null);
  assert.match(rows[0].last_error,/503/);
- const credentials={GOOGLE_CALENDAR_ID:calendar,
-  GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
- assert.equal((await calendarSyncStatus(pool,credentials)).failed,1);
+ assert.equal((await calendarSyncStatus(pool,CREDENTIALS)).failed,1);
  await db.exec('UPDATE hub_google_calendar_sync SET retry_at=NOW()');
  await tick();
  const oldId=[...remote.keys()][0];
@@ -150,14 +155,14 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  access='reader';
  await assert.rejects(tick(),/not writable/);
  assert.equal(remote.size,1);
- assert.equal((await calendarSyncStatus(pool,credentials)).failed,1);
- assert.ok(new Date((await calendarSyncStatus(pool,credentials)).next_retry_at)>new Date());
+ assert.equal((await calendarSyncStatus(pool,CREDENTIALS)).failed,1);
+ assert.ok(new Date((await calendarSyncStatus(pool,CREDENTIALS)).next_retry_at)>new Date());
  const beforeRetry=calls.length;await tick();assert.equal(calls.length,beforeRetry);
  await db.exec('UPDATE hub_google_calendar_sync SET retry_at=NOW()');
  const forbidden=Object.assign(Error('PRIVATE_RAW_ERROR'),{response:{status:403,data:{error:{errors:[{reason:'unknown'},{reason:'accessNotConfigured',message:'PRIVATE_RAW_ERROR'}],details:[{reason:'forbidden'}]}}}});
  const backoff={failures:1};
  await assert.rejects(syncPending(pool,calendar,async()=>{throw forbidden;},()=>{},backoff),/PRIVATE_RAW_ERROR/);
- const status403=await calendarSyncStatus(pool,credentials);
+ const status403=await calendarSyncStatus(pool,CREDENTIALS);
  assert.equal(status403.lastError,'Calendar API not enabled (403).');
  assert.ok(new Date(status403.next_retry_at)-Date.now()>90000);
  assert.equal(backoff.failures,2);
@@ -176,12 +181,12 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  ({rows}=await db.query('SELECT active,desired_revision,synced_revision,claim_token,lease_until,last_error FROM hub_google_calendar_sync ORDER BY publication_revision'));
  assert.equal(rows.length,2);
  assert.ok(rows.every(row=>!row.active&&row.desired_revision===row.synced_revision&&row.claim_token===null&&row.lease_until===null&&!row.last_error));
- const status=await calendarSyncStatus(pool,credentials);
+ const status=await calendarSyncStatus(pool,CREDENTIALS);
  assert.equal(status.pending,0);assert.equal(status.failed,0);assert.ok(status.lastSuccessAt);
  const callCount=calls.length;
  await tick();
  assert.equal(calls.length,callCount,'an idle queue must not send unnecessary Google requests');
- assert.deepEqual(await calendarSyncStatus(pool,credentials),status,'an idle queue must not record a fictitious successful sync');
+ assert.deepEqual(await calendarSyncStatus(pool,CREDENTIALS),status,'an idle queue must not record a fictitious successful sync');
 });
 
 test('unchanged public event data avoids a redundant calendar write',async()=>{
@@ -194,31 +199,15 @@ test('unchanged public event data avoids a redundant calendar write',async()=>{
 });
 
 test('queue leases prevent duplicates and stale publications after an event becomes private',async t=>{
- const db=await PGlite.create();
- t.after(()=>db.close());
- let transactionOpen=false;
- const pool={
-  query:(...args)=>db.query(...args),
-  connect:async()=>({query:async(sql,params)=>{
-   if(sql==='BEGIN')transactionOpen=true;
-   const result=await db.query(sql,params);
-   if(sql==='COMMIT'||sql==='ROLLBACK')transactionOpen=false;
-   return result;
-  },release(){}})
- };
- await db.exec(`CREATE TABLE hub_activities (
-  id BIGINT PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,
-  published BOOLEAN NOT NULL,revision INTEGER NOT NULL,archived_at TIMESTAMPTZ,
-  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,location TEXT NOT NULL DEFAULT '');
- `+schema);
- await db.exec(`INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
-  (1,'event','One public event','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
+ const {db,pool,isTransactionOpen}=await setupQueue(t,`
+  INSERT INTO hub_activities(id,kind,title,audience,published,revision,archived_at,starts_at,ends_at) VALUES
+   (1,'event','One public event','all',TRUE,1,NULL,NOW()+INTERVAL '1 day',NOW()+INTERVAL '2 days')`);
  let beginAccess,releaseAccess;
  const accessStarted=new Promise(resolve=>{beginAccess=resolve;});
  const accessGate=new Promise(resolve=>{releaseAccess=resolve;});
  const remote=new Map(),calls=[];
  const request=async(method,id,data)=>{
-  assert.equal(transactionOpen,false);
+  assert.equal(isTransactionOpen(),false);
   calls.push(method);
   if(method==='GET'&&!id){beginAccess();await accessGate;return {accessRole:'writer'};}
   if(method==='GET')throw error(404);
@@ -232,9 +221,7 @@ test('queue leases prevent duplicates and stale publications after an event beco
  await first;
  assert.equal(calls.filter(method=>method==='POST').length,0);
  assert.equal(remote.size,0);
- const credentials={GOOGLE_CALENDAR_ID:calendar,
-  GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'fake'})};
- assert.equal((await calendarSyncStatus(pool,credentials)).lastSuccessAt,null);
+ assert.equal((await calendarSyncStatus(pool,CREDENTIALS)).lastSuccessAt,null);
  await db.exec("UPDATE hub_activities SET title='Public again',published=TRUE,revision=3 WHERE id=1");
  await syncPending(pool,calendar,request,()=>{});
  assert.equal(calls.filter(method=>method==='POST').length,1);

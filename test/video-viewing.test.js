@@ -154,18 +154,14 @@ test('local storage isolates scope and version and removes actual preview bytes'
  await store.remove('member',source);
 });
 
-test('local video startup cleanup removes only abandoned process directories',async()=>{
+test('local video startup cleanup removes only abandoned process directories',async t=>{
  const {createLocalVideoStore}=require('../src/video/local-video-store');
  const {stat}=require('node:fs/promises');
- const active=await mkdtemp(join(tmpdir(),'.tmc-local-video-'+process.pid+'-'));
- const abandoned=execFileSync(process.execPath,['-e',
-  "const fs=require('node:fs');const path=require('node:path');console.log(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'.tmc-local-video-'+process.pid+'-')))"],
-  {encoding:'utf8'}).trim();
- try{
-  await createLocalVideoStore().reapAbandoned();
-  await assert.rejects(stat(abandoned),{code:'ENOENT'});
-  assert.equal((await stat(active)).isDirectory(),true);
- }finally{
-  await rm(active,{recursive:true,force:true});await rm(abandoned,{recursive:true,force:true});
- }
+ const base=await mkdtemp(join(tmpdir(),'tmc-video-reap-test-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const active=await mkdtemp(join(base,'.tmc-local-video-1234-'));
+ const abandoned=await mkdtemp(join(base,'.tmc-local-video-5678-'));
+ await createLocalVideoStore().reapAbandoned({base,isAlive:pid=>pid===1234});
+ await assert.rejects(stat(abandoned),{code:'ENOENT'});
+ assert.equal((await stat(active)).isDirectory(),true);
 });

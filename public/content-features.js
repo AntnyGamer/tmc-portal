@@ -308,6 +308,7 @@
  }
  alertDialog.addEventListener('close',()=>{
   if(alertDialog.open)return;
+  resetEditor();
   clearAnnouncementFocus();
   const older=$('olderAnnouncements');if(older)older.open=false;
   closeReport();

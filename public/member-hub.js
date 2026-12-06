@@ -42,7 +42,7 @@
   if(id==='UTC')return 'UTC (Coordinated Universal Time)';
   try{
    const formatter=zoneFormatter(id);
-   let instant=+new Date(date);
+   let instant=date?+new Date(date):Date.now();
    if(!Number.isFinite(instant))instant=Date.now();
    if(local){
     const value=new Date(instant).toISOString().slice(0,16);
@@ -631,8 +631,8 @@
   if(target.hasAttribute('data-photo-folder'))return showPhotoResources(panel,target.dataset.photoFolder,target.dataset.photoPage||'');
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
+  form.querySelector('[data-photo-upload]').value='';
   const recap=form.dataset.hubForm==='recap';
-  if(recap)form.querySelector('[data-photo-upload]').value='';
   const pending=beginPhotoSelection(form,'Loading shared photo...',recap?target.dataset.photoResource:undefined);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -1605,13 +1605,13 @@
    return;
   }
   if(code==='roster-email'&&state.admin&&view==='roster'){
-   const person=findRosterRecord(id)||(data?.applicants||[]).find(item=>same(item.applicationId,id));
-   const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
-   const kind=select?.value,option=(person?.emailOptions||person?.options||[]).find(item=>item.kind===kind);
-   if(!person?.applicationId||!option||option.disabled)return;
-   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
+   const applicant=(data?.applicants||[]).find(item=>same(item.applicationId,id));
+   const select=target.closest('[data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
+   const kind=select?.value,option=(applicant?.options||[]).find(item=>item.kind===kind);
+   if(!applicant?.applicationId||!option||option.disabled)return;
+   if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+applicant.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+person.applicationId+'/resend','POST',{kind});
+   await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
    if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],'Email queued for delivery.',5000,()=>state.admin);
    return;
   }
@@ -1869,7 +1869,7 @@
   if(view==='roster'){
    if(event.target.name==='rosterSort'||event.target.name==='rosterParticipation')updateRoster();
    if(event.target.matches('[data-roster-email-kind]')){
-    const button=event.target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
+    const button=event.target.closest('[data-roster-applicant]')?.querySelector('button[data-hub="roster-email"]');
     if(button)button.disabled=!event.target.value;
    }
   }
@@ -1897,15 +1897,6 @@
    chooseLocation(search,search.active);
   }
  });
- document.addEventListener('click',event=>{
-  const locations=locationSearch;
-  if(locations){
-   const option=event.target.closest('[data-location-option]');
-   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
-   else if(!locations.element.contains(event.target))closeLocationSearch();
-  }
- });
-
  function closeLocationSearch() {
   closeSearch(locationSearch);
   locationSearch=null;
@@ -1997,6 +1988,12 @@
  const applicationActions='button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
+  const locations=locationSearch;
+  if(locations){
+   const option=event.target.closest('[data-location-option]');
+   if(option&&locations.list.contains(option))chooseLocation(locations,Number(option.dataset.locationOption));
+   else if(!locations.element.contains(event.target))closeLocationSearch();
+  }
   const target=event.target.closest('button[data-hub],a[data-hub][data-page-link]');
   if (!target || target.disabled || !authenticated()) return;
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
@@ -2121,6 +2118,6 @@
  dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeLocationSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]');if(search&&query){search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}));}},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',sort=content.querySelector('[name=rosterSort]')?.value||'name',participation=content.querySelector('[name=rosterParticipation]')?.value||'all',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]'),sortSelect=content.querySelector('[name=rosterSort]'),participationSelect=content.querySelector('[name=rosterParticipation]');if(search)search.value=query;if(sortSelect)sortSelect.value=sort;if(participationSelect)participationSelect.value=participation;if(query||sort!=='name'||participation!=='all')updateRoster();},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

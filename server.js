@@ -63,7 +63,7 @@ app.use((req,res,next)=>{
  next();
 });
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
-app.use('/api',(req,res,next)=>req.baseUrl+req.path===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
+app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
@@ -72,7 +72,7 @@ const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
 const standardJson=express.json({limit:'12kb'});
-app.use((req,res,next)=>req.path===APPLY&&req.method==='POST'?applicationJson(req,res,next):
+app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');
@@ -758,27 +758,25 @@ function paginateTimestampRows(rows,limit,omitId=false){
 app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
  const admin=req.user.level==='admin';
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,email_inactivity_enabled,inactivity_sent_at,inactivity_attempted_at,inactivity_manual_attempted_at,inactivity_manual_sent_at,portal_last_visit_at,email_pending,email_verify_expires,(password_hash IS NOT NULL) AS has_password':''}
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,email_inactivity_enabled,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,inactivity_attempted_at,inactivity_manual_attempted_at,portal_last_visit_at,email_pending,email_verify_expires,(password_hash IS NOT NULL) AS has_password':''}
   FROM people ${admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`);
  if(!admin)return res.json({items:rows});
  const {rows:applications}=await pool.query(`
   SELECT a.id::text AS application_id,a.person_id::text,a.email,a.details,a.submitted_at,a.status,
-   p.is_active,p.email_address,p.password_hash IS NOT NULL AS activated,
    d.kind,d.sent_at,d.failed_at,d.claimed_until,d.attempts,d.admin_resend_at,
    h.sent_at AS last_sent_at
   FROM membership_applications a LEFT JOIN people p ON p.id=a.person_id
-  LEFT JOIN membership_delivery d ON d.application_id=a.id
+  JOIN membership_delivery d ON d.application_id=a.id
+   AND ((a.status='unverified' AND d.kind='verify')
+    OR (a.status='approved' AND a.person_id IS NOT NULL AND p.is_active AND p.email_address=a.email
+     AND (d.kind='onboarding' OR (d.kind='activate' AND p.password_hash IS NULL))))
   LEFT JOIN LATERAL (SELECT sent_at FROM membership_delivery_history
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
-  WHERE a.person_id IS NOT NULL OR a.status IN ('unverified','pending')
+  WHERE a.status IN ('unverified','approved')
   ORDER BY a.submitted_at DESC,a.id,d.kind`);
  const emailOptions=new Map(),applicantOptions=new Map();
  const now=Date.now();
  for(const item of applications){
-  const allowed=item.kind==='verify'?item.status==='unverified':
-   item.kind==='activate'?item.status==='approved'&&!item.activated:item.kind==='onboarding'&&item.status==='approved';
-  if(!allowed)continue;
-  if((item.kind==='activate'||item.kind==='onboarding')&&(!item.is_active||item.email_address!==item.email))continue;
   let reason='';
   if(timestampMs(item.claimed_until)>now)reason='Already sending';
   else if(!item.sent_at&&!item.failed_at&&item.attempts>0)reason='Automatic retry in progress';
@@ -800,8 +798,12 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  for(const row of rows){
   const email=emailOptions.get(row.id);
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
-  if(row.is_active&&row.has_password&&row.email_address&&row.email_inactivity_enabled&&row.portal_last_visit_at&&timestampMs(row.portal_last_visit_at)<=now-7*86400000&&(!row.email_pending||timestampMs(row.email_verify_expires)<=now)){row.email=row.email_address;const disabled=now-timestampMs(row.inactivity_attempted_at)<300000||now-timestampMs(row.inactivity_manual_attempted_at)<300000;(row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_at||row.inactivity_manual_sent_at),disabled,reason:disabled?'Try again in five minutes':''});}
-  delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_at;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.inactivity_manual_sent_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
+  if(row.is_active&&row.has_password&&row.email_address&&row.email_inactivity_enabled&&row.portal_last_visit_at&&timestampMs(row.portal_last_visit_at)<=now-7*86400000&&(!row.email_pending||timestampMs(row.email_verify_expires)<=now)){
+   row.email=row.email_address;
+   const disabled=now-timestampMs(row.inactivity_attempted_at)<300000||now-timestampMs(row.inactivity_manual_attempted_at)<300000;
+   (row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled,reason:disabled?'Try again in five minutes':''});
+  }
+  delete row.email_address;delete row.email_inactivity_enabled;delete row.inactivity_sent_for_visit;delete row.inactivity_attempted_at;delete row.inactivity_manual_attempted_at;delete row.portal_last_visit_at;delete row.email_pending;delete row.email_verify_expires;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
@@ -810,10 +812,25 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+ const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
- const result=await adminWrite(req.user,async db=>{const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW() WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at<=NOW()-INTERVAL '7 days' AND (inactivity_attempted_at IS NULL OR inactivity_attempted_at<=NOW()-INTERVAL '5 minutes') AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes') RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[req.params.id]);if(!item)return {status:409,body:{error:'Reminder unavailable or recently attempted.'}};await recordActivity(db,req.user,'manual_inactivity_reminder',item.name);return {status:200,body:{ok:true},item};});
- if(result.item){const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address=$2 AND portal_last_visit_at=$3 AND (email_pending IS NULL OR email_verify_expires<=NOW())`,[result.item.id,result.item.email_address,result.item.visit]);if(!current.rows.length)return res.status(409).json({error:'Reminder eligibility changed.'});await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));await pool.query('UPDATE people SET inactivity_manual_sent_at=NOW(),inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);}res.status(result.status).json(result.body);
-}catch(error){next(error);}});
+ const result=await adminWrite(req.user,async db=>{
+  const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW()
+   WHERE id=$1 AND is_active AND password_hash IS NOT NULL AND email_inactivity_enabled AND email_address IS NOT NULL
+    AND (email_pending IS NULL OR email_verify_expires<=NOW())
+    AND portal_last_visit_at<=NOW()-INTERVAL '7 days'
+    AND (inactivity_attempted_at IS NULL OR inactivity_attempted_at<=NOW()-INTERVAL '5 minutes')
+    AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes')
+   RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[id]);
+  return item?{status:200,body:{ok:true},item}:{status:409,body:{error:'Reminder unavailable or recently attempted.'}};
+ });
+ if(result.item){
+  await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));
+  await pool.query('UPDATE people SET inactivity_manual_sent_at=NOW(),inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at=$3',[result.item.id,result.item.attempt,result.item.visit]);
+  await recordActivity(pool,req.user,'manual_inactivity_reminder',result.item.name);
+ }
+ res.status(result.status).json(result.body);
+}catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a reminder email. Try again later.'});next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
  const personFields=req.user.level==='admin'
@@ -1893,7 +1910,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{if(stopping)return;stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

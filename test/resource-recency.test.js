@@ -5,17 +5,18 @@ const {PGlite}=require('@electric-sql/pglite');
 const {schema,createRecentResourceCounter}=require('../src/data/resource-recency');
 
 const file=(id,createdTime='2020-01-01T00:00:00.000Z')=>({id,createdTime});
-async function setup(t,{initial=[],refreshMs=300000}={}){
+async function setup(t,{initial=[],refreshMs=300000,scanResourceFiles,adminDrive,wrapPool}={}){
  const pg=await PGlite.create();
  t.after(()=>pg.close());
  await pg.exec(schema);
  let files=initial,scans=0;
- const drive={enabled:()=>true,async scanResourceFiles(){scans++;return files.map(x=>({...x}));}};
- const pool={
+ const drive={enabled:()=>true,scanResourceFiles:scanResourceFiles||(()=>(scans++,Promise.resolve(files.map(x=>({...x})))))};
+ const rawPool={
   query:(...args)=>pg.query(...args),
   connect:async()=>({query:(...args)=>pg.query(...args),release(){}})
  };
- const counter=createRecentResourceCounter({pool,drives:{member:drive,admin:drive},refreshMs});
+ const pool=wrapPool?wrapPool(rawPool):rawPool;
+ const counter=createRecentResourceCounter({pool,drives:{member:drive,admin:adminDrive||drive},refreshMs});
  return {counter,pg,setFiles:next=>{files=next;},scans:()=>scans};
 }
 
@@ -68,11 +69,8 @@ test('first scan preserves legacy recent files without treating all old resource
 });
 
 test('failed Drive snapshots preserve last committed membership and allow retry',async t=>{
- const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
  let files=[file('stable_file_12345')],fail=false;
- const drive={enabled:()=>true,async scanResourceFiles(){if(fail)throw Error('Drive unavailable');return files;}};
- const pool={query:(...a)=>pg.query(...a),connect:async()=>({query:(...a)=>pg.query(...a),release(){}})};
- const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ const {counter,pg}=await setup(t,{async scanResourceFiles(){if(fail)throw Error('Drive unavailable');return files;}});
  assert.equal(await counter.recentCount('member'),0);
  const before=(await pg.query("SELECT scanned_at FROM portal_resource_scans WHERE scope='member'")).rows[0].scanned_at;
  files=[file('fresh_import_12345')];fail=true;counter.invalidate('member');
@@ -84,19 +82,16 @@ test('failed Drive snapshots preserve last committed membership and allow retry'
 });
 
 test('concurrent dashboard requests share one scan, and invalidation retries in-flight snapshots',async t=>{
- const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
  let release,scanStarted,requests=0;
  const gate=new Promise(resolve=>{release=resolve;});
  const started=new Promise(resolve=>{scanStarted=resolve;});
  const a=file('first_legacy_12345',new Date().toISOString());
  const b=file('second_added_12345',new Date().toISOString());
- const drive={enabled:()=>true,async scanResourceFiles(){
+ const {counter}=await setup(t,{async scanResourceFiles(){
   requests++;
   if(requests===1){scanStarted();await gate;return [a];}
   return [a,b];
- }};
- const pool={query:(...args)=>pg.query(...args),connect:async()=>({query:(...args)=>pg.query(...args),release(){}})};
- const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ }});
  const first=counter.recentCount('member'),same=counter.recentCount('member');
  // Database reads are asynchronous; wait for the actual scan start.
  await started;
@@ -110,34 +105,32 @@ test('concurrent dashboard requests share one scan, and invalidation retries in-
 
 test('administrator-only resources do not affect the member count',async t=>{
  const old=file('shared_old_123456');
- const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
- const shared={enabled:()=>true,async scanResourceFiles(){return [old];}};
  const privateDrive={enabled:()=>true,async scanResourceFiles(){return [file('admin_recent_12345',new Date().toISOString())];}};
- const pool={query:(...a)=>pg.query(...a),connect:async()=>({query:(...a)=>pg.query(...a),release(){}})};
- const counter=createRecentResourceCounter({pool,drives:{member:shared,admin:privateDrive}});
+ const {counter}=await setup(t,{initial:[old],adminDrive:privateDrive});
  assert.equal(await counter.recentCount('member'),0);
  assert.equal(await counter.recentCount('admin'),1);
  assert.equal(await counter.recentCount('member'),0);
 });
 
 test('resource count refresh reuses the checked-out client rather than waiting on a second pool slot',async t=>{
- const pg=await PGlite.create();t.after(()=>pg.close());await pg.exec(schema);
  let checkedOut=false;
- const pool={
-  async query(...args){
-   assert.equal(checkedOut,false,'pool query while its only client is checked out would deadlock');
-   return pg.query(...args);
-  },
-  async connect(){
-   assert.equal(checkedOut,false);checkedOut=true;
-   return {async query(...args){
-    assert.equal(checkedOut,true,'query must complete before client release');
-    return pg.query(...args);
-   },release(){assert.equal(checkedOut,true);checkedOut=false;}};
-  }
- };
- const drive={enabled:()=>true,scanResourceFiles:async()=>[file('recent_resource_12345',new Date().toISOString())]};
- const counter=createRecentResourceCounter({pool,drives:{member:drive}});
+ const {counter}=await setup(t,{
+  scanResourceFiles:async()=>[file('recent_resource_12345',new Date().toISOString())],
+  wrapPool:raw=>({
+   async query(...args){
+    assert.equal(checkedOut,false,'pool query while its only client is checked out would deadlock');
+    return raw.query(...args);
+   },
+   async connect(){
+    assert.equal(checkedOut,false);checkedOut=true;
+    const client=await raw.connect();
+    return {async query(...args){
+     assert.equal(checkedOut,true,'query must complete before client release');
+     return client.query(...args);
+    },release(){assert.equal(checkedOut,true);checkedOut=false;client.release();}};
+   }
+  })
+ });
  assert.equal(await counter.recentCount('member'),1);
  assert.equal(checkedOut,false);
  counter.invalidate('member');

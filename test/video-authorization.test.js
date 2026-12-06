@@ -187,6 +187,7 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
  assert.equal(made.headers.get('cache-control'),'no-store');
  assert.ok(made.headers.get('content-security-policy').includes("media-src 'self' https://video.example"));
  await t.test('only the authenticated broker receives Google tokens; modes, IDs and agents are bound',async()=>{
+  // Broker endpoints authorize bearer tickets without a portal cookie; UA binding is defense in depth.
   const grant=await broker(ticket);
   assert.equal(grant.status,200);assert.equal(grant.body.accessToken,accessToken);
   assert.equal(grant.headers.get('cache-control'),'no-store');
@@ -204,10 +205,14 @@ test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and 
   assert.equal((await broker(expired)).status,403);
  });
 
- await t.test('copied URLs are bearer capabilities while the original session is live',async()=>{
-  // No recipient portal cookie is required. UA binding is spoofable, not proof
-  // that the requester is the original member. This limitation is intentional.
-  assert.equal((await broker(ticket)).status,200);
+ await t.test('video keepalive, close and compatible validate view_id format and session ownership',async()=>{
+  const post=(path,role='member',body={})=>request('/api/resources/'+sharedId+'/'+path+'?scope=member',{
+   cookie:role?cookie(role):'',body
+  });
+  assert.equal((await post('video-keepalive',null,{view_id:'aaaaaaaaaaaa'})).status,401);
+  for(const endpoint of ['video-keepalive','video-close','video-compatible'])
+   assert.equal((await post(endpoint,'member',{view_id:'bad-view'})).status,400);
+  assert.equal((await post('video-keepalive','member',{view_id:'aaaaaaaaaaaa'})).status,404);
  });
 
  await t.test('the signed-in relay can play and seek even when the Worker is unreachable',async t=>{
