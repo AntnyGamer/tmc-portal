@@ -1251,7 +1251,7 @@
  }
  function applicationControls(){return '<div class="hub-tools">'+iconButton('applications','Refresh applications','refresh')+'</div>';}
  function roster(){
-  const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[];
+  const rows=data.items||[],others=state.admin?(data.otherAccounts||[]):[],applicants=state.admin?(data.applicants||[]):[];
   const count=rows.length+others.length;
   const countLabel=state.admin?'account':'active member';
   const row=item=>{
@@ -1263,8 +1263,9 @@
    return '<li class="hub-roster-row" data-roster-member data-member-name="'+esc(item.name)+'" data-member-date="'+esc(item.member_since||'')+'" data-participation="'+(item.participation_mode==='remote'?'remote':item.participation_mode==='in_person'?'in_person':'none')+'"><div class="hub-roster-identity"><span class="hub-roster-avatar" aria-hidden="true">'+esc(nameInitials(item.name))+'</span><div class="hub-roster-name">'+name+' <span>'+esc(description)+'</span></div></div><div class="hub-roster-meta">'+emailOptions+'<div class="hub-roster-date"><span class="hub-roster-date-label">Member since</span>'+(item.member_since?'<time datetime="'+esc(item.member_since)+'">'+esc(dateString(item.member_since))+'</time>':'<span class="muted">Not recorded</span>')+'</div>'+edit+'</div></li>';
   };
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>Member since</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
+  const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div class="archive-list">'+applicants.map(item=>'<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'"><div class="hub-roster-applicant-identity"><strong>'+esc(item.name)+'</strong><span>'+esc(item.email)+' · '+(item.status==='unverified'?'Awaiting email verification':'Verified · awaiting review')+'</span></div><div class="hub-roster-email"><select aria-label="Email options for applicant '+esc(item.name)+'" data-roster-email-kind><option value="">Send an email…</option>'+item.options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.sent?' (sent)':option.deliveryFailed?' (failed)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('')+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(item.applicationId)+'">Send</button></div></div>').join('')+'</div></details>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
-   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'));
+   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applications() {
   if(!state.admin)return '';
@@ -1563,8 +1564,9 @@
    return;
   }
   if(code==='roster-email'&&state.admin&&view==='roster'){
-   const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id));
-   const select=target.closest('.hub-roster-row')?.querySelector('[data-roster-email-kind]');
+   const person=[...(data?.items||[]),...(data?.otherAccounts||[])].find(item=>same(item.id,id))||
+    (data?.applicants||[]).find(item=>same(item.applicationId,id));
+   const select=target.closest('.hub-roster-row, [data-roster-applicant]')?.querySelector('[data-roster-email-kind]');
    const kind=select?.value,option=person?.emailOptions?.find(item=>item.kind===kind);
    if(!person?.applicationId||!option||option.disabled)return;
    if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+person.email+'?'))return;
@@ -1769,6 +1771,13 @@
    }
    group.hidden=!rows.some(row=>!row.hidden);
   }
+  const applicantRows=content.querySelectorAll('[data-roster-applicant]');
+  for(const row of applicantRows){
+   const name=personSearchText(row.dataset.rosterApplicantName||'');
+   row.hidden=Boolean(query)&&!name.includes(query)&&nameMatchScore(query,name,tokens)===Infinity;
+  }
+  const applicantSection=content.querySelector('.hub-roster-applicants');
+  if(applicantSection)applicantSection.hidden=Boolean(query)&&![...applicantRows].some(row=>!row.hidden);
   const noMatches=content.querySelector('[data-roster-empty]');
   const rosterList=content.querySelector('.hub-roster-list');
   if(rosterList&&noMatches)for(const group of groups)rosterList.insertBefore(group,noMatches);
