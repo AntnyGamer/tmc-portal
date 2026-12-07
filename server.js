@@ -837,7 +837,7 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
   const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash,is_active FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE',[id]);
   if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
   const detail=id;
-  const {rows:[delivery]}=await db.query(`SELECT d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 FOR UPDATE OF d`,[id,item.email_address,kind]);
+  const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 FOR UPDATE OF d`,[id,item.email_address,kind]);
   if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
   if(kind==='activate'){
    const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[detail]);
@@ -845,6 +845,10 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
    await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
   }
   await sendEmail({to:item.email_address,...applicationEmail({kind,person_id:id,portal_type:item.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:'tmc-manual-membership-'+crypto.randomUUID()});
+  if(kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at){
+   await db.query('INSERT INTO membership_delivery_history(application_id,kind,recipient,generation) VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING',[delivery.application_id,kind,item.email_address,delivery.generation]);
+   await db.query('UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL WHERE application_id=$1 AND kind=$2 AND generation=$3',[delivery.application_id,kind,delivery.generation]);
+  }
   await recordActivity(db,req.user,'manual_membership_'+kind,item.name,detail);
   return {status:200,body:{ok:true}};
  });
