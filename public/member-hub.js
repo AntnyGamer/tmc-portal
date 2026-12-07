@@ -1302,7 +1302,7 @@
    item.verifyExpiresAt?'<p class="hub-application-field"><strong>'+(expired?'Link expired':'Link expires')+':</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'',
    item.verifyError?'<p class="hub-application-error"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':''
   ].filter(Boolean).join('');
-  return '<details class="hub-application-person">'+summary+'<div class="hub-application-person-body"><div class="hub-application-verification">'+verificationMeta+'<div class="hub-tools">'+button('application-resend','Resend verification email',item.id)+'</div></div>'+applicationFields(item,fields)+'</div></details>';
+  return '<div class="hub-application-card"><details class="hub-application-person">'+summary+'<div class="hub-application-person-body"><div class="hub-application-verification">'+verificationMeta+'<div class="hub-tools">'+button('application-resend','Resend verification email',item.id)+'</div></div>'+applicationFields(item,fields)+'</div></details>'+button('application-dismiss','Dismiss unverified application',item.id,'','hub-application-dismiss','remove')+'</div>';
  }
  function applications() {
   if(!state.admin)return '';
@@ -1318,7 +1318,7 @@
   return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
-    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
+    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject',item.id,'reject')+button('application-decision','Reject and block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'')+waiting;
  }
  function renderView() {
@@ -1611,17 +1611,29 @@
    if(!applicant?.applicationId||!option||option.disabled)return;
    if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+applicant.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
-   if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],'Email queued for delivery.',5000,()=>state.admin);
+   const resend=await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
+   if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],resend?.simulated?'Email queued (simulated in preview).':'Email queued for delivery.',5000,()=>state.admin);
+   return;
+  }
+  if(code==='application-dismiss'&&state.admin&&view==='applications'){
+   const item=data?.unverified?.find(x=>x.id===id);
+   if(!item||!window.confirm('Dismiss this application from the list? The applicant can still verify their email.'))return;
+   const token=revision,version=sessionVersion;
+   await request('portal-applications/'+id,'POST',{decision:'dismiss'});
+   if(fresh(token,version)&&state.admin){
+    data={...data,unverified:data.unverified.filter(x=>x.id!==id)};
+    renderView();
+    content.querySelector('.hub-application-waiting').open=true;
+   }
    return;
   }
   if(code==='application-resend'&&state.admin&&view==='applications'){
    const item=data?.unverified?.find(x=>x.id===id);
    if(!item||!window.confirm('Resend the verification email to '+item.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+id+'/resend','POST',{kind:'verify'});
+   const resend=await request('portal-applications/'+id+'/resend','POST',{kind:'verify'});
    if(fresh(token,version)&&state.admin){
-    await reopenWithStatus(token,version,['applications'],'Verification email queued for delivery.',5000,()=>state.admin);
+    await reopenWithStatus(token,version,['applications'],resend?.simulated?'Verification email queued (simulated in preview).':'Verification email queued for delivery.',5000,()=>state.admin);
     if(fresh(token+1,version)&&view==='applications'&&state.admin){
      const card=[...content.querySelectorAll('button[data-hub="application-resend"]')].find(b=>b.dataset.item===id)?.closest('details');
      if(card){card.closest('.hub-application-waiting').open=true;card.open=true;}
@@ -1631,8 +1643,13 @@
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
-   if(!item||!data.canDecide||!['approve','block'].includes(value))return;
-   if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
+   const decisions={
+    approve:['Approve this membership application?','Application approved.'],
+    reject:['Reject this membership application? The applicant will be able to apply again with the same email.','Application rejected.'],
+    block:['Reject and block this applicant from applying again with the same email?','Applicant blocked.']
+   };
+   const choice=decisions[value];
+   if(!item||!data.canDecide||!choice||!window.confirm(choice[0]))return;
    const token=revision,version=sessionVersion;
    try{await request('portal-applications/'+id,'POST',{decision:value});}
    catch(error){
@@ -1640,7 +1657,7 @@
     throw error;
    }
    if(fresh(token,version)&&state.admin){
-    await reopenWithStatus(token,version,['applications'],value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0,()=>state.admin);
+    await reopenWithStatus(token,version,['applications'],choice[1],value==='approve'?5000:0,()=>state.admin);
    }else if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    return;
   }
@@ -1999,7 +2016,7 @@
   for(const button of enabled)button.disabled=true;
   return ()=>{for(const button of enabled)if(button.isConnected)button.disabled=false;};
  }
- const applicationActions='button[data-hub="application-resend"],button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
+ const applicationActions='button[data-hub="application-dismiss"],button[data-hub="application-resend"],button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
   const locations=locationSearch;
@@ -2013,7 +2030,7 @@
   if(target.closest('#resourceViewLinks')&&target.getAttribute('aria-current')==='page')return;
   const version=sessionVersion,viewRevision=content.contains(target)?revision:null;
   const code=target.dataset.hub;
-  const buttons=content.contains(target)&&['application-resend','application-decision','applications-next','roster-email'].includes(code)?content.querySelectorAll(applicationActions):
+  const buttons=content.contains(target)&&['application-dismiss','application-resend','application-decision','applications-next','roster-email'].includes(code)?content.querySelectorAll(applicationActions):
    content.contains(target)&&code==='review-opportunity'?content.querySelectorAll(reviewActions+',form[data-hub-form="activity"] button[type="submit"]'):
    target.tagName==='BUTTON'&&!['participants','rsvp','card'].includes(code)?[target]:[];
   const restore=temporarilyDisable(buttons);

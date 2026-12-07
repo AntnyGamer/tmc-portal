@@ -1,6 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
-const {productionMain}=require('./deployment-env');
+const {productionMain,isPreview}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {problem,field,isoDate}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
@@ -17,7 +17,7 @@ const schema=`
   id UUID PRIMARY KEY,
   email VARCHAR(254) UNIQUE NOT NULL,
   details JSONB NOT NULL,
-  status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','pending','approved','blocked')),
+  status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','pending','approved','rejected','blocked')),
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   verify_expires_at TIMESTAMPTZ NOT NULL,
   verified_at TIMESTAMPTZ,
@@ -27,6 +27,9 @@ const schema=`
   parental_permission_confirmed_at TIMESTAMPTZ,
   wix_contact_id UUID
  );
+ ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ;
+ ALTER TABLE membership_applications DROP CONSTRAINT IF EXISTS membership_applications_status_check;
+ ALTER TABLE membership_applications ADD CONSTRAINT membership_applications_status_check CHECK(status IN ('unverified','pending','approved','rejected','blocked'));
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
@@ -69,7 +72,7 @@ function settings(){
  const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
  const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&emailAvailable());
- return {secret,siteKey,wixKey,review:live,enabled};
+ return {secret,siteKey,wixKey,review:live||isPreview(),enabled};
 }
 
 function parseApplication(body,now=new Date()){
@@ -112,7 +115,7 @@ async function queue(db,id,kind,delaySeconds=0,lifetimeSeconds=null){
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,run_at,expires_at)
   VALUES($1,$2,$3,NOW()+$4::int*INTERVAL '1 second',NOW()+($4::int+$5::int)*INTERVAL '1 second')
   ON CONFLICT(application_id,kind) DO UPDATE SET generation=EXCLUDED.generation,run_at=EXCLUDED.run_at,
-   expires_at=EXCLUDED.expires_at,attempts=0,sent_at=NULL,failed_at=NULL,last_error=NULL`,
+   expires_at=EXCLUDED.expires_at,attempts=0,claimed_until=NULL,sent_at=NULL,failed_at=NULL,last_error=NULL`,
  [id,kind,crypto.randomUUID(),delaySeconds,lifetimeSeconds]);
 }
 
@@ -122,11 +125,14 @@ async function saveApplication(pool,{email,details}){
    INSERT INTO membership_applications(id,email,details,verify_expires_at)
    SELECT $1,$2::text,$3,NOW()+INTERVAL '24 hours'
    WHERE NOT EXISTS(SELECT 1 FROM people WHERE lower(email_address)=$2)
-   ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,submitted_at=NOW(),
-    verify_expires_at=EXCLUDED.verify_expires_at
-   WHERE membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW()
+   ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,status='unverified',submitted_at=NOW(),
+    verify_expires_at=EXCLUDED.verify_expires_at,verified_at=NULL,person_id=NULL,decided_at=NULL,decided_by=NULL,
+    parental_permission_confirmed_at=NULL,dismissed_at=NULL
+   WHERE (membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW())
+    OR membership_applications.status='rejected'
    RETURNING id`,[crypto.randomUUID(),email,details]);
   if(item){
+   await db.query('DELETE FROM membership_delivery WHERE application_id=$1',[item.id]);
    await queue(db,item.id,'verify',0,23*3600);
    return;
   }
@@ -146,7 +152,7 @@ async function verifyApplication(pool,key,token){
  return withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`SELECT id,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
-  if(!item?.current||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
+  if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
   if(item.status==='unverified'){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
@@ -170,7 +176,7 @@ async function listPortalApplications(pool,before=null){
     COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error,d.attempts AS verify_attempts,d.claimed_until AS verify_claimed_until
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
-   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`)
+   WHERE a.status='unverified' AND a.dismissed_at IS NULL ORDER BY a.submitted_at DESC,a.id`)
  ]);
  const more=rows.length>PAGE_SIZE;
  const mapApplication=row=>{
@@ -222,12 +228,18 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
   await queue(db,id,kind,0,23*3600);
   await db.query('UPDATE membership_delivery SET admin_resend_at=NOW() WHERE application_id=$1 AND kind=$2',[id,kind]);
   await recordActivity(db,user,'membership_email_resent',kind+' email · '+item.email);
-  return {status:200,body:{ok:true}};
+  return {status:200,body:{ok:true,...(isPreview()&&!emailAvailable()?{simulated:true}:{})}};
  });
 }
 async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
- if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
+ if(!UUID.test(id)||!['approve','reject','block','dismiss'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
+  if(body.decision==='dismiss'){
+   const {rows:[item]}=await db.query("UPDATE membership_applications SET dismissed_at=NOW() WHERE id=$1 AND status='unverified' AND dismissed_at IS NULL RETURNING email",[id]);
+   if(!item)throw problem('This application is no longer awaiting dismissal. Refresh the list.',409);
+   await recordActivity(db,user,'membership_application_dismissed',item.email);
+   return {status:200,body:{ok:true}};
+  }
   const {rows:[item]}=await db.query("SELECT email,details FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
   if(!item)throw problem('This application is no longer pending. Refresh the list.',409);
   const name=item.details.first+' '+item.details.last;
@@ -246,9 +258,14 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    await queue(db,id,'onboarding',3*24*3600,23*3600);
    await queue(db,id,'contact');
   }
+  if(!approved){
+   await db.query('DELETE FROM membership_delivery WHERE application_id=$1 AND sent_at IS NULL',[id]);
+  }
+  const outcomes={approve:['approved','membership_approved'],reject:['rejected','membership_rejected'],block:['blocked','membership_blocked']};
+  const [nextStatus,activityEvent]=outcomes[body.decision];
   await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4 WHERE id=$1`,
-  [id,approved?'approved':'blocked',personId,user.personId]);
-  await recordActivity(db,user,approved?'membership_approved':'membership_blocked',name);
+  [id,nextStatus,personId,user.personId]);
+  await recordActivity(db,user,activityEvent,name);
   return {status:200,body:{ok:true}};
  });
 }
