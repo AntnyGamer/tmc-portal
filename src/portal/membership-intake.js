@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {schema:NEWSLETTER_CONSENT_SCHEMA,independentContacts,recordApplicationConsent}=require('./newsletter-consent');
 const {productionMain,isPreview}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {problem,field,isoDate}=require('./member-hub-common');
@@ -63,6 +64,7 @@ const schema=`
  FROM membership_delivery d JOIN membership_applications a ON a.id=d.application_id
  WHERE d.sent_at IS NOT NULL AND d.kind IN ('verify','acknowledge','activate','onboarding')
  ON CONFLICT(application_id,kind,generation) DO NOTHING;
+ ${NEWSLETTER_CONSENT_SCHEMA}
 `;
 
 function settings(){
@@ -71,7 +73,7 @@ function settings(){
  const siteKey=live&&process.env.TMC_APPLICATION_TURNSTILE_SITE_KEY;
  const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
- const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&emailAvailable());
+ const enabled=Boolean(requested&&secret&&siteKey&&(wixKey||independentContacts())&&emailAvailable());
  return {secret,siteKey,wixKey,review:live||isPreview(),enabled};
 }
 
@@ -150,14 +152,17 @@ async function saveApplication(pool,{email,details}){
 async function verifyApplication(pool,key,token){
  if(typeof token!=='string'||token.length!==101||!UUID.test(token.slice(0,36))||!/^\.[0-9a-f]{64}$/.test(token.slice(36)))return false;
  return withTransaction(pool,async db=>{
-  const {rows:[item]}=await db.query(`SELECT id,status,details,verify_expires_at,verify_expires_at>NOW() AS current
+  const {rows:[item]}=await db.query(`SELECT id,email,submitted_at,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
   if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
   if(item.status==='unverified'){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
-   await queue(db,item.id,'contact');
-   if(item.details.newsletter===true)await queue(db,item.id,'newsletter',0,3600);
+   if(independentContacts())await recordApplicationConsent(db,item);
+   else{
+    await queue(db,item.id,'contact');
+    if(item.details.newsletter===true)await queue(db,item.id,'newsletter',0,3600);
+   }
   }
   return true;
  });
@@ -256,7 +261,7 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    personId=person.id;
    await queue(db,id,'activate',0,23*3600);
    await queue(db,id,'onboarding',3*24*3600,23*3600);
-   await queue(db,id,'contact');
+   if(!independentContacts())await queue(db,id,'contact');
   }
   if(!approved){
    await db.query('DELETE FROM membership_delivery WHERE application_id=$1 AND sent_at IS NULL',[id]);

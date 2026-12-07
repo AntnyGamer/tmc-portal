@@ -14,6 +14,7 @@ const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-res
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
+const {registerWebsiteManagement}=require('./src/portal/website-management');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
@@ -72,8 +73,10 @@ app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
+const websiteJson=express.json({limit:'512kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
+ /^\/api\/website\/(?:draft|discard|publish|restore)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');
@@ -1914,6 +1917,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
 registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
+registerWebsiteManagement(app,{session,requireMember,requireAdmin});
 registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
  adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
