@@ -234,7 +234,7 @@ def probe_preview():
     for _ in range(24):
         result = command(['/usr/bin/curl', '--silent', '--output', '/dev/null', '--max-time', '10',
                           '--write-out', '%{http_code}', BASE_URL], check=False)
-        if result.returncode == 0 and result.stdout.strip() == '401':
+        if result.returncode == 0 and result.stdout.strip() == '200':
             return
         time.sleep(5)
     raise RuntimeError('preview_https_health_failed')

@@ -140,6 +140,23 @@ class ActivationTests(unittest.TestCase):
             self.assertIn(('restart', 'preview-app.service'), [call.args[:2] for call in service.call_args_list])
 
 
+class ProbePreviewTests(unittest.TestCase):
+    def test_expects_http_200_after_local_socket_check(self):
+        local = unittest.mock.Mock(returncode=0)
+        https = unittest.mock.Mock(returncode=0, stdout='200\n')
+        with patch.object(reconcile, 'command', side_effect=[local, https]) as cmd:
+            reconcile.probe_preview()
+        self.assertEqual(cmd.call_count, 2)
+
+    def test_rejects_http_401_from_public_url(self):
+        local = unittest.mock.Mock(returncode=0)
+        https = unittest.mock.Mock(returncode=0, stdout='401\n')
+        with patch.object(reconcile, 'command', side_effect=[local] + [https] * 24), \
+             patch.object(reconcile.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'preview_https_health_failed'):
+                reconcile.probe_preview()
+
+
 def make_archive(entries):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
