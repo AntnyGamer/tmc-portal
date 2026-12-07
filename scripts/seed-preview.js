@@ -159,6 +159,19 @@ async function seed(){
     throw error;
    }
   }
+  const {rows:[seededV4]}=await db.query('SELECT version FROM tmc_preview_seed_state WHERE version=4');
+  if(!seededV4){
+   await db.query('BEGIN');
+   try{
+    await db.query("DELETE FROM people WHERE name='Unspecified Member' AND email_address='unspecified-member@example.invalid' AND NOT is_admin AND portal_type='other'");
+    await db.query("UPDATE people SET name='Phil Volunteer',email_address='phil-volunteer@example.invalid' WHERE name='Jan Volunteer' AND email_address='jan-volunteer@example.invalid' AND NOT is_admin AND portal_type='other'");
+    await db.query('INSERT INTO tmc_preview_seed_state(version) VALUES(4)');
+    await db.query('COMMIT');
+   }catch(error){
+    await db.query('ROLLBACK').catch(()=>{});
+    throw error;
+   }
+  }
  }finally{
   await db.end();
  }
