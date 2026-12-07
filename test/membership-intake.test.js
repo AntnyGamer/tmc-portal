@@ -107,6 +107,10 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.ok(mails[1].text.includes('#'+token));
  assert.ok(mails[1].html.includes('href="'+mails[1].text.split('\n\n')[1]+'"'));
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
+ const dismiss={id:application.id,body:{decision:'dismiss'},user:{personId:99},key:KEY,
+  adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
+ assert.deepEqual(await intake.decidePortalApplication(dismiss),{status:200,body:{ok:true}});
+ assert.equal((await intake.listPortalApplications(pool)).unverified.length,0);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal(await intake.verifyApplication(pool,KEY,token),true);
  assert.equal((await intake.listPortalApplications(pool)).unverified.length,0);

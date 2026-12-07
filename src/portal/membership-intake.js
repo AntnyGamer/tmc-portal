@@ -27,6 +27,7 @@ const schema=`
   parental_permission_confirmed_at TIMESTAMPTZ,
   wix_contact_id UUID
  );
+ ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
@@ -123,7 +124,7 @@ async function saveApplication(pool,{email,details}){
    SELECT $1,$2::text,$3,NOW()+INTERVAL '24 hours'
    WHERE NOT EXISTS(SELECT 1 FROM people WHERE lower(email_address)=$2)
    ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,submitted_at=NOW(),
-    verify_expires_at=EXCLUDED.verify_expires_at
+    verify_expires_at=EXCLUDED.verify_expires_at,dismissed_at=NULL
    WHERE membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW()
    RETURNING id`,[crypto.randomUUID(),email,details]);
   if(item){
@@ -170,7 +171,7 @@ async function listPortalApplications(pool,before=null){
     COALESCE(d.sent_at,(SELECT MAX(h.sent_at) FROM membership_delivery_history h WHERE h.application_id=a.id AND h.kind='verify')) AS verify_sent_at,
     d.failed_at AS verify_failed_at,d.last_error AS verify_error,d.attempts AS verify_attempts,d.claimed_until AS verify_claimed_until
    FROM membership_applications a LEFT JOIN membership_delivery d ON d.application_id=a.id AND d.kind='verify'
-   WHERE a.status='unverified' ORDER BY a.submitted_at DESC,a.id`)
+   WHERE a.status='unverified' AND a.dismissed_at IS NULL ORDER BY a.submitted_at DESC,a.id`)
  ]);
  const more=rows.length>PAGE_SIZE;
  const mapApplication=row=>{
@@ -226,8 +227,14 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
  });
 }
 async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
- if(!UUID.test(id)||!['approve','block'].includes(body?.decision))throw problem('Invalid application decision.');
+ if(!UUID.test(id)||!['approve','block','dismiss'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
+  if(body.decision==='dismiss'){
+   const {rows:[item]}=await db.query("UPDATE membership_applications SET dismissed_at=NOW() WHERE id=$1 AND status='unverified' AND dismissed_at IS NULL RETURNING email",[id]);
+   if(!item)throw problem('This application is no longer awaiting dismissal. Refresh the list.',409);
+   await recordActivity(db,user,'membership_application_dismissed',item.email);
+   return {status:200,body:{ok:true}};
+  }
   const {rows:[item]}=await db.query("SELECT email,details FROM membership_applications WHERE id=$1 AND status='pending' FOR UPDATE",[id]);
   if(!item)throw problem('This application is no longer pending. Refresh the list.',409);
   const name=item.details.first+' '+item.details.last;
