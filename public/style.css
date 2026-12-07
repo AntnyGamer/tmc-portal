@@ -98,7 +98,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .people-search{min-width:0;font-size:13px;appearance:none;padding-inline-end:40px}
 input[type=search]{appearance:none}
 input[type=search]::-webkit-search-cancel-button{display:none}
-.search-clear{position:absolute;inset-block:2px;inset-inline-end:2px;width:36px;padding:0;border:0;background:transparent;display:grid;place-items:center;border-radius:6px;font-size:24px;color:var(--portal-muted,var(--control-text))}
+.search-clear{position:absolute;inset-block:2px;inset-inline-end:2px;width:36px;padding:0;border:0;background:transparent;display:grid;place-content:center;border-radius:6px;font-size:24px;color:var(--portal-muted,var(--control-text))}
 input[type=search]:placeholder-shown+.search-clear{display:none}
 .resource-search-wrap{position:relative;flex:1 1 130px;min-width:130px}
 .overview-error{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:12px 0;padding:12px;border:1px solid #e7dfea;border-radius:8px;font-size:13px}
@@ -464,7 +464,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
 .hub-photo-remove{line-height:1;min-width:32px;min-height:32px;padding:4px}
 .hub-photo-remove:not([hidden]){display:inline-flex;align-items:center;justify-content:center}
-.hub-photo-remove .ui-arrow{display:block;width:20px;height:20px;pointer-events:none}
+.hub-photo-remove .ui-arrow,.hub-application-dismiss .ui-arrow{display:block;pointer-events:none}
+.hub-photo-remove .ui-arrow{width:20px;height:20px}
 .hub-event-photo-editor input[type=file]{max-width:100%}
 .hub-form [hidden]{display:none!important}
 .hub-entry>.hub-details {margin:8px 0}
@@ -677,7 +678,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-application-waiting>.archive-list{display:grid;gap:10px;margin:0 0 16px}
 .hub-application-card{position:relative}
 .hub-application-card>.hub-application-person>summary.hub-application-person-summary{padding-inline-end:44px}
-.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
+.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-content:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
 .hub-application-person{margin:0;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg);overflow:hidden}
 .hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:6px 12px;padding:12px 14px;width:100%;box-sizing:border-box}
 .hub-application-person-summary::-webkit-details-marker{display:none}
