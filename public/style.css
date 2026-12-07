@@ -53,7 +53,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .notification-setup-group legend{font-size:13px;font-weight:700;padding:0 5px;color:#583264}
 .notification-setup-group .admin-checkbox{margin:7px 0!important;gap:10px;font-size:13px;font-weight:500;cursor:pointer}
 .notification-setup-note,.install-home-instructions{line-height:1.6}
-.notification-setup-note{font-size:12px}
+.notification-setup-note{font-size:12px;position:relative;top:-2px}
 .notification-setup-actions{flex-wrap:wrap}
 :root[data-theme="dark"] .notification-setup-group{border-color:#61506a}
 :root[data-theme="dark"] .notification-setup-group legend{color:#d5addf}
