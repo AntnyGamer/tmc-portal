@@ -985,7 +985,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .hub-priority .hub-dashboard-row{padding-inline:0}
 .install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:12px 0}
 .install-promo[hidden]{display:none}
-.install-promo:has(>.install-promo-corner){position:relative}
+.install-promo:has(>.install-promo-corner){position:relative;width:100%;max-width:28rem;box-sizing:border-box;justify-self:center;margin-inline:auto}
 .install-promo:has(>.install-promo-corner)>:is(strong,p){text-align:center}
 .install-promo:has(>.install-promo-corner)>strong{padding-inline:24px}
 .install-promo:has(>.install-promo-corner)>.onboarding-actions{width:100%}
