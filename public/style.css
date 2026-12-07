@@ -987,6 +987,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .install-promo[hidden]{display:none}
 .install-promo:has(>.install-promo-corner){position:relative}
 .install-promo:has(>.install-promo-corner)>strong{padding-inline-end:24px}
+.install-promo:has(>.install-promo-corner)>.onboarding-actions{width:100%}
 .install-promo>.install-promo-corner{position:absolute;inset-block-start:1px;inset-inline-end:1px;width:32px;min-height:32px;padding:0;border:0;background:none;color:var(--portal-muted)}
 .install-promo>.install-promo-corner:focus-visible{outline-offset:-2px}
 .install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}
