@@ -1034,6 +1034,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(reminder.sent,true);assert.equal(reminder.disabled,false);
   assert.equal((await call('/api/people/4/reminder','admin','POST')).status,200);
   assert.equal(sentEmails.length,2);
+  const sendMembership=(kind,account='admin')=>call('/api/people/4/membership-email',account,'POST',{kind});
+  assert.equal((await sendMembership('onboarding','membership')).status,403);
+  assert.equal((await sendMembership('onboarding')).status,200);
+  assert.equal((await sendMembership('onboarding')).status,200);
+  assert.equal(sentEmails.length,4);
+  assert.equal((await hub('roster?person=4','admin')).body.items[0].emailOptions.find(o=>o.kind==='onboarding').sent,true);
+  await database.query("UPDATE people SET is_active=FALSE WHERE id=4");
+  assert.equal((await sendMembership('onboarding')).status,200);
+  assert.equal((await sendMembership('activate')).status,409);
+  await database.query("UPDATE people SET is_active=TRUE,password_hash=NULL WHERE id=4");
+  assert.equal((await sendMembership('activate')).status,200);
+  assert.equal((await sendMembership('activate')).status,429);
+  assert.equal(sentEmails.length,6);
+  assert.deepEqual(sentEmails[5].to,['eligible@example.invalid']);
  });
 });
 
