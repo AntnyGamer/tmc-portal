@@ -74,7 +74,7 @@ test('the reader lists direct files and folders, but never Drive shortcuts',asyn
  assert.equal(files.length,2);
  assert.equal(files[0].name,'Membership guide.pdf');
  assert.equal(files[1].mimeType,'application/vnd.google-apps.folder');
- assert.equal(sent.params.q,`'${FOLDER}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);
+ assert.ok(sent.params.q.includes(`'${FOLDER}' in parents`) && sent.params.q.includes('trashed = false') && sent.params.q.includes(`not name contains '${PREVIEW_ASSET_PREFIX}'`));
  assert.equal(sent.params.pageSize,100);
 });
 

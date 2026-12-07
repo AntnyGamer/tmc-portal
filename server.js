@@ -837,7 +837,7 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
   const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash,is_active FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE',[id]);
   if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
   const detail=id;
-  const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 FOR UPDATE OF d`,[id,item.email_address,kind]);
+  const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 ${kind==='onboarding'?'FOR UPDATE OF d':''}`,[id,item.email_address,kind]);
   if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
   if(kind==='activate'){
    const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[detail]);
