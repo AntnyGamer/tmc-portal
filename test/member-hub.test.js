@@ -179,6 +179,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
    await database.query("UPDATE membership_applications SET status='blocked' WHERE status='pending' AND id=ANY($1::uuid[])",[rows.map(row=>row.id)]);
    assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,0);
    process.env.TMC_DEPLOYMENT_PREVIEW='true';
+   assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,0);
+   process.env.TMC_DEPLOYMENT_PREVIEW='false';
+   process.env.TMC_DEPLOYMENT_BRANCH='staging';
    assert.equal(Object.hasOwn((await hub('dashboard','admin')).body,'pendingApplicationCount'),false);
   }finally{
    for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
