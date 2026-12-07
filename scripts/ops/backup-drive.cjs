@@ -7,11 +7,15 @@ const DB_TAG='tmc-postgres-v1',CONFIG_TAG='tmc-config-v1';
 const OWNER='themoralcoalition@gmail.com';
 const MAX=16*1024*1024;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now=new Date()}){
- if(!/^[A-Za-z0-9_-]{10,120}$/.test(folder||'')||!['tmc_portal','tmc_portal_rehearsal','tmc_portal_config'].includes(database))throw Error('Invalid backup configuration');
- const config=database==='tmc_portal_config',TAG=config?CONFIG_TAG:DB_TAG,suffix=config?'.tar.gz.gpg':'.dump.gpg';
- if(credentials.type!=='authorized_user'||!credentials.client_id||!credentials.client_secret||!credentials.refresh_token)throw Error('Owner OAuth credentials required');
+function assertSize(bytes){
  if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>MAX)throw Error('Encrypted archive size outside allowed limits');
+}
+const websiteSnapshot='tmc_website_preview', websiteRehearsal='tmc_website_rehearsal', websiteObject='tmc_website_object';
+const idPattern=/^[A-Za-z0-9_-]{10,120}$/;
+const digestPattern=/^[a-f0-9]{64}$/;
+async function privateDrive({folder,credentials,fetcher}){
+ if(!idPattern.test(folder||''))throw Error('Invalid backup configuration');
+ if(credentials.type!=='authorized_user'||!credentials.client_id||!credentials.client_secret||!credentials.refresh_token)throw Error('Owner OAuth credentials required');
  const tokenResponse=await fetcher('https://oauth2.googleapis.com/token',{
   method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
   body:new URLSearchParams({client_id:credentials.client_id,client_secret:credentials.client_secret,refresh_token:credentials.refresh_token,grant_type:'refresh_token'})
@@ -29,14 +33,49 @@ async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now
  const identity=await (await request(query(BASE+'/about',{fields:'user(emailAddress),storageQuota(limit,usage)'}))).json();
  if(identity.user?.emailAddress!==OWNER)throw Error('Wrong Google account');
  const {limit,usage}=identity.storageQuota||{};
- if(limit&&Number(limit)-Number(usage)<bytes.length*2)throw Error('Insufficient Drive storage');
  const parent=await (await request(query(BASE+'/files/'+folder,{fields:'id,mimeType,trashed,shared,ownedByMe,permissions(type,role,emailAddress),capabilities(canAddChildren)'}))).json();
  if(parent.id!==folder||parent.mimeType!=='application/vnd.google-apps.folder'||parent.trashed||parent.shared!==false||parent.ownedByMe!==true||
   parent.capabilities?.canAddChildren!==true||parent.permissions?.length!==1||parent.permissions[0].role!=='owner'||parent.permissions[0].emailAddress!==OWNER)
   throw Error('Backup folder is not exclusively owned by TMC');
+ return {request,query,quota:{limit,usage}};
+}
+const websiteDatabases=[websiteSnapshot,websiteRehearsal,websiteObject];
+const websiteFields='id,name,size,sha256Checksum,parents,appProperties,ownedByMe,shared,trashed,mimeType';
+const websiteTag='tmc-website-v1';
+const isWebsiteFile=(item,folder,database)=>idPattern.test(item.id||'')&&item.ownedByMe===true&&item.shared===false&&
+ item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&item.mimeType==='application/octet-stream'&&
+ item.appProperties?.tmcBackup===websiteTag&&item.appProperties.database===database&&item.name?.startsWith('tmc-'+database+'-')&&
+ item.name.endsWith('.gpg')&&Number(item.size)>=100&&Number(item.size)<=MAX;
+async function downloadBackup({folder,credentials,id,database,fetcher=fetch}){
+ if(!idPattern.test(id||'')||!websiteDatabases.includes(database))throw Error('Invalid website backup reference');
+ const {request,query}=await privateDrive({folder,credentials,fetcher});
+ const item=await (await request(query(BASE+'/files/'+id,{fields:websiteFields}))).json();
+ if(item.id!==id||!isWebsiteFile(item,folder,database)||!digestPattern.test(item.sha256Checksum||''))throw Error('Unverified website backup reference');
+ const response=await request(query(BASE+'/files/'+id,{alt:'media'}));
+ const bytes=Buffer.from(await response.arrayBuffer());
+ if(bytes.length!==Number(item.size)||hash(bytes)!==item.sha256Checksum)throw Error('Website backup download checksum mismatch');
+ return bytes;
+}
+async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher=fetch,now=new Date()}){
+ const website=websiteDatabases.includes(database);
+ if(!website&&!['tmc_portal','tmc_portal_rehearsal','tmc_portal_config'].includes(database))throw Error('Invalid backup configuration');
+ if(database===websiteObject?!digestPattern.test(objectKey||''):objectKey!==undefined)throw Error('Invalid backup object key');
+ const config=database==='tmc_portal_config',TAG=website?websiteTag:config?CONFIG_TAG:DB_TAG,suffix=website?'.gpg':config?'.tar.gz.gpg':'.dump.gpg';
+ if(typeof bytes!=='function')assertSize(bytes);
+ else if(!objectKey)throw Error('Content-keyed encryption is required for deferred backups');
+ const {request,query,quota:{limit,usage}}=await privateDrive({folder,credentials,fetcher});
+ if(objectKey){
+  const q="'"+folder+"' in parents and trashed = false and appProperties has { key='tmcObject' and value='"+objectKey+"' }";
+  const result=await (await request(query(BASE+'/files',{q,fields:'nextPageToken,files('+websiteFields+')',pageSize:'100'}))).json();
+  const previous=(result.files||[]).find(item=>isWebsiteFile(item,folder,database)&&item.appProperties.tmcObject===objectKey&&digestPattern.test(item.sha256Checksum||''));
+  if(previous)return {id:previous.id,name:previous.name,bytes:Number(previous.size),expired:0,reused:true};
+ }
+ if(typeof bytes==='function')bytes=await bytes();
+ assertSize(bytes);
+ if(limit&&Number(limit)-Number(usage)<bytes.length*2)throw Error('Insufficient Drive storage');
  const name='tmc-'+database+'-'+now.toISOString().replace(/[:.]/g,'-')+'-'+randomUUID()+suffix;
  const boundary='tmc-'+randomUUID();
- const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database}};
+ const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database,...(objectKey?{tmcObject:objectKey}:{})}};
  const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n'),bytes,Buffer.from('\r\n--'+boundary+'--\r\n')]);
  const uploaded=await (await request(query('https://www.googleapis.com/upload/drive/v3/files',{uploadType:'multipart',fields:'id,size,parents,sha256Checksum,shared'}),{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();
  if(!/^[A-Za-z0-9_-]{10,120}$/.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
@@ -45,6 +84,7 @@ async function uploadBackup({folder,credentials,bytes,database,fetcher=fetch,now
  const downloaded=await request(query(BASE+'/files/'+uploaded.id,{alt:'media'}));
  const copy=Buffer.from(await downloaded.arrayBuffer());
  if(!copy.equals(bytes))throw Error('Encrypted backup readback mismatch');
+ if (objectKey) return {name,id:uploaded.id,bytes:bytes.length,expired:0};
  // Only after verified upload: permanently delete our own expired artifacts.
  // Recheck metadata immediately before deletion; never delete other Drive files.
  const cutoffMs=now.getTime()-15*86400000;
@@ -78,4 +118,4 @@ async function main(){
  console.info('Verified encrypted Drive backup:',result.name,result.bytes+' bytes; expired archives permanently deleted:',result.expired);
 }
 if(require.main===module)main().catch(error=>{console.error('Encrypted backup failed:',/^(Drive request failed|Drive authorization failed): \d+$/.test(error.message)?error.message:'configuration, encryption, network or verification error');process.exitCode=1;});
-module.exports={uploadBackup};
+module.exports={uploadBackup,downloadBackup};
