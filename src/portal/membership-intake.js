@@ -115,7 +115,7 @@ async function queue(db,id,kind,delaySeconds=0,lifetimeSeconds=null){
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,run_at,expires_at)
   VALUES($1,$2,$3,NOW()+$4::int*INTERVAL '1 second',NOW()+($4::int+$5::int)*INTERVAL '1 second')
   ON CONFLICT(application_id,kind) DO UPDATE SET generation=EXCLUDED.generation,run_at=EXCLUDED.run_at,
-   expires_at=EXCLUDED.expires_at,attempts=0,sent_at=NULL,failed_at=NULL,last_error=NULL`,
+   expires_at=EXCLUDED.expires_at,attempts=0,claimed_until=NULL,sent_at=NULL,failed_at=NULL,last_error=NULL`,
  [id,kind,crypto.randomUUID(),delaySeconds,lifetimeSeconds]);
 }
 
@@ -132,6 +132,7 @@ async function saveApplication(pool,{email,details}){
     OR membership_applications.status='rejected'
    RETURNING id`,[crypto.randomUUID(),email,details]);
   if(item){
+   await db.query('DELETE FROM membership_delivery WHERE application_id=$1',[item.id]);
    await queue(db,item.id,'verify',0,23*3600);
    return;
   }
@@ -151,7 +152,7 @@ async function verifyApplication(pool,key,token){
  return withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`SELECT id,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
-  if(!item?.current||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
+  if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
   if(item.status==='unverified'){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
@@ -256,6 +257,9 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    await queue(db,id,'activate',0,23*3600);
    await queue(db,id,'onboarding',3*24*3600,23*3600);
    await queue(db,id,'contact');
+  }
+  if(!approved){
+   await db.query('DELETE FROM membership_delivery WHERE application_id=$1 AND sent_at IS NULL',[id]);
   }
   const nextStatus=approved?'approved':body.decision==='reject'?'rejected':'blocked';
   const activityEvent=approved?'membership_approved':body.decision==='reject'?'membership_rejected':'membership_blocked';

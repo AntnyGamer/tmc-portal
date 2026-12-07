@@ -184,14 +184,15 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
   if(!item)break;
   const identity=[item.id,item.kind,item.generation];
   try{
+   const active=['pending','approved'].includes(item.status);
    if(item.kind==='contact'){
-    await syncContact(pool,item,wixKey,request);
+    if(active)await syncContact(pool,item,wixKey,request);
    }else if(item.kind==='newsletter'){
-    await syncNewsletter(item,wixKey,request);
+    if(active)await syncNewsletter(item,wixKey,request);
    }else{
     const matchesAccount=item.person_active&&item.person_email===item.email;
     const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===activationDigest(key,item.id);
-    if((item.kind==='verify'&&item.status==='unverified')||item.kind==='acknowledge'||
+    if((item.kind==='verify'&&item.status==='unverified')||(item.kind==='acknowledge'&&active)||
      (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount)){
      origin??=publicPortalOrigin();
      await deliver({to:item.email,...applicationEmail(item,key,origin),idempotencyKey:'tmc-membership-'+item.generation});

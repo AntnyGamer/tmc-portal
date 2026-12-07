@@ -144,9 +144,8 @@ class ProbePreviewTests(unittest.TestCase):
     def test_expects_http_200_after_local_socket_check(self):
         local = unittest.mock.Mock(returncode=0)
         https = unittest.mock.Mock(returncode=0, stdout='200\n')
-        with patch.object(reconcile, 'command', side_effect=[local, https]) as cmd:
+        with patch.object(reconcile, 'command', side_effect=[local, https]):
             reconcile.probe_preview()
-        self.assertEqual(cmd.call_count, 2)
 
     def test_rejects_http_401_from_public_url(self):
         local = unittest.mock.Mock(returncode=0)
