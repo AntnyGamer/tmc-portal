@@ -1643,11 +1643,13 @@
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
-   if(!item||!data.canDecide||!['approve','reject','block'].includes(value))return;
-   const prompt=value==='approve'?'Approve this membership application?':
-    value==='reject'?'Reject this membership application? The applicant will be able to apply again with the same email.':
-    'Reject and block this applicant from applying again with the same email?';
-   if(!window.confirm(prompt))return;
+   const decisions={
+    approve:['Approve this membership application?','Application approved.'],
+    reject:['Reject this membership application? The applicant will be able to apply again with the same email.','Application rejected.'],
+    block:['Reject and block this applicant from applying again with the same email?','Applicant blocked.']
+   };
+   const choice=decisions[value];
+   if(!item||!data.canDecide||!choice||!window.confirm(choice[0]))return;
    const token=revision,version=sessionVersion;
    try{await request('portal-applications/'+id,'POST',{decision:value});}
    catch(error){
@@ -1655,8 +1657,7 @@
     throw error;
    }
    if(fresh(token,version)&&state.admin){
-    const message=value==='approve'?'Application approved.':value==='reject'?'Application rejected.':'Applicant blocked.';
-    await reopenWithStatus(token,version,['applications'],message,value==='approve'?5000:0,()=>state.admin);
+    await reopenWithStatus(token,version,['applications'],choice[1],value==='approve'?5000:0,()=>state.admin);
    }else if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    return;
   }

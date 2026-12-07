@@ -261,8 +261,8 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
   if(!approved){
    await db.query('DELETE FROM membership_delivery WHERE application_id=$1 AND sent_at IS NULL',[id]);
   }
-  const nextStatus=approved?'approved':body.decision==='reject'?'rejected':'blocked';
-  const activityEvent=approved?'membership_approved':body.decision==='reject'?'membership_rejected':'membership_blocked';
+  const outcomes={approve:['approved','membership_approved'],reject:['rejected','membership_rejected'],block:['blocked','membership_blocked']};
+  const [nextStatus,activityEvent]=outcomes[body.decision];
   await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4 WHERE id=$1`,
   [id,nextStatus,personId,user.personId]);
   await recordActivity(db,user,activityEvent,name);

@@ -100,6 +100,8 @@ const sharedDriveOptions={
  pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,
  credentialJson:driveCredentials
 };
+const emailConfigured=()=>emailAvailable()||isPreview();
+const pushConfigured=()=>pushAvailable()||isPreview();
 const previewEmailSimulated=()=>isPreview()&&!emailAvailable();
 const previewPushSimulated=()=>isPreview()&&!pushAvailable();
 let cachedPreviewPushKey=null;
@@ -860,7 +862,7 @@ const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.
 app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),kind=req.body?.kind;
  if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
- if(!emailAvailable()&&!isPreview())return res.status(503).json({error:'Email delivery is unavailable.'});
+ if(!emailConfigured())return res.status(503).json({error:'Email delivery is unavailable.'});
  const simulated=previewEmailSimulated();
  const origin=publicPortalOrigin();
  const result=await withTransaction(pool,async db=>{
@@ -930,7 +932,7 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
- if(!emailAvailable()&&!isPreview())return res.status(503).json({error:'Email delivery is unavailable.'});
+ if(!emailConfigured())return res.status(503).json({error:'Email delivery is unavailable.'});
  const simulated=previewEmailSimulated();
  const result=await adminWrite(req.user,async db=>{
   const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW()
@@ -1433,7 +1435,7 @@ app.get('/api/push',session,requireMember,(req,res)=>{
  res.json({configured:false,publicKey:null});
 });
 app.post('/api/push/status',session,requireMember,async(req,res)=>{
- if(!pushAvailable()&&!isPreview())return res.json({configured:false,subscribed:false});
+ if(!pushConfigured())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
  const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled FROM web_push_subscriptions
@@ -1443,7 +1445,7 @@ app.post('/api/push/status',session,requireMember,async(req,res)=>{
   hubEnabled:rows[0]?.hub_enabled??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
- if(!pushAvailable()&&!isPreview())return res.status(503).json({error:'Push notifications are not configured yet.'});
+ if(!pushConfigured())return res.status(503).json({error:'Push notifications are not configured yet.'});
  const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled=null,keys}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
   (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
@@ -1515,7 +1517,7 @@ app.get('/api/email-preferences',session,requireMember,async(req,res)=>{
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
  const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
- res.json({configured:emailAvailable()||isPreview(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
+ res.json({configured:emailConfigured(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
   announcementsEnabled:Boolean(preference.email_announcements_enabled),inactivityEnabled:Boolean(preference.email_inactivity_enabled),pending,
   pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),pendingInactivity:Boolean(preference.email_pending_inactivity),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
@@ -1533,7 +1535,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  const current=(await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId])).rows[0]||{};
  const address=emailAddress(req.body?.email);
  const disabled=!enabled&&!announcementsEnabled&&!inactivityEnabled;
- if(!disabled&&!emailAvailable()&&!isPreview())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
+ if(!disabled&&!emailConfigured())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
  const simulated=previewEmailSimulated();
  if(!disabled&&!address)return res.status(400).json({error:'Enter a valid email address.'});
  if(disabled||current.email_address===address){
@@ -1547,10 +1549,9 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5,email_pending_inactivity=$6,email_inactivity_enabled=CASE WHEN $6 THEN email_inactivity_enabled ELSE FALSE END,portal_last_visit_at=CASE WHEN $6 THEN portal_last_visit_at ELSE NULL END WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
   [req.user.personId,address,hash,enabled,announcementsEnabled,inactivityEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
- const verificationPath='/email/verify?token='+token;
  try{
   if(!simulated){
-   const link=publicPortalOrigin()+verificationPath;
+   const link=publicPortalOrigin()+'/email/verify?token='+token;
    const intro='Confirm your email to receive your selected portal updates:';
    const note='This request expires in 24 hours. If you did not request it, ignore this message.';
    await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
@@ -1562,7 +1563,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,hash]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
  res.json({ok:true,pending:address,pendingTasks:enabled,pendingAnnouncements:announcementsEnabled,pendingInactivity:inactivityEnabled,verified:false,
-  ...(simulated?{simulated:true,verificationPath}:{}),
+  ...(simulated?{simulated:true}:{}),
   resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET never activates email alerts: link-preview crawlers cannot use the token.
