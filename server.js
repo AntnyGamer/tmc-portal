@@ -106,9 +106,10 @@ const previewEmailSimulated=()=>isPreview()&&!emailAvailable();
 const previewPushSimulated=()=>isPreview()&&!pushAvailable();
 let cachedPreviewPushKey=null;
 const previewPushPublicKey=()=>(cachedPreviewPushKey??=generatePushKeys().publicKey);
+const driveFor=(scope,folderId)=>isPreview()&&!driveCredentials?createPreviewResourceDrive({scope}):createResourceDrive({...sharedDriveOptions,folderId});
 const resourceDrives=Object.freeze({
- member:isPreview()&&!driveCredentials?createPreviewResourceDrive({scope:'member'}):createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:isPreview()&&!driveCredentials?createPreviewResourceDrive({scope:'admin'}):createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:driveFor('member',process.env.GOOGLE_DRIVE_FOLDER_ID||undefined),
+ admin:driveFor('admin',process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV')
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';

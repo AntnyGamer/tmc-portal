@@ -12,11 +12,10 @@ function fail(message,status=503){return Object.assign(Error(message),{status});
 
 function seedItems(scope,rootId,now){
  const folder=(id,name,parentId)=>({id,name,mimeType:FOLDER_MIME,parentId,size:null,modifiedTime:now,createdTime:now,hasThumbnail:false,bytes:null});
- const file=(id,name,mimeType,parentId,content)=>({
-  id,name,mimeType,parentId,bytes:Buffer.isBuffer(content)?content:Buffer.from(content,'utf8'),
-  size:String(Buffer.isBuffer(content)?content.length:Buffer.byteLength(content)),
-  modifiedTime:now,createdTime:now,hasThumbnail:mimeType==='image/png'
- });
+ const file=(id,name,mimeType,parentId,content)=>{
+  const bytes=Buffer.isBuffer(content)?content:Buffer.from(content,'utf8');
+  return {id,name,mimeType,parentId,bytes,size:String(bytes.length),modifiedTime:now,createdTime:now,hasThumbnail:mimeType==='image/png'};
+ };
  if(scope==='admin'){
   return [
    folder('prev-adm-policies','Board Policies',rootId),
