@@ -13,21 +13,13 @@ const PREFIX='.tmc-local-video-';
 const ABANDONED_VIDEO_PATTERN=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/;
 const MAX_POSTER_BYTES=2*1024**2;
 function unavailable(message,status=503){return Object.assign(Error(message),{status});}
-function clearAbandoned({base=tmpdir(),isAlive=processAlive}={}){
- return reapPidDirectories({
-  base,
-  pattern:ABANDONED_VIDEO_PATTERN,
-  isAlive,
-  errorLabel:'Abandoned video cleanup failed:'
- });
-}
 // One process-private directory, never under public/ or addressed by user input.
 // Files are indexed by original checksum and scope, not by client-supplied paths.
 function createLocalVideoStore(){
  const entries=new Map();
  let rootPromise,bytes=0;
  const key=(scope,source)=>scope+':'+source.id+':'+source.md5Checksum;
- const reapAbandoned=options=>clearAbandoned(options);
+ const reapAbandoned=({base=tmpdir(),isAlive=processAlive}={})=>reapPidDirectories({base,pattern:ABANDONED_VIDEO_PATTERN,isAlive,errorLabel:'Abandoned video cleanup failed:'});
  async function workspace(){
   if(!rootPromise){
    rootPromise=(async()=>{

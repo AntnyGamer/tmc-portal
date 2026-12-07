@@ -265,4 +265,4 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
 }
 
 if(require.main===module)createReceiver().listen();
-module.exports={verifyToken,authorize,validPullRequest,validSha,createReceiver};
+module.exports={verifyToken,authorize,validPullRequest,createReceiver};

@@ -804,18 +804,16 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
   if(row.email_address){
    row.email=row.email_address;
-   {
-    const options=row.emailOptions??=[];
-    for(const kind of ['activate','onboarding']){
-     if(kind==='activate'&&(!row.is_active||row.has_password))continue;
-     const existing=options.find(o=>o.kind===kind);
-     if(existing&&kind==='activate')continue;
-     const reason=kind==='activate'&&row.activation_recent?'Try again in five minutes':existing&&['Already sending','Automatic retry in progress'].includes(existing.reason)?existing.reason:'';
-     const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||(kind==='activate'?row.activation_sent:row.onboarding_sent)),disabled:Boolean(reason),reason};
-     if(existing)Object.assign(existing,option,{deliveryFailed:false});else options.push(option);
-    }
+   const options=row.emailOptions??=[];
+   for(const kind of ['activate','onboarding']){
+    if(kind==='activate'&&(!row.is_active||row.has_password))continue;
+    const existing=options.find(o=>o.kind===kind);
+    if(existing&&kind==='activate')continue;
+    const reason=kind==='activate'&&row.activation_recent?'Try again in five minutes':existing&&['Already sending','Automatic retry in progress'].includes(existing.reason)?existing.reason:'';
+    const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||(kind==='activate'?row.activation_sent:row.onboarding_sent)),disabled:Boolean(reason),reason};
+    if(existing)Object.assign(existing,option,{deliveryFailed:false});else options.push(option);
    }
-   (row.emailOptions??=[]).push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
+   options.push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
   }
   delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.activation_sent;delete row.activation_recent;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
@@ -836,11 +834,10 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
   if(!actor?.is_admin||!actor.is_active||!actor.has_password||actor.credential_version!==req.user.version)return {status:403,body:{error:'Administrator access required.'}};
   const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash,is_active FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE',[id]);
   if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
-  const detail=id;
   const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 ${kind==='onboarding'?'FOR UPDATE OF d':''}`,[id,item.email_address,kind]);
   if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
   if(kind==='activate'){
-   const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[detail]);
+   const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[id]);
    if(recent)return {status:429,body:{error:'Try again in five minutes.'}};
    await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
   }
@@ -849,7 +846,7 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
    await db.query('INSERT INTO membership_delivery_history(application_id,kind,recipient,generation) VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING',[delivery.application_id,kind,item.email_address,delivery.generation]);
    await db.query('UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL WHERE application_id=$1 AND kind=$2 AND generation=$3',[delivery.application_id,kind,delivery.generation]);
   }
-  await recordActivity(db,req.user,'manual_membership_'+kind,item.name,detail);
+  await recordActivity(db,req.user,'manual_membership_'+kind,item.name,id);
   return {status:200,body:{ok:true}};
  });
  if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
