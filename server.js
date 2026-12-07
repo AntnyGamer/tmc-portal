@@ -761,7 +761,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const admin=req.user.level==='admin';
  const personId=req.query.person===undefined?null:safeId(req.query.person);
  if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_onboarding\' AND l.detail=people.id::text || \':\' || people.email_address) AS onboarding_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text || \':\' || people.email_address) AS activation_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text || \':\' || people.email_address AND l.created_at>NOW()-INTERVAL \'5 minutes\') AS activation_recent':''}
+ const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_onboarding\' AND l.detail=people.id::text) AS onboarding_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text) AS activation_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text AND l.created_at>NOW()-INTERVAL \'5 minutes\') AS activation_recent':''}
   FROM people ${personId?'WHERE id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`,personId?[personId]:[]);
  if(!admin)return res.json({items:rows});
  const applicationFilter=personId?' AND a.person_id=$1::bigint':'';
@@ -804,10 +804,10 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
   if(email){row.applicationId=email.applicationId;row.email=email.email;row.emailOptions=email.options;}
   if(row.email_address){
    row.email=row.email_address;
-   if(row.is_active){
+   {
     const options=row.emailOptions??=[];
     for(const kind of ['activate','onboarding']){
-     if(kind==='activate'&&row.has_password)continue;
+     if(kind==='activate'&&(!row.is_active||row.has_password))continue;
      const existing=options.find(o=>o.kind===kind);
      if(existing&&kind==='activate')continue;
      const reason=kind==='activate'&&row.activation_recent?'Try again in five minutes':existing&&['Already sending','Automatic retry in progress'].includes(existing.reason)?existing.reason:'';
@@ -831,10 +831,14 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
  if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
  const origin=publicPortalOrigin();
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0'),expires=new Date(Date.now()+24*60*60_000);
- const result=await adminWrite(req.user,async db=>{
-  const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash FROM people WHERE id=$1 AND is_active AND email_address IS NOT NULL FOR UPDATE',[id]);
-  if(!item||(kind==='activate'&&item.password_hash))return null;
-  const detail=id+':'+item.email_address;
+ const result=await withTransaction(pool,async db=>{
+  const {rows:[actor]}=await db.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[req.user.personId]);
+  if(!actor?.is_admin||!actor.is_active||!actor.has_password||actor.credential_version!==req.user.version)return {status:403,body:{error:'Administrator access required.'}};
+  const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash,is_active FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE',[id]);
+  if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
+  const detail=id;
+  const {rows:[delivery]}=await db.query(`SELECT d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 FOR UPDATE OF d`,[id,item.email_address,kind]);
+  if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
   if(kind==='activate'){
    const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[detail]);
    if(recent)return {status:429,body:{error:'Try again in five minutes.'}};
