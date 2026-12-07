@@ -1302,7 +1302,7 @@
    item.verifyExpiresAt?'<p class="hub-application-field"><strong>'+(expired?'Link expired':'Link expires')+':</strong> '+esc(dateTimeString(item.verifyExpiresAt))+'</p>':'',
    item.verifyError?'<p class="hub-application-error"><strong>Last delivery error:</strong> '+esc(item.verifyError)+'</p>':''
   ].filter(Boolean).join('');
-  return '<div class="hub-application-card"><details class="hub-application-person">'+summary+'<div class="hub-application-person-body"><div class="hub-application-verification">'+verificationMeta+'<div class="hub-tools">'+button('application-resend','Resend verification email',item.id)+'</div></div>'+applicationFields(item,fields)+'</div></details>'+button('application-dismiss','Dismiss unverified application',item.id,'','text-btn hub-application-dismiss','remove')+'</div>';
+  return '<div class="hub-application-card"><details class="hub-application-person">'+summary+'<div class="hub-application-person-body"><div class="hub-application-verification">'+verificationMeta+'<div class="hub-tools">'+button('application-resend','Resend verification email',item.id)+'</div></div>'+applicationFields(item,fields)+'</div></details>'+button('application-dismiss','Dismiss unverified application',item.id,'','hub-application-dismiss','remove')+'</div>';
  }
  function applications() {
   if(!state.admin)return '';
@@ -1318,7 +1318,7 @@
   return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
-    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject',item.id,'reject')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
+    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject',item.id,'reject')+button('application-decision','Reject and block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'')+waiting;
  }
  function renderView() {

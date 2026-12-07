@@ -719,7 +719,7 @@ function highlightSignInSuggestion(index){
 function chooseSignInSuggestion(index){
  const person=signInMatches[index];
  if(!person||$('signInFullName').disabled)return;
- if(selectedSignInPerson()?.id!==person.id)resetSignInPassword();
+ if(signInSelected&&signInSelected.id!==person.id)resetSignInPassword();
  signInSelected=person;$('signInFullName').value=person.name;
  closeSignInSuggestions();$('memberPassword').focus();
 }
@@ -1415,7 +1415,8 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  screen('identity');$('signInFullName').focus();void loadNames();
 });
 $('signInFullName').addEventListener('input',()=>{
- signInSelected=null;resetSignInPassword();renderSignInSuggestions();
+ if(signInSelected)resetSignInPassword();
+ signInSelected=null;$('memberError').textContent='';renderSignInSuggestions();
 });
 $('signInFullName').addEventListener('focus',renderSignInSuggestions);
 $('signInFullName').addEventListener('blur',closeSignInSuggestions);

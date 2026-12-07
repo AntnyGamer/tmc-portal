@@ -76,7 +76,9 @@ test('service status appears only after three rejected password attempts and cle
  const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const field=p.$('memberPassword'),link=p.$('signInServiceStatus');
- typeSignInName(p,'One');field.value='old password';typeSignInName(p,'Two');assert.equal(field.value,'');
+ field.value='old password';typeSignInName(p,'One');assert.equal(field.value,'old password');
+ p.$('signInSuggestions').firstElementChild.click();assert.equal(field.value,'old password');
+ typeSignInName(p,'Two');assert.equal(field.value,'');
  const attempt=async()=>{field.value='wrong password';p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();};
  assert.ok(link.classList.contains('hidden'));
  await attempt();assert.equal(field.value,'');assert.ok(link.classList.contains('hidden'));
