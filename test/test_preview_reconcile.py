@@ -76,6 +76,31 @@ class PendingPreviewTests(unittest.TestCase):
                     reconcile.process_pending()
                 activate.assert_called_once_with(manifest, pending / manifest['bundle'])
 
+    def test_inbox_processes_runs_in_numeric_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inbox = root / 'inbox'
+            inbox.mkdir()
+            order = []
+            for run_id in (10, 9):
+                manifest = deployment_manifest(run_id=run_id)
+                (inbox / f'run{run_id}-attempt1.ready').write_text(json.dumps(manifest), encoding='utf-8')
+                (inbox / manifest['bundle']).write_bytes(b'archive')
+
+            def record_activation(manifest, _bundle):
+                order.append(manifest['run_id'])
+                return 'deployed'
+
+            with (patch.object(reconcile, 'INBOX', inbox), patch.object(reconcile, 'PENDING', root / 'pending'),
+                  patch.object(reconcile, 'STATUSES', root / 'status'),
+                  patch.object(reconcile, 'ROOT', root / 'runtime'), patch.object(reconcile, 'CONFIG', root / 'etc'),
+                  patch.object(reconcile, 'activate_bundle', side_effect=record_activation)):
+                reconcile.main()
+                status = reconcile.read_status()
+
+            self.assertEqual(order, [9, 10])
+            self.assertEqual(status['run_id'], 10)
+
 
 class ActivationTests(unittest.TestCase):
     def test_failed_health_check_restores_the_last_working_application(self):

@@ -139,13 +139,13 @@ function applicationEmail(item,key,origin){
     html:renderEmail({title:'Application received',paragraphs:[message]})};
   }
   case 'activate': {
-   const code=activationCode(key,item.id);
+   const code=item.manualCode??activationCode(key,item.id);
    const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
-   const message='Your membership application has been approved.';
-   const steps=['Choose Members & volunteers.','Type your name, then choose your account (#'+item.person_id+') from the matching names.',
+   const message=item.manualCode?'Your TMC Portal account is ready to activate.':'Your membership application has been approved.';
+   const steps=[item.portal_type==='leadership'?'Choose Leadership.':'Choose Members & volunteers.','Type your name, then choose your account (#'+item.person_id+') from the matching names.',
     'Choose “Activate your account”, then enter the six-digit code and create your membership password.'];
    const expiry='The code expires on '+activationExpiry+'.';
-   const help='An eligible referral from your application will be applied when you activate. For help, contact themoralcoalition@gmail.com.';
+   const help=(item.manualCode?'':'An eligible referral from your application will be applied when you activate. ')+'For help, contact themoralcoalition@gmail.com.';
    return {subject:'Your TMC Portal activation code',
     text:'Your one-time activation code:\n'+code+'\n\n'+message+'\n\nOpen '+origin+'/\n'+steps.join(' ')+' '+expiry+'\n\n'+help,
     html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
@@ -229,4 +229,4 @@ function startMembershipDelivery(pool,key){
  return ()=>{clearInterval(timer);clearTimeout(initial);};
 }
 
-module.exports={processMembershipDelivery,startMembershipDelivery,syncContact,syncNewsletter};
+module.exports={applicationEmail,processMembershipDelivery,startMembershipDelivery,syncContact,syncNewsletter};

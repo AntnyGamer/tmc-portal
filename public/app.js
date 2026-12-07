@@ -367,7 +367,6 @@ function searchablePersonName(person){
  normalizedPersonNames.set(person,{name:person.name,text});
  return text;
 }
-const firstRank=p=>(p.roles?.length?p.roles[0]:p.rank);
 let rankedRoles=null,rolePositions=new Map();
 function rolePosition(role){
  if(rankedRoles!==state.ranks){
@@ -376,7 +375,7 @@ function rolePosition(role){
  }
  return rolePositions.get(role);
 }
-const rankOrder=p=>rolePosition(firstRank(p))??999;
+const rankOrder=p=>rolePosition(p.roles?.length?p.roles[0]:p.rank)??999;
 const roleLabel=role=>{const index=rolePosition(role);return index===undefined?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 function tasksFor(personId,status){
@@ -502,52 +501,49 @@ function clearPrivateData(){
  resetResourceHistory();
  memberResourcesRequest=null;
  resetResourceListing();
- $('resourcesScope').value='member';$('resourcesScope').classList.add('hidden');$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryPanel').open=false;
- $('pushDialog').close();$('pushMessage').textContent='';pushPublicKey=null;setPushWriting(false);
- $('notificationSetupDialog').close();resetNotificationSetup();
- $('installHomeDialog').close();$('installHomeInstructions').textContent='';
+ $('resourcesScope').value='member';$('resourcesSearch').value='';$('resourcesSort').value='name-asc';$('resourcesHistoryPanel').open=false;
+ pushPublicKey=null;setPushWriting(false);
+ resetNotificationSetup();
  resetPortalTour();clearAdminMemberDashboard();
  memberAssignmentFilter=null;collapsedAssignments.clear();
- $('resourcePreviewDialog').close();clearResourcePreview();$('resourcePreviewMessage').textContent='';
+ clearResourcePreview();
  $('resourcePreviewDownload').removeAttribute('href');
- $('resourcesDialog').close();$('resourcesPath').replaceChildren();$('resourcesMessage').textContent='';
  resetResourceUpload();$('resourcesFile').disabled=false;$('resourcesUpload').disabled=false;
  window.TMCContent?.onLock();
  window.TMCHub?.clear();
  Object.assign(donations,{page:null,requested:null,cell:null,loading:false,saving:false,revision:donations.revision+1});
- $('donationGrid').replaceChildren();$('donationTab').replaceChildren();$('donationValue').value='';$('donationMessage').textContent='';$('donationEdit').classList.add('hidden');$('donationDialog').close();
+ $('donationValue').value='';
  updateDonationControls();
  for(const [controller,path] of pendingRequests)if(path!=='/api/lock')controller.abort();
  Object.assign(state,{admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]});
- overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;$('overviewError').classList.add('hidden');
- $('peopleSearch').value='';$('clearPeopleSearch').classList.add('hidden');
+ overviewLoaded=false;overviewRequest=null;highlightedTaskId=null;
+ $('peopleSearch').value='';
  tasksByPerson.clear();indexedTasks=null;indexedTaskCount=0;upcomingRefreshAt=Infinity;
  taskActions.clear();
  resetTaskHistory();
  Object.assign(notifications,emptyNotifications());
  notifications.revision++;notifications.moreRevision++;
- $('notificationsList').replaceChildren();$('notificationsFooter').classList.add('hidden');$('loadNotificationsMore').classList.add('hidden');$('notificationsHistoryError').textContent='';$('notificationBadge').textContent='';$('notificationBadge').classList.add('hidden');$('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
- for(const id of ['leaders','archivedTasks','activityEntries','trashEntries','taskPerson','personRoles'])$(id).replaceChildren();
- for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm'])$(id).reset();
+ $('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
  signInPeople=[];signInSelected=null;closeSignInSuggestions();resetSignInStatus();
  for(const control of signInControls())control.disabled=false;
- $('retryNames').classList.add('hidden');
- $('app').classList.remove('personal-profile-mode');$('personalProfile').classList.add('hidden');
- navigatePortal('home');$('portalPersonName').textContent='';$('portalPersonRole').textContent='';$('portalAvatar').textContent='';
+ $('app').classList.remove('personal-profile-mode');
+ navigatePortal('home');
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
- for(const id of ['signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice'])$(id).textContent='';
- clearPersonMembership();clearActivationCode();resetPersonEmailControls();for(const id of ['issueActivation','personActiveToggle','deletePerson','emailPendingResend'])$(id).disabled=false;$('personDialog').close();$('taskDialog').close();setTaskEditorBusy(false);$('progressDialog').close();$('progressForm').querySelector('button[type=submit]').disabled=false;$('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
- $('loadArchiveMore').classList.add('hidden');$('loadActivityMore').classList.add('hidden');$('activityToggle').classList.add('hidden');$('overdueFilter').classList.add('hidden');$('trashToggle').classList.add('hidden');$('loadTrashMore').classList.add('hidden');
- $('adminTools').classList.add('hidden');$('downloadBackup').classList.add('hidden');$('downloadBackup').removeAttribute('href');$('notice').classList.add('hidden');
- $('emailDialog').close();$('emailForm').reset();$('emailMessage').textContent='';emailPromptShownFor=null;
- emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
+ clearPersonMembership();clearActivationCode();resetPersonEmailControls();
+ for(const id of ['issueActivation','personActiveToggle','deletePerson','emailPendingResend'])$(id).disabled=false;
+ setTaskEditorBusy(false);$('progressForm').querySelector('button[type=submit]').disabled=false;
+ $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
+ $('downloadBackup').removeAttribute('href');
+ emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
- $('settingsDialog').close();$('deactivateDialog').close();$('changePasswordDialog').close();$('settingsForm').reset();$('deactivateForm').reset();$('changePasswordForm').reset();
- $('changePasswordMessage').textContent='';$('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
+ $('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
  setChangePasswordDisabled(false);
- $('settingsMessage').textContent='';$('deactivateMessage').textContent='';
- $('emailPendingNotice').classList.add('hidden');$('emailPendingMessage').textContent='';
  clearTimeout(notice.timer);
+ for(const id of ['pushDialog','notificationSetupDialog','installHomeDialog','resourcePreviewDialog','resourcesDialog','donationDialog','personDialog','taskDialog','progressDialog','emailDialog','settingsDialog','deactivateDialog','changePasswordDialog'])$(id).close();
+ for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm','emailForm','settingsForm','deactivateForm','changePasswordForm'])$(id).reset();
+ for(const id of ['resourcesPath','donationGrid','donationTab','notificationsList','leaders','archivedTasks','activityEntries','trashEntries','taskPerson','personRoles'])$(id).replaceChildren();
+ for(const id of ['resourcesScope','donationEdit','overviewError','clearPeopleSearch','notificationsFooter','loadNotificationsMore','notificationBadge','retryNames','personalProfile','loadArchiveMore','loadActivityMore','activityToggle','overdueFilter','trashToggle','loadTrashMore','adminTools','downloadBackup','notice','emailPendingNotice'])$(id).classList.add('hidden');
+ for(const id of ['pushMessage','installHomeInstructions','resourcePreviewMessage','resourcesMessage','donationMessage','notificationsHistoryError','notificationBadge','portalPersonName','portalPersonRole','portalAvatar','signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice','emailMessage','changePasswordMessage','settingsMessage','deactivateMessage','emailPendingMessage'])$(id).textContent='';
 }
 function setChangePasswordDisabled(disabled){
  for(const control of $('changePasswordDialog').querySelectorAll('input,button[data-close],#changePasswordCancel,button[data-password-toggle]'))control.disabled=disabled;
@@ -1054,7 +1050,7 @@ function render(){
   query&&!matchedPeople?'No people match your search.':state.upcomingOnly?'No deadlines in the next 7 days.':state.overdueOnly?(query?'No overdue tasks for matching people.':'No overdue tasks.'):
   state.mineOnly?'No tasks assigned to you.':state.admin&&state.peopleFilter!=='all'?'No people in this group.':'No people added yet.';
  leaders.innerHTML=people.length?people.map(p=>{
-  const roles=(p.roles?.length?p.roles:[personCategory(p)]).map(role=>`<span class="role">${escapeHtml(roleLabel(role))}</span>`).join('')+
+  const roles=(p.roles?.length?p.roles:[personCategory(p)]).map((role,i,roles)=>`<span class="role">${escapeHtml(roleLabel(role))}${i<roles.length-1?",":""}</span>`).join('')+
    (p.participation_mode==='in_person'||p.participation_mode==='remote'?`<span class="role participation-label">${participationLabel(p.participation_mode)}</span>`:'')+
    (state.admin&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p.id,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p.id,state.view);
@@ -1276,10 +1272,12 @@ function openPerson(p=null,membership=null,roster=null){
   const restoreEmailFocus=document.activeElement===emailSend;
   busy=true;emailEligibilityRevision++;clearTimeout(personEmailRefreshTimer);emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
   try{
-   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
+   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':o.manual?'/api/people/'+encodeURIComponent(p.id)+'/membership-email':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
    if(current()){
-    emailStatus.textContent=o.kind==='reminder'?'Email sent.':'Email queued.';
-    o.disabled=true;o.reason='Try again in five minutes';if(o.kind==='reminder')o.sent=true;
+    emailStatus.textContent=o.kind==='reminder'||o.manual?'Email sent.':'Email queued.';
+    o.deliveryFailed=false;
+    if(o.kind==='reminder'||o.manual)o.sent=true;
+    if(o.kind==='activate'||!o.manual&&o.kind!=='reminder'){o.disabled=true;o.reason='Try again in five minutes';}
     emailSelect.value='';renderEmails();sentNow=true;scheduleEmailRefresh();
    }
    if(version===sessionVersion&&state.admin&&authenticated())void window.TMCHub?.refreshRoster();
@@ -1661,8 +1659,6 @@ function resourceCardMarkup(file){
    <button class="text-btn" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="text-btn" type="button" data-resource-action="remove" data-id="${id}">Move to trash</button>
   </div></details>`:'';
- // Small videos can use the portal download route. Larger
- // videos use the separate Worker.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
  const downloadAction=folder?'':
  largeVideo?`<button class="small-btn icon-control download-button" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}<span>Download</span></button>`:
@@ -2448,17 +2444,15 @@ async function openEmailPreferences(){
  if(!authenticated())return;
  const version=sessionVersion;
  $('emailDialog').showModal();$('emailSave').disabled=true;$('emailEnabled').checked=true;$('emailAnnouncementsEnabled').checked=false;$('emailInactivityEnabled').checked=false;$('emailMessage').textContent='Loading preferences…';
- try{
-  const prefs=await refreshEmailStatus();
-  if(version!==sessionVersion||!$('emailDialog').open)return;
-  if(!prefs){$('emailMessage').textContent='Couldn’t load email preferences. Close this window and try again.';return;}
-  $('emailAddress').value=prefs.pending||prefs.email||'';
-  $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
-  $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
-  $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
-  $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?(state.admin?'Email delivery is not configured. Check the integration in Diagnostics.':'Email delivery is currently unavailable. Please try again later.'):prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
-  $('emailSave').disabled=false;
- }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
+ const prefs=await refreshEmailStatus();
+ if(version!==sessionVersion||!$('emailDialog').open)return;
+ if(!prefs){$('emailMessage').textContent='Couldn’t load email preferences. Close this window and try again.';return;}
+ $('emailAddress').value=prefs.pending||prefs.email||'';
+ $('emailEnabled').checked=prefs.pending?prefs.pendingTasks!==false:Boolean(prefs.enabled||(!prefs.email&&!prefs.pending));
+ $('emailAnnouncementsEnabled').checked=prefs.pending?Boolean(prefs.pendingAnnouncements):Boolean(prefs.announcementsEnabled);
+ $('emailInactivityEnabled').checked=prefs.pending?Boolean(prefs.pendingInactivity):Boolean(prefs.inactivityEnabled);
+ $('emailMessage').textContent=prefs.pending?'Check '+prefs.pending+' for your verification link. It expires 24 hours after sending. Close this window to use the resend button on your dashboard.':!prefs.configured?(state.admin?'Email delivery is not configured. Check the integration in Diagnostics.':'Email delivery is currently unavailable. Please try again later.'):prefs.enabled||prefs.announcementsEnabled||prefs.inactivityEnabled?'Alerts are enabled for your email.':prefs.email?'Choose which alerts to receive. Changing your email requires confirmation.':'Enter your email to receive a confirmation link, or change your alert preferences.';
+ $('emailSave').disabled=false;
 }
 $('emailSettingsButton').addEventListener('click',()=>{void openEmailPreferences();});
 let pushPublicKey=null,setupPushPublicKey=null,setupEmailOptions=null;

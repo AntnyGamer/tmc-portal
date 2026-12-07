@@ -32,6 +32,7 @@ const MIME_BY_EXT=Object.freeze({
  '.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 });
 const FOLDER_MIME='application/vnd.google-apps.folder';
+const smallPdf=file=>file?.mimeType==='application/pdf'&&Number(file.size)>0&&Number(file.size)<=MAX_PDF_BYTES;
 const NATIVE_TYPES=new Set([
  'application/vnd.google-apps.document',
  'application/vnd.google-apps.spreadsheet',
@@ -125,7 +126,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  function visibleFile(file){
   const safe=safeFile(file);
-  if(safe&&pdfThumbnail&&safe.mimeType==='application/pdf'&&safe.size>0&&safe.size<=MAX_PDF_BYTES)safe.hasThumbnail=true;
+  if(pdfThumbnail&&smallPdf(safe))safe.hasThumbnail=true;
   return safe;
  }
  async function checkAccess(){
@@ -242,9 +243,6 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const data=await readMetadata(id,fields);
   await folderPath(data.parents[0]);
   return data;
- }
- async function lookup(id){
-  return visibleFile(await checkedMetadata(id));
  }
  async function locate(id,paths=new Map()){
   const data=await readMetadata(id);
@@ -428,7 +426,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const image=['image/jpeg','image/png','image/webp'].includes(meta.mimeType);
   const video=isVideo(meta),size=Number(meta.size);
   const original=async()=>{
-   if(pdfThumbnail&&meta.mimeType==='application/pdf'&&size>0&&size<=MAX_PDF_BYTES){
+   if(pdfThumbnail&&smallPdf(meta)){
     // Bound the download as well as the converter, including interactive
     // requests that bypass a busy preview cache.
     if(localPdfThumbnailRunning)throw failure('Thumbnail is unavailable.',404);
@@ -544,7 +542,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function download(id,{preview=false}={}){
   const meta=await checkedMetadata(id,preview&&previewCache?',version':'');
   const file=safeFile(meta);
-  const key=preview&&meta.version&&(NATIVE_TYPES.has(file.mimeType)||(file.mimeType==='application/pdf'&&file.size>0&&file.size<=MAX_PDF_BYTES))?folderId+':preview:'+id+':'+meta.version:null;
+  const key=preview&&meta.version&&(NATIVE_TYPES.has(file.mimeType)||smallPdf(file))?folderId+':preview:'+id+':'+meta.version:null;
   const loader=()=>loadDownload(file,preview);
   return previewCache&&key?previewCache.load(key,loader):loader();
  }
@@ -568,9 +566,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   if(!previewCache)return;
   const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
   if(!meta.version||meta.mimeType===FOLDER_MIME)return;
-  if(NATIVE_TYPES.has(meta.mimeType)||(meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=MAX_PDF_BYTES))
+  if(NATIVE_TYPES.has(meta.mimeType)||smallPdf(meta))
    await previewCache.load(folderId+':preview:'+id+':'+meta.version,()=>loadDownload(safeFile(meta),true),{warm:true});
-  if(meta.hasThumbnail||meta.thumbnailLink||(videoPoster&&canRenderPoster(meta))||(pdfThumbnail&&meta.mimeType==='application/pdf'&&Number(meta.size)>0&&Number(meta.size)<=MAX_PDF_BYTES)||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
+  if(meta.hasThumbnail||meta.thumbnailLink||(videoPoster&&canRenderPoster(meta))||(pdfThumbnail&&smallPdf(meta))||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
    await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta,{warm:true}),{thumbnail:meta.mimeType!=='application/pdf',warm:true});
  }
  async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
@@ -622,7 +620,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function rename(id,name){
   const clean=safeName(name);
   if(!clean||reservedName(clean))throw failure('Enter a valid file name.',400);
-  const original=await lookup(id);
+  const original=visibleFile(await checkedMetadata(id));
   const {data}=await request({method:'PATCH',url:API+'/'+encodeURIComponent(id),
    params:{fields:'id,name,mimeType,size,modifiedTime',supportsAllDrives:true},data:{name:clean}});
   return {...(safeFile(data)||{id,name:clean}),previousName:original.name};
