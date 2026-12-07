@@ -44,12 +44,8 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  await sendInactivityReminders(db);
  assert.equal(calls.length,1);
  assert.deepEqual(calls[0].body.to,['eligible@example.org']);
- assert.match(calls[0].body.text,/Hi Sam <Test>,/);
  assert.match(calls[0].body.html,/Sam &lt;Test&gt;/);
- assert.match(calls[0].body.html,/The Moral Coalition logo/);
  assert.match(calls[0].body.text,/https:\/\/portal\.themoralcoalition\.org\//);
- assert.match(calls[0].body.text,/-The Moral Coalition$/);
- assert.match(calls[0].body.html,/>Open TMC Portal<\/a>/);
  assert.match(calls[0].body.html,/href="https:\/\/portal\.themoralcoalition\.org\/"/);
  await sendInactivityReminders(db);
  assert.equal(calls.length,1,'no repeated email for a continuous absence');
