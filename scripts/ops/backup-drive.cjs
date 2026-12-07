@@ -39,7 +39,7 @@ async function privateDrive({folder,credentials,fetcher}){
   throw Error('Backup folder is not exclusively owned by TMC');
  return {request,query,quota:{limit,usage}};
 }
-const websiteDatabases=[websiteSnapshot,websiteRehearsal,websiteObject];
+const websiteDatabases=[websiteSnapshot,websiteRehearsal,websiteObject,'tmc_website'];
 const websiteFields='id,name,size,sha256Checksum,md5Checksum,parents,appProperties,ownedByMe,shared,trashed,mimeType';
 const websiteTag='tmc-website-v1';
 function checksum(item){

@@ -20,3 +20,17 @@ For a portal outage, pause intake if necessary without deleting existing submiss
 The Member roster lists active members and leadership, with names, roles and membership dates, for administrators and existing membership managers. Volunteers and private contact details are excluded.
 
 Wix forms, contacts, email campaigns and the blog remain independent of portal accounts.
+
+
+## Website analytics and consent reconciliation
+
+The portal emits the website analytics receipt only for the first successful email verification. Enable TMC_WEBSITE_ANALYTICS_ENABLED=true only on the approved production portal after the replacement site collector is live. It needs the same TMC_WEBSITE_EDITOR_KEY as the website. Preview runs ignore it. The receipt carries a random nonce, timestamp, and whether independent consent storage recorded a new subscription. The website validates the signature and its own analytics choice before collection. No applicant fields or verification token are sent to Google.
+
+Use scripts/ops/newsletter-reconcile.py for a read-only reconciliation in a private local folder. Prepare complete UTF-8 CSV exports with these normalized columns:
+
+- Wix contacts use email, status, verified_opt_in. Set verified_opt_in to true only when the consent record supports it.
+- Resend contacts use email and unsubscribed.
+- Resend suppressions use email. Include manual, bounced and complained entries.
+- Portal verified consent uses email and status. If the consent table has no records, supply a header-only CSV. Keep announcement-email preferences out of this file.
+
+Run python scripts/ops/newsletter-reconcile.py --wix wix.csv --contacts resend-contacts.csv --suppressions resend-suppressions.csv --portal portal-consent.csv. The script returns aggregate counts for review and has no import or send function. Resolve unknown status and duplicate evidence before any authorized migration. Every exclusion applies even when a separate system has opt-in evidence.

@@ -149,22 +149,24 @@ async function saveApplication(pool,{email,details}){
  });
 }
 
-async function verifyApplication(pool,key,token){
+async function verifyApplication(pool,key,token,{includeOutcome=false}={}){
  if(typeof token!=='string'||token.length!==101||!UUID.test(token.slice(0,36))||!/^\.[0-9a-f]{64}$/.test(token.slice(36)))return false;
  return withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`SELECT id,email,submitted_at,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
   if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
-  if(item.status==='unverified'){
+  const completed=item.status==='unverified';
+  let subscribed=false;
+  if(completed){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
-   if(independentContacts())await recordApplicationConsent(db,item);
+   if(independentContacts())subscribed=await recordApplicationConsent(db,item);
    else{
     await queue(db,item.id,'contact');
     if(item.details.newsletter===true)await queue(db,item.id,'newsletter',0,3600);
    }
   }
-  return true;
+  return includeOutcome?{completed,subscribed}:true;
  });
 }
 
@@ -301,7 +303,13 @@ function applicationOrigin(req,res,next){
  next();
 }
 
-function verificationPage(state){
+function analyticsReceipt(key,subscribed){
+ const data=['v1',Date.now(),crypto.randomUUID(),subscribed?'2':'1'].join('.');
+ const signature=crypto.createHmac('sha256',key).update('tmc-analytics-verification-v1\n'+data).digest('hex');
+ return data+'.'+signature;
+}
+
+function verificationPage(state,receipt=''){
  const eyebrow={confirm:'Email verification',done:'Verification complete',invalid:'Verification issue'}[state];
  const title={confirm:'Verify your email',done:'Email verified',invalid:'This link is invalid or expired'}[state];
  const content={
@@ -309,12 +317,14 @@ function verificationPage(state){
   done:'<p>Your application is ready for review. If approved, you’ll receive an email with instructions to activate your TMC Portal account.</p><a class="button" href="https://www.themoralcoalition.org/apply">Back to the application</a>',
   invalid:'<p>Check the most recent message or return to the application form to request a new link.</p><a class="button" href="https://www.themoralcoalition.org/apply">Request a new link</a>'
  }[state];
- const script=state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':'';
+ const script=state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':
+  (receipt?'<meta name="website-analytics-receipt" content="'+receipt+'"><script defer src="/membership-analytics.js"></script>':'');
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css">${script}</head><body><main><div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1>${content}${state==='confirm'?'<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a>':''}</main></body></html>`;
 }
 
 function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,requireMember,requireAdmin,
- adminWrite,recordActivity,config=settings,request=fetch,urlencoded}){
+ adminWrite,recordActivity,config=settings,request=fetch,urlencoded,analyticsKey=process.env.TMC_WEBSITE_EDITOR_KEY??'',
+ productionAnalytics=productionMain()&&process.env.TMC_WEBSITE_ANALYTICS_ENABLED==='true'}){
  app.options(APPLY,applicationOrigin);
  app.get(APPLY,applicationOrigin,(req,res)=>{
   const {enabled,siteKey}=config();
@@ -331,8 +341,14 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  });
  app.get(CONFIRM,(req,res)=>res.set('Cache-Control','no-store').send(verificationPage('confirm')));
  app.post(CONFIRM,urlencoded,throttle('membership-verification'),ensureDatabase,async(req,res)=>{
-  const ok=await verifyApplication(pool,key,req.body?.token);
-  res.set('Cache-Control','no-store').status(ok?200:400).send(verificationPage(ok?'done':'invalid'));
+  const result=await verifyApplication(pool,key,req.body?.token,{includeOutcome:true});
+  const receipt=productionAnalytics&&result?.completed&&analyticsKey.length>=32?analyticsReceipt(analyticsKey,result.subscribed):'';
+  if(receipt){
+   const website='https://www.themoralcoalition.org';
+   const policy=res.get('Content-Security-Policy');
+   if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/connect-src[^;]*/,'$& '+website));
+  }
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).status(result?200:400).send(verificationPage(result?'done':'invalid',receipt));
  });
  const admin=[session,requireMember,requireAdmin];
  app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
