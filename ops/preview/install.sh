@@ -81,26 +81,6 @@ public_ip="$(getent ahostsv4 portal-origin.themoralcoalition.org | awk 'NR==1 {p
 printf '%s\n' "$public_ip" > /etc/tmc-preview/public-ip
 chmod 0644 /etc/tmc-preview/public-ip
 
-if [[ ! -s /etc/tmc-preview/basic-auth-hash ]]; then
-  password_file=/root/tmc-preview-auth.txt
-  if [[ ! -s "$password_file" ]]; then
-    python3 -c 'import secrets,string; print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(32)))' > "$password_file"
-    chmod 0600 "$password_file"
-  fi
-  password="$(cat "$password_file")"
-  caddy hash-password --plaintext "$password" > /etc/tmc-preview/basic-auth-hash
-  chmod 0600 /etc/tmc-preview/basic-auth-hash
-  echo "Preview HTTP Basic Auth password: $password"
-fi
-
-auth_hash="$(cat /etc/tmc-preview/basic-auth-hash)"
-[[ "$auth_hash" == '$2a$'* || "$auth_hash" == '$2b$'* || "$auth_hash" == '$2y$'* ]] || {
-  echo "The saved preview Basic Auth hash is not a bcrypt hash." >&2
-  exit 1
-}
-sed "s|__TMC_PREVIEW_PASSWORD_HASH__|$auth_hash|" "$source_dir/preview-site.caddy" \
-  > "$backup_dir/preview-site.caddy.new"
-
 systemctl daemon-reload
 systemd-analyze verify \
   /etc/systemd/system/preview-receiver.service \
@@ -115,7 +95,7 @@ python3 /opt/tmc-preview/update-jwks.py
 
 caddy_changed=1
 install -o root -g caddy -m 0640 "$source_dir/preview-api.caddy" /etc/caddy/preview-api.caddy
-install -o root -g caddy -m 0640 "$backup_dir/preview-site.caddy.new" /etc/caddy/preview-site.caddy
+install -o root -g caddy -m 0640 "$source_dir/preview-site.caddy" /etc/caddy/preview-site.caddy
 if ! grep -Fxq 'import /etc/caddy/preview-api.caddy' /etc/caddy/Caddyfile; then
   printf '\nimport /etc/caddy/preview-api.caddy\n' >> /etc/caddy/Caddyfile
 fi

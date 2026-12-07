@@ -4,9 +4,6 @@ preview.themoralcoalition.org {
 		X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
 		X-Content-Type-Options "nosniff"
 	}
-	basicauth {
-		preview __TMC_PREVIEW_PASSWORD_HASH__
-	}
 	reverse_proxy unix//run/tmc-preview-app/http.sock {
 		header_up -Authorization
 	}
