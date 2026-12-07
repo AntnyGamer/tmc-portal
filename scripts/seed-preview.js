@@ -4,7 +4,7 @@ const {Pool}=require('pg');
 const {initializeDatabase,encodePassword}=require('../server');
 
 const ADMIN_EMAIL='preview-admin@example.invalid';
-const ADMIN_PASSWORD='PreviewOnly109!';
+const ADMIN_PASSWORD='TMC_PREVIEW';
 
 async function seed(){
  await initializeDatabase();
