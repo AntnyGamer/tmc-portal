@@ -390,3 +390,63 @@ test('newsletter delivers only explicit fresh verified opt-in and never replays 
  assert.equal(calls.length,0);
 });
 
+test('rejected applicants can reapply with fresh verification while blocked applicants remain blocked',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(`
+  CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
+   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
+  ${intake.schema}
+ `);
+ const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const events=[];
+ const admin={id:'1',personId:null,level:'admin'};
+ const adminWrite=(user,fn)=>fn(db);
+ const recordActivity=async(_db,_user,action,subject)=>{events.push({action,subject});};
+
+ const first=intake.parseApplication({...candidate,email:'reapply@example.invalid'});
+ await intake.saveApplication(pool,first);
+ const {rows:[app1]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[first.email]);
+ const {rows:[deliv1]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[app1.id]);
+ const oldToken=intake.verificationToken(KEY,app1.id,app1.verify_expires_at);
+ assert.equal(await intake.verifyApplication(pool,KEY,oldToken),true);
+
+ const rejectRes=await intake.decidePortalApplication({id:app1.id,body:{decision:'reject'},user:admin,key:KEY,adminWrite,recordActivity});
+ assert.equal(rejectRes.status,200);
+ assert.deepEqual(events,[{action:'membership_rejected',subject:'Example Member'}]);
+ const {rows:[rejectedRow]}=await db.query('SELECT status,person_id,decided_at FROM membership_applications WHERE id=$1',[app1.id]);
+ assert.equal(rejectedRow.status,'rejected');
+ assert.equal(rejectedRow.person_id,null);
+ assert.ok(rejectedRow.decided_at);
+
+ const second=intake.parseApplication({...candidate,email:'reapply@example.invalid',reason:'Updated application reason'});
+ await intake.saveApplication(pool,second);
+ const {rows:[app2]}=await db.query('SELECT id,status,verified_at,decided_at,decided_by,dismissed_at,verify_expires_at,details FROM membership_applications WHERE email=$1',[second.email]);
+ assert.equal(app2.id,app1.id);
+ assert.equal(app2.status,'unverified');
+ assert.equal(app2.verified_at,null);
+ assert.equal(app2.decided_at,null);
+ assert.equal(app2.decided_by,null);
+ assert.equal(app2.dismissed_at,null);
+ assert.equal(app2.details.reason,'Updated application reason');
+
+ const {rows:[deliv2]}=await db.query("SELECT generation FROM membership_delivery WHERE application_id=$1 AND kind='verify'",[app2.id]);
+ assert.notEqual(deliv2.generation,deliv1.generation);
+ assert.equal(await intake.verifyApplication(pool,KEY,oldToken),false);
+ const newToken=intake.verificationToken(KEY,app2.id,app2.verify_expires_at);
+ assert.equal(await intake.verifyApplication(pool,KEY,newToken),true);
+
+ const blockedApp=intake.parseApplication({...candidate,email:'blocked@example.invalid'});
+ await intake.saveApplication(pool,blockedApp);
+ const {rows:[bApp]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[blockedApp.email]);
+ assert.equal(await intake.verifyApplication(pool,KEY,intake.verificationToken(KEY,bApp.id,bApp.verify_expires_at)),true);
+ const blockRes=await intake.decidePortalApplication({id:bApp.id,body:{decision:'block'},user:admin,key:KEY,adminWrite,recordActivity});
+ assert.equal(blockRes.status,200);
+ assert.equal(events[1].action,'membership_blocked');
+
+ await intake.saveApplication(pool,intake.parseApplication({...candidate,email:'blocked@example.invalid',reason:'Second try'}));
+ const {rows:[stillBlocked]}=await db.query('SELECT status,details FROM membership_applications WHERE id=$1',[bApp.id]);
+ assert.equal(stillBlocked.status,'blocked');
+ assert.equal(stillBlocked.details.reason,candidate.reason);
+});
+

@@ -1318,7 +1318,7 @@
   return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
    (data.items.length?data.items.map(item=>details(item.name,applicationFields(item,fields)+
-    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
+    (data.canDecide?'<div class="hub-tools">'+button('application-decision','Approve',item.id,'approve','primary')+button('application-decision','Reject',item.id,'reject')+button('application-decision','Reject & block',item.id,'block')+'</div>':''))).join(''):empty('No pending membership applications.'))+
    (next!=null?button('applications-next','Load more','',String(next)):'')+waiting;
  }
  function renderView() {
@@ -1643,8 +1643,11 @@
   }
   if(code==='application-decision'&&state.admin&&view==='applications'){
    const item=data?.items.find(x=>x.id===id);
-   if(!item||!data.canDecide||!['approve','block'].includes(value))return;
-   if(!window.confirm(value==='approve'?'Approve this membership application?':'Reject and block this applicant from applying again with the same email?'))return;
+   if(!item||!data.canDecide||!['approve','reject','block'].includes(value))return;
+   const prompt=value==='approve'?'Approve this membership application?':
+    value==='reject'?'Reject this membership application? The applicant will be able to apply again with the same email.':
+    'Reject and block this applicant from applying again with the same email?';
+   if(!window.confirm(prompt))return;
    const token=revision,version=sessionVersion;
    try{await request('portal-applications/'+id,'POST',{decision:value});}
    catch(error){
@@ -1652,7 +1655,8 @@
     throw error;
    }
    if(fresh(token,version)&&state.admin){
-    await reopenWithStatus(token,version,['applications'],value==='approve'?'Application approved.':'Applicant blocked.',value==='approve'?5000:0,()=>state.admin);
+    const message=value==='approve'?'Application approved.':value==='reject'?'Application rejected.':'Applicant blocked.';
+    await reopenWithStatus(token,version,['applications'],message,value==='approve'?5000:0,()=>state.admin);
    }else if(version===sessionVersion&&state.admin)void refreshDashboard(true);
    return;
   }

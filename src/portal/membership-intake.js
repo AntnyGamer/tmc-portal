@@ -17,7 +17,7 @@ const schema=`
   id UUID PRIMARY KEY,
   email VARCHAR(254) UNIQUE NOT NULL,
   details JSONB NOT NULL,
-  status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','pending','approved','blocked')),
+  status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','pending','approved','rejected','blocked')),
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   verify_expires_at TIMESTAMPTZ NOT NULL,
   verified_at TIMESTAMPTZ,
@@ -28,6 +28,8 @@ const schema=`
   wix_contact_id UUID
  );
  ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ;
+ ALTER TABLE membership_applications DROP CONSTRAINT IF EXISTS membership_applications_status_check;
+ ALTER TABLE membership_applications ADD CONSTRAINT membership_applications_status_check CHECK(status IN ('unverified','pending','approved','rejected','blocked'));
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
@@ -123,9 +125,11 @@ async function saveApplication(pool,{email,details}){
    INSERT INTO membership_applications(id,email,details,verify_expires_at)
    SELECT $1,$2::text,$3,NOW()+INTERVAL '24 hours'
    WHERE NOT EXISTS(SELECT 1 FROM people WHERE lower(email_address)=$2)
-   ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,submitted_at=NOW(),
-    verify_expires_at=EXCLUDED.verify_expires_at,dismissed_at=NULL
-   WHERE membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW()
+   ON CONFLICT(email) DO UPDATE SET details=EXCLUDED.details,status='unverified',submitted_at=NOW(),
+    verify_expires_at=EXCLUDED.verify_expires_at,verified_at=NULL,person_id=NULL,decided_at=NULL,decided_by=NULL,
+    parental_permission_confirmed_at=NULL,dismissed_at=NULL
+   WHERE (membership_applications.status='unverified' AND membership_applications.verify_expires_at<=NOW())
+    OR membership_applications.status='rejected'
    RETURNING id`,[crypto.randomUUID(),email,details]);
   if(item){
    await queue(db,item.id,'verify',0,23*3600);
@@ -227,7 +231,7 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
  });
 }
 async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
- if(!UUID.test(id)||!['approve','block','dismiss'].includes(body?.decision))throw problem('Invalid application decision.');
+ if(!UUID.test(id)||!['approve','reject','block','dismiss'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
   if(body.decision==='dismiss'){
    const {rows:[item]}=await db.query("UPDATE membership_applications SET dismissed_at=NOW() WHERE id=$1 AND status='unverified' AND dismissed_at IS NULL RETURNING email",[id]);
@@ -253,9 +257,11 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    await queue(db,id,'onboarding',3*24*3600,23*3600);
    await queue(db,id,'contact');
   }
+  const nextStatus=approved?'approved':body.decision==='reject'?'rejected':'blocked';
+  const activityEvent=approved?'membership_approved':body.decision==='reject'?'membership_rejected':'membership_blocked';
   await db.query(`UPDATE membership_applications SET status=$2,person_id=$3,decided_at=NOW(),decided_by=$4 WHERE id=$1`,
-  [id,approved?'approved':'blocked',personId,user.personId]);
-  await recordActivity(db,user,approved?'membership_approved':'membership_blocked',name);
+  [id,nextStatus,personId,user.personId]);
+  await recordActivity(db,user,activityEvent,name);
   return {status:200,body:{ok:true}};
  });
 }
