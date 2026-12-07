@@ -1,6 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
-const {productionMain}=require('./deployment-env');
+const {productionMain,isPreview}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {problem,field,isoDate}=require('./member-hub-common');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
@@ -72,7 +72,7 @@ function settings(){
  const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
  const enabled=Boolean(requested&&secret&&siteKey&&wixKey&&emailAvailable());
- return {secret,siteKey,wixKey,review:live,enabled};
+ return {secret,siteKey,wixKey,review:live||isPreview(),enabled};
 }
 
 function parseApplication(body,now=new Date()){
