@@ -17,7 +17,7 @@ const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/p
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
-const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake}=require('./src/portal/membership-intake');
+const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake,activationCode}=require('./src/portal/membership-intake');
 const {applicationEmail,startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
@@ -347,7 +347,27 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
- CREATE INDEX IF NOT EXISTS activity_log_manual_membership ON activity_log(action,detail,created_at DESC) WHERE action IN ('manual_membership_onboarding','manual_membership_activate');
+ DROP INDEX IF EXISTS activity_log_manual_membership;
+ CREATE TABLE IF NOT EXISTS manual_membership_deliveries (
+  person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('activate','onboarding')),
+  generation UUID NOT NULL,
+  recipient VARCHAR(254) NOT NULL,
+  activation_hash VARCHAR(64),
+  activation_expires_at TIMESTAMPTZ,
+  claimed_until TIMESTAMPTZ,
+  sent_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  last_error TEXT,
+  PRIMARY KEY(person_id,kind)
+ );
+ INSERT INTO manual_membership_deliveries(person_id,kind,generation,recipient,sent_at)
+ SELECT p.id,CASE l.action WHEN 'manual_membership_activate' THEN 'activate' ELSE 'onboarding' END,
+  gen_random_uuid(),COALESCE(p.email_address,''),MAX(l.created_at)
+ FROM activity_log l JOIN people p ON l.detail=p.id::text
+ WHERE l.action IN ('manual_membership_activate','manual_membership_onboarding')
+ GROUP BY p.id,l.action,p.email_address
+ ON CONFLICT(person_id,kind) DO NOTHING;
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -762,8 +782,10 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const admin=req.user.level==='admin';
  const personId=req.query.person===undefined?null:safeId(req.query.person);
  if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
- const {rows}=await pool.query(`SELECT id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?',is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_onboarding\' AND l.detail=people.id::text) AS onboarding_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text) AS activation_sent,EXISTS(SELECT 1 FROM activity_log l WHERE l.action=\'manual_membership_activate\' AND l.detail=people.id::text AND l.created_at>NOW()-INTERVAL \'5 minutes\') AS activation_recent':''}
-  FROM people ${personId?'WHERE id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),id`,personId?[personId]:[]);
+ const {rows}=await pool.query(`SELECT people.id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?`,is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,
+  (mo.sent_at IS NOT NULL) AS onboarding_sent,(mo.claimed_until>NOW()) AS onboarding_sending,(mo.failed_at IS NOT NULL AND (mo.sent_at IS NULL OR mo.failed_at>mo.sent_at)) AS onboarding_failed,
+  (ma.sent_at IS NOT NULL) AS activation_sent,(ma.claimed_until>NOW()) AS activation_sending,(ma.failed_at IS NOT NULL AND (ma.sent_at IS NULL OR ma.failed_at>ma.sent_at)) AS activation_failed,(ma.sent_at>NOW()-INTERVAL '5 minutes') AS activation_recent`:''}
+  FROM people${admin?" LEFT JOIN manual_membership_deliveries mo ON mo.person_id=people.id AND mo.kind='onboarding' LEFT JOIN manual_membership_deliveries ma ON ma.person_id=people.id AND ma.kind='activate'":''} ${personId?'WHERE people.id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),people.id`,personId?[personId]:[]);
  if(!admin)return res.json({items:rows});
  const applicationFilter=personId?' AND a.person_id=$1::bigint':'';
  const {rows:applications}=await pool.query(`
@@ -810,13 +832,16 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
     if(kind==='activate'&&(!row.is_active||row.has_password))continue;
     const existing=options.find(o=>o.kind===kind);
     if(existing&&kind==='activate')continue;
-    const reason=kind==='activate'&&row.activation_recent?'Try again in five minutes':existing&&['Already sending','Automatic retry in progress'].includes(existing.reason)?existing.reason:'';
-    const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||(kind==='activate'?row.activation_sent:row.onboarding_sent)),disabled:Boolean(reason),reason};
-    if(existing)Object.assign(existing,option,{deliveryFailed:false});else options.push(option);
+    const sending=kind==='activate'?row.activation_sending:row.onboarding_sending;
+    const manualSent=kind==='activate'?row.activation_sent:row.onboarding_sent;
+    const manualFailed=kind==='activate'?row.activation_failed:row.onboarding_failed;
+    const reason=sending||existing?.reason==='Already sending'?'Already sending':existing?.reason==='Automatic retry in progress'?'Automatic retry in progress':kind==='activate'&&row.activation_recent?'Try again in five minutes':'';
+    const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||manualSent),deliveryFailed:Boolean(manualFailed||(!manualSent&&existing?.deliveryFailed)),disabled:Boolean(reason),reason};
+    if(existing)Object.assign(existing,option);else options.push(option);
    }
    options.push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
   }
-  delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.activation_sent;delete row.activation_recent;
+  delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.onboarding_sending;delete row.onboarding_failed;delete row.activation_sent;delete row.activation_sending;delete row.activation_failed;delete row.activation_recent;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
@@ -824,12 +849,12 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  }
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
+const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.sent_at||timestampMs(m.failed_at)>timestampMs(m.sent_at))&&m.last_error==='ambiguous'))&&timestampMs(m.failed_at||m.claimed_until)>Date.now()-23*3600_000);
 app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),kind=req.body?.kind;
  if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
  if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
  const origin=publicPortalOrigin();
- const code=String(crypto.randomInt(1_000_000)).padStart(6,'0'),expires=new Date(Date.now()+24*60*60_000);
  const result=await withTransaction(pool,async db=>{
   const {rows:[actor]}=await db.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[req.user.personId]);
   if(!actor?.is_admin||!actor.is_active||!actor.has_password||actor.credential_version!==req.user.version)return {status:403,body:{error:'Administrator access required.'}};
@@ -837,21 +862,61 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
   if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
   const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 ${kind==='onboarding'?'FOR UPDATE OF d':''}`,[id,item.email_address,kind]);
   if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
-  if(kind==='activate'){
-   const {rows:[recent]}=await db.query("SELECT 1 FROM activity_log WHERE action='manual_membership_activate' AND detail=$1 AND created_at>NOW()-INTERVAL '5 minutes' LIMIT 1",[id]);
-   if(recent)return {status:429,body:{error:'Try again in five minutes.'}};
-   await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
+  const {rows:[manual]}=await db.query('SELECT generation::text,recipient,activation_hash,activation_expires_at,claimed_until,sent_at,failed_at,last_error FROM manual_membership_deliveries WHERE person_id=$1 AND kind=$2 FOR UPDATE',[id,kind]);
+  if(timestampMs(manual?.claimed_until)>Date.now())return {status:409,body:{error:'This email is already being processed.'}};
+  if(kind==='activate'&&manual?.sent_at&&Date.now()-timestampMs(manual.sent_at)<5*60_000)return {status:429,body:{error:'Try again in five minutes.'}};
+  const pendingApp=Boolean(kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at);
+  let generation,expires=null,code=null,digest=null;
+  if(pendingApp){
+   generation=delivery.generation;
+   await db.query('UPDATE membership_delivery SET claimed_until=NOW()+INTERVAL \'90 seconds\' WHERE application_id=$1 AND kind=$2 AND generation=$3',[delivery.application_id,kind,generation]);
+  }else{
+   const reuse=Boolean(manual&&manual.recipient===item.email_address&&!(delivery?.sent_at&&manual.generation===delivery.generation)&&manualAttemptUnresolved(manual)&&(kind!=='activate'||(manual.activation_hash&&timestampMs(manual.activation_expires_at)>Date.now()+5*60_000)));
+   generation=reuse?manual.generation:crypto.randomUUID();
+   if(kind==='activate'){
+    expires=reuse?new Date(manual.activation_expires_at):new Date(Date.now()+24*60*60_000);
+    code=activationCode(SESSION_KEY,generation);
+    digest=activationDigest(code);
+   }
   }
-  if(kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at){
-   await db.query('INSERT INTO membership_delivery_history(application_id,kind,recipient,generation) VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING',[delivery.application_id,kind,item.email_address,delivery.generation]);
-   await db.query('UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL WHERE application_id=$1 AND kind=$2 AND generation=$3',[delivery.application_id,kind,delivery.generation]);
-  }
-  await recordActivity(db,req.user,'manual_membership_'+kind,item.name,id);
-  await sendEmail({to:item.email_address,...applicationEmail({kind,person_id:id,portal_type:item.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at?'tmc-membership-'+delivery.generation:'tmc-manual-membership-'+crypto.randomUUID()});
-  return {status:200,body:{ok:true}};
+  await db.query(`INSERT INTO manual_membership_deliveries(person_id,kind,generation,recipient,activation_hash,activation_expires_at,claimed_until)
+   VALUES($1,$2,$3,$4,$5,$6,NOW()+INTERVAL '90 seconds')
+   ON CONFLICT(person_id,kind) DO UPDATE SET generation=EXCLUDED.generation,recipient=EXCLUDED.recipient,
+    activation_hash=EXCLUDED.activation_hash,activation_expires_at=EXCLUDED.activation_expires_at,claimed_until=EXCLUDED.claimed_until`,
+   [id,kind,generation,item.email_address,digest,expires]);
+  return {claim:{name:item.name,email:item.email_address,portalType:item.portal_type,generation,code,expires,applicationId:pendingApp?delivery.application_id:null,idempotencyKey:(pendingApp?'tmc-membership-':'tmc-manual-membership-')+generation}};
  });
  if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
- res.status(result.status).json(result.body);
+ if(!result.claim)return res.status(result.status).json(result.body);
+ const {claim}=result;
+ try{
+  await sendEmail({to:claim.email,...applicationEmail({kind,person_id:id,portal_type:claim.portalType,manualCode:claim.code,activation_expires_at:claim.expires},SESSION_KEY,origin),idempotencyKey:claim.idempotencyKey});
+ }catch(error){
+  const definite=error?.providerStatus>=400&&error.providerStatus<500;
+  await withTransaction(pool,async db=>{
+   if(claim.applicationId){
+    await db.query(definite?"UPDATE membership_delivery SET claimed_until=NULL,generation=gen_random_uuid() WHERE application_id=$1 AND kind='onboarding' AND generation=$2":"UPDATE membership_delivery SET claimed_until=NULL,run_at=LEAST(run_at,NOW()+INTERVAL '2 minutes') WHERE application_id=$1 AND kind='onboarding' AND generation=$2",[claim.applicationId,claim.generation]);
+   }
+   await db.query(`UPDATE manual_membership_deliveries SET claimed_until=NULL,failed_at=NOW(),last_error=$4,
+    activation_hash=CASE WHEN $5 THEN NULL ELSE activation_hash END,
+    activation_expires_at=CASE WHEN $5 THEN NULL ELSE activation_expires_at END
+    WHERE person_id=$1 AND kind=$2 AND generation=$3`,[id,kind,claim.generation,definite?'provider_'+error.providerStatus:'ambiguous',definite]);
+  }).catch(()=>{});
+  throw error;
+ }
+ await withTransaction(pool,async db=>{
+  if(kind==='activate'){
+   await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL',[id,activationDigest(claim.code),claim.expires]);
+  }
+  if(claim.applicationId){
+   await db.query('INSERT INTO membership_delivery_history(application_id,kind,recipient,generation) VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING',[claim.applicationId,kind,claim.email,claim.generation]);
+   await db.query('UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL WHERE application_id=$1 AND kind=$2 AND generation=$3',[claim.applicationId,kind,claim.generation]);
+  }
+  await db.query(`UPDATE manual_membership_deliveries SET claimed_until=NULL,sent_at=NOW(),failed_at=NULL,last_error=NULL,
+   activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind=$2 AND generation=$3`,[id,kind,claim.generation]);
+  await recordActivity(db,req.user,'manual_membership_'+kind,claim.name,id);
+ });
+ res.json({ok:true});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
@@ -974,7 +1039,10 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
   await client.query('UPDATE people SET is_active=$2,email_enabled=CASE WHEN $2 THEN email_enabled ELSE FALSE END,email_enabled_at=CASE WHEN $2 THEN email_enabled_at ELSE NULL END,email_announcements_enabled=CASE WHEN $2 THEN email_announcements_enabled ELSE FALSE END,email_announcements_enabled_at=CASE WHEN $2 THEN email_announcements_enabled_at ELSE NULL END,email_inactivity_enabled=CASE WHEN $2 THEN email_inactivity_enabled ELSE FALSE END,email_pending_inactivity=FALSE,portal_last_visit_at=CASE WHEN $2 THEN portal_last_visit_at ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL WHERE id=$1',[id,active]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
-  if(!active)await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);
+  if(!active){
+   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);
+   await client.query("UPDATE manual_membership_deliveries SET activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind='activate'",[id]);
+  }
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
  });
@@ -993,6 +1061,7 @@ app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(r
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
   if(!rows.length)return {status:409,body:{error:'Activation codes can only be generated for active accounts that have not been activated.'}};
+  await client.query("UPDATE manual_membership_deliveries SET activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind='activate' AND (claimed_until IS NULL OR claimed_until<=NOW())",[id]);
   await recordActivity(client,req.user,'activation_issued',rows[0].name,'One-time code valid for 24 hours');
   return {status:201,body:{code,expiresAt:expires.toISOString(),personName:rows[0].name,gateType:rows[0].portal_type}};
  });
@@ -1014,10 +1083,12 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
    AND ($5::text IS NULL OR lower(name)=lower($5))
-   AND is_active=TRUE AND password_hash IS NULL AND activation_hash=$4 AND activation_expires_at>NOW()
+   AND is_active=TRUE AND password_hash IS NULL
+   AND ((activation_hash=$4 AND activation_expires_at>NOW()) OR EXISTS(SELECT 1 FROM manual_membership_deliveries m WHERE m.person_id=people.id AND m.kind='activate' AND m.activation_hash=$4 AND m.activation_expires_at>NOW()))
    RETURNING id::text,name,credential_version,is_admin,portal_type,other_label`,[id,area,hash,digest,name]);
   if(!rows.length)return null;
   const activatedId=rows[0].id;
+  await db.query("UPDATE manual_membership_deliveries SET activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind='activate'",[activatedId]);
   if(hasReferral)await recordActivationReferral(db,activatedId,referral);
   else{
    const {rows:[application]}=await db.query(`SELECT details->>'referral' AS referral_code FROM membership_applications WHERE person_id=$1`,[activatedId]);

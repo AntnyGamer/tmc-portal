@@ -118,6 +118,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   return {rows:[],rowCount:1};
  }
  if(q==='DELETE FROM web_push_subscriptions WHERE person_id=$1')return {rows:[],rowCount:0};
+ if(q.startsWith('UPDATE manual_membership_deliveries SET activation_hash=NULL'))return {rows:[],rowCount:0};
  if(q==='DELETE FROM portal_sessions WHERE person_id=$1'){
   for(const [id,s] of sessions)if(s.person_id===String(params[0]))sessions.delete(id);
   return {rows:[],rowCount:1};

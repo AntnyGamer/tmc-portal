@@ -1049,6 +1049,111 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(sentEmails.length,6);
   assert.deepEqual(sentEmails[5].to,['eligible@example.invalid']);
  });
+
+ await t.test('manual membership email preserves existing codes, deduplicates failures, avoids blocking locks, and coordinates with automatic delivery',async t2=>{
+  const env={RESEND_API_KEY:process.env.RESEND_API_KEY,EMAIL_FROM:process.env.EMAIL_FROM,PUBLIC_BASE_URL:process.env.PUBLIC_BASE_URL};
+  const originalFetch=global.fetch;
+  t2.after(()=>{
+   global.fetch=originalFetch;
+   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  });
+  process.env.RESEND_API_KEY='synthetic-resend-key';
+  process.env.EMAIL_FROM='TMC <notifications@example.invalid>';
+  process.env.PUBLIC_BASE_URL='https://portal.example';
+  const {processMembershipDelivery}=require('../src/portal/membership-delivery');
+  const poolAdapter={query:(sql,params)=>pg.Pool.prototype.query.call({query:database.query.bind(database)},sql,params)};
+  const makeAccount=async(name,email)=>{
+   const {rows:[p]}=await database.query("INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,is_active) VALUES($1,'Other','{}','other','member',$2,TRUE) RETURNING id::text",[name,email]);
+   return p.id;
+  };
+  const idA=await makeAccount('Fail Preserve 422','fail422@example.invalid');
+  const idB=await makeAccount('Fail Timeout Ambiguous','timeout@example.invalid');
+  const idC=await makeAccount('Concurrent Lockfree','lockfree@example.invalid');
+  const issuedA=await call('/api/people/'+idA+'/activation','admin','POST',{});
+  assert.equal(issuedA.status,201);
+  let fetchHandler=async()=>new Response(null,{status:422});
+  global.fetch=async(url,options)=>url==='https://api.resend.com/emails'?fetchHandler(url,options):originalFetch(url,options);
+  assert.equal((await call('/api/people/'+idA+'/membership-email','admin','POST',{kind:'activate'})).status,503);
+  const rosterA=(await hub('roster?person='+idA,'admin')).body.items[0].emailOptions.find(o=>o.kind==='activate');
+  assert.equal(rosterA.deliveryFailed,true);
+  assert.equal(rosterA.disabled,false,'failed activation must not trigger 5-minute cooldown');
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idA,code:issuedA.body.code,password:'Existing code works'})).status,200);
+
+  const issuedB=await call('/api/people/'+idB+'/activation','admin','POST',{});
+  const captured=[];
+  fetchHandler=async(url,options)=>{
+   const body=JSON.parse(options.body);
+   captured.push({key:options.headers['Idempotency-Key'],code:body.text.match(/\b([0-9]{6})\b/)[1],body});
+   if(captured.length===1)throw Object.assign(Error('network timeout'),{name:'AbortError'});
+   return {ok:true};
+  };
+  assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,503);
+  // Staged code works immediately even if the first request timed out after provider acceptance, and retry reuses the same key & code.
+  assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,200);
+  assert.equal(captured[1].key,captured[0].key,'retry after ambiguous failure reuses idempotency key');
+  assert.equal(captured[1].code,captured[0].code,'retry after ambiguous failure preserves the same activation code');
+  assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,429);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idB,code:issuedB.body.code,password:'Stale password 1'})).status,401);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idB,code:captured[0].code,password:'Recovered code works'})).status,200);
+
+  const issuedC=await call('/api/people/'+idC+'/activation','admin','POST',{});
+  let releaseFlight,inFlightStarted;
+  const flightReady=new Promise(r=>{inFlightStarted=r;});
+  fetchHandler=()=>new Promise(resolve=>{releaseFlight=()=>{resolve({ok:true});};inFlightStarted();});
+  const pendingSend=call('/api/people/'+idC+'/membership-email','admin','POST',{kind:'activate'});
+  await flightReady;
+  assert.equal((await call('/api/people/'+idC+'/membership-email','admin','POST',{kind:'activate'})).status,409,'concurrent send rejected without waiting on external request');
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idC,code:issuedC.body.code,password:'Activated while email in flight'})).status,200);
+  releaseFlight();
+  assert.equal((await pendingSend).status,200);
+  const {rows:[cRow]}=await database.query('SELECT activation_hash,password_hash FROM people WHERE id=$1',[idC]);
+  assert.ok(cRow.password_hash);
+  assert.equal(cRow.activation_hash,null,'late delivery must not overwrite already-activated account');
+
+  const idE=await makeAccount('Ambiguous Staged Code','staged@example.invalid');
+  await call('/api/people/'+idE+'/activation','admin','POST',{});
+  let stagedCode;
+  fetchHandler=async(url,options)=>{
+   stagedCode=JSON.parse(options.body).text.match(/\b([0-9]{6})\b/)[1];
+   throw Object.assign(Error('network timeout'),{name:'AbortError'});
+  };
+  assert.equal((await call('/api/people/'+idE+'/membership-email','admin','POST',{kind:'activate'})).status,503);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idE,code:stagedCode,password:'Timed-out email code works'})).status,200);
+
+  const idD=await makeAccount('Approved App Onboarding','app-onboard@example.invalid');
+  const appId=crypto.randomUUID(),genId=crypto.randomUUID();
+  await database.query("INSERT INTO membership_applications(id,email,details,status,person_id,verify_expires_at,verified_at,decided_at) VALUES($1,'app-onboard@example.invalid','{\"first\":\"App\",\"last\":\"Member\"}','approved',$2,NOW(),NOW(),NOW())",[appId,idD]);
+  await database.query("INSERT INTO membership_delivery(application_id,kind,generation,run_at) VALUES($1,'onboarding',$2,NOW()+INTERVAL '3 days')",[appId,genId]);
+  const onboardSent=[];
+  let failOnboard=true,releaseOnboard,onboardStarted;
+  const onboardReady=new Promise(r=>{onboardStarted=r;});
+  fetchHandler=(url,options)=>{
+   onboardSent.push(options.headers['Idempotency-Key']);
+   if(onboardSent.length===1){
+    return new Promise(resolve=>{releaseOnboard=()=>resolve(new Response(null,{status:502}));onboardStarted();});
+   }
+   return Promise.resolve(failOnboard?new Response(null,{status:502}):{ok:true});
+  };
+  const firstOnboard=call('/api/people/'+idD+'/membership-email','admin','POST',{kind:'onboarding'});
+  await onboardReady;
+  const workerMails=[];
+  await processMembershipDelivery(poolAdapter,{key:process.env.SESSION_KEY,deliver:async mail=>workerMails.push(mail)});
+  assert.equal(workerMails.length,0,'automatic delivery skips pending row claimed by manual send');
+  releaseOnboard();
+  assert.equal((await firstOnboard).status,503);
+  assert.equal(onboardSent[0],'tmc-membership-'+genId);
+  await database.query("UPDATE membership_delivery SET claimed_until=NOW()+INTERVAL '60 seconds' WHERE application_id=$1 AND kind='onboarding'",[appId]);
+  assert.equal((await call('/api/people/'+idD+'/membership-email','admin','POST',{kind:'onboarding'})).status,409);
+  await database.query("UPDATE membership_delivery SET claimed_until=NULL WHERE application_id=$1 AND kind='onboarding'",[appId]);
+  failOnboard=false;
+  assert.equal((await call('/api/people/'+idD+'/membership-email','admin','POST',{kind:'onboarding'})).status,200);
+  assert.equal(onboardSent[1],'tmc-membership-'+genId,'retry after ambiguous pending failure reuses pending generation');
+  assert.equal((await call('/api/people/'+idD+'/membership-email','admin','POST',{kind:'onboarding'})).status,200,'intentional repeat manual onboarding remains allowed');
+  assert.notEqual(onboardSent[2],onboardSent[1],'intentional repeat manual onboarding uses a new idempotency key');
+  await database.query("UPDATE membership_delivery SET run_at=NOW() WHERE application_id=$1 AND kind='onboarding'",[appId]);
+  await processMembershipDelivery(poolAdapter,{key:process.env.SESSION_KEY,deliver:async mail=>workerMails.push(mail)});
+  assert.equal(workerMails.length,0,'completed manual send prevents duplicate automatic onboarding delivery');
+ });
 });
 
 test('initializeDatabase idempotently adds manual reminder columns to legacy people tables',async t=>{
@@ -1074,4 +1179,6 @@ test('initializeDatabase idempotently adds manual reminder columns to legacy peo
  await initializeDatabase();
  const {rows}=await legacy.query("SELECT column_name FROM information_schema.columns WHERE table_name='people' AND column_name IN ('inactivity_manual_attempted_at','inactivity_manual_sent_at') ORDER BY column_name");
  assert.deepEqual(rows.map(r=>r.column_name),['inactivity_manual_attempted_at']);
+ const {rows:idx}=await legacy.query("SELECT 1 FROM pg_indexes WHERE indexname='activity_log_manual_membership'");
+ assert.equal(idx.length,0);
 });
