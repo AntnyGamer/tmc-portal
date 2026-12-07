@@ -179,3 +179,24 @@ test('preview receiver queues and idempotently accepts a fixed-host deployment',
  });
  assert.equal(firstDone.status,202);
 });
+
+test('preview receiver returns 500 rather than 401 when the JWKS file is missing',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'tmc-preview-missing-jwks-'));
+ const {server}=createReceiver({socketPath:'unused-in-test',stateDirectory:directory,jwksPath:path.join(directory,'missing.json')});
+ server.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(async()=>{
+  const closed=once(server,'close');
+  server.close();
+  await closed;
+  await fs.rm(directory,{recursive:true,force:true});
+ });
+ const {port}=server.address();
+ const res=await new Promise((resolve,reject)=>{
+  const req=http.request({host:'127.0.0.1',port,path:'/v1/status?run_id=1&run_attempt=1',method:'GET',headers:{Authorization:'Bearer x'}},r=>{
+   const chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>resolve({status:r.statusCode,body:Buffer.concat(chunks).toString()}));
+  });
+  req.on('error',reject);req.end();
+ });
+ assert.equal(res.status,500);
+});

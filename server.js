@@ -11,6 +11,7 @@ const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
+const {createPreviewResourceDrive}=require('./src/data/preview-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
@@ -25,7 +26,7 @@ const {createPreviewCache}=require('./src/data/resource-preview-cache');
 const {available:videoPosterAvailable,renderVideoPoster}=require('./src/video/video-poster');
 const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
-const {releaseCommit}=require('./src/portal/deployment-env');
+const {releaseCommit,isPreview}=require('./src/portal/deployment-env');
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
 const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
@@ -33,7 +34,7 @@ const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/port
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
 const {renderEmail}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('./src/notifications/inactivity-reminders');
-const {vapidKey,available:pushAvailable,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
+const {vapidKey,available:pushAvailable,generateKeys:generatePushKeys,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
@@ -99,9 +100,13 @@ const sharedDriveOptions={
  pdfThumbnail:pdfRendererAvailable?renderPdfThumbnail:null,
  credentialJson:driveCredentials
 };
+const previewEmailSimulated=()=>isPreview()&&!emailAvailable();
+const previewPushSimulated=()=>isPreview()&&!pushAvailable();
+let cachedPreviewPushKey=null;
+const previewPushPublicKey=()=>(cachedPreviewPushKey??=generatePushKeys().publicKey);
 const resourceDrives=Object.freeze({
- member:createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
- admin:createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
+ member:isPreview()&&!driveCredentials?createPreviewResourceDrive({scope:'member'}):createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID||undefined}),
+ admin:isPreview()&&!driveCredentials?createPreviewResourceDrive({scope:'admin'}):createResourceDrive({...sharedDriveOptions,folderId:process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID||'1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV'})
 });
 const DATABASE_URL=databaseUrl(process.env.DATABASE_URL||'');
 const TEST_MODE=process.env.NODE_ENV==='test';
@@ -855,7 +860,8 @@ const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.
 app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),kind=req.body?.kind;
  if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
- if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
+ if(!emailAvailable()&&!isPreview())return res.status(503).json({error:'Email delivery is unavailable.'});
+ const simulated=previewEmailSimulated();
  const origin=publicPortalOrigin();
  const result=await withTransaction(pool,async db=>{
   const {rows:[actor]}=await db.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[req.user.personId]);
@@ -892,7 +898,9 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
  if(!result.claim)return res.status(result.status).json(result.body);
  const {claim}=result;
  try{
-  await sendEmail({to:claim.email,...applicationEmail({kind,person_id:id,portal_type:claim.portalType,manualCode:claim.code,activation_expires_at:claim.expires},SESSION_KEY,origin),idempotencyKey:claim.idempotencyKey});
+  if(!simulated){
+   await sendEmail({to:claim.email,...applicationEmail({kind,person_id:id,portal_type:claim.portalType,manualCode:claim.code,activation_expires_at:claim.expires},SESSION_KEY,origin),idempotencyKey:claim.idempotencyKey});
+  }
  }catch(error){
   const definite=error?.providerStatus>=400&&error.providerStatus<500;
   await withTransaction(pool,async db=>{
@@ -918,19 +926,20 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
    activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind=$2 AND generation=$3`,[id,kind,claim.generation]);
   await recordActivity(db,req.user,'manual_membership_'+kind,claim.name,id);
  });
- res.json({ok:true});
+ res.json({ok:true,...(simulated?{simulated:true}:{})});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
 app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
- if(!emailAvailable())return res.status(503).json({error:'Email delivery is unavailable.'});
+ if(!emailAvailable()&&!isPreview())return res.status(503).json({error:'Email delivery is unavailable.'});
+ const simulated=previewEmailSimulated();
  const result=await adminWrite(req.user,async db=>{
   const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW()
    WHERE id=$1 AND email_address IS NOT NULL
    RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[id]);
-  return item?{status:200,body:{ok:true},item}:{status:409,body:{error:'No email address available for this person.'}};
+  return item?{status:200,body:{ok:true,...(simulated?{simulated:true}:{})},item}:{status:409,body:{error:'No email address available for this person.'}};
  });
  if(result.item){
-  await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));
+  if(!simulated)await sendReminderEmail(result.item,'tmc-manual-inactivity-'+result.item.id+'-'+tokenHash(result.item.attempt));
   await pool.query('UPDATE people SET inactivity_reminder_for=portal_last_visit_at,inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_manual_attempted_at=$2 AND portal_last_visit_at IS NOT DISTINCT FROM $3::timestamptz',[result.item.id,result.item.attempt,result.item.visit]);
   await recordActivity(pool,req.user,'manual_inactivity_reminder',result.item.name);
  }
@@ -1419,20 +1428,22 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
 // Subscription endpoints are bearer capabilities, never included in public responses.
 app.get('/api/push',session,requireMember,(req,res)=>{
  const key=vapidKey();
- res.json({configured:Boolean(key),publicKey:key?.publicKey||null});
+ if(key)return res.json({configured:true,publicKey:key.publicKey});
+ if(isPreview())return res.json({configured:true,publicKey:previewPushPublicKey(),simulated:true});
+ res.json({configured:false,publicKey:null});
 });
 app.post('/api/push/status',session,requireMember,async(req,res)=>{
- if(!pushAvailable())return res.json({configured:false,subscribed:false});
+ if(!pushAvailable()&&!isPreview())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
  const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled FROM web_push_subscriptions
   WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
-  hubEnabled:rows[0]?.hub_enabled??false});
+  hubEnabled:rows[0]?.hub_enabled??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
- if(!pushAvailable())return res.status(503).json({error:'Push notifications are not configured yet.'});
+ if(!pushAvailable()&&!isPreview())return res.status(503).json({error:'Push notifications are not configured yet.'});
  const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled=null,keys}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
   (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
@@ -1471,7 +1482,7 @@ app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
   [personId,endpoint,tasksEnabled,announcementsEnabled,latest.task_id,latest.announcement_id,
    hubEnabled,latest.hub_id,keys?.p256dh??null,keys?.auth??null]);
  });
- res.json({subscribed:true,tasksEnabled,announcementsEnabled});
+ res.json({subscribed:true,tasksEnabled,announcementsEnabled,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.delete('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!validEndpoint(req.body?.endpoint))return res.status(400).json({error:'Invalid device subscription.'});
@@ -1504,7 +1515,7 @@ app.get('/api/email-preferences',session,requireMember,async(req,res)=>{
  const preference=rows[0]||{};
  const pending=preference.email_pending||'';
  const resendAfter=pending&&preference.email_verification_sent_at?new Date(new Date(preference.email_verification_sent_at).getTime()+5*60_000).toISOString():null;
- res.json({configured:emailAvailable(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
+ res.json({configured:emailAvailable()||isPreview(),email:preference.email_address||'',enabled:Boolean(preference.email_enabled),
   announcementsEnabled:Boolean(preference.email_announcements_enabled),inactivityEnabled:Boolean(preference.email_inactivity_enabled),pending,
   pendingTasks:Boolean(preference.email_pending_tasks),pendingAnnouncements:Boolean(preference.email_pending_announcements),pendingInactivity:Boolean(preference.email_pending_inactivity),
   resendAfter,expiresAt:pending?preference.email_verify_expires||null:null,
@@ -1522,7 +1533,8 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  const current=(await pool.query('SELECT email_address FROM people WHERE id=$1',[req.user.personId])).rows[0]||{};
  const address=emailAddress(req.body?.email);
  const disabled=!enabled&&!announcementsEnabled&&!inactivityEnabled;
- if(!disabled&&!emailAvailable())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
+ if(!disabled&&!emailAvailable()&&!isPreview())return res.status(503).json({error:req.user.level==='admin'?'Email delivery is not configured. Check the integration in Diagnostics.':'Email alerts are currently unavailable. Please try again later.'});
+ const simulated=previewEmailSimulated();
  if(!disabled&&!address)return res.status(400).json({error:'Enter a valid email address.'});
  if(disabled||current.email_address===address){
   await pool.query('UPDATE people SET email_enabled=$2,email_enabled_at=CASE WHEN $2 THEN COALESCE(email_enabled_at,NOW()) ELSE NULL END,email_announcements_enabled=$3,email_announcements_enabled_at=CASE WHEN $3 THEN COALESCE(email_announcements_enabled_at,NOW()) ELSE NULL END,email_inactivity_enabled=$4,email_pending_inactivity=FALSE,portal_last_visit_at=CASE WHEN $4 THEN COALESCE(portal_last_visit_at,NOW()) ELSE NULL END,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_pending_tasks=TRUE,email_pending_announcements=FALSE,email_prompt_dismissed_at=NOW() WHERE id=$1',[req.user.personId,enabled,announcementsEnabled,inactivityEnabled]);
@@ -1535,18 +1547,22 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  const changed=await pool.query('UPDATE people SET email_pending=$2,email_verify_hash=$3,email_verify_expires=NOW()+INTERVAL \'24 hours\',email_verification_sent_at=NOW(),email_prompt_dismissed_at=NOW(),email_pending_tasks=$4,email_pending_announcements=$5,email_pending_inactivity=$6,email_inactivity_enabled=CASE WHEN $6 THEN email_inactivity_enabled ELSE FALSE END,portal_last_visit_at=CASE WHEN $6 THEN portal_last_visit_at ELSE NULL END WHERE id=$1 AND (email_verification_sent_at IS NULL OR email_verification_sent_at<=NOW()-INTERVAL \'5 minutes\') RETURNING email_verification_sent_at,email_verify_expires',
   [req.user.personId,address,hash,enabled,announcementsEnabled,inactivityEnabled]);
  if(!changed.rowCount)return res.status(429).json({error:'Verification requested recently. Try again in five minutes.'});
+ const verificationPath='/email/verify?token='+token;
  try{
-  const link=publicPortalOrigin()+'/email/verify?token='+token;
-  const intro='Confirm your email to receive your selected portal updates:';
-  const note='This request expires in 24 hours. If you did not request it, ignore this message.';
-  await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
-   text:intro+'\n'+link+'\n\n'+note,
-   html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
-   idempotencyKey:'tmc-verify-'+hash});
+  if(!simulated){
+   const link=publicPortalOrigin()+verificationPath;
+   const intro='Confirm your email to receive your selected portal updates:';
+   const note='This request expires in 24 hours. If you did not request it, ignore this message.';
+   await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
+    text:intro+'\n'+link+'\n\n'+note,
+    html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
+    idempotencyKey:'tmc-verify-'+hash});
+  }
  }
  catch(error){await pool.query('UPDATE people SET email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,email_verification_sent_at=NULL WHERE id=$1 AND email_verify_hash=$2',[req.user.personId,hash]).catch(()=>{});throw error;}
  const sentAt=changed.rows[0].email_verification_sent_at;
  res.json({ok:true,pending:address,pendingTasks:enabled,pendingAnnouncements:announcementsEnabled,pendingInactivity:inactivityEnabled,verified:false,
+  ...(simulated?{simulated:true,verificationPath}:{}),
   resendAfter:new Date(new Date(sentAt).getTime()+5*60_000).toISOString(),expiresAt:changed.rows[0].email_verify_expires});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a confirmation email. Try again later.'});next(error);}});
 // GET never activates email alerts: link-preview crawlers cannot use the token.

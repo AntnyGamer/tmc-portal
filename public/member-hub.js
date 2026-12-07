@@ -1611,8 +1611,8 @@
    if(!applicant?.applicationId||!option||option.disabled)return;
    if(!window.confirm('Send the '+option.label.toLowerCase()+' email to '+applicant.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
-   if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],'Email queued for delivery.',5000,()=>state.admin);
+   const resend=await request('portal-applications/'+applicant.applicationId+'/resend','POST',{kind});
+   if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],resend?.simulated?'Email queued (simulated in preview).':'Email queued for delivery.',5000,()=>state.admin);
    return;
   }
   if(code==='application-dismiss'&&state.admin&&view==='applications'){
@@ -1631,9 +1631,9 @@
    const item=data?.unverified?.find(x=>x.id===id);
    if(!item||!window.confirm('Resend the verification email to '+item.email+'?'))return;
    const token=revision,version=sessionVersion;
-   await request('portal-applications/'+id+'/resend','POST',{kind:'verify'});
+   const resend=await request('portal-applications/'+id+'/resend','POST',{kind:'verify'});
    if(fresh(token,version)&&state.admin){
-    await reopenWithStatus(token,version,['applications'],'Verification email queued for delivery.',5000,()=>state.admin);
+    await reopenWithStatus(token,version,['applications'],resend?.simulated?'Verification email queued (simulated in preview).':'Verification email queued for delivery.',5000,()=>state.admin);
     if(fresh(token+1,version)&&view==='applications'&&state.admin){
      const card=[...content.querySelectorAll('button[data-hub="application-resend"]')].find(b=>b.dataset.item===id)?.closest('details');
      if(card){card.closest('.hub-application-waiting').open=true;card.open=true;}

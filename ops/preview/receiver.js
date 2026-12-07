@@ -171,8 +171,9 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
   if(!operation){response(res,404,{error:'Not found.'});return;}
   try{
    let claims,identity;
+   const jwks=JSON.parse(await fs.promises.readFile(jwksPath,'utf8'));
    try{
-    claims=verifyToken(bearer(req),JSON.parse(await fs.promises.readFile(jwksPath,'utf8')),now());
+    claims=verifyToken(bearer(req),jwks,now());
     identity=authorize(claims);
    }catch{
     throw Object.assign(Error('Unauthorized workflow token.'),{status:401});

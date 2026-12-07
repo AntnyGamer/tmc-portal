@@ -757,3 +757,26 @@ test('an actual video poster decode failure backs off without suppressing a late
  assert.equal((await drive.thumbnail(FILE)).mimeType,'image/jpeg');
  assert.equal(calls,3);
 });
+
+test('preview synthetic resource drive supports browsing, previewing, uploading, renaming and trashing',async t=>{
+ const {createPreviewResourceDrive}=require('../src/data/preview-resources');
+ const os=require('node:os'),path=require('node:path'),fs=require('node:fs');
+ const drive=createPreviewResourceDrive({scope:'member'});
+ assert.equal(drive.enabled(),true);
+ const root=await drive.browse();
+ assert.ok(root.files.some(f=>f.folder&&f.name==='Onboarding Guides'));
+ const handbook=root.files.find(f=>!f.folder&&f.name.endsWith('.txt'));
+ const dl=await drive.download(handbook.id,{preview:true});
+ const chunks=[];for await(const c of dl.stream)chunks.push(c);
+ assert.ok(Buffer.concat(chunks).toString('utf8').includes('Preview'));
+
+ const tmpFile=path.join(os.tmpdir(),`preview-upload-${Date.now()}.txt`);
+ fs.writeFileSync(tmpFile,'Sample preview upload');
+ t.after(()=>fs.rmSync(tmpFile,{force:true}));
+ const uploaded=await drive.upload({name:'Notes.txt',filePath:tmpFile});
+ assert.equal(uploaded.name,'Notes.txt');
+ const renamed=await drive.rename(uploaded.id,'Updated Notes.txt');
+ assert.equal(renamed.name,'Updated Notes.txt');
+ await drive.trash(uploaded.id);
+ await assert.rejects(drive.locate(uploaded.id),{status:404});
+});

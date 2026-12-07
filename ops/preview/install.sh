@@ -28,7 +28,7 @@ for user_group in tmc-preview-manager:tmc-preview-manager tmc-preview-app:tmc-pr
 done
 
 install -d -o root -g root -m 0755 /opt/tmc-preview /opt/tmc-preview-runtime
-install -d -o root -g root -m 0750 /etc/tmc-preview
+install -d -o root -g tmc-preview-manager -m 0750 /etc/tmc-preview
 install -d -o tmc-preview-manager -g tmc-preview-manager -m 0750 /var/lib/tmc-preview-manager
 install -d -o tmc-preview-manager -g tmc-preview-manager -m 0700 /var/lib/tmc-preview-manager/inbox
 install -d -o root -g root -m 0700 /var/lib/tmc-preview-manager/pending

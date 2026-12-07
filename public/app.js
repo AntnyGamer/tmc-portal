@@ -1272,9 +1272,9 @@ function openPerson(p=null,membership=null,roster=null){
   const restoreEmailFocus=document.activeElement===emailSend;
   busy=true;emailEligibilityRevision++;clearTimeout(personEmailRefreshTimer);emailSend.disabled=true;emailSelect.disabled=true;let sentNow=false;
   try{
-   await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':o.manual?'/api/people/'+encodeURIComponent(p.id)+'/membership-email':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
+   const sent=await api(o.kind==='reminder'?'/api/people/'+encodeURIComponent(p.id)+'/reminder':o.manual?'/api/people/'+encodeURIComponent(p.id)+'/membership-email':'/api/hub/portal-applications/'+roster.applicationId+'/resend',{method:'POST',body:JSON.stringify({kind:o.kind})});
    if(current()){
-    emailStatus.textContent=o.kind==='reminder'||o.manual?'Email sent.':'Email queued.';
+    emailStatus.textContent=sent?.simulated?'Simulated in preview (no email sent).':o.kind==='reminder'||o.manual?'Email sent.':'Email queued.';
     o.deliveryFailed=false;
     if(o.kind==='reminder'||o.manual)o.sent=true;
     if(o.kind==='activate'||!o.manual&&o.kind!=='reminder'){o.disabled=true;o.reason='Try again in five minutes';}
@@ -2431,7 +2431,7 @@ $('emailPendingResend').addEventListener('click',async()=>{
  try{
   const result=await saveEmailPreferences({email:address,enabled:emailPendingState.pendingTasks??true,announcementsEnabled:emailPendingState.pendingAnnouncements??false,inactivityEnabled:emailPendingState.pendingInactivity??false},version);
   if(!result)return;
-  $('emailPendingMessage').textContent=result.pending?'A new verification email was sent. Your old link is no longer valid.':'Email alerts are enabled.';
+  $('emailPendingMessage').textContent=result.pending?(result.simulated?'Preview mode: email confirmation simulated (no email sent).':'A new verification email was sent. Your old link is no longer valid.'):'Email alerts are enabled.';
  }catch(error){
   if(version!==sessionVersion)return;
   $('emailPendingMessage').textContent=error.message;
@@ -2857,7 +2857,7 @@ $('emailForm').addEventListener('submit',async event=>{
   state.needsEmailPrompt=false;
   void recordNotificationsSetup();
   $('emailDialog').close();
-  notice(result.pending?'Check your email for the verification link. It expires in 24 hours.':result.enabled||result.announcementsEnabled||result.inactivityEnabled?'Email alerts enabled.':'Email alerts disabled.');
+  notice(result.pending?(result.simulated?'Preview mode: email confirmation simulated (no email sent).':'Check your email for the verification link. It expires in 24 hours.'):result.enabled||result.announcementsEnabled||result.inactivityEnabled?'Email alerts enabled.':'Email alerts disabled.');
  }catch(error){if(version===sessionVersion)$('emailMessage').textContent=error.message;}
  finally{if(version===sessionVersion)$('emailSave').disabled=false;}
 });
