@@ -47,7 +47,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #pushDialog .admin-checkbox{display:flex;align-items:flex-start;gap:8px;margin:14px 0;font-size:13px;line-height:1.5}
 .notification-setup-group{border:1px solid #e5ddea;border-radius:9px;margin:8px 0 4px;padding:7px 13px 12px;min-width:0}
 #notificationSetupDialog .dialog-heading{margin-bottom:8px}
-#setupExistingEmail{margin:0}
+#notificationSetupForm>:is(p,.install-promo,.form-actions){margin:0}
+#notificationSetupForm>.notification-setup-actions{margin-top:4px}
 @media(min-width:560px){#notificationSetupForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}#notificationSetupForm>:not(.notification-setup-group),#notificationSetupForm>.notification-setup-group:last-of-type{grid-column:1/-1}}
 .notification-setup-group legend{font-size:13px;font-weight:700;padding:0 5px;color:#583264}
 .notification-setup-group .admin-checkbox{margin:7px 0!important;gap:10px;font-size:13px;font-weight:500;cursor:pointer}
