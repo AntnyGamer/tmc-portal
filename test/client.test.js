@@ -5290,7 +5290,7 @@ test('membership applications show unverified applicants below pending applicati
  assert.match(content.textContent,/Sent/);
  assert.match(content.textContent,/Delivery failed/);
  assert.match(content.querySelector('.hub-application-error').textContent,/delivery_failed/);
- assert.equal(content.querySelector('button[data-hub="application-resend"]'),null);
+ assert.deepEqual([...content.querySelectorAll('button[data-hub="application-resend"]')].map(button=>button.dataset.item),[id,failedId]);
 });
 
 test('roster search ranks names beginning with the query ahead of surname matches',async t=>{
