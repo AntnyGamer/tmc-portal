@@ -1,14 +1,12 @@
 name: Preview latest open PR
 on:
-  push:
-    branches: [main]
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review, closed]
 permissions: {}
 concurrency:
   group: preview-latest
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   select:
     runs-on: ubuntu-latest
@@ -119,6 +117,10 @@ jobs:
               -H "X-Preview-Sha: $PREVIEW_SHA" \
               --data-binary "@$archive" || true)"
             if [[ "$code" == 202 ]]; then accepted=1; break; fi
+            if [[ "$code" == 409 ]] && jq -e '.error == "A newer preview deployment superseded this run."' "$response" >/dev/null; then
+              echo 'A newer workflow run has taken over the preview queue.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             if [[ "$code" != 429 ]]; then cat "$response" >&2; exit 1; fi
             sleep "$((attempt * 2))"
           done
