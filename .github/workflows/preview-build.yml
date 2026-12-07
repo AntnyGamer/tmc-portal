@@ -20,6 +20,7 @@ jobs:
       sha: ${{ steps.select.outputs.sha }}
     steps:
       - name: Select the most recently updated open PR
+        id: select
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
