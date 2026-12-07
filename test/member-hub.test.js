@@ -1153,6 +1153,21 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await database.query("UPDATE membership_delivery SET run_at=NOW() WHERE application_id=$1 AND kind='onboarding'",[appId]);
   await processMembershipDelivery(poolAdapter,{key:process.env.SESSION_KEY,deliver:async mail=>workerMails.push(mail)});
   assert.equal(workerMails.length,0,'completed manual send prevents duplicate automatic onboarding delivery');
+
+  const idF=await makeAccount('Auto Recovery Clears Manual Failure','auto-recover@example.invalid');
+  const appF=crypto.randomUUID(),genF=crypto.randomUUID();
+  await database.query("INSERT INTO membership_applications(id,email,details,status,person_id,verify_expires_at,verified_at,decided_at) VALUES($1,'auto-recover@example.invalid','{\"first\":\"Auto\",\"last\":\"Recover\"}','approved',$2,NOW(),NOW(),NOW())",[appF,idF]);
+  await database.query("INSERT INTO membership_delivery(application_id,kind,generation,run_at) VALUES($1,'onboarding',$2,NOW()+INTERVAL '3 days')",[appF,genF]);
+  failOnboard=true;
+  assert.equal((await call('/api/people/'+idF+'/membership-email','admin','POST',{kind:'onboarding'})).status,503);
+  assert.equal((await hub('roster?person='+idF,'admin')).body.items[0].emailOptions.find(o=>o.kind==='onboarding').deliveryFailed,true);
+  await database.query("UPDATE membership_delivery SET run_at=NOW() WHERE application_id=$1 AND kind='onboarding'",[appF]);
+  await processMembershipDelivery(poolAdapter,{key:process.env.SESSION_KEY,deliver:async mail=>workerMails.push(mail)});
+  assert.equal(workerMails.length,1);
+  assert.equal(workerMails[0].idempotencyKey,'tmc-membership-'+genF);
+  const fOption=(await hub('roster?person='+idF,'admin')).body.items[0].emailOptions.find(o=>o.kind==='onboarding');
+  assert.equal(fOption.sent,true);
+  assert.equal(fOption.deliveryFailed,false,'automatic completion clears prior manual failure indicator for that generation');
  });
 });
 

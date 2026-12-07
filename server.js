@@ -783,14 +783,14 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  const personId=req.query.person===undefined?null:safeId(req.query.person);
  if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
  const {rows}=await pool.query(`SELECT people.id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?`,is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,
-  (mo.sent_at IS NOT NULL) AS onboarding_sent,(mo.claimed_until>NOW()) AS onboarding_sending,(mo.failed_at IS NOT NULL AND (mo.sent_at IS NULL OR mo.failed_at>mo.sent_at)) AS onboarding_failed,
+  (mo.sent_at IS NOT NULL) AS onboarding_sent,(mo.claimed_until>NOW()) AS onboarding_sending,(mo.failed_at IS NOT NULL AND (mo.sent_at IS NULL OR mo.failed_at>mo.sent_at)) AS onboarding_failed,mo.generation::text AS onboarding_generation,
   (ma.sent_at IS NOT NULL) AS activation_sent,(ma.claimed_until>NOW()) AS activation_sending,(ma.failed_at IS NOT NULL AND (ma.sent_at IS NULL OR ma.failed_at>ma.sent_at)) AS activation_failed,(ma.sent_at>NOW()-INTERVAL '5 minutes') AS activation_recent`:''}
   FROM people${admin?" LEFT JOIN manual_membership_deliveries mo ON mo.person_id=people.id AND mo.kind='onboarding' LEFT JOIN manual_membership_deliveries ma ON ma.person_id=people.id AND ma.kind='activate'":''} ${personId?'WHERE people.id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),people.id`,personId?[personId]:[]);
  if(!admin)return res.json({items:rows});
  const applicationFilter=personId?' AND a.person_id=$1::bigint':'';
  const {rows:applications}=await pool.query(`
   SELECT a.id::text AS application_id,a.person_id::text,a.email,a.details,a.submitted_at,a.status,
-   d.kind,d.sent_at,d.failed_at,d.claimed_until,d.attempts,d.admin_resend_at,
+   d.kind,d.generation::text,d.sent_at,d.failed_at,d.claimed_until,d.attempts,d.admin_resend_at,
    h.sent_at AS last_sent_at
   FROM membership_applications a LEFT JOIN people p ON p.id=a.person_id
   JOIN membership_delivery d ON d.application_id=a.id
@@ -801,7 +801,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
   WHERE a.status IN ('unverified','approved')${applicationFilter}
   ORDER BY a.submitted_at DESC,a.id,d.kind`,personId?[personId]:[]);
- const emailOptions=new Map(),applicantOptions=new Map();
+ const emailOptions=new Map(),applicantOptions=new Map(),appGenerations=new Map();
  const now=Date.now();
  for(const item of applications){
   let reason='';
@@ -811,6 +811,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
    reason='Try again in five minutes';
   const option={kind:item.kind,label:ROSTER_DELIVERY_LABELS[item.kind],sent:Boolean(item.last_sent_at||item.sent_at),deliveryFailed:Boolean(item.failed_at),disabled:Boolean(reason),reason};
   const key=item.person_id||'application:'+item.application_id;
+  if(item.person_id&&item.kind==='onboarding')appGenerations.set(key,item.generation);
   const collection=item.person_id?emailOptions:applicantOptions;
   let current=collection.get(key);
   if(!current){
@@ -834,14 +835,15 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
     if(existing&&kind==='activate')continue;
     const sending=kind==='activate'?row.activation_sending:row.onboarding_sending;
     const manualSent=kind==='activate'?row.activation_sent:row.onboarding_sent;
-    const manualFailed=kind==='activate'?row.activation_failed:row.onboarding_failed;
+    const clearedByApp=kind==='onboarding'&&existing?.sent&&!existing.deliveryFailed&&appGenerations.get(row.id)===row.onboarding_generation;
+    const manualFailed=(kind==='activate'?row.activation_failed:row.onboarding_failed)&&!clearedByApp;
     const reason=sending||existing?.reason==='Already sending'?'Already sending':existing?.reason==='Automatic retry in progress'?'Automatic retry in progress':kind==='activate'&&row.activation_recent?'Try again in five minutes':'';
     const option={kind,label:ROSTER_DELIVERY_LABELS[kind],manual:true,sent:Boolean(existing?.sent||manualSent),deliveryFailed:Boolean(manualFailed||(!manualSent&&existing?.deliveryFailed)),disabled:Boolean(reason),reason};
     if(existing)Object.assign(existing,option);else options.push(option);
    }
    options.push({kind:'reminder',label:'Inactivity reminder',sent:Boolean(row.inactivity_sent_for_visit),disabled:false,reason:''});
   }
-  delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.onboarding_sending;delete row.onboarding_failed;delete row.activation_sent;delete row.activation_sending;delete row.activation_failed;delete row.activation_recent;
+  delete row.email_address;delete row.inactivity_sent_for_visit;delete row.onboarding_sent;delete row.onboarding_sending;delete row.onboarding_failed;delete row.onboarding_generation;delete row.activation_sent;delete row.activation_sending;delete row.activation_failed;delete row.activation_recent;
   if(row.is_active&&(row.portal_type==='leadership'||row.other_label==='member')){
    const {is_active,...member}=row;
    items.push(member);
@@ -849,7 +851,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  }
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
-const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.sent_at||timestampMs(m.failed_at)>timestampMs(m.sent_at))&&m.last_error==='ambiguous'))&&timestampMs(m.failed_at||m.claimed_until)>Date.now()-23*3600_000);
+const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.sent_at||timestampMs(m.failed_at)>timestampMs(m.sent_at))&&m.last_error==='ambiguous'))&&timestampMs(m.claimed_until||m.failed_at)>Date.now()-23*3600_000);
 app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
  const id=safeId(req.params.id),kind=req.body?.kind;
  if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
@@ -882,7 +884,7 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
   await db.query(`INSERT INTO manual_membership_deliveries(person_id,kind,generation,recipient,activation_hash,activation_expires_at,claimed_until)
    VALUES($1,$2,$3,$4,$5,$6,NOW()+INTERVAL '90 seconds')
    ON CONFLICT(person_id,kind) DO UPDATE SET generation=EXCLUDED.generation,recipient=EXCLUDED.recipient,
-    activation_hash=EXCLUDED.activation_hash,activation_expires_at=EXCLUDED.activation_expires_at,claimed_until=EXCLUDED.claimed_until`,
+    activation_hash=EXCLUDED.activation_hash,activation_expires_at=EXCLUDED.activation_expires_at,claimed_until=EXCLUDED.claimed_until,failed_at=NULL,last_error=NULL`,
    [id,kind,generation,item.email_address,digest,expires]);
   return {claim:{name:item.name,email:item.email_address,portalType:item.portal_type,generation,code,expires,applicationId:pendingApp?delivery.application_id:null,idempotencyKey:(pendingApp?'tmc-membership-':'tmc-manual-membership-')+generation}};
  });
