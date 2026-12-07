@@ -677,14 +677,16 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-application-waiting>.archive-list{display:grid;gap:10px;margin:0 0 16px}
 .hub-application-card{position:relative}
 .hub-application-card>.hub-application-person>summary.hub-application-person-summary{padding-inline-end:44px}
-.hub-application-dismiss{position:absolute;inset-block-start:2px;inset-inline-end:2px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
+.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
 .hub-application-person{margin:0;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg);overflow:hidden}
-.hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;width:100%;box-sizing:border-box}
+.hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:6px 12px;padding:12px 14px;width:100%;box-sizing:border-box}
 .hub-application-person-summary::-webkit-details-marker{display:none}
 .hub-application-person[open]>.hub-application-person-summary{border-bottom:1px solid var(--portal-line)}
 .hub-application-person[open]>summary .arrow{transform:rotate(180deg)}
+.hub-application-person-identity{display:contents}
+.hub-application-person-identity>.hub-roster-avatar{grid-row:span 2}
 .hub-application-person-copy{display:grid;gap:2px;min-width:0}
-.hub-application-person-meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 8px;flex-shrink:0}
+.hub-application-person-meta{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
 .hub-application-person-body{display:grid;gap:12px;padding:14px}
 .hub-application-verification{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface)}
 .hub-application-verification-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--portal-text)}
@@ -717,9 +719,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-email select{max-width:100%;flex:1 1 150px}
  .hub-roster-applicant{align-items:flex-start;flex-direction:column}
  .hub-roster-applicant .hub-roster-email{width:100%}
- .hub-application-person>summary.hub-application-person-summary{flex-wrap:wrap;align-items:center;gap:8px 12px}
- .hub-application-person-identity{flex:1 1 200px}
- .hub-application-person-meta{justify-content:flex-end;margin-inline-start:auto;max-width:100%}
  .hub-roster-heading{display:block;padding:9px 12px}
  .hub-roster-heading>span:last-child{display:none}
  .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
