@@ -765,6 +765,8 @@ test('preview synthetic resource drive supports browsing, previewing, uploading,
  assert.equal(drive.enabled(),true);
  const root=await drive.browse();
  assert.ok(root.files.some(f=>f.folder&&f.name==='Onboarding Guides'));
+ const scanned=await drive.scanResourceFiles();
+ assert.ok(Array.isArray(scanned)&&scanned.every(f=>f.id&&f.createdTime));
  const handbook=root.files.find(f=>!f.folder&&f.name.endsWith('.txt'));
  const dl=await drive.download(handbook.id,{preview:true});
  const chunks=[];for await(const c of dl.stream)chunks.push(c);

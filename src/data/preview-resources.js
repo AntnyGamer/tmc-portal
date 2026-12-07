@@ -69,11 +69,9 @@ function createPreviewResourceDrive({scope='member'}={}){
    if(!item)throw fail('Resource not found.',404);
    return {file:safeItem(item),path:folderPath(item.parentId)};
   },
-  scanResourceFiles:async()=>{
-   const out=new Map();
-   for(const item of entries.values())if(item.mimeType!==FOLDER_MIME)out.set(item.id,item.createdTime);
-   return out;
-  },
+  scanResourceFiles:async()=>[...entries.values()]
+   .filter(x=>x.mimeType!==FOLDER_MIME)
+   .map(x=>({id:x.id,createdTime:x.createdTime})),
   download:async id=>{
    const item=entries.get(id);
    if(!item||item.mimeType===FOLDER_MIME)throw fail('Resource not found.',404);
@@ -85,11 +83,12 @@ function createPreviewResourceDrive({scope='member'}={}){
    return {stream:Readable.from([item.bytes]),mimeType:item.mimeType,maxBytes:item.bytes.length+1024};
   },
   warmPreview:async()=>{},
-  upload:async({name,filePath,folder=rootId,videoOnly=false})=>{
+  upload:async({name,filePath,folder=rootId,signal,videoOnly=false})=>{
+   if(entries.size>=64)throw fail('Preview resource storage limit reached.',507);
    const path=folderPath(folder);
    const parent=path[path.length-1].id;
    const {name:clean,mimeType}=resourceUploadMetadata(name,videoOnly);
-   const bytes=await fs.readFile(filePath);
+   const bytes=await fs.readFile(filePath,{signal});
    if(bytes.length>1024*1024)throw fail('Preview uploads are limited to 1 MiB.',413);
    const id='prev-'+crypto.randomUUID().slice(0,12);
    const ts=new Date().toISOString();
