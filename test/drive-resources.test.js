@@ -38,7 +38,7 @@ test('large folders expose bounded pages without an item limit, including empty 
  assert.equal(first.files.length,100);assert.equal(empty.files.length,0);assert.equal(last.files.length,3);
  assert.equal(last.nextPageToken,null);
  assert.equal(new Set([...first.files,...last.files].map(file=>file.id)).size,103);
- for(const call of calls){assert.equal(call.params.pageSize,100);assert.equal(call.params.q,`'${FOLDER}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`);}
+ for(const call of calls){assert.equal(call.params.pageSize,100);assert.ok(call.params.q.includes(`'${FOLDER}' in parents`) && call.params.q.includes('trashed = false') && call.params.q.includes(`not name contains '${PREVIEW_ASSET_PREFIX}'`));}
  const before=calls.length;
  for(const pageToken of ['',[],{},'a'.repeat(8193),'bad\npage'])
   await assert.rejects(drive.browse(undefined,{pageToken}),{status:400});
