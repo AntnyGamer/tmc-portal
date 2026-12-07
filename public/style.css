@@ -394,7 +394,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 }
 .hub-dialog .dialog-heading {position:sticky;top:0;z-index:1;gap:12px;align-items:center;padding:3px 0 8px;margin-bottom:8px;background:var(--hub-surface)}
 .hub-dialog .dialog-heading h2 {font-size:22px}
-.hub-dialog .close {min-height:44px;min-width:44px;border:2px solid var(--hub-border);border-radius:10px}
+.hub-dialog .close {min-height:44px;min-width:44px;border:2px solid transparent;border-radius:10px}
 .hub-dialog .close:where(:not(:disabled)):hover {background:var(--hub-soft)}
 .hub-dialog h2,.hub-dialog h3 {overflow-wrap:anywhere}
 #hubStatus:empty {display:none}
@@ -1184,8 +1184,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .ios-install-guide li{grid-template-columns:minmax(81px,.65fr) minmax(0,1fr);padding:8px}
 }
 
-dialog button.close{border:2px solid var(--control-edge);border-radius:8px;background:var(--control-fill);color:var(--control-text)}
-dialog button.close:where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus);background:var(--control-hover)}
+dialog button.close{border:2px solid transparent;border-radius:8px;background:transparent;color:var(--control-text)}
+dialog button.close:where(:not(:disabled)):hover{background:var(--control-hover)}
 button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;min-height:36px}
 
 :is(
@@ -1269,3 +1269,7 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .sign-in-service-status{align-self:center;margin-top:0;text-decoration:underline;animation:sign-in-status-reveal .25s ease-out}
 @keyframes sign-in-status-reveal{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.sign-in-service-status{animation:none}}
+
+/* Icon-only dismissal controls retain their hit area without a visible box. */
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss),button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss):where(:not(:disabled)):is(:hover,:focus-visible){border-color:transparent;background:transparent;box-shadow:none}
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss):where(:not(:disabled)):hover{color:var(--portal-accent,var(--control-text))}
