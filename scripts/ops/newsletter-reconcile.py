@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 
+WIX_STATUSES = {'subscribed', 'unsubscribed', 'suppressed', 'bounced', 'complained', 'not_set', 'never_subscribed'}
+PORTAL_STATUSES = {'subscribed', 'unsubscribed', 'suppressed'}
+
+
 def read_rows(path, fields):
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
@@ -32,7 +36,8 @@ def reconcile(wix, contacts, suppressions, portal):
         repeated += email in seen
         seen.add(email)
         status = row["status"].replace(" ", "_")
-        wix_status[status or "unknown"] = wix_status.get(status or "unknown", 0) + 1
+        status = status if status in WIX_STATUSES else "unknown"
+        wix_status[status] = wix_status.get(status, 0) + 1
         if status in {"unsubscribed", "suppressed", "bounced", "complained"}:
             excluded.add(email)
         elif status == "subscribed" and row["verified_opt_in"] == "true":
@@ -51,8 +56,8 @@ def reconcile(wix, contacts, suppressions, portal):
 
     portal_status = {}
     for email, row in read_rows(portal, ["email", "status"]):
-        status = row["status"]
-        portal_status[status or "unknown"] = portal_status.get(status or "unknown", 0) + 1
+        status = row["status"] if row["status"] in PORTAL_STATUSES else "unknown"
+        portal_status[status] = portal_status.get(status, 0) + 1
         if status == "subscribed":
             evidence.add(email)
         elif status in {"unsubscribed", "suppressed"}:
