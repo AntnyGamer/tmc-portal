@@ -347,16 +347,20 @@ def process_manifest(path):
     discard_job(path, manifest)
 
 
-def process_pending():
-    if not PENDING.exists():
-        return
+def sorted_ready_paths(directory):
+    if not directory.exists():
+        return []
     paths = []
-    for item in PENDING.glob('run*-attempt*.ready'):
+    for item in directory.glob('run*-attempt*.ready'):
         match = JOB_RE.fullmatch(item.name.removesuffix('.ready'))
         if match:
             paths.append((tuple(map(int, match.groups())), item))
     paths.sort(key=lambda item: item[0])
-    for _, path in paths:
+    return [path for _, path in paths]
+
+
+def process_pending():
+    for path in sorted_ready_paths(PENDING):
         try:
             manifest = valid_manifest(path)
             if run_key(manifest) < run_key(read_status()):
@@ -381,7 +385,7 @@ def process_pending():
 def main():
     for directory in (INBOX, PENDING, STATUSES, ROOT, CONFIG):
         directory.mkdir(parents=True, exist_ok=True)
-    for path in sorted(INBOX.glob('run*-attempt*.ready')):
+    for path in sorted_ready_paths(INBOX):
         try:
             process_manifest(path)
         except Exception as error:

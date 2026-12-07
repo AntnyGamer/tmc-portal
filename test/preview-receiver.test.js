@@ -123,4 +123,59 @@ test('preview receiver queues and idempotently accepts a fixed-host deployment',
  assert.equal((await request({
   method:'GET',url:'/v1/status?run_id=123456790&run_attempt=1'
  })).status,403);
+
+ const mismatch=await request({
+  ...upload,
+  headers:{...upload.headers,'X-Preview-Pull-Request':'110'}
+ });
+ assert.equal(mismatch.status,409);
+ assert.equal(JSON.parse(mismatch.body).state,undefined);
+
+ const newer=await request({
+  ...upload,
+  claims:{run_id:'123456790',run_attempt:'1'},
+  body:'newer archive',
+  headers:{...upload.headers,'Content-Length':13,'X-Preview-Pull-Request':'110'}
+ });
+ assert.equal(newer.status,202);
+
+ const supersededDeploy=await request(upload);
+ assert.equal(supersededDeploy.status,409);
+ assert.equal(JSON.parse(supersededDeploy.body).state,'superseded');
+
+ const supersededStatus=await request({
+  method:'GET',url:'/v1/status?run_id=123456789&run_attempt=1'
+ });
+ assert.equal(supersededStatus.status,200);
+ assert.equal(JSON.parse(supersededStatus.body).state,'superseded');
+
+ const firstDone=await new Promise((resolve,reject)=>{
+  const req=http.request({host:'127.0.0.1',port,path:'/v1/deploy',method:'POST',headers:{
+   Authorization:`Bearer ${token({run_id:'123456791',run_attempt:'1'})}`,
+   'Content-Type':'application/gzip','Content-Length':14,
+   'X-Preview-Pull-Request':'111',
+   'X-Preview-Sha':'0123456789abcdef0123456789abcdef01234567'
+  }},res=>{
+   const chunks=[];
+   res.on('data',chunk=>chunks.push(chunk));
+   res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString()}));
+  });
+  req.on('error',reject);
+  req.write('first ');
+  req.flushHeaders();
+  setTimeout(async()=>{
+   try{
+    const concurrent=await request({
+     ...upload,
+     claims:{run_id:'123456792',run_attempt:'1'}
+    });
+    assert.equal(concurrent.status,429);
+    req.end('archive!');
+   }catch(error){
+    req.destroy(error);
+    reject(error);
+   }
+  },25);
+ });
+ assert.equal(firstDone.status,202);
 });

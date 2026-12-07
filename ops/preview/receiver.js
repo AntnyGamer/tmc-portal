@@ -93,9 +93,13 @@ async function readStatus(stateDirectory){
  catch(error){if(error.code==='ENOENT')return {};throw error;}
 }
 
+function supersededError(){
+ return Object.assign(Error('A newer preview deployment superseded this run.'),{status:409,state:'superseded'});
+}
+
 async function writeStatus(stateDirectory,value){
  const current=await readStatus(stateDirectory);
- if(compareRun(current,value)>0)throw Object.assign(Error('A newer preview deployment superseded this run.'),{status:409});
+ if(compareRun(current,value)>0)throw supersededError();
  if(compareRun(current,value)===0&&value.state==='queued'&&
   ['deployed','failed'].includes(current.state))return;
  const status={
@@ -194,7 +198,7 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
    if(!pr||!validSha(sha))throw Object.assign(Error('Invalid selected pull request or commit.'),{status:400});
    const current=await readStatus(stateDirectory);
    const comparison=statusRunComparison(current,identity);
-   if(comparison>0)throw Object.assign(Error('A newer preview deployment superseded this run.'),{status:409});
+   if(comparison>0)throw supersededError();
    if(comparison===0){
     if(current.pull_request===pr&&current.sha===sha.toLowerCase())
      response(res,202,{state:current.state,pull_request:pr,url:PREVIEW_URL});
@@ -205,19 +209,18 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
    if(req.headers['content-type']!=='application/gzip'||!Number.isSafeInteger(length)||length<1||length>MAX_BUNDLE_BYTES)
     throw Object.assign(Error('Invalid preview bundle size or type.'),{status:413});
    if(activeUploads>=1)throw Object.assign(Error('Preview upload is already in progress.'),{status:429});
-
+   activeUploads++;
    const directory=path.join(stateDirectory,'inbox');
-   await fs.promises.mkdir(directory,{recursive:true,mode:0o700});
-   await removeOlderUploads(directory,identity.runId,identity.runAttempt);
-   const usage=await queuedBytes(directory);
-   if(usage.bundles>=1||usage.bytes+length>MAX_QUEUED_BYTES)
-    throw Object.assign(Error('Preview queue is full.'),{status:429});
    const bundle=`${jobId}.tar.gz`;
    const bundlePath=path.join(directory,bundle);
    const temporary=path.join(directory,`.${jobId}.${crypto.randomUUID()}.tmp`);
-   activeUploads++;
    let linked=false,saved=false;
    try{
+    await fs.promises.mkdir(directory,{recursive:true,mode:0o700});
+    await removeOlderUploads(directory,identity.runId,identity.runAttempt);
+    const usage=await queuedBytes(directory);
+    if(usage.bundles>=1||usage.bytes+length>MAX_QUEUED_BYTES)
+     throw Object.assign(Error('Preview queue is full.'),{status:429});
     let received=0;
     const limited=new Transform({transform(chunk,encoding,callback){
      received+=chunk.length;
@@ -239,8 +242,7 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
     };
     await enqueue(stateDirectory,manifest);
     const current=await readStatus(stateDirectory);
-    if(statusRunComparison(current,identity)>0)
-     throw Object.assign(Error('A newer preview deployment superseded this run.'),{status:409});
+    if(statusRunComparison(current,identity)>0)throw supersededError();
     await writeStatus(stateDirectory,{...manifest,state:'queued',url:PREVIEW_URL});
     saved=true;
    }finally{
@@ -253,9 +255,12 @@ function createReceiver({socketPath=process.env.TMC_PREVIEW_API_SOCKET,
    }
    response(res,202,{state:'queued',pull_request:pr,url:PREVIEW_URL});
   }catch(error){
-   if(!res.headersSent)response(res,Number.isInteger(error.status)?error.status:error.code==='EEXIST'?409:500,
-    {error:Number(error.status)>=500?'Preview controller error.':error.message});
-   else res.destroy();
+   if(!res.headersSent){
+    const status=Number.isInteger(error.status)?error.status:error.code==='EEXIST'?409:500;
+    const body={error:status>=500?'Preview controller error.':error.message};
+    if(error.state)body.state=error.state;
+    response(res,status,body);
+   }else res.destroy();
   }
  });
  server.headersTimeout=15_000;

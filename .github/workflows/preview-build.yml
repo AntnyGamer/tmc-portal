@@ -27,7 +27,7 @@ jobs:
           prs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
             --jq '.[] | {number: .number, sha: .head.sha, updated_at: .updated_at}')"
           [[ -n "$prs" ]] || exit 0
-          selected="$(jq -s 'sort_by(.updated_at) | last' <<<"$prs")"
+          selected="$(jq -s 'sort_by(.updated_at, .number) | last' <<<"$prs")"
           echo "pr=$(jq -er .number <<<"$selected")" >> "$GITHUB_OUTPUT"
           echo "sha=$(jq -er .sha <<<"$selected")" >> "$GITHUB_OUTPUT"
 
@@ -41,15 +41,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/pull/${{ needs.select.outputs.pr }}/head
+          ref: ${{ needs.select.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.14.0
       - name: Verify the selected PR revision
         env:
           PREVIEW_SHA: ${{ needs.select.outputs.sha }}
         run: test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm prune --omit=dev --ignore-scripts --no-audit --no-fund
@@ -78,8 +78,7 @@ jobs:
       actions: read
       id-token: write
     steps:
-      - if: needs.select.outputs.pr != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: preview-runtime
           path: ${{ runner.temp }}/preview-artifact
@@ -109,7 +108,7 @@ jobs:
               id_token="$(get_id_token)"
               token_issued_at=$SECONDS
             fi
-            code="$(curl --silent --show-error --max-time 180 -o "$response" -w '%{http_code}' \
+            code="$(curl --silent --show-error --connect-timeout 15 --max-time 180 -o "$response" -w '%{http_code}' \
               -X POST "$api/v1/deploy" \
               -H "Authorization: Bearer $id_token" \
               -H 'Content-Type: application/gzip' \
@@ -117,23 +116,42 @@ jobs:
               -H "X-Preview-Sha: $PREVIEW_SHA" \
               --data-binary "@$archive" || true)"
             if [[ "$code" == 202 ]]; then accepted=1; break; fi
-            if [[ "$code" == 409 ]] && jq -e '.error == "A newer preview deployment superseded this run."' "$response" >/dev/null; then
+            if [[ "$code" == 409 ]] && jq -e '.state? == "superseded" or .error? == "A newer preview deployment superseded this run."' "$response" >/dev/null 2>&1; then
               echo 'A newer workflow run has taken over the preview queue.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            if [[ "$code" != 429 ]]; then cat "$response" >&2; exit 1; fi
+            if [[ "$code" != 429 && "$code" != 502 && "$code" != 503 && "$code" != 504 && "$code" != 000 ]]; then
+              cat "$response" >&2
+              exit 1
+            fi
             sleep "$((attempt * 2))"
           done
-          (( accepted == 1 )) || { echo 'Preview controller stayed busy after retries.' >&2; exit 1; }
+          (( accepted == 1 )) || { cat "$response" >&2; echo 'Preview controller stayed busy after retries.' >&2; exit 1; }
           deadline=$((SECONDS + 600))
+          poll_failures=0
           while (( SECONDS < deadline )); do
             if (( SECONDS - token_issued_at >= 180 )); then
               id_token="$(get_id_token)"
               token_issued_at=$SECONDS
             fi
-            status="$(curl --fail --silent --show-error \
+            code="$(curl --silent --show-error --connect-timeout 15 --max-time 30 -o "$response" -w '%{http_code}' \
               -H "Authorization: Bearer $id_token" \
-              "$api/v1/status?run_id=$GITHUB_RUN_ID&run_attempt=$GITHUB_RUN_ATTEMPT")"
+              "$api/v1/status?run_id=$GITHUB_RUN_ID&run_attempt=$GITHUB_RUN_ATTEMPT" || true)"
+            if [[ "$code" == 200 ]]; then
+              poll_failures=0
+            elif [[ "$code" == 429 || "$code" == 502 || "$code" == 503 || "$code" == 504 || "$code" == 000 ]]; then
+              poll_failures=$((poll_failures + 1))
+              if (( poll_failures >= 5 )); then
+                cat "$response" >&2
+                exit 1
+              fi
+              sleep 10
+              continue
+            else
+              cat "$response" >&2
+              exit 1
+            fi
+            status="$(<"$response")"
             state="$(jq -er .state <<<"$status")"
             case "$state" in
               deployed)
@@ -152,7 +170,7 @@ jobs:
                 sleep 10
                 ;;
               *)
-                jq -r '.detail // .state' <<<"$status"
+                jq -r '.detail // .state' <<<"$status" >&2
                 exit 1
                 ;;
             esac

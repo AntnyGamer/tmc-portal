@@ -1,6 +1,6 @@
 # Single-host pull request preview
 
-The Oracle host serves one isolated preview at **https://preview.themoralcoalition.org**. On a pull request opening, update, reopen, ready-for-review event, or a push to `main`, GitHub Actions selects the currently most recently updated open PR and replaces the preview with that revision. If no PRs remain open, it retains the last successfully deployed revision. No wildcard or per-PR DNS records, additional branch, persistent DNS credential, or paid service is used.
+The Oracle host serves one isolated preview at **https://preview.themoralcoalition.org**. On a pull request opening, update, reopen, ready-for-review, edit, or closure event, GitHub Actions selects the currently most recently updated open PR and replaces the preview with that revision. If no PRs remain open, it retains the last successfully deployed revision. No wildcard or per-PR DNS records, additional branch, persistent DNS credential, or paid service is used.
 
 Wix DNS rejected the tested wildcard hostname with `DOMAIN_HOSTNAME_INVALID`. The preview now uses the single A record `preview.themoralcoalition.org -> 150.136.178.194`; it does not change any other DNS record or the authoritative nameservers.
 
