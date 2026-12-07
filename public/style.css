@@ -27,7 +27,8 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .person-details[open] summary{margin-bottom:12px}
 .person-details-content{display:grid;gap:12px}
 .person-account-fields{display:contents}
-#personDialog{width:min(92vw,720px);overflow:hidden;box-sizing:border-box;padding:0}
+#personDialog,#notificationSetupDialog{width:min(92vw,720px);box-sizing:border-box}
+#personDialog{overflow:hidden;padding:0}
 #personDialog .person-dialog-scroll{max-height:calc(90vh - 4px);overflow:auto;padding:22px;box-sizing:border-box}
 #personEmailControls:not(.hidden){display:grid;gap:7px}
 #personEmailControls .hub-roster-email select{max-width:none;flex:1 1 auto}
