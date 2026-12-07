@@ -974,10 +974,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
   .resource-actions .download-button span{display:inline}
  }
 }
-
-
-
-/* Member onboarding, guided navigation and account overview */
 #app .hub-onboarding-tip{margin:0 0 14px;padding:12px 14px}
 .hub-onboarding-tip h2{font-size:18px;margin:0}
 .hub-onboarding-tip progress,.tour-progress progress{width:100%;height:8px;accent-color:#754481}

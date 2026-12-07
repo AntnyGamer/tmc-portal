@@ -1659,8 +1659,6 @@ function resourceCardMarkup(file){
    <button class="text-btn" type="button" data-resource-action="rename" data-id="${id}">Rename</button>
    <button class="text-btn" type="button" data-resource-action="remove" data-id="${id}">Move to trash</button>
   </div></details>`:'';
- // Small videos can use the portal download route. Larger
- // videos use the separate Worker.
  const largeVideo=kind==='video'&&Number(file.size)>50*1024*1024;
  const downloadAction=folder?'':
  largeVideo?`<button class="small-btn icon-control download-button" type="button" data-resource-download="${id}" aria-label="Download" title="Download">${controlIcon('download')}<span>Download</span></button>`:

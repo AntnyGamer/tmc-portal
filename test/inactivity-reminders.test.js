@@ -72,7 +72,6 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
  assert.deepEqual(calls[3].body.to,['pending@example.org']);
  await sendInactivityReminders(db);
  assert.equal(calls.length,4);
- // Manual reminders pause automatic reminders for five minutes.
  await db.query("UPDATE people SET inactivity_manual_attempted_at=NOW(),portal_last_visit_at=NOW()-INTERVAL '8 days' WHERE id=3");
  await sendInactivityReminders(db);
  assert.equal(calls.length,4,'manual reminder attempt pauses automatic send for 5 minutes');

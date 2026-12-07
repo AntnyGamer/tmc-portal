@@ -1,5 +1,4 @@
 'use strict';
-// Integration tests use an isolated local PostgreSQL engine and a stub email provider.
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='synthetic-feature-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';

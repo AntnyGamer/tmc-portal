@@ -1,6 +1,4 @@
 'use strict';
-// Real application routes and PostgreSQL queries, with isolated fake Google I/O.
-// No production credentials, database or media are used by these tests.
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='video-authorization-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';

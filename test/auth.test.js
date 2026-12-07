@@ -3,8 +3,6 @@ process.env.NODE_ENV='test';
 process.env.TMC_OWNER_PERSON_ID='1';
 process.env.SESSION_KEY='local-only-session-key-for-automated-tests';
 process.env.DATABASE_URL='postgres://test:test@localhost:5432/mock';
-// These tests exercise unconfigured integrations. Keep Render's production
-// credentials and Worker settings out of the test server.
 delete process.env.GOOGLE_DRIVE_CREDENTIALS_JSON;
 delete process.env.GOOGLE_SHEETS_CREDENTIALS_JSON;
 delete process.env.VAPID_PUBLIC_KEY;

@@ -620,7 +620,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const leadership=await hub('opportunities','events','POST',payload);
   assert.equal(leadership.body.item.review_status,'pending');
   t.after(()=>database.query('DELETE FROM hub_activities WHERE id=$1',[leadership.body.item.id]));
-  // Fill the remaining daily allowance without notifying actual portal users.
   const {rows:seeded}=await database.query(`INSERT INTO hub_activities(kind,title,description,audience,mode,time_zone,deadline,creator_id,review_status)
    SELECT 'opportunity','Synthetic quota item','Test only','all','remote','UTC',$1,4,'denied' FROM generate_series(1,7) RETURNING id::text`,[tomorrow+'Z']);
   t.after(()=>database.query('DELETE FROM hub_activities WHERE id=ANY($1::bigint[])',[seeded.map(row=>row.id)]));
@@ -1088,7 +1087,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
    return {ok:true};
   };
   assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,503);
-  // Staged code works immediately even if the first request timed out after provider acceptance, and retry reuses the same key & code.
   assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,200);
   assert.equal(captured[1].key,captured[0].key,'retry after ambiguous failure reuses idempotency key');
   assert.equal(captured[1].code,captured[0].code,'retry after ambiguous failure preserves the same activation code');

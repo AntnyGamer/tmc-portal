@@ -1,6 +1,4 @@
 'use strict';
-// Runs the application SQL against an isolated PostgreSQL engine in WebAssembly.
-// This does not connect to the production database.
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='database-integration-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
