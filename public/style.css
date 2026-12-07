@@ -1119,7 +1119,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  --control-focus:#e2a5f2;
 }
 :is(.primary,.small-btn,.settings-link,.portal-link,.activation-cta){border-width:2px}
-:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link){
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button,.portal-link){
  border:2px solid var(--control-edge);
  border-radius:8px;
  background:var(--control-fill);
@@ -1127,8 +1127,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  font-weight:650;
  text-decoration:none;
 }
-:is(button.text-btn:not(.hub-tool-card),button.inline-button){padding-inline:9px;min-height:36px}
-:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link):where(:not(:disabled)):is(:hover,:focus-visible){
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button){padding-inline:9px;min-height:36px}
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button,.portal-link):where(:not(:disabled)):is(:hover,:focus-visible){
  border-color:var(--control-focus);
  background:var(--control-hover);
  color:var(--control-text);
