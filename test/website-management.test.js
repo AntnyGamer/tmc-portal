@@ -10,6 +10,7 @@ const {schema,recordApplicationConsent}=require('../src/portal/newsletter-consen
 
 test('preview management routes reuse administrator authorization and the internal service target',async()=>{
  const app=express(), calls=[];
+ let uploaded;
  app.use(express.json());
  const serviceKey='website-preview-only-secret-example-56';
  registerWebsiteManagement(app,{
@@ -19,6 +20,13 @@ test('preview management routes reuse administrator authorization and the intern
   env:{TMC_WEBSITE_EDITOR_KEY:serviceKey,TMC_WEBSITE_EDITOR_PORT:'4173'},
   request:async(url,options)=>{
    calls.push([url.href,options]);
+   if(url.pathname==='/_manage/upload'){
+    const chunks=[];
+    for await(const chunk of options.body) chunks.push(chunk);
+    uploaded=Buffer.concat(chunks);
+    assert.equal(options.duplex,'half');
+    return Response.json({received:uploaded.length},{status:201});
+   }
    return Response.json({picked:url.pathname},{headers:{'X-Frame-Options':'SAMEORIGIN'}});
   }
  });
@@ -40,6 +48,19 @@ test('preview management routes reuse administrator authorization and the intern
   response=await fetch(origin+'/api/website/publish',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'});
   assert.equal(response.status,403);
   assert.equal(calls.length,1);
+  const file=Buffer.from([0,1,0,255,20,24,85,114]);
+  const mediaHeaders={...headers,Origin:origin,'Content-Type':'image/png','X-TMC-Media-Name':'sample.png'};
+  const unauthorized=await fetch(origin+'/api/website/upload',{method:'POST',headers:{...mediaHeaders,'x-test-role':'member'},body:file});
+  assert.equal(unauthorized.status,403);
+  const accepted=await fetch(origin+'/api/website/upload',{method:'POST',headers:mediaHeaders,body:file});
+  assert.equal(accepted.status,201);
+  assert.deepEqual(uploaded,file);
+  assert.equal(calls[1][1].headers['X-TMC-Media-Name'],'sample.png');
+  const protectedAsset='/api/website/assets/uploads/'+'a'.repeat(64)+'.webp';
+  assert.equal((await fetch(origin+protectedAsset)).status,401);
+  assert.equal((await fetch(origin+protectedAsset,{headers:{...headers,Range:'bytes=0-3'}})).status,200);
+  assert.equal(calls[2][1].headers.Range,'bytes=0-3');
+  assert.match(calls[2][0],/\/_manage\/assets\/uploads\//);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 

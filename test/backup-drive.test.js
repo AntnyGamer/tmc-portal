@@ -1,7 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {uploadBackup}=require('../scripts/ops/backup-drive.cjs');
+const {createHash}=require('node:crypto');
+const {uploadBackup,downloadBackup}=require('../scripts/ops/backup-drive.cjs');
 const folder='privateFolder12345',owner='themoralcoalition@gmail.com',bytes=Buffer.alloc(128,42);
 const now=new Date('2026-12-02T00:00:00Z');
 const credentials={type:'authorized_user',client_id:'test',client_secret:'test',refresh_token:'test'};
@@ -58,4 +59,22 @@ test('config archives use separate tags and retention, never deleting database b
  assert.deepEqual(m.deleted,[cfg.id]);
  const other=mock({items:[db,cfg]});
  await run(other);assert.deepEqual(other.deleted,[db.id]);
+});
+
+test('website backups reuse private content and verify ciphertext classified as PGP by Drive',async()=>{
+ const key='b'.repeat(64);
+ const checksum=createHash('sha256').update(bytes).digest('hex');
+ const record=artifact(newId,{name:'tmc-tmc_website_object-example.gpg',mimeType:'application/x-pgp-message',
+  size:String(bytes.length),appProperties:{database:'tmc_website_object',tmcBackup:'tmc-website-v1',tmcObject:key,tmcCipherSHA256:checksum}});
+ const m=mock({items:[record]});
+ const settings={folder,credentials,database:'tmc_website_object',fetcher:m.fetcher};
+ const previous=await uploadBackup({...settings,objectKey:key,bytes:()=>assert.fail('Unchanged content should not be encrypted again')});
+ assert.equal(previous.id,newId);
+ assert.equal(previous.reused,true);
+ assert.ok(!m.calls.some(call=>call[1]==='POST'&&call[0]==='/upload/drive/v3/files'));
+ assert.deepEqual(await downloadBackup({...settings,id:newId}),bytes);
+ const moved=mock({items:[{...record,parents:['outsideFolder12345']}]});
+ await assert.rejects(downloadBackup({...settings,id:newId,fetcher:moved.fetcher}),/parent/);
+ const corrupted=mock({items:[record],corrupt:true});
+ await assert.rejects(downloadBackup({...settings,id:newId,fetcher:corrupted.fetcher}),/checksum/);
 });

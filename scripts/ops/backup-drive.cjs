@@ -40,20 +40,43 @@ async function privateDrive({folder,credentials,fetcher}){
  return {request,query,quota:{limit,usage}};
 }
 const websiteDatabases=[websiteSnapshot,websiteRehearsal,websiteObject];
-const websiteFields='id,name,size,sha256Checksum,parents,appProperties,ownedByMe,shared,trashed,mimeType';
+const websiteFields='id,name,size,sha256Checksum,md5Checksum,parents,appProperties,ownedByMe,shared,trashed,mimeType';
 const websiteTag='tmc-website-v1';
-const isWebsiteFile=(item,folder,database)=>idPattern.test(item.id||'')&&item.ownedByMe===true&&item.shared===false&&
- item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&item.mimeType==='application/octet-stream'&&
- item.appProperties?.tmcBackup===websiteTag&&item.appProperties.database===database&&item.name?.startsWith('tmc-'+database+'-')&&
- item.name.endsWith('.gpg')&&Number(item.size)>=100&&Number(item.size)<=MAX;
+function checksum(item){
+ const recorded=item.appProperties?.tmcCipherSHA256;
+ const provider=item.sha256Checksum;
+ if(provider&&recorded&&provider!==recorded)return null;
+ if(digestPattern.test(recorded||provider||''))return {algorithm:'sha256',value:recorded||provider};
+ if(/^[a-f0-9]{32}$/.test(item.md5Checksum||''))return {algorithm:'md5',value:item.md5Checksum};
+ return null;
+}
+function websiteScope(item,folder,database){
+ return {
+  identity:idPattern.test(item.id||''),
+  owner:item.ownedByMe===true,
+  sharing:item.shared===false,
+  trash:item.trashed===false,
+  parent:item.parents?.length===1&&item.parents[0]===folder,
+  binary:typeof item.mimeType==='string'&&!item.mimeType.startsWith('application/vnd.google-apps.'),
+  tag:item.appProperties?.tmcBackup===websiteTag,
+  database:item.appProperties?.database===database,
+  title:item.name?.startsWith('tmc-'+database+'-')&&item.name.endsWith('.gpg'),
+  size:Number(item.size)>=100&&Number(item.size)<=MAX
+ };
+}
+const isWebsiteFile=(item,folder,database)=>Object.values(websiteScope(item,folder,database)).every(Boolean);
 async function downloadBackup({folder,credentials,id,database,fetcher=fetch}){
  if(!idPattern.test(id||'')||!websiteDatabases.includes(database))throw Error('Invalid website backup reference');
  const {request,query}=await privateDrive({folder,credentials,fetcher});
  const item=await (await request(query(BASE+'/files/'+id,{fields:websiteFields}))).json();
- if(item.id!==id||!isWebsiteFile(item,folder,database)||!digestPattern.test(item.sha256Checksum||''))throw Error('Unverified website backup reference');
+ const invalid=Object.entries(websiteScope(item,folder,database)).filter(([,ok])=>!ok).map(([field])=>field);
+ if(item.id!==id)invalid.push('reference');
+ if(invalid.length)throw Error('Invalid website backup fields: '+invalid.join(' '));
+ const expected=checksum(item);
+ if(!expected)throw Error('No checksum available for the website backup');
  const response=await request(query(BASE+'/files/'+id,{alt:'media'}));
  const bytes=Buffer.from(await response.arrayBuffer());
- if(bytes.length!==Number(item.size)||hash(bytes)!==item.sha256Checksum)throw Error('Website backup download checksum mismatch');
+ if(bytes.length!==Number(item.size)||createHash(expected.algorithm).update(bytes).digest('hex')!==expected.value)throw Error('Website backup download checksum mismatch');
  return bytes;
 }
 async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher=fetch,now=new Date()}){
@@ -67,7 +90,7 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher
  if(objectKey){
   const q="'"+folder+"' in parents and trashed = false and appProperties has { key='tmcObject' and value='"+objectKey+"' }";
   const result=await (await request(query(BASE+'/files',{q,fields:'nextPageToken,files('+websiteFields+')',pageSize:'100'}))).json();
-  const previous=(result.files||[]).find(item=>isWebsiteFile(item,folder,database)&&item.appProperties.tmcObject===objectKey&&digestPattern.test(item.sha256Checksum||''));
+  const previous=(result.files||[]).find(item=>isWebsiteFile(item,folder,database)&&item.appProperties.tmcObject===objectKey&&checksum(item));
   if(previous)return {id:previous.id,name:previous.name,bytes:Number(previous.size),expired:0,reused:true};
  }
  if(typeof bytes==='function')bytes=await bytes();
@@ -75,7 +98,8 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher
  if(limit&&Number(limit)-Number(usage)<bytes.length*2)throw Error('Insufficient Drive storage');
  const name='tmc-'+database+'-'+now.toISOString().replace(/[:.]/g,'-')+'-'+randomUUID()+suffix;
  const boundary='tmc-'+randomUUID();
- const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database,...(objectKey?{tmcObject:objectKey}:{})}};
+ const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database,
+  ...(website?{tmcCipherSHA256:hash(bytes)}:{}),...(objectKey?{tmcObject:objectKey}:{})}};
  const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n'),bytes,Buffer.from('\r\n--'+boundary+'--\r\n')]);
  const uploaded=await (await request(query('https://www.googleapis.com/upload/drive/v3/files',{uploadType:'multipart',fields:'id,size,parents,sha256Checksum,shared'}),{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();
  if(!/^[A-Za-z0-9_-]{10,120}$/.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
