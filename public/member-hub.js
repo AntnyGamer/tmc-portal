@@ -1003,7 +1003,7 @@
     <button type="button" class="small-btn" data-portal-tour>Start tour</button></section>
    <aside class="install-promo" aria-label="Install TMC Portal" data-install-recommendation hidden>
     <strong>Keep TMC Portal one tap away</strong><p>Add it to this device for quick access and push alerts on supported devices.</p>
-    <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Install TMC Portal</button><button type="button" class="text-btn" data-dismiss-install>Hide suggestion</button></div>
+    <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Add to Home Screen</button></div><button type="button" class="icon-control install-promo-corner" data-dismiss-install aria-label="Hide install suggestion" title="Hide install suggestion"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
    </aside>
     ${details('Participation preferences',preferences)}
    <p class="hub-setup-reminder muted">Your dashboard reminds you to finish the checklist during your first 30 days, until you complete it.</p>

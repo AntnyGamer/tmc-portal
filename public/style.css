@@ -677,14 +677,16 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-application-waiting>.archive-list{display:grid;gap:10px;margin:0 0 16px}
 .hub-application-card{position:relative}
 .hub-application-card>.hub-application-person>summary.hub-application-person-summary{padding-inline-end:44px}
-.hub-application-dismiss{position:absolute;inset-block-start:2px;inset-inline-end:2px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
+.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
 .hub-application-person{margin:0;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg);overflow:hidden}
-.hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;width:100%;box-sizing:border-box}
+.hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:6px 12px;padding:12px 14px;width:100%;box-sizing:border-box}
 .hub-application-person-summary::-webkit-details-marker{display:none}
 .hub-application-person[open]>.hub-application-person-summary{border-bottom:1px solid var(--portal-line)}
 .hub-application-person[open]>summary .arrow{transform:rotate(180deg)}
+.hub-application-person-identity{display:contents}
+.hub-application-person-identity>.hub-roster-avatar{grid-row:span 2}
 .hub-application-person-copy{display:grid;gap:2px;min-width:0}
-.hub-application-person-meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 8px;flex-shrink:0}
+.hub-application-person-meta{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
 .hub-application-person-body{display:grid;gap:12px;padding:14px}
 .hub-application-verification{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface)}
 .hub-application-verification-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--portal-text)}
@@ -717,9 +719,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-email select{max-width:100%;flex:1 1 150px}
  .hub-roster-applicant{align-items:flex-start;flex-direction:column}
  .hub-roster-applicant .hub-roster-email{width:100%}
- .hub-application-person>summary.hub-application-person-summary{flex-wrap:wrap;align-items:center;gap:8px 12px}
- .hub-application-person-identity{flex:1 1 200px}
- .hub-application-person-meta{justify-content:flex-end;margin-inline-start:auto;max-width:100%}
  .hub-roster-heading{display:block;padding:9px 12px}
  .hub-roster-heading>span:last-child{display:none}
  .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:7px;padding:12px}
@@ -986,6 +985,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .hub-priority .hub-dashboard-row{padding-inline:0}
 .install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:12px 0}
 .install-promo[hidden]{display:none}
+.install-promo:has(>.install-promo-corner){position:relative;width:100%;box-sizing:border-box;justify-self:center;margin-inline:auto}
+@media(min-width:768px){.install-promo:has(>.install-promo-corner){width:75%}}
+.install-promo:has(>.install-promo-corner)>:is(strong,p){text-align:center}
+.install-promo:has(>.install-promo-corner)>strong{padding-inline:24px}
+.install-promo:has(>.install-promo-corner)>.onboarding-actions{width:100%}
+.install-promo>.install-promo-corner{position:absolute;inset-block-start:1px;inset-inline-end:1px;width:32px;min-height:32px;padding:0;border:0;background:none;color:var(--portal-muted)}
+.install-promo>.install-promo-corner:focus-visible{outline-offset:-2px}
 .install-promo p,.ios-install-guide p{margin:0;font-size:13px;line-height:1.5}
 .install-promo>button{justify-self:start}
 .install-promo-dashboard{grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;margin:0 0 14px;padding:9px 10px 9px 14px}
