@@ -7,6 +7,7 @@ const ADMIN_EMAIL='preview-admin@example.invalid';
 const ADMIN_PASSWORD='TMC_PREVIEW';
 
 async function seed(){
+ if(process.env.TMC_DEPLOYMENT_PREVIEW!=='true')throw Error('Preview seed requires preview environment');
  await initializeDatabase();
  const db=new Pool({connectionString:process.env.DATABASE_URL});
  try{
@@ -132,6 +133,26 @@ async function seed(){
        VALUES('Which preview meeting time works best? (Fictional Poll)',ARRAY['Tuesday 7 PM','Thursday 7 PM','Saturday 10 AM']::text[],'all',TRUE,NOW()+INTERVAL '14 days')`);
     }
     await db.query('INSERT INTO tmc_preview_seed_state(version) VALUES(2)');
+    await db.query('COMMIT');
+   }catch(error){
+    await db.query('ROLLBACK').catch(()=>{});
+    throw error;
+   }
+  }
+  const {rows:[seededV3]}=await db.query('SELECT version FROM tmc_preview_seed_state WHERE version=3');
+  if(!seededV3){
+   await db.query('BEGIN');
+   try{
+    for(const name of ['Jan Miller','Janet Smith','Aaron Janes','Unspecified Member','Jan Volunteer']){
+     await db.query(
+      `UPDATE people SET password_hash=$1,credential_version=credential_version+1,activation_hash=NULL,activation_expires_at=NULL
+       WHERE name=$2 AND email_address=$3 AND portal_type='other' AND NOT is_admin AND password_hash IS NULL`,
+      [await encodePassword(ADMIN_PASSWORD),name,name.toLowerCase().replaceAll(' ','-')+'@example.invalid']);
+    }
+    await db.query(
+     `INSERT INTO people(name,rank,roles,is_admin,portal_type,other_label,member_since,email_address)
+      VALUES('Preview Activation Member','Member',ARRAY[]::text[],FALSE,'other','member','2026-05-05','preview-activation@example.invalid')`);
+    await db.query('INSERT INTO tmc_preview_seed_state(version) VALUES(3)');
     await db.query('COMMIT');
    }catch(error){
     await db.query('ROLLBACK').catch(()=>{});
