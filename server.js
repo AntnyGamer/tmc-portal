@@ -347,6 +347,7 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
+ CREATE INDEX IF NOT EXISTS activity_log_manual_membership ON activity_log(action,detail,created_at DESC) WHERE action IN ('manual_membership_onboarding','manual_membership_activate');
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -841,12 +842,12 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
    if(recent)return {status:429,body:{error:'Try again in five minutes.'}};
    await db.query('UPDATE people SET activation_hash=$2,activation_expires_at=$3 WHERE id=$1',[id,activationDigest(code),expires]);
   }
-  await sendEmail({to:item.email_address,...applicationEmail({kind,person_id:id,portal_type:item.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:'tmc-manual-membership-'+crypto.randomUUID()});
   if(kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at){
    await db.query('INSERT INTO membership_delivery_history(application_id,kind,recipient,generation) VALUES($1,$2,$3,$4) ON CONFLICT(application_id,kind,generation) DO NOTHING',[delivery.application_id,kind,item.email_address,delivery.generation]);
    await db.query('UPDATE membership_delivery SET sent_at=NOW(),last_error=NULL,claimed_until=NULL WHERE application_id=$1 AND kind=$2 AND generation=$3',[delivery.application_id,kind,delivery.generation]);
   }
   await recordActivity(db,req.user,'manual_membership_'+kind,item.name,id);
+  await sendEmail({to:item.email_address,...applicationEmail({kind,person_id:id,portal_type:item.portal_type,manualCode:code,activation_expires_at:expires},SESSION_KEY,origin),idempotencyKey:kind==='onboarding'&&delivery&&!delivery.sent_at&&!delivery.failed_at?'tmc-membership-'+delivery.generation:'tmc-manual-membership-'+crypto.randomUUID()});
   return {status:200,body:{ok:true}};
  });
  if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
