@@ -82,7 +82,7 @@ const applicationJson=express.json({limit:'32kb'});
 const websiteJson=express.json({limit:'512kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
- /^\/api\/website\/(?:page|draft|discard|publish|restore|media-library|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
+ /^\/api\/website\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');

@@ -5,9 +5,9 @@ const { isPreview } = require('./deployment-env');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|sortable\.js|index|draft|history|export|canvas|media-library|site-settings))$/;
-const writeEditor = /^\/(?:page|draft|discard|publish|restore|media-library|upload|site-settings)$/;
-const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/site\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/(?:crops|posters)\/[a-z0-9_-]+\.webp)|(?:\/apply\/[a-z0-9_-]+\.(?:png|webp|svg))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4)))$/i;
+const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|(?:sortable|components)\.js|index|draft|history|export|canvas|section-source|form-inbox|templates|media-library|site-settings))$/;
+const writeEditor = /^\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|upload|site-settings)$/;
+const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/(?:site|blocks)\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/(?:crops|posters)\/[a-z0-9_-]+\.webp)|(?:\/apply\/[a-z0-9_-]+\.(?:png|webp|svg))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4|woff2)))$/i;
 const base = '/api/website';
 const copiedHeaders = ['content-type', 'content-disposition', 'content-security-policy', 'x-frame-options','content-range','accept-ranges'];
 
