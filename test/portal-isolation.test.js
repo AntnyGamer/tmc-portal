@@ -50,6 +50,8 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    for(const [name,label] of [['Other One','member'],['Other Two','volunteer']]){
     const r=await request('/api/people','POST',{name,roles:[],portal_type:'other',other_label:label,password:'OTHER_PERSONAL',is_admin:false},admin);
     assert.equal(r.status,201);assert.deepEqual(r.body.roles,[]);assert.equal(r.body.other_label,label);
+    const {rows:[joined]}=await database.query("SELECT member_since=(NOW() AT TIME ZONE 'America/New_York')::date AS joined_today FROM people WHERE id=$1",[r.body.id]);
+    assert.equal(joined.joined_today,true);
     if(!otherId)otherId=r.body.id;else otherTwoId=r.body.id;
    }
    other=await login('other',otherId,'OTHER_PERSONAL');otherTwo=await login('other',otherTwoId,'OTHER_PERSONAL');
