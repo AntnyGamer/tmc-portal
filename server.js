@@ -67,7 +67,8 @@ app.use((req,res,next)=>{
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
- if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
+ const websiteUpload=req.method==='POST'&&/^\/website\/upload$/i.test(req.path)&&req.is(['image/png','image/jpeg','image/webp','image/avif','video/mp4']);
+ if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!websiteUpload&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
@@ -76,7 +77,7 @@ const applicationJson=express.json({limit:'32kb'});
 const websiteJson=express.json({limit:'512kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
- /^\/api\/website\/(?:draft|discard|publish|restore)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
+ /^\/api\/website\/(?:page|draft|discard|publish|restore|media-library|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');
