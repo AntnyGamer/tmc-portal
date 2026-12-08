@@ -346,7 +346,7 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
   if(receipt){
    const website='https://www.themoralcoalition.org';
    const policy=res.get('Content-Security-Policy');
-   if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/connect-src[^;]*/,'$& '+website));
+   if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/(?:form-action|frame-src)[^;]*/g,'$& '+website));
   }
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).status(result?200:400).send(verificationPage(result?'done':'invalid',receipt));
  });

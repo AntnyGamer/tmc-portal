@@ -24,9 +24,10 @@ def read_rows(path, fields):
             yield email, {field: (row[headers[field]] or "").strip().lower() for field in fields if field != "email"}
 
 
-def reconcile(wix, contacts, suppressions, portal):
+def reconcile(wix, contacts, suppressions, portal, retain_current_wix_subscribers=False):
     evidence = set()
     uncertain = set()
+    owner_retained = set()
     excluded = set()
     seen = set()
     repeated = 0
@@ -42,6 +43,8 @@ def reconcile(wix, contacts, suppressions, portal):
             excluded.add(email)
         elif status == "subscribed" and row["verified_opt_in"] == "true":
             evidence.add(email)
+        elif status == "subscribed" and retain_current_wix_subscribers:
+            owner_retained.add(email)
         else:
             uncertain.add(email)
 
@@ -73,7 +76,8 @@ def reconcile(wix, contacts, suppressions, portal):
         "addresses_with_verified_evidence": len(evidence),
         "excluded_despite_opt_in": len(evidence & excluded),
         "uncertain_after_exclusions": len(uncertain - excluded),
-        "eligible_for_review": len(evidence - excluded - uncertain),
+        "owner_retained_wix_subscribers": len(owner_retained - evidence - excluded - uncertain),
+        "eligible_for_review": len((evidence | owner_retained) - excluded - uncertain),
         "total_excluded_addresses": len(excluded),
     }
 
@@ -82,9 +86,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("wix", "contacts", "suppressions", "portal"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument(
+        "--retain-current-wix-subscribers", action="store_true",
+        help="Carry current Wix subscribers under an explicit owner decision. This does not document historical consent.",
+    )
     arguments = parser.parse_args()
     try:
-        summary = reconcile(arguments.wix, arguments.contacts, arguments.suppressions, arguments.portal)
+        summary = reconcile(
+            arguments.wix, arguments.contacts, arguments.suppressions, arguments.portal,
+            retain_current_wix_subscribers=arguments.retain_current_wix_subscribers,
+        )
     except (OSError, csv.Error, ValueError) as error:
         parser.exit(2, f"Reconciliation stopped. {error}\n")
     print(json.dumps(summary, indent=2, sort_keys=True))

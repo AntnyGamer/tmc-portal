@@ -451,7 +451,7 @@ test('the first email verification relays a signed outcome without applicant det
  await db.exec('CREATE TABLE people(id BIGSERIAL PRIMARY KEY,email_address TEXT);'+intake.schema);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
  const app=express();
- app.use((_req,res,next)=>{res.set('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'");next();});
+ app.use((_req,res,next)=>{res.set('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'");next();});
  const noop=(_req,_res,next)=>next();
  intake.registerMembershipIntake(app,{pool,key:KEY,urlencoded:express.urlencoded({extended:false}),ensureDatabase:noop,
   throttle:()=>noop,session:noop,requireMember:noop,requireAdmin:noop,productionAnalytics:true,analyticsKey:KEY});
@@ -472,7 +472,8 @@ test('the first email verification relays a signed outcome without applicant det
    const verification=intake.verificationToken(KEY,stored.id,stored.verify_expires_at);
    const response=await confirm(verification);
    assert.equal(response.status,200);
-   assert.match(response.headers.get('content-security-policy'),/connect-src 'self' https:\/\/www.themoralcoalition.org/);
+   assert.match(response.headers.get('content-security-policy'),/frame-src 'self' https:\/\/www.themoralcoalition.org/);
+   assert.match(response.headers.get('content-security-policy'),/form-action 'self' https:\/\/www.themoralcoalition.org/);
    assert.equal(response.headers.get('referrer-policy'),'no-referrer');
    const body=await response.text();
    assert.ok(!body.includes(email)&&!body.includes(stored.id)&&!body.includes(verification));

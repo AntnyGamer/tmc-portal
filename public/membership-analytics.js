@@ -2,10 +2,23 @@
 
 const receiptTag=document.querySelector('meta[name="website-analytics-receipt"]');
 if(receiptTag){
- const receipt=receiptTag.content;
+ const frame=document.createElement('iframe');
+ frame.name='website-analytics-confirmation';
+ frame.title='Membership analytics confirmation';
+ frame.hidden=true;
+ frame.referrerPolicy='no-referrer';
+ const form=document.createElement('form');
+ form.method='POST';
+ form.action='https://www.themoralcoalition.org/analytics/verification';
+ form.target=frame.name;
+ form.hidden=true;
+ const receipt=document.createElement('input');
+ receipt.type='hidden';
+ receipt.name='receipt';
+ receipt.value=receiptTag.content;
  receiptTag.remove();
- fetch('https://www.themoralcoalition.org/analytics/verification',{
-  method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({receipt}),keepalive:true,referrerPolicy:'no-referrer'
- }).catch(()=>{});
+ form.append(receipt);
+ document.body.append(frame,form);
+ form.submit();
+ form.remove();
 }
