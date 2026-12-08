@@ -474,7 +474,7 @@ test('the first email verification relays a signed outcome without applicant det
    assert.equal(response.status,200);
    assert.match(response.headers.get('content-security-policy'),/frame-src 'self' https:\/\/www.themoralcoalition.org/);
    assert.match(response.headers.get('content-security-policy'),/form-action 'self' https:\/\/www.themoralcoalition.org/);
-   assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+   assert.equal(response.headers.get('referrer-policy'),'strict-origin');
    const body=await response.text();
    assert.ok(!body.includes(email)&&!body.includes(stored.id)&&!body.includes(verification));
    const [whole,receipt]=body.match(/name="website-analytics-receipt" content="([^"]+)"/)||[];

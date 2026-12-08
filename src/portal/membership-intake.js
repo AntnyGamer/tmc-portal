@@ -348,7 +348,9 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
    const policy=res.get('Content-Security-Policy');
    if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/(?:form-action|frame-src)[^;]*/g,'$& '+website));
   }
-  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).status(result?200:400).send(verificationPage(result?'done':'invalid',receipt));
+  // The receipt form needs a real Origin header. Strict origin sends only the portal host.
+  res.set({'Cache-Control':'no-store','Referrer-Policy':receipt?'strict-origin':'no-referrer'})
+   .status(result?200:400).send(verificationPage(result?'done':'invalid',receipt));
  });
  const admin=[session,requireMember,requireAdmin];
  app.get('/api/hub/portal-applications',...admin,async(req,res)=>{
