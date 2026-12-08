@@ -70,6 +70,14 @@ test('management routes reuse administrator authorization and the production ser
   assert.equal((await fetch(origin+'/api/website/status',{headers:{'x-test-role':'member'}})).status,403);
   assert.equal((await fetch(origin+'/api/website/status',{headers})).status,204);
   assert.match(calls[3][0],/\/_manage\/ready$/);
+  for(const asset of ['/crops/6f5dcbb9c724a77c25c7d295.webp','/posters/example.webp','/apply/example.svg']){
+   const path='/api/website/assets'+asset;
+   assert.equal((await fetch(origin+path)).status,401);
+   assert.equal((await fetch(origin+path,{headers:{'x-test-role':'member'}})).status,403);
+   assert.equal((await fetch(origin+path,{headers})).status,200);
+   assert.equal(new URL(calls.at(-1)[0]).pathname,asset);
+  }
+  assert.equal((await fetch(origin+'/api/website/assets/crops/example.js',{headers})).status,404);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
