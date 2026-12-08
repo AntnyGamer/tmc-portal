@@ -78,3 +78,21 @@ test('website backups reuse private content and verify ciphertext classified as 
  const corrupted=mock({items:[record],corrupt:true});
  await assert.rejects(downloadBackup({...settings,id:newId,fetcher:corrupted.fetcher}),/checksum/);
 });
+
+test('website snapshot retention preserves legacy backups and other recovery key generations',async()=>{
+ const key='c'.repeat(40);
+ const snapshot=(id,recipient)=>artifact(id,{
+  name:'tmc-tmc_website_preview-2026-11-01-example.gpg',
+  appProperties:{tmcBackup:'tmc-website-v1',database:'tmc_website_preview',
+   ...(recipient?{tmcRecipient:recipient}:{})}
+ });
+ const expired=snapshot('expiredWebsite1234',key);
+ const items=[expired,snapshot('legacyWebsite1234'),snapshot('oldRecoveryWebsite1234','d'.repeat(40))];
+ const m=mock({items});
+ const options={folder,credentials,bytes,now,database:'tmc_website_preview'};
+ await uploadBackup({...options,snapshotKey:key,fetcher:m.fetcher});
+ assert.deepEqual(m.deleted,[expired.id]);
+ const legacy=mock({items});
+ await uploadBackup({...options,fetcher:legacy.fetcher});
+ assert.deepEqual(legacy.deleted,[]);
+});

@@ -79,10 +79,12 @@ async function downloadBackup({folder,credentials,id,database,fetcher=fetch}){
  if(bytes.length!==Number(item.size)||createHash(expected.algorithm).update(bytes).digest('hex')!==expected.value)throw Error('Website backup download checksum mismatch');
  return bytes;
 }
-async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher=fetch,now=new Date()}){
+async function uploadBackup({folder,credentials,bytes,database,objectKey,snapshotKey,fetcher=fetch,now=new Date()}){
  const website=websiteDatabases.includes(database);
  if(!website&&!['tmc_portal','tmc_portal_rehearsal','tmc_portal_config'].includes(database))throw Error('Invalid backup configuration');
  if(database===websiteObject?!digestPattern.test(objectKey||''):objectKey!==undefined)throw Error('Invalid backup object key');
+ if(snapshotKey!==undefined&&(!website||database===websiteObject||!/^[a-f0-9]{40}$/.test(snapshotKey)))
+  throw Error('Invalid website snapshot recipient');
  const config=database==='tmc_portal_config',TAG=website?websiteTag:config?CONFIG_TAG:DB_TAG,suffix=website?'.gpg':config?'.tar.gz.gpg':'.dump.gpg';
  if(typeof bytes!=='function')assertSize(bytes);
  else if(!objectKey)throw Error('Content-keyed encryption is required for deferred backups');
@@ -99,7 +101,8 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher
  const name='tmc-'+database+'-'+now.toISOString().replace(/[:.]/g,'-')+'-'+randomUUID()+suffix;
  const boundary='tmc-'+randomUUID();
  const metadata={name,parents:[folder],mimeType:'application/octet-stream',appProperties:{tmcBackup:TAG,database,
-  ...(website?{tmcCipherSHA256:hash(bytes)}:{}),...(objectKey?{tmcObject:objectKey}:{})}};
+  ...(website?{tmcCipherSHA256:hash(bytes)}:{}),...(objectKey?{tmcObject:objectKey}:{}),
+  ...(snapshotKey?{tmcRecipient:snapshotKey}:{})}};
  const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n'),bytes,Buffer.from('\r\n--'+boundary+'--\r\n')]);
  const uploaded=await (await request(query('https://www.googleapis.com/upload/drive/v3/files',{uploadType:'multipart',fields:'id,size,parents,sha256Checksum,shared'}),{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();
  if(!/^[A-Za-z0-9_-]{10,120}$/.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
@@ -108,13 +111,13 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,fetcher
  const downloaded=await request(query(BASE+'/files/'+uploaded.id,{alt:'media'}));
  const copy=Buffer.from(await downloaded.arrayBuffer());
  if(!copy.equals(bytes))throw Error('Encrypted backup readback mismatch');
- if (objectKey) return {name,id:uploaded.id,bytes:bytes.length,expired:0};
+ if(objectKey||(website&&!snapshotKey))return {name,id:uploaded.id,bytes:bytes.length,expired:0};
  // Only after verified upload: permanently delete our own expired artifacts.
- // Recheck metadata immediately before deletion; never delete other Drive files.
+ // Website retention applies only to snapshots protected by this recovery key.
  const cutoffMs=now.getTime()-15*86400000;
  const cutoff=new Date(cutoffMs).toISOString();
  const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
- const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith(suffix)&&Date.parse(item.createdTime)<cutoffMs;
+ const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&(!website||item.appProperties.tmcRecipient===snapshotKey)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith(suffix)&&Date.parse(item.createdTime)<cutoffMs;
  const fields='id,name,parents,appProperties,createdTime,ownedByMe,shared,trashed,mimeType';
  let pageToken,expired=new Set();
  do{
