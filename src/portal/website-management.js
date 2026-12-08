@@ -7,7 +7,7 @@ const { pipeline } = require('node:stream/promises');
 
 const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|sortable\.js|index|draft|history|export|canvas|media-library|site-settings))$/;
 const writeEditor = /^\/(?:page|draft|discard|publish|restore|media-library|upload|site-settings)$/;
-const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/site\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4)))$/i;
+const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/site\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/(?:crops|posters)\/[a-z0-9_-]+\.webp)|(?:\/apply\/[a-z0-9_-]+\.(?:png|webp|svg))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4)))$/i;
 const base = '/api/website';
 const copiedHeaders = ['content-type', 'content-disposition', 'content-security-policy', 'x-frame-options','content-range','accept-ranges'];
 
