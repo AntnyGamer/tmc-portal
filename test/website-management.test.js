@@ -8,7 +8,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const {registerWebsiteManagement}=require('../src/portal/website-management');
 const {schema,recordApplicationConsent}=require('../src/portal/newsletter-consent');
 
-test('preview management routes reuse administrator authorization and the internal service target',async()=>{
+test('management routes reuse administrator authorization and the production service target',async()=>{
  const app=express(), calls=[];
  let uploaded;
  app.use(express.json());
@@ -17,9 +17,10 @@ test('preview management routes reuse administrator authorization and the intern
   session:(req,_res,next)=>{req.user=req.get('x-test-role')?{level:req.get('x-test-role'),personId:'12'}:null;next();},
   requireMember:(req,res,next)=>req.user?next():res.sendStatus(401),
   requireAdmin:(req,res,next)=>req.user.level==='admin'?next():res.sendStatus(403),
-  env:{TMC_WEBSITE_EDITOR_KEY:serviceKey,TMC_WEBSITE_EDITOR_PORT:'4173'},
+  env:{TMC_WEBSITE_EDITOR_KEY:serviceKey,TMC_WEBSITE_EDITOR_PORT:'4174'},
   request:async(url,options)=>{
    calls.push([url.href,options]);
+   if(url.pathname==='/_manage/ready')return new Response(null,{status:204});
    if(url.pathname==='/_manage/upload'){
     const chunks=[];
     for await(const chunk of options.body) chunks.push(chunk);
@@ -42,11 +43,15 @@ test('preview management routes reuse administrator authorization and the intern
   assert.equal(response.headers.get('cache-control'),'no-store');
   assert.equal(response.headers.get('x-frame-options'),'SAMEORIGIN');
   assert.equal((await response.json()).picked,'/_manage/canvas');
-  assert.equal(calls[0][0],'http://127.0.0.1:4173/_manage/canvas?path=%2F');
+  assert.equal(calls[0][0],'http://127.0.0.1:4174/_manage/canvas?path=%2F');
   assert.equal(calls[0][1].headers.Authorization,'Bearer '+serviceKey);
   assert.equal(calls[0][1].headers['X-TMC-Actor'],'12');
   response=await fetch(origin+'/api/website/publish',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'});
   assert.equal(response.status,403);
+  assert.equal(calls.length,1);
+  const crossOrigin=await fetch(origin+'/api/website/publish',{method:'POST',headers:{
+   ...headers,Origin:'https://elsewhere.example','content-type':'application/json'},body:'{}'});
+  assert.equal(crossOrigin.status,403);
   assert.equal(calls.length,1);
   const file=Buffer.from([0,1,0,255,20,24,85,114]);
   const mediaHeaders={...headers,Origin:origin,'Content-Type':'image/png','X-TMC-Media-Name':'sample.png'};
@@ -61,6 +66,10 @@ test('preview management routes reuse administrator authorization and the intern
   assert.equal((await fetch(origin+protectedAsset,{headers:{...headers,Range:'bytes=0-3'}})).status,200);
   assert.equal(calls[2][1].headers.Range,'bytes=0-3');
   assert.match(calls[2][0],/\/_manage\/assets\/uploads\//);
+  assert.equal((await fetch(origin+'/api/website/status')).status,401);
+  assert.equal((await fetch(origin+'/api/website/status',{headers:{'x-test-role':'member'}})).status,403);
+  assert.equal((await fetch(origin+'/api/website/status',{headers})).status,204);
+  assert.match(calls[3][0],/\/_manage\/ready$/);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 

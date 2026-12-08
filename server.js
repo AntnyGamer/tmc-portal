@@ -15,6 +15,7 @@ const {createPreviewResourceDrive}=require('./src/data/preview-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {registerWebsiteManagement}=require('./src/portal/website-management');
+const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
@@ -71,6 +72,10 @@ app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next
  if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!websiteUpload&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
+registerNewsletterExclusions(app,{getDatabase:async()=>{
+ await initDb();
+ return pool;
+}});
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
