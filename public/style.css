@@ -98,7 +98,7 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 .people-search{min-width:0;font-size:13px;appearance:none;padding-inline-end:40px}
 input[type=search]{appearance:none}
 input[type=search]::-webkit-search-cancel-button{display:none}
-.search-clear{position:absolute;inset-block:2px;inset-inline-end:2px;width:36px;padding:0;border:0;background:transparent;display:grid;place-items:center;border-radius:6px;font-size:24px;color:var(--portal-muted,var(--control-text))}
+.search-clear{position:absolute;inset-block:2px;inset-inline-end:2px;width:36px;padding:0;border:0;background:transparent;display:grid;place-content:center;border-radius:6px;font-size:24px;color:var(--portal-muted,var(--control-text))}
 input[type=search]:placeholder-shown+.search-clear{display:none}
 .resource-search-wrap{position:relative;flex:1 1 130px;min-width:130px}
 .overview-error{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:12px 0;padding:12px;border:1px solid #e7dfea;border-radius:8px;font-size:13px}
@@ -394,8 +394,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 }
 .hub-dialog .dialog-heading {position:sticky;top:0;z-index:1;gap:12px;align-items:center;padding:3px 0 8px;margin-bottom:8px;background:var(--hub-surface)}
 .hub-dialog .dialog-heading h2 {font-size:22px}
-.hub-dialog .close {min-height:44px;min-width:44px;border:2px solid var(--hub-border);border-radius:10px}
-.hub-dialog .close:where(:not(:disabled)):hover {background:var(--hub-soft)}
+.hub-dialog .close {min-height:44px;min-width:44px;border:2px solid transparent;border-radius:10px}
 .hub-dialog h2,.hub-dialog h3 {overflow-wrap:anywhere}
 #hubStatus:empty {display:none}
 .hub-entry {border:2px solid var(--hub-border,#d7c7df);border-radius:10px;padding:12px 14px;margin:10px 0;overflow-wrap:anywhere}
@@ -464,7 +463,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-photo-status-row [data-photo-status]{overflow-wrap:anywhere;flex:1;margin:0}
 .hub-photo-remove{line-height:1;min-width:32px;min-height:32px;padding:4px}
 .hub-photo-remove:not([hidden]){display:inline-flex;align-items:center;justify-content:center}
-.hub-photo-remove .ui-arrow{display:block;width:20px;height:20px;pointer-events:none}
+.hub-photo-remove .ui-arrow,.hub-application-dismiss .ui-arrow{display:block;pointer-events:none}
+.hub-photo-remove .ui-arrow{width:20px;height:20px}
 .hub-event-photo-editor input[type=file]{max-width:100%}
 .hub-form [hidden]{display:none!important}
 .hub-entry>.hub-details {margin:8px 0}
@@ -677,7 +677,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-application-waiting>.archive-list{display:grid;gap:10px;margin:0 0 16px}
 .hub-application-card{position:relative}
 .hub-application-card>.hub-application-person>summary.hub-application-person-summary{padding-inline-end:44px}
-.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
+.hub-application-dismiss{position:absolute;inset-block-start:1px;inset-inline-end:1px;display:grid;place-content:center;width:32px;height:32px;padding:0;border:0;background:none;color:var(--portal-text)}
 .hub-application-person{margin:0;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg);overflow:hidden}
 .hub-application-person>summary.hub-application-person-summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:6px 12px;padding:12px 14px;width:100%;box-sizing:border-box}
 .hub-application-person-summary::-webkit-details-marker{display:none}
@@ -708,6 +708,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-name>span{font-size:13px;color:var(--portal-muted);line-height:1.4}
 .hub-roster-date{display:grid;gap:3px;text-align:right;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
 .hub-roster-date-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.hub-roster-group:has([data-volunteer-date]) .hub-roster-date-label{position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal;color:var(--portal-muted);font-size:11px}
 .hub-roster-empty{margin:0;padding:20px;text-align:center}
 @media(max-width:550px){
  .hub-roster-toolbar{gap:9px}
@@ -821,7 +822,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #portalNotificationAnchor #markNotificationsRead{border-color:transparent;background:transparent;color:var(--portal-accent);font-size:12px}
 #portalNotificationAnchor #markNotificationsRead:not(:disabled):hover{background:var(--portal-soft)}
 #portalNotificationAnchor #closeNotifications{width:36px;height:36px;border-radius:7px;color:var(--portal-muted)}
-#portalNotificationAnchor #closeNotifications:where(:not(:disabled)):hover{background:var(--portal-soft)}
 #portalNotificationAnchor .notifications-body{max-height:min(420px,max(120px,calc(100dvh - 190px)));overflow:auto;overscroll-behavior:contain}
 #portalNotificationAnchor :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
 #portalNotificationAnchor article.notification-item{padding:0}
@@ -1120,7 +1120,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  --control-focus:#e2a5f2;
 }
 :is(.primary,.small-btn,.settings-link,.portal-link,.activation-cta){border-width:2px}
-:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link){
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button,.portal-link){
  border:2px solid var(--control-edge);
  border-radius:8px;
  background:var(--control-fill);
@@ -1128,8 +1128,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  font-weight:650;
  text-decoration:none;
 }
-:is(button.text-btn:not(.hub-tool-card),button.inline-button){padding-inline:9px;min-height:36px}
-:is(button.text-btn:not(.hub-tool-card),button.inline-button,.portal-link):where(:not(:disabled)):is(:hover,:focus-visible){
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button){padding-inline:9px;min-height:36px}
+:is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button,.portal-link):where(:not(:disabled)):is(:hover,:focus-visible){
  border-color:var(--control-focus);
  background:var(--control-hover);
  color:var(--control-text);
@@ -1183,8 +1183,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .ios-install-guide li{grid-template-columns:minmax(81px,.65fr) minmax(0,1fr);padding:8px}
 }
 
-dialog button.close{border:2px solid var(--control-edge);border-radius:8px;background:var(--control-fill);color:var(--control-text)}
-dialog button.close:where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus);background:var(--control-hover)}
+dialog button.close{border:2px solid transparent;border-radius:8px;background:transparent;color:var(--control-text)}
 button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;min-height:36px}
 
 :is(
@@ -1268,3 +1267,7 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 .sign-in-service-status{align-self:center;margin-top:0;text-decoration:underline;animation:sign-in-status-reveal .25s ease-out}
 @keyframes sign-in-status-reveal{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.sign-in-service-status{animation:none}}
+
+/* Icon-only dismissal controls retain their hit area without a visible box. */
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner),button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):is(:hover,:focus-visible){border-color:transparent;background:transparent;box-shadow:none}
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):hover{color:var(--portal-accent,var(--control-text))}

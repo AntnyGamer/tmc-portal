@@ -14,6 +14,8 @@ const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-res
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
 const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbandonedUploads}=require('./src/data/resource-upload');
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
+const {registerWebsiteManagement}=require('./src/portal/website-management');
+const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
@@ -66,14 +68,21 @@ app.use((req,res,next)=>{
 const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
- if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
+ const websiteUpload=req.method==='POST'&&/^\/website\/upload$/i.test(req.path)&&req.is(['image/png','image/jpeg','image/webp','image/avif','video/mp4']);
+ if(hasBody&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!req.is('application/json')&&!websiteUpload&&!(req.method==='POST'&&/^\/resources\/?$/i.test(req.path)&&req.is('application/octet-stream')))return res.status(415).json({error:'Send request bodies as application/json.'});
  next();
 });
+registerNewsletterExclusions(app,{getDatabase:async()=>{
+ await initDb();
+ return pool;
+}});
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
+const websiteJson=express.json({limit:'512kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
+ /^\/api\/website\/(?:page|draft|discard|publish|restore|media-library|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');
@@ -991,7 +1000,7 @@ app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Review the existing account or approve a separate verified application.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
   await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
@@ -1914,6 +1923,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
 registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
+registerWebsiteManagement(app,{session,requireMember,requireAdmin});
 registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
  adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));

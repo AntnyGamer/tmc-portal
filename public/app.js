@@ -111,7 +111,25 @@ function canAccessRoster(){
   ['President','Vice President','Executive Director','Chief Membership Officer','Membership Director'].includes(role));
 }
 const nameInitials=name=>name.trim().split(/\s+/,2).map(part=>part[0]||'').join('').toUpperCase();
+const websiteManagementButtons=[...document.querySelectorAll('[data-website-management]')];
+let websiteManagementSession=-1;
+for(const button of websiteManagementButtons){
+ button.addEventListener('click',()=>window.location.assign('/website-management'));
+}
 function updatePortalIdentity(){
+ if(!state.admin){
+  websiteManagementSession=-1;
+  for(const button of websiteManagementButtons)button.disabled=true;
+ }else if(websiteManagementSession!==sessionVersion){
+  const current=sessionVersion;
+  websiteManagementSession=current;
+  for(const button of websiteManagementButtons)button.disabled=true;
+  fetch('/api/website/status',{cache:'no-store',signal:AbortSignal.timeout(3000)}).then(response=>{
+   if(state.admin&&sessionVersion===current&&response.status===204){
+    for(const button of websiteManagementButtons)button.disabled=false;
+   }
+  }).catch(()=>{});
+ }
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
  $('portalAvatar').textContent=nameInitials(name);
@@ -3545,7 +3563,7 @@ function renderAdminMemberSummary(){
   ['Account status',person.is_active===false?'Inactive':'Active'],
   ['Activation',person.has_password===false?'Awaiting activation':'Activated'],
   ['Category',category],
-  ['Member since',person.member_since?dateString(person.member_since):'Not recorded'],
+  [person.other_label==='volunteer'?'Volunteer since':'Member since',person.member_since?dateString(person.member_since):'Not recorded'],
   ['Participation',participationLabel(person.participation_mode,'No preference recorded')],
   ['Portal visits',formatNumber(person.portal_visit_count??0)],
   ['Last portal activity',person.portal_activity_at?dateTimeString(person.portal_activity_at):'Not recorded']

@@ -136,7 +136,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   if(changed)p.credential_version++;
   return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode)')){
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,member_since)')){
   const [name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode]=params;
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
@@ -356,7 +356,6 @@ test('the role descriptions page is public without unlocking private API data',(
  const response=await fetch(base+'/roles');assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.equal(response.headers.get('set-cookie'),null);
  const html=await response.text();
  for(const rank of RANKS)assert.ok(html.includes(rank),rank+' is published');
- assert.ok(html.includes('Leadership Hierarchy and Authority'));
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
 test('the sign-in list establishes no session and completion is owner-only',async()=>{

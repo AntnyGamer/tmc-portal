@@ -444,3 +444,50 @@ test('rejected applicants can reapply with fresh verification while blocked appl
  assert.equal(afterBlocked.items.some(item=>item.email==='blocked@example.invalid'),false);
 });
 
+
+test('the first email verification relays a signed outcome without applicant details',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec('CREATE TABLE people(id BIGSERIAL PRIMARY KEY,email_address TEXT);'+intake.schema);
+ const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const app=express();
+ app.use((_req,res,next)=>{res.set('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'");next();});
+ const noop=(_req,_res,next)=>next();
+ intake.registerMembershipIntake(app,{pool,key:KEY,urlencoded:express.urlencoded({extended:false}),ensureDatabase:noop,
+  throttle:()=>noop,session:noop,requireMember:noop,requireAdmin:noop,productionAnalytics:true,analyticsKey:KEY});
+ const server=app.listen(0,'127.0.0.1');
+ await require('node:events').once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const confirm=body=>fetch(origin+intake.CONFIRM,{method:'POST',body:new URLSearchParams({token:body})});
+ const before=process.env.TMC_WEBSITE_CONTACTS_MODE;
+ process.env.TMC_WEBSITE_CONTACTS_MODE='portal';
+ try{
+  const scenarios=[{email:'new@example.invalid',state:null,flag:'2'},{email:'blocked@example.invalid',state:'suppressed',flag:'1'},
+   {email:'existing@example.invalid',state:'subscribed',flag:'1'}];
+  for(const {email,state,flag} of scenarios){
+   await intake.saveApplication(pool,intake.parseApplication({...candidate,email}));
+   if(state)await db.query("INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES($1,$2,'fixture',NOW())",[email,state]);
+   const {rows:[stored]}=await db.query('SELECT id,verify_expires_at FROM membership_applications WHERE email=$1',[email]);
+   const verification=intake.verificationToken(KEY,stored.id,stored.verify_expires_at);
+   const response=await confirm(verification);
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('content-security-policy'),/frame-src 'self' https:\/\/www.themoralcoalition.org/);
+   assert.match(response.headers.get('content-security-policy'),/form-action 'self' https:\/\/www.themoralcoalition.org/);
+   assert.equal(response.headers.get('referrer-policy'),'strict-origin');
+   const body=await response.text();
+   assert.ok(!body.includes(email)&&!body.includes(stored.id)&&!body.includes(verification));
+   const [whole,receipt]=body.match(/name="website-analytics-receipt" content="([^"]+)"/)||[];
+   assert.ok(whole);
+   const parts=receipt.split('.');
+   assert.equal(parts[3],flag);
+   assert.equal(parts[4],crypto.createHmac('sha256',KEY).update('tmc-analytics-verification-v1\n'+parts.slice(0,4).join('.')).digest('hex'));
+   const repeat=await confirm(verification);
+   assert.equal(repeat.status,200);
+   assert.doesNotMatch(await repeat.text(),/website-analytics-receipt|membership-analytics/);
+  }
+ }finally{
+  if(before===undefined)delete process.env.TMC_WEBSITE_CONTACTS_MODE;
+  else process.env.TMC_WEBSITE_CONTACTS_MODE=before;
+ }
+});

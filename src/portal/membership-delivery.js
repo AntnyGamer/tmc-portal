@@ -6,6 +6,7 @@ const {discardResponseBody}=require('../notifications/provider-response');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
 const SITE='68de9035-aaf3-48d0-93b5-844476b75552';
+const {independentContacts}=require('./newsletter-consent');
 const CONTACTS='https://www.wixapis.com/contacts/v4/contacts';
 const NEWSLETTER_FORM='https://www.wixapis.com/form-submission-service/v4/submissions';
 const NEWSLETTER_FORM_ID='95f40b82-2583-4126-878c-25cf28b7573a';
@@ -220,7 +221,7 @@ function startMembershipDelivery(pool,key){
   if(busy)return;
   busy=true;
   try{
-   await processMembershipDelivery(pool,{key,wixKey:process.env.WIX_CONTACT_SYNC_API_KEY,
+   await processMembershipDelivery(pool,{key,wixKey:independentContacts()?null:process.env.WIX_CONTACT_SYNC_API_KEY,
     deliver:emailAvailable()?sendEmail:null});
   }catch(error){console.error('Membership queue processing failed:',error.code||error.name);}
   finally{busy=false;}

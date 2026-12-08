@@ -1,0 +1,104 @@
+'use strict';
+
+const http = require('node:http');
+const { isPreview } = require('./deployment-env');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+
+const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|sortable\.js|index|draft|history|export|canvas|media-library|site-settings))$/;
+const writeEditor = /^\/(?:page|draft|discard|publish|restore|media-library|upload|site-settings)$/;
+const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/site\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4)))$/i;
+const base = '/api/website';
+const copiedHeaders = ['content-type', 'content-disposition', 'content-security-policy', 'x-frame-options','content-range','accept-ranges'];
+
+const previewSocket='/run/tmc-website-editor-preview/editor.sock';
+
+function requestOverSocket(target,{headers,method,signal,body}){
+ return new Promise((resolve,reject)=>{
+  const outgoing=http.request({socketPath:previewSocket,path:target.pathname+target.search,
+   headers,method,signal,agent:false},incoming=>{
+   const status=incoming.statusCode;
+   if(status<200||status>=300&&status<400){
+    incoming.resume();
+    reject(Error('Unexpected editor response'));
+    return;
+   }
+   const empty=method==='HEAD'||status===204;
+   if(empty)incoming.resume();
+   resolve(new Response(empty?null:Readable.toWeb(incoming),{status,headers:incoming.headers}));
+  });
+  outgoing.on('error',reject);
+  if(body instanceof Readable){
+   body.on('error',error=>outgoing.destroy(error));
+   body.on('aborted',()=>outgoing.destroy());
+   body.pipe(outgoing);
+  }else{
+   outgoing.end(body);
+  }
+ });
+}
+
+function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, env=process.env, request }){
+ const key=env.TMC_WEBSITE_EDITOR_KEY||'';
+ const preview=isPreview(env);
+ const enabled=key.length>=32&&(preview?env.TMC_WEBSITE_EDITOR_SOCKET_PATH===previewSocket:
+  !env.TMC_WEBSITE_EDITOR_SOCKET_PATH&&(!env.TMC_WEBSITE_EDITOR_PORT||env.TMC_WEBSITE_EDITOR_PORT==='4174'));
+ const forward=request??(preview?requestOverSocket:fetch);
+ const authorization=req=>({'Authorization':'Bearer '+key,'X-TMC-Actor':String(req.user.personId)});
+ const access=[session,requireMember,requireAdmin];
+ app.get('/website-management',...access,(_req,res)=>res.redirect(302,base+'/'));
+ app.get(base+'/status',...access,async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!enabled)return res.sendStatus(503);
+  try{
+   const upstream=await forward(new URL('http://127.0.0.1:4174/_manage/ready'),{
+    headers:authorization(req),redirect:'error',signal:AbortSignal.timeout(2000)});
+   await upstream.body?.cancel();
+   return res.sendStatus(upstream.status===204?204:503);
+  }catch{
+   return res.sendStatus(503);
+  }
+ });
+ app.use(base,...access,async(req,res,next)=>{
+  if(!enabled)return res.status(503).json({error:'Website Management is unavailable.'});
+  const read=req.method==='GET'||req.method==='HEAD', change=req.method==='POST';
+  const asset=read&&readAsset.test(req.path);
+  const upload=change&&req.path==='/upload';
+  if(!(asset||(read&&readEditor.test(req.path))||(change&&writeEditor.test(req.path))))return res.sendStatus(404);
+  if(req.get('sec-fetch-site')==='cross-site')return res.sendStatus(403);
+  if(change&&req.get('origin')!==req.protocol+'://'+req.get('host'))return res.sendStatus(403);
+  const length=Number(req.get('content-length'));
+  if(upload&&(!Number.isSafeInteger(length)||length<1||length>22*1024*1024))return res.status(413).json({error:'Choose a file under 22 MB.'});
+  const target=new URL('http://127.0.0.1:4174');
+  target.pathname=asset&&!req.path.startsWith('/assets/uploads/')?req.path.slice('/assets'.length):'/_manage'+req.path;
+  target.search=new URL(req.originalUrl,'http://localhost').search;
+  try{
+   const headers=authorization(req);
+   if(asset&&/^bytes=(?:\d+-\d*|-\d+)$/.test(req.get('range')||''))headers.Range=req.get('range');
+   if(upload){
+    headers['Content-Type']=req.get('content-type');
+    headers['Content-Length']=String(length);
+    const name=req.get('x-tmc-media-name');
+    if(name&&name.length<=600)headers['X-TMC-Media-Name']=name;
+   }else if(change)headers['Content-Type']='application/json';
+   const upstream=await forward(target,{headers,method:req.method,redirect:'error',signal:AbortSignal.timeout(upload?60_000:20_000),
+    body:upload?req:change?JSON.stringify(req.body):undefined,...(upload?{duplex:'half'}:{})});
+   res.status(upstream.status).set('Cache-Control','no-store');
+   for(const header of copiedHeaders){
+    const value=upstream.headers.get(header);
+    if(value)res.set(header,value);
+   }
+   if(!upstream.body)return res.end();
+   if(asset&&req.path==='/assets/site.css'){
+    const styles=await upstream.text();
+    return res.send(styles.replaceAll('"/fonts/','"'+base+'/assets/fonts/'));
+   }
+   await pipeline(Readable.fromWeb(upstream.body),res);
+  }catch(error){
+   if(res.headersSent)return next(error);
+   console.error('Website editor unavailable:',error.name);
+   res.status(503).json({error:'The website editor is unavailable. Try again in a moment.'});
+  }
+ });
+}
+module.exports={registerWebsiteManagement};
