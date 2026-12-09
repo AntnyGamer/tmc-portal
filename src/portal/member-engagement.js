@@ -90,8 +90,11 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
  app.post('/api/hub/polls/:id/close', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
   await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[poll]} = await db.query('UPDATE hub_polls SET closed_at=COALESCE(closed_at,NOW()) WHERE id=$1 RETURNING question',[id]);
-   if (!poll) throw problem('Poll not available.',404);
+   const {rows:[poll]} = await db.query('UPDATE hub_polls SET closed_at=NOW() WHERE id=$1 AND closed_at IS NULL AND (closes_at IS NULL OR closes_at>NOW()) RETURNING question',[id]);
+   if (!poll) {
+    if (!(await db.query('SELECT 1 FROM hub_polls WHERE id=$1',[id])).rowCount) throw problem('Poll not available.',404);
+    return;
+   }
    await recordActivity(db,actor,'poll_closed',poll.question);
   },'engagement');
   res.json({ok:true});
@@ -121,8 +124,11 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
   const id = requiredId(req.params.id,safeId);
   const status = choice(req.body?.status,['submitted','reviewing','planned','closed'],'moderation status');
   await transaction(pool,req.user,async (db,actor) => {
-   const {rowCount} = await db.query('UPDATE hub_suggestions SET status=$2 WHERE id=$1',[id,status]);
-   if (!rowCount) throw problem('Message not found.',404);
+   const {rowCount} = await db.query('UPDATE hub_suggestions SET status=$2 WHERE id=$1 AND status<>$2',[id,status]);
+   if (!rowCount) {
+    if (!(await db.query('SELECT 1 FROM hub_suggestions WHERE id=$1',[id])).rowCount) throw problem('Message not found.',404);
+    return;
+   }
    await recordActivity(db,actor,'suggestion_reviewed','Member feedback',status);
   },'engagement');
   res.json({ok:true});
