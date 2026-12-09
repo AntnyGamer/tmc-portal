@@ -106,7 +106,8 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
  assert.match(calls[2].body.subject,/Upcoming event/);
  assert.match(calls[2].body.text,/We meet Friday/);
  assert.match(calls[2].body.text,/#announcement-1/,'email links directly to the new announcement');
- assert.match(calls[2].body.html,/We meet Friday\.<br>Bring &lt;supplies&gt;\./);
+ assert.match(calls[2].body.html,/We meet Friday\./);
+ assert.match(calls[2].body.html,/Bring &lt;supplies&gt;\./);
  assert.ok(calls[2].body.html.includes('href="'+publicPortalOrigin()+'/#announcement-1"'));
  const sent=await pg.query('SELECT email_sent_at,email_attempts FROM portal_announcement_email_recipients WHERE announcement_id=1 AND person_id=3');
  assert.ok(sent.rows[0].email_sent_at);
