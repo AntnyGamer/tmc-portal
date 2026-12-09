@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
+const socialLinks=require('./social-links');
 const {discardResponseBody}=require('../notifications/provider-response');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
@@ -155,7 +156,7 @@ function applicationEmail(item,key,origin){
   }
   case 'onboarding': {
    const paragraphs=['Welcome to The Moral Coalition! We are a Christian-based organization working to promote faith, fidelity, responsibility and moral renewal in our communities. We are glad to have you involved.','Start by completing your onboarding checklist and reviewing the member rules. Explore upcoming events, volunteer opportunities, member offers and announcements in the portal.','Stay connected with other members by joining our Discord server or WhatsApp community.','For quick access on your phone, open the portal and use Add to Home Screen in your browser or portal settings.'];
-   const links=[{label:'Join Discord',url:'https://www.discord.com/invite/bQ99756CaE'},{label:'Join WhatsApp',url:'https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2'}];
+   const links=socialLinks.filter(([name])=>name==='Discord'||name==='WhatsApp').map(([name,url])=>({label:'Join '+name,url}));
    const link=origin+'/getting-started',help='Need help accessing your account? Contact themoralcoalition@gmail.com.';
    return {subject:'Getting started with The Moral Coalition',text:[...paragraphs,'Get started: '+link,...links.map(({label,url})=>label+': '+url),help].join('\n\n'),
     html:renderEmail({title:'Getting started',paragraphs,action:{label:'Get started',url:link},links,footer:[help]})};
