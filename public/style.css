@@ -715,9 +715,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-toolbar{gap:9px}
  .hub-roster-search-group{flex-basis:100%;gap:9px;flex-wrap:wrap}
  .hub-roster-search{max-width:none;flex:1 1 100%}
- .hub-roster-search-group>.resources-toolbar{display:flex;flex:1 1 auto;justify-content:flex-start}
- .hub-roster-search-group>.resources-toolbar{flex-basis:100%}
- .hub-roster-search-group>[data-roster-count]{margin-inline-start:0}
+ .hub-roster-search-group>.resources-toolbar{display:flex;flex:1 1 100%;justify-content:flex-start}
  .hub-roster-email{flex-wrap:wrap}
  .hub-roster-email select{max-width:100%;flex:1 1 150px}
  .hub-roster-applicant{align-items:flex-start;flex-direction:column}
