@@ -130,15 +130,19 @@ function applicationEmail(item,key,origin){
  switch(item.kind){
   case 'verify': {
    const link=origin+CONFIRM+'#'+verificationToken(key,item.id,item.verify_expires_at);
-   const intro='Thank you for your interest in The Moral Coalition!\n\nConfirm your email address so our leadership team can review your membership application.\n\nThis link expires in 24 hours.';
+   const intro='Thank you for your interest in The Moral Coalition!\n\nConfirm your email address so our leadership team can review your membership application.';
+   const expiry='This link expires in 24 hours.';
    const note='If you did not apply, you can ignore this message.';
-   return {subject:'Verify your TMC membership application',text:intro+'\n\n'+link+'\n\n'+note,
-    html:renderEmail({title:'Verify your membership application',paragraphs:[...intro.split('\n\n').slice(0,-1),{bold:'This link expires in 24 hours.'}],action:{label:'Confirm my email',url:link},footer:[note]})};
+   return {subject:'Verify your TMC membership application',text:[intro,expiry,link,note].join('\n\n'),
+    html:renderEmail({title:'Verify your membership application',paragraphs:[...intro.split('\n\n'),{bold:expiry}],action:{label:'Confirm my email',url:link},footer:[note]})};
   }
   case 'acknowledge': {
-   const message='Thank you for applying to The Moral Coalition!\n\nYour email is verified and your application is ready for leadership review. No further action is needed right now.\n\nIf approved, we’ll email your activation instructions. Please check your inbox and spam folder.\n\nQuestions? Contact themoralcoalition@gmail.com.';
-   return {subject:'TMC membership application received',text:message,
-    html:renderEmail({title:'Application received',paragraphs:message.split('\n\n').map((p,i)=>i===1?{bold:'Your email is verified',rest:p.slice('Your email is verified'.length)}:p)})};
+   const greeting='Thank you for applying to The Moral Coalition!';
+   const status={bold:'Your email is verified',rest:' and your application is ready for leadership review. No further action is needed right now.'};
+   const next='If approved, we’ll email your activation instructions. Please check your inbox and spam folder.';
+   const help='Questions? Contact themoralcoalition@gmail.com.';
+   return {subject:'TMC membership application received',text:[greeting,status.bold+status.rest,next,help].join('\n\n'),
+    html:renderEmail({title:'Application received',paragraphs:[greeting,status,next,help]})};
   }
   case 'activate': {
    const code=item.manualCode??activationCode(key,item.id);
