@@ -176,7 +176,11 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(followUp.sent_at,null);
  await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.ok(mails[4].html.includes('href="'+mails[4].text.split('\n\n')[1]+'"'));
+ const {publicPortalOrigin}=require('../src/notifications/email-delivery');
+ for(const url of [publicPortalOrigin()+'/getting-started',...require('../src/portal/social-links').filter(([name])=>name==='Discord'||name==='WhatsApp').map(([,url])=>url)]){
+  assert.ok(mails[4].text.includes(url));
+  assert.ok(mails[4].html.includes('href="'+url.replace(/&/g,'&amp;')+'"'));
+ }
  crmCalls.length=0;
  await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
  assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
