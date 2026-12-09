@@ -105,7 +105,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
  const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
  assert.ok(mails[1].text.includes('#'+token));
- assert.ok(mails[1].html.includes('href="'+mails[1].text.split('\n\n')[1]+'"'));
+ assert.ok(mails[1].html.includes('href="'+mails[1].text.match(/https:\/\/[^\s]+/)[0]+'"'));
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  const dismiss={id:application.id,body:{decision:'dismiss'},user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
