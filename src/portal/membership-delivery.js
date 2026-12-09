@@ -133,12 +133,12 @@ function applicationEmail(item,key,origin){
    const intro='Thank you for your interest in The Moral Coalition!\n\nConfirm your email address so our leadership team can review your membership application.\n\nThis link expires in 24 hours.';
    const note='If you did not apply, you can ignore this message.';
    return {subject:'Verify your TMC membership application',text:intro+'\n\n'+link+'\n\n'+note,
-    html:renderEmail({title:'Verify your membership application',paragraphs:intro.split('\n\n'),action:{label:'Confirm my email',url:link},footer:[note]})};
+    html:renderEmail({title:'Verify your membership application',paragraphs:[...intro.split('\n\n').slice(0,-1),{bold:'This link expires in 24 hours.'}],action:{label:'Confirm my email',url:link},footer:[note]})};
   }
   case 'acknowledge': {
    const message='Thank you for applying to The Moral Coalition!\n\nYour email is verified and your application is ready for leadership review. No further action is needed right now.\n\nIf approved, we’ll email your activation instructions. Please check your inbox and spam folder.\n\nQuestions? Contact themoralcoalition@gmail.com.';
    return {subject:'TMC membership application received',text:message,
-    html:renderEmail({title:'Application received',paragraphs:message.split('\n\n')})};
+    html:renderEmail({title:'Application received',paragraphs:message.split('\n\n').map((p,i)=>i===1?{bold:'Your email is verified',rest:p.slice('Your email is verified'.length)}:p)})};
   }
   case 'activate': {
    const code=item.manualCode??activationCode(key,item.id);
@@ -152,7 +152,7 @@ function applicationEmail(item,key,origin){
    return {subject:'Your TMC Portal activation code',
     text:'Your one-time activation code:\n'+code+'\n\n'+message+'\n\nOpen '+origin+'/\n'+steps.join(' ')+' '+expiry+'\n\n'+security+'\n\n'+help,
     html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
-     action:{label:'Activate your account',url:origin+'/'},footer:[expiry,security,help]})};
+     action:{label:'Activate your account',url:origin+'/'},footer:[{bold:expiry},security,help]})};
   }
   case 'onboarding': {
    const paragraphs=['Welcome to The Moral Coalition! We promote Christian values, faith, fidelity and moral renewal.','Here are a few ways to get involved:'];
@@ -160,7 +160,7 @@ function applicationEmail(item,key,origin){
    const links=socialLinks.filter(([name])=>name==='Discord'||name==='WhatsApp').map(([name,url])=>({label:'Join '+name,url}));
    const link=origin+'/getting-started',help='Need help accessing your account? Contact themoralcoalition@gmail.com.';
    return {subject:'Getting started with The Moral Coalition',text:[...paragraphs,...steps.map(step=>'• '+step),'Get started: '+link,...links.map(({label,url})=>label+': '+url),help].join('\n\n'),
-    html:renderEmail({title:'Getting started',paragraphs,steps,action:{label:'Get started',url:link},links,footer:[help]})};
+    html:renderEmail({title:'Getting started',paragraphs:[paragraphs[0],{bold:paragraphs[1]}],steps,action:{label:'Get started',url:link},links,footer:[help]})};
   }
  }
 }
