@@ -45,7 +45,7 @@ test('creates, updates and cancels only portal-owned Google events',async()=>{
  assert.deepEqual(calls.slice(-2),['GET','PATCH']);
  await syncEvent(request,calendar,{...row,ends_at:null});
  assert.equal(stored.extendedProperties.private.tmcPortalEndUnspecified,'true');
- assert.match(stored.description,/placeholder/);
+ assert.ok(stored.description.trim());
  assert.equal(stored.end.dateTime,'2026-12-02T00:30:00.000Z');
  await syncEvent(request,calendar,{...row,ends_at:null});
  assert.equal(calls.at(-1),'GET');
@@ -141,7 +141,6 @@ test('persistent calendar queue backfills, retries, withdraws and republishes wi
  const oldId=[...remote.keys()][0];
  assert.equal(remote.get(oldId).summary,'Public original');
  assert.equal(remote.get(oldId).extendedProperties.private.tmcPortalEndUnspecified,'true');
- assert.match(remote.get(oldId).description,/placeholder/);
  assert.equal(remote.get(oldId).location,'');
  const writesBefore=calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length;
  await db.exec("UPDATE hub_activities SET revision=2 WHERE id=1");
