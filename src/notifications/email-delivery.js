@@ -55,8 +55,8 @@ async function sendPendingEmails(pool){
  processing=true;
  try{
   let origin;
-  const taskFooter='Manage or disable these emails in your portal account menu.';
-  const announcementFooter='Change announcement emails in Settings > Email alerts.';
+  const taskFooter='Open the portal to review the latest task details and take any necessary action. Manage or disable these emails in your portal account menu.';
+  const announcementFooter='Open the portal to view this announcement and other updates from The Moral Coalition. Change announcement emails in Settings > Email alerts.';
   // Claim rows atomically. Multiple app instances cannot send the same job concurrently.
   for(let i=0;i<20;i++){
    const {rows:[item]}=await pool.query(`WITH next AS (
