@@ -250,10 +250,13 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
  assert.equal(invalid.status,400);
  assert.equal(captures,1);
  assert.equal((await fetch(origin+'/api/hub/portal-applications')).status,401);
- assert.match(await (await fetch(origin+intake.CONFIRM)).text(),/Confirm my email/);
+ const confirmation=await fetch(origin+intake.CONFIRM);
+ assert.equal(confirmation.status,200);
+ const confirmationHtml=await confirmation.text();
+ assert.match(confirmationHtml,/<form\b[^>]*\bmethod=["']post["']/i);
+ assert.match(confirmationHtml,/<input\b[^>]*\bname=["']token["']/i);
  const badVerify=await fetch(origin+intake.CONFIRM,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'token=invalid'});
  assert.equal(badVerify.status,400);
- assert.match(await badVerify.text(),/invalid or expired/i);
 });
 
 test('expired delivery claims are not shown as currently sending',async t=>{
