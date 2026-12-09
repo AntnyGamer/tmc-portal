@@ -2,7 +2,7 @@
 const HTML_ESCAPES=Object.freeze({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'});
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,c=>HTML_ESCAPES[c]);
 const lines=value=>escapeHtml(value).replace(/\r\n?|\n/g,'<br>');
-const paragraph=value=>'<p style="margin:0 0 16px">'+lines(value)+'</p>';
+const paragraph=value=>'<p style="margin:0 0 16px">'+(typeof value==='string'?lines(value):'<strong>'+lines(value.bold)+'</strong>'+lines(value.rest??''))+'</p>';
 const LOGO='https://static.wixstatic.com/media/341bf8_5da41766a9864e7c8802bc6522c5ac0f~mv2.png';
 
 function renderEmail({title,paragraphs=[],details=[],code,steps=[],action,links=[],footer=[]}){
