@@ -640,7 +640,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-search-group>.resources-toolbar{align-self:center;align-items:center;margin:0}
 .hub-roster-search-group>[data-roster-count]{align-self:center;line-height:1.4}
 .hub-roster-search-group>.resources-toolbar select{min-height:44px}
-.hub-roster-toolbar>[data-hub=roster-add]{margin-inline-start:auto}
+.hub-roster-search-group>[data-hub=roster-add]{margin-inline-start:auto}
 .hub-roster-toolbar p{margin:0;font-size:13px;flex:none;white-space:nowrap}
 .hub-roster-search{display:flex;align-items:center;position:relative;flex:1 1 230px;max-width:420px;min-width:0}
 .hub-roster-search>svg{position:absolute;inset-inline-start:12px;color:var(--portal-muted);pointer-events:none}
@@ -716,7 +716,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-roster-search-group{flex-basis:100%;gap:9px;flex-wrap:wrap}
  .hub-roster-search{max-width:none;flex:1 1 100%}
  .hub-roster-search-group>.resources-toolbar{display:flex;flex:1 1 auto;justify-content:flex-start}
- .hub-roster-search-group>[data-roster-count]{margin-inline-start:auto}
+ .hub-roster-search-group>.resources-toolbar{flex-basis:100%}
+ .hub-roster-search-group>[data-roster-count]{margin-inline-start:0}
  .hub-roster-email{flex-wrap:wrap}
  .hub-roster-email select{max-width:100%;flex:1 1 150px}
  .hub-roster-applicant{align-items:flex-start;flex-direction:column}
@@ -1272,3 +1273,6 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 /* Icon-only dismissal controls retain their hit area without a visible box. */
 button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner),button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):is(:hover,:focus-visible){border-color:transparent;background:transparent;box-shadow:none}
 button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):hover{color:var(--portal-accent,var(--control-text))}
+
+/* Programmatic page-heading focus remains available to assistive technology. */
+#portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
