@@ -5364,7 +5364,7 @@ test('person email refresh ignores stale polling responses and refreshes eligibi
 
 test('roster applicant dropdown exposes verification but not acknowledgement emails',async t=>{
  const applicationId='11111111-1111-4111-8111-111111111111';
- let resent=null,confirmation='';
+ let resent=null,dismissed=null,confirmation='';
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/roster')return json({items:[],applicants:[{
    applicationId,name:'Waiting Applicant',email:'waiting@example.invalid',status:'unverified',
@@ -5374,6 +5374,7 @@ test('roster applicant dropdown exposes verification but not acknowledgement ema
    options:[{kind:'acknowledge',label:'Application received',sent:false,disabled:false}]
   }]});
   if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+applicationId){dismissed=JSON.parse(options.body);return json({ok:true});}
   return undefined;
  },{withHub:true});
  p.w.confirm=message=>{confirmation=message;return true;};
@@ -5392,6 +5393,11 @@ test('roster applicant dropdown exposes verification but not acknowledgement ema
  search.value='verified@example.invalid';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]').hidden,true);
  assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]').hidden,false);
+ assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]').querySelector('[data-hub="application-dismiss"]'),null);
+ search.value='';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ content.querySelector('[data-hub="application-dismiss"]').click();await turn();await turn();
+ assert.deepEqual(dismissed,{decision:'dismiss'});
+ assert.equal(content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]'),null);
 });
 
 test('member roster is accessible to membership managers and search filters visible names',async t=>{

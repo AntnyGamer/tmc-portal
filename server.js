@@ -816,7 +816,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
      AND (d.kind='onboarding' OR (d.kind='activate' AND p.password_hash IS NULL))))
   LEFT JOIN LATERAL (SELECT sent_at FROM membership_delivery_history
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
-  WHERE a.status IN ('unverified','approved')${applicationFilter}
+  WHERE (a.status='approved' OR (a.status='unverified' AND a.dismissed_at IS NULL))${applicationFilter}
   ORDER BY a.submitted_at DESC,a.id,d.kind`,personId?[personId]:[]);
  const emailOptions=new Map(),applicantOptions=new Map(),appGenerations=new Map();
  const now=Date.now();

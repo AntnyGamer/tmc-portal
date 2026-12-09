@@ -656,7 +656,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-email button{min-height:38px;white-space:nowrap}
 .hub-roster-applicants{margin-top:16px}
 .hub-roster-applicants>.archive-list{display:grid;gap:8px;margin-bottom:16px}
-.hub-roster-applicant{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-surface)}
+.hub-roster-applicant{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-surface)}
+.hub-roster-applicant:has(>.hub-application-dismiss){padding-inline-end:44px}
 .hub-roster-applicant-identity,.hub-application-person-identity,.hub-roster-identity{display:flex;align-items:center;gap:12px;min-width:0}
 .hub-roster-applicant-identity{flex:1 1 210px}
 .hub-roster-applicant-copy{display:grid;gap:3px;min-width:0}
