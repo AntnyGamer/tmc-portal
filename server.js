@@ -1562,7 +1562,7 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  try{
   if(!simulated){
    const link=publicPortalOrigin()+'/email/verify?token='+token;
-   const intro='Confirm your email to receive your selected portal updates:';
+   const intro='Confirm your email address to receive your selected portal updates. You can manage which notifications you receive at any time in Settings > Email alerts. Use the link below to finish verification.';
    const note='This request expires in 24 hours. If you did not request it, ignore this message.';
    await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
     text:intro+'\n'+link+'\n\n'+note,
