@@ -130,15 +130,15 @@ function applicationEmail(item,key,origin){
  switch(item.kind){
   case 'verify': {
    const link=origin+CONFIRM+'#'+verificationToken(key,item.id,item.verify_expires_at);
-   const intro='Thank you for your interest in The Moral Coalition. Confirm your email address to submit your TMC membership application for review by our leadership team. Your application will not be reviewed until you complete this step. This link expires in 24 hours.';
+   const intro='Thank you for your interest in The Moral Coalition!\n\nConfirm your email address so our leadership team can review your membership application.\n\nThis link expires in 24 hours.';
    const note='If you did not apply, you can ignore this message.';
    return {subject:'Verify your TMC membership application',text:intro+'\n\n'+link+'\n\n'+note,
-    html:renderEmail({title:'Verify your membership application',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]})};
+    html:renderEmail({title:'Verify your membership application',paragraphs:intro.split('\n\n'),action:{label:'Confirm my email',url:link},footer:[note]})};
   }
   case 'acknowledge': {
-   const message='Thank you for applying to The Moral Coalition. Your email is verified and your TMC application is ready for review by our leadership team. No further action is needed at this time. If approved, we’ll email instructions to activate your TMC Portal account. Please keep an eye on your inbox and spam folder. If you have questions, contact themoralcoalition@gmail.com.';
+   const message='Thank you for applying to The Moral Coalition!\n\nYour email is verified and your application is ready for leadership review. No further action is needed right now.\n\nIf approved, we’ll email your activation instructions. Please check your inbox and spam folder.\n\nQuestions? Contact themoralcoalition@gmail.com.';
    return {subject:'TMC membership application received',text:message,
-    html:renderEmail({title:'Application received',paragraphs:[message]})};
+    html:renderEmail({title:'Application received',paragraphs:message.split('\n\n')})};
   }
   case 'activate': {
    const code=item.manualCode??activationCode(key,item.id);
@@ -155,11 +155,12 @@ function applicationEmail(item,key,origin){
      action:{label:'Activate your account',url:origin+'/'},footer:[expiry,security,help]})};
   }
   case 'onboarding': {
-   const paragraphs=['Welcome to The Moral Coalition! We are a Christian-based organization working to promote faith, fidelity, responsibility and moral renewal in our communities. We are glad to have you involved.','Start by completing your onboarding checklist and reviewing the member rules. Explore upcoming events, volunteer opportunities, member offers and announcements in the portal.','Stay connected with other members by joining our Discord server or WhatsApp community.','For quick access on your phone, open the portal and use Add to Home Screen in your browser or portal settings.'];
+   const paragraphs=['Welcome to The Moral Coalition! We promote Christian values, faith, fidelity and moral renewal.','Here are a few ways to get involved:'];
+   const steps=['Complete your onboarding checklist and review the member rules.','Explore events, volunteer opportunities, member offers and announcements.','Add the portal to your Home Screen for quick access.','Connect with other members on Discord or WhatsApp.'];
    const links=socialLinks.filter(([name])=>name==='Discord'||name==='WhatsApp').map(([name,url])=>({label:'Join '+name,url}));
    const link=origin+'/getting-started',help='Need help accessing your account? Contact themoralcoalition@gmail.com.';
-   return {subject:'Getting started with The Moral Coalition',text:[...paragraphs,'Get started: '+link,...links.map(({label,url})=>label+': '+url),help].join('\n\n'),
-    html:renderEmail({title:'Getting started',paragraphs,action:{label:'Get started',url:link},links,footer:[help]})};
+   return {subject:'Getting started with The Moral Coalition',text:[...paragraphs,...steps.map(step=>'• '+step),'Get started: '+link,...links.map(({label,url})=>label+': '+url),help].join('\n\n'),
+    html:renderEmail({title:'Getting started',paragraphs,steps,action:{label:'Get started',url:link},links,footer:[help]})};
   }
  }
 }
