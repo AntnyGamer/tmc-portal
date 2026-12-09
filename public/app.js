@@ -1328,7 +1328,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  $('passwordOptional').textContent='(optional)';$('personPassword').required=false;
  $('personPasswordHelp').textContent=p?'Leave blank to keep the current password. Change it only if a reset is needed; this signs the person out.':'Leave blank so the person can create their own password using an activation code.';
  $('personAdmin').checked=Boolean(p?.is_admin);
- $('personPortalType').value=p?.portal_type||state.gateType||'leadership';
+ $('personPortalType').value=p?.portal_type||(p?(state.gateType||'leadership'):'other');
  $('personOtherLabel').value=p?.other_label||'member';
  $('personParticipationMode').value=p?.participation_mode||'';
  $('leadershipRoleFields').open=false;

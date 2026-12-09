@@ -699,8 +699,7 @@ test('Other account labels appear only in Other edit form and survive saving',as
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},{id:'2',name:'Helper',portal_type:'other',other_label:'volunteer',roles:[]}],tasks:[],ranks:['President']});
  });
  p.activate();p.client.openPerson();
- assert.equal(p.$('otherLabelFields').classList.contains('hidden'),true);
- p.$('personPortalType').value='other';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('personPortalType').value,'other');
  assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
  p.$('personFirstName').value='New';p.$('personLastName').value='helper';p.$('personOtherLabel').value='volunteer';
