@@ -1562,11 +1562,11 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  try{
   if(!simulated){
    const link=publicPortalOrigin()+'/email/verify?token='+token;
-   const intro='Confirm your email address to receive your selected portal updates. You can manage which notifications you receive at any time in Settings > Email alerts. Use the link below to finish verification.';
+   const intro='Confirm your email address to receive your selected portal updates.\n\nYou can manage which notifications you receive at any time in Settings > Email alerts.';
    const note='This request expires in 24 hours. If you did not request it, ignore this message.';
    await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
     text:intro+'\n'+link+'\n\n'+note,
-    html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
+    html:renderEmail({title:'Confirm your email',paragraphs:intro.split('\n\n'),action:{label:'Confirm my email',url:link},footer:[note]}),
     idempotencyKey:'tmc-verify-'+hash});
   }
  }
