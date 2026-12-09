@@ -23,14 +23,14 @@ async function recordPortalVisit(pool,personId){
    OR (email_inactivity_enabled AND (portal_last_visit_at IS NULL OR portal_last_visit_at<=NOW()-INTERVAL '1 minute')))`,[personId]);
 }
 async function sendReminderEmail(item,idempotencyKey){
- const message='It has been a while since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.';
+ const message='It has been a while since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.\n\nYou can also review your assignments, explore available opportunities, and reconnect with other members through the Socials page.';
  const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
    const origin=publicPortalOrigin();
    const portal=origin+'/';
    const greeting='Hi '+item.name+',';
     await sendEmail({to:item.email_address,subject:'A reminder from The Moral Coalition',
      text:[greeting,message,'Open the TMC Portal: '+portal,help,'-The Moral Coalition'].join('\n\n'),
-     html:renderEmail({title:'A reminder from The Moral Coalition',paragraphs:[greeting,message],action:{label:'Open TMC Portal',url:portal},footer:[help,'-The Moral Coalition']}),
+     html:renderEmail({title:'A reminder from The Moral Coalition',paragraphs:[greeting,...message.split('\n\n')],action:{label:'Open TMC Portal',url:portal},footer:[help,'-The Moral Coalition']}),
      idempotencyKey});
 }
 let processing=false;

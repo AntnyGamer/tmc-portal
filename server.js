@@ -533,7 +533,7 @@ const releaseInfo=(()=>{
  return {version,builtAt};
 })();
 app.get('/health',(req,res)=>res.json({ok:true}));
-const socialLinks=Object.freeze([["Website","https://www.themoralcoalition.org","The Moral Coalition"],["Discord","https://www.discord.com/invite/bQ99756CaE","Join our server"],["WhatsApp","https://chat.whatsapp.com/H9Igoy6KmlAADMaSZzxLV0?s=cl&p=a&iam=2","Join our community"],["Facebook Group","https://www.facebook.com/groups/985514493914453","Join our group"],["Facebook Page","https://www.facebook.com/TheMoralCoalition","The Moral Coalition"],["Instagram","https://www.instagram.com/the.moral.coalition/","@the.moral.coalition"],["TikTok","https://www.tiktok.com/@the.moral.coalition","@the.moral.coalition"],["YouTube","https://www.youtube.com/channel/UCLc_Ry_0PHq-mpth6_ImGog","The Moral Coalition"],["X / Twitter","https://www.x.com/MoralCoalition","@MoralCoalition"],["Reddit","https://www.reddit.com/user/TheMoralCoalition","u/TheMoralCoalition"]]);
+const socialLinks=require('./src/portal/social-links');
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 const serverMetrics=createServerMetrics();
 const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
@@ -1562,11 +1562,11 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
  try{
   if(!simulated){
    const link=publicPortalOrigin()+'/email/verify?token='+token;
-   const intro='Confirm your email to receive your selected portal updates:';
+   const intro='Confirm your email address to receive your selected portal updates.\n\nYou can manage which notifications you receive at any time in Settings > Email alerts.';
    const note='This request expires in 24 hours. If you did not request it, ignore this message.';
    await sendEmail({to:address,subject:'Confirm your TMC Portal email alerts',
     text:intro+'\n'+link+'\n\n'+note,
-    html:renderEmail({title:'Confirm your email',paragraphs:[intro],action:{label:'Confirm my email',url:link},footer:[note]}),
+    html:renderEmail({title:'Confirm your email',paragraphs:intro.split('\n\n'),action:{label:'Confirm my email',url:link},footer:[note]}),
     idempotencyKey:'tmc-verify-'+hash});
   }
  }

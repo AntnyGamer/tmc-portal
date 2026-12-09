@@ -105,7 +105,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[currentApplication]}=await db.query('SELECT * FROM membership_applications WHERE id=$1',[application.id]);
  const token=intake.verificationToken(KEY,application.id,currentApplication.verify_expires_at);
  assert.ok(mails[1].text.includes('#'+token));
- assert.ok(mails[1].html.includes('href="'+mails[1].text.split('\n\n')[1]+'"'));
+ assert.ok(mails[1].html.includes('href="'+mails[1].text.match(/https:\/\/[^\s]+/)[0]+'"'));
  assert.equal(await intake.verifyApplication(pool,KEY,token.slice(0,-1)+(token.endsWith('a')?'b':'a')),false);
  const dismiss={id:application.id,body:{decision:'dismiss'},user:{personId:99},key:KEY,
   adminWrite:async(user,work)=>db.transaction(work),recordActivity:async()=>{}};
@@ -176,7 +176,11 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  assert.equal(followUp.sent_at,null);
  await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
- assert.ok(mails[4].html.includes('href="'+mails[4].text.split('\n\n')[1]+'"'));
+ const {publicPortalOrigin}=require('../src/notifications/email-delivery');
+ for(const url of [publicPortalOrigin()+'/getting-started',...require('../src/portal/social-links').filter(([name])=>name==='Discord'||name==='WhatsApp').map(([,url])=>url)]){
+  assert.ok(mails[4].text.includes(url));
+  assert.ok(mails[4].html.includes('href="'+url.replace(/&/g,'&amp;')+'"'));
+ }
  crmCalls.length=0;
  await processMembershipDelivery(pool,{key:KEY,wixKey:'contacts',request,deliver:null});
  assert.ok(crmCalls.some(([method,url,body])=>method==='POST'&&url.endsWith('/labels')&&body.labelKeys.includes('custom.tmc-member-mM2sS')));
