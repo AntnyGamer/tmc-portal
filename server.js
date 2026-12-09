@@ -82,7 +82,7 @@ const applicationJson=express.json({limit:'32kb'});
 const websiteJson=express.json({limit:'512kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
- /^\/api\/website\/(?:page|draft|discard|publish|restore|media-library|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
+ /^\/api\/website\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
 const publicRoot=path.join(__dirname,'public');
@@ -816,7 +816,7 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
      AND (d.kind='onboarding' OR (d.kind='activate' AND p.password_hash IS NULL))))
   LEFT JOIN LATERAL (SELECT sent_at FROM membership_delivery_history
    WHERE application_id=a.id AND kind=d.kind ORDER BY sent_at DESC,id DESC LIMIT 1) h ON TRUE
-  WHERE a.status IN ('unverified','approved')${applicationFilter}
+  WHERE (a.status='approved' OR (a.status='unverified' AND a.dismissed_at IS NULL))${applicationFilter}
   ORDER BY a.submitted_at DESC,a.id,d.kind`,personId?[personId]:[]);
  const emailOptions=new Map(),applicantOptions=new Map(),appGenerations=new Map();
  const now=Date.now();

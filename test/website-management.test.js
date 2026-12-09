@@ -78,6 +78,22 @@ test('management routes reuse administrator authorization and the production ser
    assert.equal(new URL(calls.at(-1)[0]).pathname,asset);
   }
   assert.equal((await fetch(origin+'/api/website/assets/crops/example.js',{headers})).status,404);
+  for (const route of ['components.js','templates','form-inbox','section-source','assets/blocks.js','assets/uploads/'+'b'.repeat(64)+'.woff2']) {
+   const path=origin+'/api/website/'+route;
+   assert.equal((await fetch(path)).status,401);
+   assert.equal((await fetch(path,{headers:{'x-test-role':'member'}})).status,403);
+   assert.equal((await fetch(path,{headers})).status,200);
+   if(route.startsWith('assets/uploads/'))assert.match(calls.at(-1)[0],/\/_manage\/assets\/uploads\//);
+  }
+  for (const route of ['templates','media-batch','crop']) {
+   const body={sample:'fixture'};
+   const submit=(role,Origin)=>fetch(origin+'/api/website/'+route,{method:'POST',
+    headers:{Origin,'Content-Type':'application/json','x-test-role':role},body:JSON.stringify(body)});
+   assert.equal((await submit('member',origin)).status,403);
+   assert.equal((await submit('admin','https://elsewhere.example')).status,403);
+   assert.equal((await submit('admin',origin)).status,200);
+   assert.deepEqual(JSON.parse(calls.at(-1)[1].body),body);
+  }
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 

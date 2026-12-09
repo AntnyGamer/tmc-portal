@@ -1276,7 +1276,7 @@
    const submitted=item.submitted_at?'<span>Applied '+esc(dateString(item.submitted_at))+'</span>':'';
    return '<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'" data-roster-applicant-email="'+esc(item.email||'')+'">'+
     '<div class="hub-roster-applicant-identity">'+avatarBadge(item.name)+'<div class="hub-roster-applicant-copy"><strong>'+esc(item.name)+'</strong><span class="hub-roster-applicant-email">'+esc(item.email)+'</span><div class="hub-roster-applicant-meta"><span class="'+badgeClass+'">'+esc(statusLabel)+'</span>'+submitted+'</div></div></div>'+
-    rosterEmailControl('Email options for applicant '+item.name,item.applicationId,item.options)+'</div>';
+    rosterEmailControl('Email options for applicant '+item.name,item.applicationId,item.options)+(unverified?button('application-dismiss','Dismiss unverified application',item.applicationId,'','hub-application-dismiss','remove'):'')+'</div>';
   };
   const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') '+disclosureArrow+'</summary><div class="archive-list">'+applicants.map(applicantRow).join('')+'</div></details>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div>'+
@@ -1615,15 +1615,18 @@
    if(fresh(token,version)&&state.admin)await reopenWithStatus(token,version,['roster'],resend?.simulated?'Email queued (simulated in preview).':'Email queued for delivery.',5000,()=>state.admin);
    return;
   }
-  if(code==='application-dismiss'&&state.admin&&view==='applications'){
-   const item=data?.unverified?.find(x=>x.id===id);
+  if(code==='application-dismiss'&&state.admin&&['applications','roster'].includes(view)){
+   const rosterView=view==='roster';
+   const item=rosterView?data?.applicants?.find(x=>same(x.applicationId,id)&&x.status==='unverified'):data?.unverified?.find(x=>x.id===id);
    if(!item||!window.confirm('Dismiss this application from the list? The applicant can still verify their email.'))return;
    const token=revision,version=sessionVersion;
    await request('portal-applications/'+id,'POST',{decision:'dismiss'});
    if(fresh(token,version)&&state.admin){
-    data={...data,unverified:data.unverified.filter(x=>x.id!==id)};
+    if(rosterView)data={...data,applicants:data.applicants.filter(x=>!same(x.applicationId,id))};
+    else data={...data,unverified:data.unverified.filter(x=>x.id!==id)};
     renderView();
-    content.querySelector('.hub-application-waiting').open=true;
+    const list=content.querySelector(rosterView?'.hub-roster-applicants':'.hub-application-waiting');
+    if(list)list.open=true;
    }
    return;
   }
