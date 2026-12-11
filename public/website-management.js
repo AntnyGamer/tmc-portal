@@ -42,11 +42,11 @@ function emptyState(text){
  message.className='portal-empty-state';
  return message;
 }
-function emptyRow(target,text,empty=true){
+function emptyRow(target,text){
  const cell=target.insertRow().insertCell();
  cell.colSpan=target.closest('table').tHead.rows[0].cells.length;
  cell.className='muted';
- if(empty)cell.append(emptyState(text));else cell.textContent=text;
+ cell.textContent=text;
 }
 const jsonRequest=(url,body)=>api(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
 const request=(path,body)=>jsonRequest(base+path,body);
@@ -506,7 +506,7 @@ function renderRedirects(){
  }
  list.closest('.website-table-wrap').hidden=!matching.length;
  $('redirect-empty').hidden=Boolean(matching.length);
- if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.',false);
+ if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.');
 }
 function resetRedirect(){
  $('redirect-editor').open=false;
@@ -659,7 +659,7 @@ $('scan-start').onclick=action('seo-status',async()=>{await editor('link-scan',{
 $('redirect-load').onclick=action('redirect-status',loadRedirects);
 $('redirect-query').oninput=renderRedirects;
 $('redirect-filter').onchange=renderRedirects;
-$('redirect-clear').onclick=resetRedirect;
+$('redirect-clear').onclick=()=>{resetRedirect();$('redirect-editor').querySelector('summary').focus();};
 redirectForm.onsubmit=action('redirect-status',async()=>{
  const {source,target,status}=Object.fromEntries(new FormData(redirectForm));
  await editor('redirects',{source,target,status:Number(status)});
@@ -752,6 +752,8 @@ window.TMCWebsite={open,clear(){
  $('automation-rules').closest('.website-table-wrap').hidden=false;
  for(const element of panel.querySelectorAll('[role=status]'))element.textContent='';
  for(const form of [redirectForm,automationForm,$('subscriber-filters')])form.reset();
+ resetRedirect();
+ $('automation-history').closest('details').open=false;
  editAutomation();
 }};
 })();
