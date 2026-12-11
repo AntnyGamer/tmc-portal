@@ -64,6 +64,7 @@ function action(status,work){
 }
 
 const chosen=new Set();
+let audienceGeneration=0;
 let current=null, deliveryEnabled=false, audienceAfter=null, subscriberOffset=0, testRequest=null;
 let article=null;
 let draftBaseline='';
@@ -136,6 +137,7 @@ function showComposer(show){
  (show?$('compose-title'):$('new')).focus({preventScroll:true});
 }
 function edit(item=null,asCopy=false){
+ audienceGeneration++;
  current=asCopy?null:item;
  article=item?.article??null;
  $('campaign-article').hidden=!article;
@@ -203,7 +205,10 @@ async function campaigns(){
  }
 }
 async function recipients(append){
+ const generation=++audienceGeneration;
+ const filters=JSON.stringify(audience(true));
  const result=await request('campaigns/audience',{audience:audience(true),after:append?audienceAfter:null});
+ if(generation!==audienceGeneration||filters!==JSON.stringify(audience(true)))return;
  const list=$('audience-list');
  if(!append)list.replaceChildren();
  const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching recipients':result.count+' matching recipients')+
@@ -293,7 +298,7 @@ async function subscribers(){
  $('subscriber-status').textContent=count===0?'':subscriberOffset===0&&!data.more?
   count+(count===1?' matching subscription record':' matching subscription records'):
   'Showing '+(subscriberOffset+1)+'–'+(subscriberOffset+count);
- if(!data.rows.length)emptyRow(list,'No matching recipients.');
+ if(!data.rows.length)emptyRow(list,'No matching subscribers.');
  for(const item of data.rows){
   row(list,[item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)]);
  }
@@ -441,8 +446,13 @@ async function seo(){
  search.addEventListener('input',render);filter.addEventListener('change',render);
  output.append(summary,toolbar,list);render();
 }
+let scanTimer=null,scanGeneration=0;
 async function scanStatus(){
+ clearTimeout(scanTimer);
+ const generation=++scanGeneration;
  const scan=await editor('link-scan');
+ if(generation!==scanGeneration||!authenticated()||!state.admin)return;
+ if(scan.running)scanTimer=setTimeout(()=>{if(authenticated()&&state.admin&&!$('seo').hidden)void action('seo-status',scanStatus)();},3000);
  const output=$('scan-output');
  output.replaceChildren(make('h3','Broken link scan'));
  if(scan.running)output.append(make('p','Scan running since '+date(scan.started)+'.'));
@@ -585,6 +595,8 @@ $('test-email').onclick=action('compose-status',async()=>{
  $('compose-status').textContent='Test email accepted.';
 });
 $('include-non-subscribers').onchange=()=>{
+ audienceGeneration++;
+ audienceAfter=null;
  chosen.clear();
  $('audience-list').replaceChildren();
  $('audience-count').textContent='';
@@ -683,6 +695,7 @@ function open(hash='',focus=false){
   $('subscribers').open=true;
   $('subscribers').querySelector('summary').focus();
  }else if(focus)$('website-'+section+'-title').focus();
+ if(section==='seo'&&loaded.has(section))void action('seo-status',scanStatus)();
  if(!loaded.has(section)){
   loaded.add(section);
   void initializers[section]();
@@ -703,6 +716,7 @@ window.addEventListener('beforeunload',event=>{
 });
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
+ clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
  loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;deliveryEnabled=false;
  $('subscribers').open=false;
  $('campaign-dialog').close();
