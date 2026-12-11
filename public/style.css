@@ -693,15 +693,32 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel fieldset{min-width:0;border:1px solid var(--portal-line);padding:10px 12px;border-radius:10px}
 #websiteManagementPanel fieldset legend{padding-inline:5px;font-weight:650}
 #websiteManagementPanel .website-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end}
-#websiteManagementPanel .website-fields>button{justify-self:start}
-#websiteManagementPanel .website-fields>a.small-btn{justify-self:start;text-decoration:none}
+#websiteManagementPanel .website-fields>label{display:grid;gap:7px;min-width:0;align-self:end}
+#websiteManagementPanel .website-fields>label :is(input,select){width:100%;min-width:0;box-sizing:border-box}
+#websiteManagementPanel .website-fields>:is(button,a.small-btn){justify-self:start;align-self:end;display:inline-flex;align-items:center;justify-content:center;width:max-content;max-width:100%;min-height:44px;text-align:center;text-decoration:none;box-sizing:border-box}
+#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:auto minmax(140px,1fr) minmax(110px,180px) auto;gap:10px}
+#websiteManagementPanel .website-fields>.icon-control{width:44px}
+@media(max-width:640px){#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
 .website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
 .website-table-wrap table{width:100%;border-collapse:collapse;text-align:start;line-height:1.45}
 .website-table-wrap :is(th,td){padding:9px 10px;vertical-align:top;overflow-wrap:anywhere}
-.website-table-wrap th{background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
+.website-table-wrap th{white-space:nowrap;overflow-wrap:normal;background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
 .website-table-wrap td{border-top:1px solid var(--portal-line);font-size:13px}
 .website-table-wrap td .hub-tools{margin:0}
+#websiteManagementPanel .website-table-wrap table{table-layout:auto}
+#websiteManagementPanel .website-table-wrap td{overflow-wrap:break-word}
+#websiteManagementPanel .website-table-wrap td a{overflow-wrap:anywhere}
+#seo-report table{min-width:850px}
+#seo-report th:nth-child(1){min-width:125px}
+#seo-report th:nth-child(2){min-width:155px}
+#seo-report th:nth-child(3){min-width:210px}
+#seo-report th:nth-child(4){min-width:155px}
+#seo-report :is(th,td):nth-child(5){white-space:nowrap}
+#seo-report th:nth-child(6){min-width:90px}
+#seo-report td:last-child{min-width:90px}
+#websiteManagementPanel .website-table-wrap td:last-child .small-btn{white-space:nowrap}
+@media(min-width:641px){#websiteManagementPanel .website-record-table{min-width:560px}}
 .website-cell-label{display:none}
 .website-status-badge{white-space:nowrap}
 #subscribers th:nth-child(2){min-width:95px}
