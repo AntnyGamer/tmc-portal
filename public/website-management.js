@@ -64,6 +64,7 @@ function action(status,work){
 }
 
 const chosen=new Set();
+let audienceGeneration=0;
 let current=null, deliveryEnabled=false, audienceAfter=null, subscriberOffset=0, testRequest=null;
 let article=null;
 let draftBaseline='';
@@ -113,8 +114,8 @@ function addBlock(initial={type:'text',text:'',url:''}){
 }
 function audience(display=false){
  const selected=!display&&$('selection').value==='selected';
- if(selected&&!chosen.size)throw Error('Select at least one individual subscriber.');
- return {member:$('member').value,role:$('role').value.trim(),participation:$('participation').value,
+ if(selected&&!chosen.size)throw Error('Select at least one individual recipient.');
+ return {includeNonSubscribers:$('include-non-subscribers').checked,member:$('member').value,role:$('role').value.trim(),participation:$('participation').value,
   query:selected?'':$('audience-query').value,selected:selected?[...chosen]:[]};
 }
 function draftContent(){
@@ -129,13 +130,14 @@ function composition(){
  if(!$('compose').reportValidity())throw Error('Complete the required campaign fields.');
  return draftContent();
 }
-const draftState=()=>JSON.stringify([draftContent(),['member','role','participation','audience-query','selection','schedule'].map(id=>$(id).value),[...chosen]]);
+const draftState=()=>JSON.stringify([draftContent(),$('include-non-subscribers').checked,['member','role','participation','audience-query','selection','schedule'].map(id=>$(id).value),[...chosen]]);
 function showComposer(show){
  $('compose').hidden=!show;
  $('campaign-directory').hidden=show;
  (show?$('compose-title'):$('new')).focus({preventScroll:true});
 }
 function edit(item=null,asCopy=false){
+ audienceGeneration++;
  current=asCopy?null:item;
  article=item?.article??null;
  $('campaign-article').hidden=!article;
@@ -145,6 +147,7 @@ function edit(item=null,asCopy=false){
  $('blocks').replaceChildren();
  for(const block of item?.blocks||[{type:'text',text:''}])addBlock(block);
  for(const name of ['member','role','participation'])$(name).value=item?.audience?.[name]||'';
+ $('include-non-subscribers').checked=item?.audience?.includeNonSubscribers===true;
  $('audience-query').value=item?.audience?.query||'';
  $('selection').value=item?.audience?.selected?.length?'selected':'all';
  chosen.clear();
@@ -202,10 +205,13 @@ async function campaigns(){
  }
 }
 async function recipients(append){
+ const generation=++audienceGeneration;
+ const filters=JSON.stringify(audience(true));
  const result=await request('campaigns/audience',{audience:audience(true),after:append?audienceAfter:null});
+ if(generation!==audienceGeneration||filters!==JSON.stringify(audience(true)))return;
  const list=$('audience-list');
  if(!append)list.replaceChildren();
- const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching subscribers':result.count+' matching subscribers')+
+ const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching recipients':result.count+' matching recipients')+
   ($('selection').value==='selected'?' · '+chosen.size+' selected':'');
  for(const email of result.emails){
   const label=make('label');
@@ -253,11 +259,11 @@ async function confirmation(){
  const scheduled=scheduledAt();
  const {id,revision,subject,article}=await save();
  const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
- if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' newsletter subscribers.');
+ if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' recipients.');
  const details=make('div');
  details.className='hub-form';
  const when=scheduled?'on '+scheduleFormatter.format(new Date(scheduled))+(schedulingZone?' ('+schedulingZone+')':''):'now';
- details.append(make('p',`Send “${subject}” to ${info.count} eligible newsletter subscribers ${when}?`));
+ details.append(make('p',`Send “${subject}” to ${info.count} eligible recipients ${when}?`));
  if(article)details.append(make('p','Delivery waits until the selected article is public.'));
  const label=make('label','Enter the recipient count to confirm ');
  const count=make('input');
@@ -406,17 +412,47 @@ async function analytics(){
 async function seo(){
  const {rows}=await editor('seo');
  const output=$('seo-report');
- output.replaceChildren(make('p','Sitemap inclusion reflects published site settings. Search engine indexing status is unavailable.'));
- const list=reportTable('Published site metadata',['Page','Title','Description','Canonical','Sitemap','Review'],
-  rows.map(item=>{
-   const edit=make('a',item.path);
-   edit.href='/api/website/?page='+encodeURIComponent(item.id);
-   return [edit,item.title,item.description||'—',item.canonical,item.indexable?'Included':'Excluded',item.issues.join(', ')||'—'];
-  }));
- output.append(list);
+ output.replaceChildren();
+ const summary=make('div');
+ summary.className='website-analytics-metrics';
+ for(const [label,value] of [['Published pages',rows.length],['Sitemap included',rows.filter(p=>p.indexable).length],['Pages to review',rows.filter(p=>p.issues.length).length]]){
+  const card=make('div');const dl=make('dl');dl.append(make('dt',label),make('dd',String(value)));card.append(dl);summary.append(card);
+ }
+ const toolbar=make('div');toolbar.className='hub-fields website-fields';
+ const searchLabel=make('label','Search pages');const search=make('input');search.type='search';search.placeholder='Page, title or description';searchLabel.append(search);
+ const filterLabel=make('label','Show');const filter=make('select');
+ for(const [value,label] of [['all','All pages'],['issues','Needs review'],['excluded','Excluded from sitemap']])filter.add(new Option(label,value));
+ filterLabel.append(filter);toolbar.append(searchLabel,filterLabel);
+ const list=make('div');list.className='website-seo-list';
+ const render=()=>{
+  list.replaceChildren();
+  const query=search.value.trim().toLowerCase();
+  const matching=rows.filter(p=>[p.path,p.title,p.description].some(v=>String(v||'').toLowerCase().includes(query))&&(filter.value==='all'||(filter.value==='issues'?p.issues.length:!p.indexable)));
+  for(const item of matching){
+   const card=make('article');card.className='website-seo-card';
+   const header=make('div');header.className='website-seo-card-heading';
+   const heading=make('div');heading.append(make('h4',item.title||item.path),make('p',item.path));
+   const edit=make('a','Edit page');edit.href='/api/website/?page='+encodeURIComponent(item.id);edit.className='small-btn';
+   header.append(heading,edit);
+   const badges=make('div');badges.className='website-actions';badges.append(pill(item.indexable?'Sitemap included':'Sitemap excluded'),pill(item.issues.length?'Needs review':'No metadata issues'));
+   const fields=make('dl');fields.className='website-seo-fields';
+   for(const [label,value] of [['Description',item.description||'No description'],['Canonical URL',item.canonical||'Not set']]){const field=make('div');field.append(make('dt',label),make('dd',value));fields.append(field);}
+   card.append(header,badges,fields);
+   if(item.issues.length){const issues=make('ul');for(const issue of item.issues)issues.append(make('li',issue));card.append(issues);}
+   list.append(card);
+  }
+  if(!matching.length)list.append(make('p','No matching pages.'));
+ };
+ search.addEventListener('input',render);filter.addEventListener('change',render);
+ output.append(summary,toolbar,list);render();
 }
+let scanTimer=null,scanGeneration=0;
 async function scanStatus(){
+ clearTimeout(scanTimer);
+ const generation=++scanGeneration;
  const scan=await editor('link-scan');
+ if(generation!==scanGeneration||!authenticated()||!state.admin)return;
+ if(scan.running)scanTimer=setTimeout(()=>{if(authenticated()&&state.admin&&!$('seo').hidden)void action('seo-status',scanStatus)();},3000);
  const output=$('scan-output');
  output.replaceChildren(make('h3','Broken link scan'));
  if(scan.running)output.append(make('p','Scan running since '+date(scan.started)+'.'));
@@ -519,7 +555,7 @@ async function loadAutomations(){
  const list=$('automation-rules');
  list.replaceChildren();
  $('automation-status').textContent=data.runner?
-  (data.emailAvailable?'Administrator email uses the existing announcement preferences.':'Automated emails are unavailable in this configuration.'):
+  (data.emailAvailable?'':'Automated emails are unavailable in this configuration.'):
   'Rules can be prepared in preview. Executions are disabled here.';
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
@@ -549,15 +585,23 @@ $('campaign-back').onclick=()=>{
 };
 $('compose').onsubmit=action('compose-status',()=>save());
 $('template').onclick=action('compose-status',()=>save(true));
-$('preview').onclick=action('compose-status',()=>preview(composition()));
+$('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
 $('test-email').onclick=action('compose-status',async()=>{
- const item=composition();
+ const item={...composition(),audience:audience(true)};
  const fingerprint=JSON.stringify(item);
  if(testRequest?.fingerprint!==fingerprint)testRequest={fingerprint,key:crypto.randomUUID()};
  await request('campaigns/test',{...item,key:testRequest.key});
  testRequest=null;
  $('compose-status').textContent='Test email accepted.';
 });
+$('include-non-subscribers').onchange=()=>{
+ audienceGeneration++;
+ audienceAfter=null;
+ chosen.clear();
+ $('audience-list').replaceChildren();
+ $('audience-count').textContent='';
+ $('audience-more').hidden=true;
+};
 $('audience-load').onclick=action('compose-status',()=>recipients(false));
 $('audience-more').onclick=action('compose-status',()=>recipients(true));
 $('confirm-open').onclick=action('compose-status',confirmation);
@@ -590,7 +634,6 @@ for(const field of [$('analytics-range').elements.from,$('analytics-range').elem
 }
 $('analytics-range').onsubmit=action('analytics-status',analytics);
 $('seo-load').onclick=action('seo-status',seo);
-$('scan-status-load').onclick=action('seo-status',scanStatus);
 $('scan-start').onclick=action('seo-status',async()=>{await editor('link-scan',{});await scanStatus();});
 $('redirect-load').onclick=action('redirect-status',loadRedirects);
 $('redirect-query').oninput=renderRedirects;
@@ -652,6 +695,7 @@ function open(hash='',focus=false){
   $('subscribers').open=true;
   $('subscribers').querySelector('summary').focus();
  }else if(focus)$('website-'+section+'-title').focus();
+ if(section==='seo'&&loaded.has(section))void action('seo-status',scanStatus)();
  if(!loaded.has(section)){
   loaded.add(section);
   void initializers[section]();
@@ -672,6 +716,7 @@ window.addEventListener('beforeunload',event=>{
 });
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
+ clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
  loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;deliveryEnabled=false;
  $('subscribers').open=false;
  $('campaign-dialog').close();

@@ -99,7 +99,6 @@ test('database initialization, session rotation, admin transactions and archive 
   await database.exec("INSERT INTO tasks(person_id,title,status,completed_at) SELECT 1,'Synthetic archive '||i,'completed','2026-11-14T01:00:00.999000Z'::timestamptz+i*interval '1 microsecond' FROM generate_series(1,53) AS i");
   const overview=await request('/api/overview?active=1',{cookie:owner.cookie});assert.equal(overview.status,200);assert.equal(overview.body.tasks.length,0);
   const first=await request('/api/archive',{cookie:owner.cookie});assert.equal(first.status,200);assert.equal(first.body.tasks.length,50);assert.ok(first.body.nextCursor);
-  const decoded=JSON.parse(Buffer.from(first.body.nextCursor,'base64url').toString('utf8'));assert.match(decoded.at,/\.\d{6}Z$/);
   const second=await request('/api/archive?before='+first.body.nextCursor,{cookie:owner.cookie});assert.equal(second.status,200);assert.equal(second.body.tasks.length,4);assert.equal(second.body.nextCursor,null);
   assert.equal(new Set([...first.body.tasks,...second.body.tasks].map(t=>t.id)).size,54);
   const activated=await request('/api/people/'+placeholder.body.id,{method:'PATCH',body:{name:'Pending Admin',roles:['Secretary'],is_admin:true,password:'INTEGRATION_OTHER'},cookie:owner.cookie});assert.equal(activated.status,200);

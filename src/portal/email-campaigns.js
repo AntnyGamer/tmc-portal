@@ -68,12 +68,16 @@ function audience(input={}){
     !['','in_person','remote'].includes(participation)||typeof query!=='string'||query.length>254)throw bad('Choose valid recipient filters.');
  const selected=input.selected??[];
  if(!Array.isArray(selected)||selected.length>MAX_RECIPIENTS||selected.some(item=>!emailAddress(item)))throw bad('Select valid recipients.');
- return {member,role,participation,query:query.trim().toLowerCase(),selected:[...new Set(selected.map(emailAddress))].sort()};
+ return {includeNonSubscribers:input.includeNonSubscribers===true,member,role,participation,query:query.trim().toLowerCase(),selected:[...new Set(selected.map(emailAddress))].sort()};
 }
 
 async function eligible(db,filters,{email=null,limit=MAX_RECIPIENTS+1,after=''}={}){
- return (await db.query(`SELECT DISTINCT lower(n.email) AS email FROM newsletter_consent n
-  WHERE n.status='subscribed' AND lower(n.email)>$6 AND ($7::text IS NULL OR lower(n.email)=$7)
+ return (await db.query(`SELECT DISTINCT lower(n.email) AS email FROM (
+   SELECT email FROM newsletter_consent WHERE status='subscribed'
+   UNION SELECT email_address AS email FROM people WHERE $9::boolean AND email_address IS NOT NULL
+  ) n
+  WHERE lower(n.email)>$6 AND length(n.email)<=254
+   AND lower(n.email) ~ $10 AND strpos(n.email,'..')=0 AND ($7::text IS NULL OR lower(n.email)=$7)
    AND NOT EXISTS(SELECT 1 FROM newsletter_consent excluded WHERE lower(excluded.email)=lower(n.email) AND excluded.status<>'subscribed')
    AND (cardinality($4::text[])=0 OR lower(n.email)=ANY($4::text[]))
    AND ($5='' OR strpos(lower(n.email),$5)>0 OR EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=lower(n.email) AND strpos(lower(p.name),$5)>0))
@@ -82,7 +86,7 @@ async function eligible(db,filters,{email=null,limit=MAX_RECIPIENTS+1,after=''}=
     OR EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=lower(n.email) AND p.password_hash IS NOT NULL
       AND ($1='' OR ($1='active' AND p.is_active) OR ($1='inactive' AND NOT p.is_active))
       AND ($2='' OR $2=ANY(p.roles)) AND ($3='' OR $3=p.participation_mode)))
-  ORDER BY email LIMIT $8`,[filters.member,filters.role,filters.participation,filters.selected,filters.query,after,email,limit])).rows.map(row=>row.email);
+  ORDER BY email LIMIT $8`,[filters.member,filters.role,filters.participation,filters.selected,filters.query,after,email,limit,filters.includeNonSubscribers===true,"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}$"])).rows.map(row=>row.email);
 }
 
 function articleTarget(value){
@@ -95,7 +99,7 @@ function articleTarget(value){
  return {id:value.id,canonical:value.canonical,digest:value.digest};
 }
 
-function message({subject,content},unsubscribeUrl,env){
+function message({subject,content,audience},unsubscribeUrl,env){
  const html=content.map(({type,text,url})=>{
   const value=lines(text), href=escapeHtml(url??'');
   if(type==='heading')return '<h2>'+value+'</h2>';
@@ -104,7 +108,7 @@ function message({subject,content},unsubscribeUrl,env){
   const tag={bold:'strong',italic:'em'}[type];
   return '<p>'+(tag?'<'+tag+'>'+value+'</'+tag+'>':value)+'</p>';
  }).join('');
- const footer=['You are receiving this newsletter because you subscribed to updates from The Moral Coalition.',
+ const footer=[audience?.includeNonSubscribers?'You are receiving this email from The Moral Coalition. You can unsubscribe from future campaigns below.':'You are receiving this newsletter because you subscribed to updates from The Moral Coalition.',
   env.TMC_CAMPAIGN_POSTAL_ADDRESS||'Organization mailing address will appear here.'];
  return {
   subject,text:[subject,...content.map(block=>block.text+(block.url?' '+block.url:'')),...footer,...(unsubscribeUrl?['Unsubscribe: '+unsubscribeUrl]:[])].join('\n\n'),
@@ -218,9 +222,10 @@ async function deliverCampaignRecipient(db,env,send,articleReady=publishedArticl
   SELECT id FROM newsletter_campaign WHERE id=$4 AND status='queued' FOR UPDATE
  ) UPDATE newsletter_delivery d SET first_attempt=COALESCE(first_attempt,NOW()),attempts=attempts+1,attempted_payload=$3
   FROM active WHERE d.campaign=active.id AND d.id=$1 AND d.claim=$2 AND d.state='pending'
-  AND EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status='subscribed')
+  AND (EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status='subscribed')
+   OR ($5::boolean AND EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=d.email)))
   AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status<>'subscribed')`,
- [recipient.id,claim,digest,recipient.campaign]);
+ [recipient.id,claim,digest,recipient.campaign,recipient.audience.includeNonSubscribers===true]);
  if(!marked.rowCount){await settle(recipient.attempts?'attention':'skipped');return true;}
  try{
   const id=await send(payload,env);
@@ -277,7 +282,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
  });
  router.post('/preview',(req,res)=>{
   const {subject,blocks}=campaignContent(req.body);
-  res.json(message({subject,content:blocks},null,env));
+  res.json(message({subject,content:blocks,audience:audience(req.body.audience)},null,env));
  });
  router.post('/test',async(req,res)=>{
   checkReady();
@@ -287,7 +292,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   const {rows:[person]}=await pool.query('SELECT email_address FROM people WHERE id=$1 AND is_active AND is_admin',[req.user.personId]);
   const to=emailAddress(person?.email_address);
   if(!to)throw bad('Verify your own portal email address before sending a test.');
-  await sendEmail({...message({subject:'[Test] '+subject,content:blocks},null,env),to,idempotencyKey:'tmc-campaign-test-'+req.user.personId+'-'+key},env);
+  await sendEmail({...message({subject:'[Test] '+subject,content:blocks,audience:audience(req.body.audience)},null,env),to,idempotencyKey:'tmc-campaign-test-'+req.user.personId+'-'+key},env);
   res.json({sent:true});
  });
  router.get('/:id',async(req,res)=>{
@@ -371,8 +376,14 @@ function registerCampaignUnsubscribe(app,{pool,env=process.env}){
   headers(res);
   if(!UUID.test(req.params.id))return res.sendStatus(404);
   if(req.get('origin')&&req.get('origin')!==publicPortalOrigin()&&req.body?.['List-Unsubscribe']!=='One-Click')return res.sendStatus(403);
-  await pool.query(`UPDATE newsletter_consent n SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
-   FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status<>'suppressed'`,[req.params.id]);
+  await pool.query(`WITH existing AS (
+   UPDATE newsletter_consent n SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
+   FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status<>'suppressed'
+   RETURNING n.email
+  ) INSERT INTO newsletter_consent(email,status,source,recorded_at)
+   SELECT email,'unsubscribed','campaign_unsubscribe',NOW() FROM newsletter_delivery d WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM existing e WHERE lower(e.email)=d.email)
+   ON CONFLICT(email) DO UPDATE SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
+   WHERE newsletter_consent.status<>'suppressed'`,[req.params.id]);
   return res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Unsubscribed</title><main><h1>Newsletter unsubscribe recorded</h1></main></html>');
  });
 }

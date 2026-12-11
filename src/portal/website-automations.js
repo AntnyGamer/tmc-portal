@@ -49,7 +49,7 @@ const events={
 const websiteEvents=['website_form','article_published'];
 const memberEvents=['application_approved','account_activated','member_inactive'];
 const labels={
- application_submitted:'Verified membership application submitted',application_approved:'Membership application approved',
+ application_submitted:'Email verified',application_approved:'Membership application approved',
  account_activated:'Member account activated',member_inactive:'Member inactive for seven days',
  newsletter_subscribed:'Newsletter subscription recorded',upcoming_event:'Public event within 24 hours',
  website_form:'Website form submitted',article_published:'Blog article published'

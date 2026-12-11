@@ -693,15 +693,39 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel fieldset{min-width:0;border:1px solid var(--portal-line);padding:10px 12px;border-radius:10px}
 #websiteManagementPanel fieldset legend{padding-inline:5px;font-weight:650}
 #websiteManagementPanel .website-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end}
-#websiteManagementPanel .website-fields>button{justify-self:start}
-#websiteManagementPanel .website-fields>a.small-btn{justify-self:start;text-decoration:none}
+#websiteManagementPanel .website-fields>label{display:grid;gap:7px;min-width:0;align-self:end}
+#websiteManagementPanel .website-fields>label :is(input,select){width:100%;min-width:0;box-sizing:border-box}
+#websiteManagementPanel .website-fields>:is(button,a.small-btn){justify-self:start;align-self:end;display:inline-flex;align-items:center;justify-content:center;width:max-content;max-width:100%;min-height:44px;text-align:center;text-decoration:none;box-sizing:border-box}
+#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:auto minmax(140px,1fr) minmax(110px,180px) auto;gap:10px}
+#websiteManagementPanel .website-fields>.icon-control{width:44px}
+#websiteManagementPanel #redirect-export{height:44px;min-height:44px;padding-block:0;align-self:end;white-space:nowrap}
+@media(max-width:640px){#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
 .website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
 .website-table-wrap table{width:100%;border-collapse:collapse;text-align:start;line-height:1.45}
 .website-table-wrap :is(th,td){padding:9px 10px;vertical-align:top;overflow-wrap:anywhere}
-.website-table-wrap th{background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
+.website-table-wrap th{white-space:nowrap;overflow-wrap:normal;background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
 .website-table-wrap td{border-top:1px solid var(--portal-line);font-size:13px}
 .website-table-wrap td .hub-tools{margin:0}
+#websiteManagementPanel .website-table-wrap table{table-layout:auto}
+#websiteManagementPanel .website-table-wrap td{overflow-wrap:break-word}
+#websiteManagementPanel .website-table-wrap td a{overflow-wrap:anywhere}
+#websiteManagementPanel .website-seo-list{display:grid;gap:12px;margin:14px 0 20px}
+.website-seo-card{min-width:0;border:1px solid var(--portal-line);border-radius:12px;padding:14px;background:var(--portal-surface)}
+.website-seo-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.website-seo-card-heading>div{min-width:0;overflow-wrap:anywhere}
+#websiteManagementPanel .website-seo-card-heading h4{margin:0 0 4px;font-size:15px}
+.website-seo-card-heading p{margin:0;color:var(--portal-muted);font-size:13px}
+.website-seo-card-heading a{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-height:40px;text-decoration:none}
+.website-seo-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0 0}
+.website-seo-fields dt{font-size:12px;color:var(--portal-muted);font-weight:600}
+.website-seo-fields dd{margin:4px 0 0;overflow-wrap:anywhere;font-size:13px}
+.website-seo-card ul{margin:12px 0 0;padding-inline-start:20px;font-size:13px}
+.website-seo-card .website-actions{gap:6px}
+@media(min-width:900px){.website-seo-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:400px){.website-seo-card-heading{flex-wrap:wrap}}
+#websiteManagementPanel .website-table-wrap td:last-child .small-btn{white-space:nowrap}
+@media(min-width:641px){#websiteManagementPanel .website-record-table{min-width:560px}}
 .website-cell-label{display:none}
 .website-status-badge{white-space:nowrap}
 #subscribers th:nth-child(2){min-width:95px}
