@@ -3065,7 +3065,7 @@ async function loadCycleHistory(details,control=null){
   const firstRecord=template.content.firstElementChild;
   if(cursor)control.remove();else list.replaceChildren();
   list.append(template.content);
-  if(!cursor&&!firstRecord)list.textContent='No past cycles.';
+  if(!cursor&&!firstRecord)list.innerHTML='<p class="portal-empty-state">No past cycles.</p>';
   if(data.nextCursor){
    const next=document.createElement('button');next.type='button';next.className='text-btn';next.dataset.cycleMore='';
    next.dataset.cursor=data.nextCursor;next.textContent='Show older cycles';list.append(next);
@@ -3558,7 +3558,7 @@ function renderAdminMemberSummary(){
  const row=t=>'<li><div><strong>'+escapeHtml(t.title)+'</strong>'+(overdue(t)?' <span class="overdue-label">Overdue</span>':'')+
   (t.blocked_at?' <span class="blocked-label">Blocked</span>':'')+'</div>'+taskProgress(t)+'</li>';
  const group=(label,tasks)=>'<section><h3>'+label+' <span>'+formatNumber(tasks.length)+'</span></h3>'+
-  (tasks.length?'<ul class="admin-assignment-list">'+tasks.map(row).join('')+'</ul>':'<p class="muted">No assignments in this section.</p>')+'</section>';
+  (tasks.length?'<ul class="admin-assignment-list">'+tasks.map(row).join('')+'</ul>':'<p class="portal-empty-state">No assignments in this section.</p>')+'</section>';
  const heading=person.name+' — dashboard';
  if($('adminMemberHeading').textContent!==heading)$('adminMemberHeading').textContent=heading;
  const summary='<dl class="admin-member-details">'+fields.map(([label,value])=>'<div><dt>'+escapeHtml(label)+'</dt><dd>'+escapeHtml(value)+'</dd></div>').join('')+'</dl>'+
@@ -3575,7 +3575,7 @@ async function loadAdminContributionHistory(){
   const labels={assignment:'Assignment',event:'Event attendance',opportunity:'Volunteer work',referral:'Referral'};
   body.innerHTML=history.length?'<ul class="admin-contribution-list">'+history.map(item=>'<li><strong>'+escapeHtml(item.title)+'</strong><span class="muted">'+
    escapeHtml([labels[item.kind]||'Contribution',dateTimeString(item.at),item.minutes==null?null:formatNumber(item.minutes)+' min'].filter(Boolean).join(' · '))+'</span></li>').join('')+'</ul>':
-   '<p class="muted">No contributions recorded yet.</p>';
+   '<p class="portal-empty-state">No contributions recorded yet.</p>';
  }catch(error){
   if(!current())return;
   body.textContent=error.message+' ';
