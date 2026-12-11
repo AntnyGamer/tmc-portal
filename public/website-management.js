@@ -552,7 +552,7 @@ $('compose').onsubmit=action('compose-status',()=>save());
 $('template').onclick=action('compose-status',()=>save(true));
 $('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
 $('test-email').onclick=action('compose-status',async()=>{
- const item=composition();
+ const item={...composition(),audience:audience(true)};
  const fingerprint=JSON.stringify(item);
  if(testRequest?.fingerprint!==fingerprint)testRequest={fingerprint,key:crypto.randomUUID()};
  await request('campaigns/test',{...item,key:testRequest.key});
