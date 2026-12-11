@@ -13,10 +13,10 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.a5b62b7186f0.css">
- <script defer src="/assets/app.3f4391ff9d46.js"></script>
+ <script defer src="/assets/app.a294464263e0.js"></script>
  <script defer src="/content-features.js?v=8abb195a9d55"></script>
- <script defer src="/member-hub.js?v=152b3e0544dc"></script>
- <script defer src="/website-management.js?v=8fc5d43561e0"></script>
+ <script defer src="/member-hub.js?v=1e22e226a35f"></script>
+ <script defer src="/website-management.js?v=9a73fa4a1479"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -277,7 +277,7 @@
    </div>
    <div id="overviewError" class="overview-error hidden" role="alert"><span>Couldn’t load tasks. Check your connection and try again.</span><button id="retryOverview" class="small-btn" type="button">Retry</button></div>
    <div id="leaders" class="people-list" role="tabpanel" aria-labelledby="currentAssignmentsTab" aria-live="polite"></div>
-   <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed assignments <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show more</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more</button></details></footer>
+   <footer class="footer"><details id="archiveToggle" class="archive-toggle"><summary>Completed assignments <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="archivedTasks" class="archive-list"></div><button id="loadArchiveMore" class="text-btn hidden" type="button">Show more assignments</button></details><details id="activityToggle" class="archive-toggle hidden"><summary>Activity history <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><div id="activityEntries" class="activity-list"></div><button id="loadActivityMore" class="text-btn hidden" type="button">Show older activity</button></details><details id="trashToggle" class="archive-toggle hidden"><summary>Recently deleted <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary><p class="archive-empty">Tasks can be recovered for 30 days.</p><div id="trashEntries" class="archive-list"></div><button id="loadTrashMore" class="text-btn hidden" type="button">Show more deleted assignments</button></details></footer>
    </div></div>
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle">
     <h2 id="portalMoreTitle" tabindex="-1">More</h2>
@@ -400,7 +400,7 @@
  <section id="campaigns" data-website-section aria-labelledby="website-campaigns-title" hidden>
   <h3 id="website-campaigns-title" tabindex="-1">Email campaigns</h3>
   <p id="campaign-status" class="muted" role="status"></p>
-  <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div></div>
+  <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div><p id="campaign-empty" class="portal-empty-state" hidden>No campaigns yet.</p></div>
   <form id="compose" class="hub-form" hidden><button type="button" id="campaign-back" class="small-btn">Back to campaigns</button>
    <h4 id="compose-title" tabindex="-1">New campaign</h4>
    <p id="campaign-article" hidden></p>
@@ -414,7 +414,7 @@
      <label>Membership status <select id="member"><option value="">Any</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="no_account">No activated portal account</option></select></label>
      <label>Role <input id="role" maxlength="100" placeholder="Exact portal role"></label>
      <label>Participation <select id="participation"><option value="">Any</option><option value="in_person">In person</option><option value="remote">Remote</option></select></label>
-     <label>Search recipients <input type="search" id="audience-query" maxlength="254"></label>
+     <div style="display:grid;gap:7px;min-width:0;align-self:end"><label for="audience-query">Search recipients</label><span style="position:relative;display:block;min-width:0"><input type="search" id="audience-query" maxlength="254" placeholder=" " style="width:100%;box-sizing:border-box;padding-inline-end:40px"><button class="search-clear" style="min-height:0" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></span></div>
      <label>Send to <select id="selection"><option value="all">All matching recipients</option><option value="selected">Individually selected recipients</option></select></label>
     </div>
     <div class="hub-tools website-actions"><button class="small-btn" type="button" id="audience-load">Check recipients</button><button class="small-btn" type="button" id="audience-more" hidden>More recipients</button></div>
@@ -437,13 +437,13 @@
   <summary>Newsletter subscriptions</summary>
   <p class="muted">Newsletter subscription preferences and delivery exclusions.</p>
   <form id="subscriber-filters" class="hub-form hub-fields website-fields">
-   <label>Search email <input type="search" name="q" maxlength="254"></label>
+   <div style="display:grid;gap:7px;min-width:0;align-self:end"><label for="subscriber-query">Search email</label><span style="position:relative;display:block;min-width:0"><input type="search" id="subscriber-query" name="q" maxlength="254" placeholder=" " style="width:100%;box-sizing:border-box;padding-inline-end:40px"><button class="search-clear" style="min-height:0" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></span></div>
    <label>Status <select name="status"><option value="">All</option><option value="subscribed">Subscribed</option><option value="unsubscribed">Unsubscribed</option><option value="suppressed">Suppressed</option></select></label>
    <label>Sort <select name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="email">Email address</option></select></label>
    <button class="primary" type="submit">Filter</button><a class="small-btn" id="subscriber-export" href="/api/website-management/subscribers/export">Export CSV</a>
   </form>
   <p id="subscriber-status" class="muted" role="status"></p>
-  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Newsletter subscribers"><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Recorded</th></tr></thead><tbody id="subscriber-list"></tbody></table></div>
+  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Newsletter subscribers"><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Recorded</th></tr></thead><tbody id="subscriber-list"></tbody></table></div><p id="subscriber-empty" class="portal-empty-state" hidden>No matching subscribers.</p>
   <div class="hub-tools website-actions"><button class="small-btn" id="subscriber-prev" type="button" disabled>Previous</button><button class="small-btn" id="subscriber-next" type="button" disabled>Next</button></div>
  </details>
  </section>
@@ -467,25 +467,39 @@
   <h3 id="website-redirects-title" tabindex="-1">URL redirects</h3>
   <p id="redirect-status" class="muted" role="status"></p>
   <div class="hub-fields website-fields website-redirect-toolbar"><button class="small-btn icon-control" id="redirect-load" type="button" aria-label="Refresh redirects" title="Refresh redirects"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button>
-   <label>Search redirects <input type="search" id="redirect-query"></label>
+   <div style="display:grid;gap:7px;min-width:0;align-self:end"><label for="redirect-query">Search redirects</label><span style="position:relative;display:block;min-width:0"><input type="search" id="redirect-query" placeholder=" " style="width:100%;box-sizing:border-box;padding-inline-end:40px"><button class="search-clear" style="min-height:0" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></span></div>
    <label>Type <select id="redirect-filter"><option value="">All</option><option value="automatic">Automatic</option><option value="manual">Manual</option></select></label>
    <button class="small-btn" type="button" id="redirect-export" disabled>Export JSON</button>
   </div>
-  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="URL redirects"><thead><tr><th>From</th><th>To</th><th>Type</th><th>Actions</th></tr></thead><tbody id="redirect-list"></tbody></table></div>
+  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="URL redirects"><thead><tr><th>From</th><th>To</th><th>Type</th><th>Actions</th></tr></thead><tbody id="redirect-list"></tbody></table></div><p id="redirect-empty" class="portal-empty-state" hidden>No matching redirects.</p>
+  <details id="redirect-editor" class="resources-admin"><summary>Add or edit redirect</summary>
   <form id="redirect-form" class="hub-form hub-fields website-fields">
    <label>Old path <input required maxlength="180" name="source" placeholder="/old-page"></label>
    <label>Published destination <select name="target" required></select></label>
    <label>Response <select name="status"><option value="301">301 Permanent</option><option value="302">302 Temporary</option><option value="307">307 Temporary</option><option value="308">308 Permanent</option></select></label>
-   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Clear</button>
-  </form>
+   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Cancel</button>
+  </form></details>
  </section>
  <section id="automations" data-website-section aria-labelledby="website-automations-title" hidden>
   <h3 id="website-automations-title" tabindex="-1">Automations</h3>
   <p id="automation-status" class="muted" role="status"></p>
   <button class="small-btn icon-control" type="button" id="automation-load" aria-label="Refresh automations" title="Refresh automations"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button>
-  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Automation rules"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th><th>Status</th><th>Actions</th></tr></thead><tbody id="automation-rules"></tbody></table></div>
+  <h4>Built-in automations</h4>
+  <p class="muted">These existing automations are managed by the Portal. Their delivery and notification preferences are unchanged.</p>
+  <div class="website-table-wrap"><table class="website-record-table" aria-label="Built-in automations"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th></tr></thead><tbody>
+   <tr><td>Application received</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Application email verified</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Getting Started</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Three days after application approval</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Inactivity reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Seven days of inactivity</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Assignment deadline reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Deadline within 24 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Portal, email or push notification</td></tr>
+   <tr><td>Event reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>RSVP'd event within 24 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Portal or push notification</td></tr>
+   <tr><td>Guest registration confirmation</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Guest registration confirmed</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Guest event reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Registered event within 22 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+  </tbody></table></div>
+  <h4>Custom automations</h4>
+  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Custom automation rules"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th><th>Status</th><th>Actions</th></tr></thead><tbody id="automation-rules"></tbody></table></div>
+  <p id="automation-empty" class="portal-empty-state" hidden>No custom automations yet.</p>
+  <details id="automation-editor" class="resources-admin"><summary id="automation-title">New automation</summary>
   <form id="automation-form" class="hub-form">
-   <h3 id="automation-title">New automation</h3>
    <div class="hub-fields website-fields">
     <label>Name <input maxlength="100" required name="name"></label><label>Trigger <select name="event" required></select></label>
     <label>Action <select name="action"><option value="portal">Portal notification</option><option value="email">Administrator email</option></select></label>
@@ -494,9 +508,9 @@
    </div>
    <label>Message <textarea name="content" maxlength="1000" required></textarea></label>
    <label class="hub-check"><input type="checkbox" name="enabled"><span>Enable this rule when saved</span></label>
-   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">New rule</button></div>
-  </form>
-  <div id="automation-history"></div>
+   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">Cancel</button></div>
+  </form></details>
+  <details class="resources-admin"><summary>Recent executions</summary><div id="automation-history"></div></details>
  </section>
   <dialog id="campaign-dialog" class="modal website-campaign-dialog" aria-labelledby="dialog-title">
    <div class="dialog-heading"><h2 id="dialog-title"></h2></div><div id="dialog-content"></div>
@@ -605,7 +619,7 @@
    <div class="form-actions"><button id="deactivateCancel" class="text-btn" type="button">Cancel</button><button id="deactivateSubmit" class="small-btn settings-danger" type="submit">Deactivate account</button></div>
   </form>
  </dialog>
- <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Assignments and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Remind me after 7 days away from the portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
+ <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Assignments and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Remind me after 7 days away from the portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preferences</button></div></form></dialog>
  <dialog id="notificationSetupDialog" class="modal" aria-labelledby="notificationSetupHeading">
   <div class="dialog-heading"><h2 id="notificationSetupHeading">Set up notifications</h2><button type="button" class="close" data-close aria-label="Close"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="notificationSetupForm" class="form-fields">
