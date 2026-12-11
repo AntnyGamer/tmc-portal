@@ -16,7 +16,7 @@
  <script defer src="/assets/app.b80a94d36751.js"></script>
  <script defer src="/content-features.js?v=8abb195a9d55"></script>
  <script defer src="/member-hub.js?v=0e12391d0ac2"></script>
- <script defer src="/website-management.js?v=41d6cbe1f7ec"></script>
+ <script defer src="/website-management.js?v=463cc3641112"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -400,7 +400,7 @@
  <section id="campaigns" data-website-section aria-labelledby="website-campaigns-title" hidden>
   <h3 id="website-campaigns-title" tabindex="-1">Email campaigns</h3>
   <p id="campaign-status" class="muted" role="status"></p>
-  <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div></div>
+  <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div><p id="campaign-empty" class="portal-empty-state" hidden>No campaigns yet.</p></div>
   <form id="compose" class="hub-form" hidden><button type="button" id="campaign-back" class="small-btn">Back to campaigns</button>
    <h4 id="compose-title" tabindex="-1">New campaign</h4>
    <p id="campaign-article" hidden></p>
@@ -443,7 +443,7 @@
    <button class="primary" type="submit">Filter</button><a class="small-btn" id="subscriber-export" href="/api/website-management/subscribers/export">Export CSV</a>
   </form>
   <p id="subscriber-status" class="muted" role="status"></p>
-  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Newsletter subscribers"><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Recorded</th></tr></thead><tbody id="subscriber-list"></tbody></table></div>
+  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Newsletter subscribers"><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Recorded</th></tr></thead><tbody id="subscriber-list"></tbody></table></div><p id="subscriber-empty" class="portal-empty-state" hidden>No matching subscribers.</p>
   <div class="hub-tools website-actions"><button class="small-btn" id="subscriber-prev" type="button" disabled>Previous</button><button class="small-btn" id="subscriber-next" type="button" disabled>Next</button></div>
  </details>
  </section>
@@ -471,13 +471,14 @@
    <label>Type <select id="redirect-filter"><option value="">All</option><option value="automatic">Automatic</option><option value="manual">Manual</option></select></label>
    <button class="small-btn" type="button" id="redirect-export" disabled>Export JSON</button>
   </div>
-  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="URL redirects"><thead><tr><th>From</th><th>To</th><th>Type</th><th>Actions</th></tr></thead><tbody id="redirect-list"></tbody></table></div>
+  <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="URL redirects"><thead><tr><th>From</th><th>To</th><th>Type</th><th>Actions</th></tr></thead><tbody id="redirect-list"></tbody></table></div><p id="redirect-empty" class="portal-empty-state" hidden>No matching redirects.</p>
+  <details id="redirect-editor" class="resources-admin"><summary>Add or edit redirect</summary>
   <form id="redirect-form" class="hub-form hub-fields website-fields">
    <label>Old path <input required maxlength="180" name="source" placeholder="/old-page"></label>
    <label>Published destination <select name="target" required></select></label>
    <label>Response <select name="status"><option value="301">301 Permanent</option><option value="302">302 Temporary</option><option value="307">307 Temporary</option><option value="308">308 Permanent</option></select></label>
-   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Clear</button>
-  </form>
+   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Cancel</button>
+  </form></details>
  </section>
  <section id="automations" data-website-section aria-labelledby="website-automations-title" hidden>
   <h3 id="website-automations-title" tabindex="-1">Automations</h3>
@@ -507,7 +508,7 @@
    </div>
    <label>Message <textarea name="content" maxlength="1000" required></textarea></label>
    <label class="hub-check"><input type="checkbox" name="enabled"><span>Enable this rule when saved</span></label>
-   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">New rule</button></div>
+   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">Cancel</button></div>
   </form></details>
   <details class="resources-admin"><summary>Recent executions</summary><div id="automation-history"></div></details>
  </section>
