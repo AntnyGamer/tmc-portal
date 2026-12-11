@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 'use strict';
 
 const assert=require('node:assert/strict');
