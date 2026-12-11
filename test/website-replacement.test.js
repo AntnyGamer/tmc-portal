@@ -2,7 +2,7 @@
 
 const assert=require('node:assert/strict');
 const {once}=require('node:events');
-const {createHmac,randomUUID}=require('node:crypto');
+const {createHmac}=require('node:crypto');
 const {test}=require('node:test');
 const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
@@ -35,7 +35,7 @@ const profiles=`CREATE TABLE people (
 async function fixture(t){
  const db=await PGlite.create();
  t.after(()=>db.close());
- await db.exec(profiles+consent.schema+campaigns.schema+subscribers.schema+signup.schema+registration.schema+workflows.schema);
+ await db.exec(profiles+consent.schema+campaigns.schema+signup.schema+registration.schema+workflows.schema);
  const query=async(sql,params)=>{const result=await db.query(sql,params);return {...result,rowCount:result.affectedRows||result.rows.length};};
  const pool={query,connect:async()=>({query,release(){}})};
  return {db,pool};
@@ -194,37 +194,6 @@ test('blog email readiness requires the pinned publication and a public HTML res
  assert.equal(requests.length,2);
 });
 
-test('contact sync treats provider withdrawals and suppressions as exclusions and never reactivates them',async t=>{
- const {db,pool}=await fixture(t);
- await db.exec(`INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES
-  ('left@example.test','subscribed','fixture',NOW()),('blocked@example.test','subscribed','fixture',NOW()),
-  ('eligible@example.test','subscribed','fixture',NOW());`);
- const calls=[];
- const app=express();
- app.use(express.json());
- subscribers.registerSubscribers(app,{pool,access,env:{...env,TMC_RESEND_CONTACTS_KEY:'synthetic'},fetcher:async(url,options)=>{
-  const path=decodeURIComponent(new URL(url).pathname);
-  calls.push([path,options.method,options.body]);
-  if(path.endsWith('blocked@example.test'))return Response.json({email:'blocked@example.test'});
-  if(path.startsWith('/contacts/')&&path.endsWith('left@example.test'))return Response.json({unsubscribed:true});
-  return path==='/contacts'?Response.json({id:randomUUID()}):new Response(null,{status:404});
- }});
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const sync=async email=>{
-  const response=await fetch('http://127.0.0.1:'+server.address().port+path+'subscribers/sync',{
-   method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},body:JSON.stringify({email})
-  });
-  assert.equal(response.status,200,await response.clone().text());
-  return (await response.json()).status;
- };
- assert.equal(await sync('left@example.test'),'unsubscribed');
- assert.equal(await sync('blocked@example.test'),'suppressed');
- assert.equal(await sync('eligible@example.test'),'created');
- assert.deepEqual(calls.filter(item=>item[1]==='POST'),[['/contacts','POST','{"email":"eligible@example.test"}']]);
- assert.equal((await db.query("SELECT status FROM newsletter_consent WHERE email='blocked@example.test'")).rows[0].status,'suppressed');
-});
 test('standalone signup needs verification, preserves suppression and rejects a withdrawal after the request',async t=>{
  const {db,pool}=await fixture(t);
  const signing='synthetic-signing-secret';

@@ -17,7 +17,7 @@ const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./sr
 const {registerWebsiteManagement}=require('./src/portal/website-management');
 const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
-const {schema:SUBSCRIBERS_SCHEMA,registerSubscribers}=require('./src/portal/subscriber-management');
+const {registerSubscribers}=require('./src/portal/subscriber-management');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
 const {schema:NEWSLETTER_SIGNUP_SCHEMA,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
@@ -432,7 +432,6 @@ async function initializeDatabase(){await pool.query(`
  ${INTEGRATION_HEALTH_SCHEMA}
  ${MEMBERSHIP_INTAKE_SCHEMA}
  ${CAMPAIGN_SCHEMA}
- ${SUBSCRIBERS_SCHEMA}
  ${NEWSLETTER_SIGNUP_SCHEMA}
  ${AUTOMATION_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_host_settings (

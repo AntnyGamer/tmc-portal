@@ -236,15 +236,10 @@ async function subscribers(){
  list.replaceChildren();
  $('subscriber-prev').disabled=subscriberOffset===0;
  $('subscriber-next').disabled=!data.more;
- $('subscriber-status').textContent=data.syncAvailable?'':'Resend contact synchronization is unavailable.';
- if(!data.rows.length)row(list,['No matching subscribers.','','','','']);
+ $('subscriber-status').textContent='';
+ if(!data.rows.length)row(list,['No matching subscribers.','','','']);
  for(const item of data.rows){
-  const sync=make('div',item.sync_status?[item.sync_status,date(item.synced_at),item.provider_status?'HTTP '+item.provider_status:''].filter(Boolean).join(' · '):'—');
-  if(data.syncAvailable&&item.status==='subscribed')sync.append(button('Sync',action('subscriber-status',async()=>{
-   await request('subscribers/sync',{email:item.email});
-   await subscribers();
-  })));
-  row(list,[item.email,item.status,item.source.replaceAll('_',' '),date(item.recorded_at),sync]);
+  row(list,[item.email,item.status,item.source.replaceAll('_',' '),date(item.recorded_at)]);
  }
 }
 

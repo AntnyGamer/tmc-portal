@@ -14,7 +14,7 @@ Campaigns use the existing Resend email transport. Resend requires full account 
 
 Each campaign can target up to 1,000 subscribers. The worker sends gradually, backs off on account rate limits, and retries with the same provider idempotency key and content. You can cancel a campaign until its first provider attempt. An ambiguous attempt that is too old or would use different content is marked for review. Reconcile an ambiguous send against the Resend delivery log before any follow-up. Use the test button to send a single example to the signed-in administrator's verified email after approval. Subscriber exports contain private addresses and should stay in authorized storage.
 
-Native Broadcast creation and account quota queries require provider access beyond the sending-only key. The optional contact management credential `TMC_RESEND_CONTACTS_KEY` enables manual contact synchronization in the subscriber table. Supply it only if the account owner wants that portal feature. The check preserves provider withdrawals and suppressions and never reactivates an unsubscribed provider contact. Contact synchronization is independent of campaign delivery.
+The portal uses its own subscriber consent records and signed provider exclusion events. No full-access Resend management credential or contact synchronization is needed for campaign delivery.
 
 Keep Resend open and click tracking off unless the organization has agreed to use it. If enabled in Resend, subscribe the webhook to `email.opened` and `email.clicked` and set `TMC_CAMPAIGN_ENGAGEMENT_EVENTS=true`. The dashboard represents provider-reported events.
 
