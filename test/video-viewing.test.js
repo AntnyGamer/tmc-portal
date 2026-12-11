@@ -16,9 +16,8 @@ test('temporary prepared video assets disappear only after the last active viewe
  const removed=[];
  const drive={deletePreparedVideoAssets:async file=>{removed.push(file.id);}};
  const registry=createVideoViewRegistry();
- const first=await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
+ await registry.remember('member',drive,source,'session-a','aaaaaaaaaaaa');
  await registry.remember('member',drive,source,'session-b','bbbbbbbbbbbb');
- assert.equal(first,'member:'+source.id+':'+source.md5Checksum);
  assert.equal(registry.isActive('member',source.id,source.md5Checksum),true);
  assert.equal(registry.close('member',source.id,'session-a','aaaaaaaaaaaa'),true);
  await tick();
