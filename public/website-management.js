@@ -545,6 +545,7 @@ function automationInputs(){
  if(inputs.enabled.disabled)inputs.enabled.checked=false;
 }
 function editAutomation(item=null){
+ $('automation-editor').open=Boolean(item);
  automationForm.reset();
  automationId=item?.id??null;
  $('automation-title').textContent=item?'Edit automation':'New automation';
@@ -587,6 +588,7 @@ async function loadAutomations(){
   empty.className='portal-empty-state';
   empty.textContent='No automation executions yet.';
  }
+ history.querySelector('h4').remove();
  $('automation-history').replaceChildren(history);
 }
 
@@ -668,7 +670,7 @@ $('redirect-export').onclick=()=>{
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 $('automation-load').onclick=action('automation-status',loadAutomations);
-$('automation-new').onclick=()=>editAutomation();
+$('automation-new').onclick=()=>{editAutomation();$('automation-editor').open=true;automationForm.elements.name.focus();};
 automationForm.elements.event.onchange=automationInputs;
 automationForm.elements.action.onchange=automationInputs;
 automationForm.onsubmit=action('automation-status',async()=>{
