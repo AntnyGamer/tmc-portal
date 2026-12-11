@@ -698,6 +698,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel .website-fields>:is(button,a.small-btn){justify-self:start;align-self:end;display:inline-flex;align-items:center;justify-content:center;width:max-content;max-width:100%;min-height:44px;text-align:center;text-decoration:none;box-sizing:border-box}
 #websiteManagementPanel .website-redirect-toolbar{grid-template-columns:auto minmax(140px,1fr) minmax(110px,180px) auto;gap:10px}
 #websiteManagementPanel .website-fields>.icon-control{width:44px}
+#websiteManagementPanel #redirect-export{height:44px;min-height:44px;padding-block:0;align-self:end;white-space:nowrap}
 @media(max-width:640px){#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
 .website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
