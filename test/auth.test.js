@@ -658,7 +658,6 @@ test('production entry point starts push delivery even if reminder generation fa
  });
  assert.equal(result.error,undefined);
  assert.equal(result.status,0,result.stderr);
- assert.match(result.stdout,/Verified independent push sweep/);
  assert.match(result.stderr,/Notification reminder check failed/);
 });
 

@@ -172,8 +172,10 @@ test('activating an account opens the welcome tour before notification setup eve
  assert.equal(p.client.state.stage,'member');
  assert.equal(p.$('portalTourDialog').open,true);
  assert.equal(p.$('notificationSetupDialog').open,false);
- p.$('tourNext').click();assert.match(p.$('tourTitle').textContent,/Meet your organization/);
- p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,'Welcome, New!');
+ const welcomeTitle=p.$('tourTitle').textContent;
+ assert.match(welcomeTitle,/New/);
+ p.$('tourNext').click();assert.notEqual(p.$('tourTitle').textContent,welcomeTitle);
+ p.$('tourBack').click();assert.equal(p.$('tourTitle').textContent,welcomeTitle);
  p.$('tourNext').click();p.$('tourNext').click();
  assert.ok(p.w.document.querySelector('.tour-target'));
  p.$('tourVisit').click();

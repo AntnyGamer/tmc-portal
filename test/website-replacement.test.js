@@ -250,7 +250,8 @@ test('confirmed public registrations share capacity, protect private events and 
  await registration.eventRegistrationDelivery(pool,key,env,async item=>sent.push(item));
  await registration.eventRegistrationDelivery(pool,key,env,async item=>sent.push(item));
  assert.equal(sent.length,1);
- assert.match(sent[0].text,/Two|Service day/);
+ assert.equal(sent[0].to,'two@example.test');
+ assert.match(sent[0].text,/Service day/);
 });
 
 test('event management authorizes the roster and settings, preserves deadline folds, and supports guest check-in',async t=>{

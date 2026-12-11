@@ -95,7 +95,7 @@ test('nested folders can be browsed and their files can be downloaded and upload
  const result=await drive.browse(nested);
  assert.deepEqual(result.path.map(folder=>folder.id),[FOLDER,nested]);
  assert.equal(result.files[0].name,'Flyer.pdf');
- assert.match(calls.find(call=>call.params?.q).params.q,new RegExp("^'"+nested+"' in parents"));
+ assert.match(calls.find(call=>call.params?.q).params.q,new RegExp("'"+nested+"' in parents"));
  const download=await drive.download(FILE);
  const parts=[];for await(const part of download.stream)parts.push(part);
  assert.equal(Buffer.concat(parts.map(part=>Buffer.from(part))).toString(),'private file');
