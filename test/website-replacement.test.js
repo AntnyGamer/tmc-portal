@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
 'use strict';
 
 const assert=require('node:assert/strict');
 const {once}=require('node:events');
-const {createHmac}=require('node:crypto');
+const {createHmac,randomUUID}=require('node:crypto');
 const {test}=require('node:test');
 const express=require('express');
 const {PGlite}=require('@electric-sql/pglite');
