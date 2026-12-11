@@ -187,7 +187,8 @@ async function campaigns(){
  $('confirm-open').disabled=!deliveryEnabled;
  const list=$('campaign-list');
  list.replaceChildren();
- if(!data.rows.length)emptyRow(list,'No campaigns yet.');
+ list.closest('.website-table-wrap').hidden=!data.rows.length;
+ $('campaign-empty').hidden=Boolean(data.rows.length);
  for(const item of data.rows){
   const actions=make('div');
   actions.className='hub-tools';
@@ -304,7 +305,8 @@ async function subscribers(){
  $('subscriber-status').textContent=count===0?'':subscriberOffset===0&&!data.more?
   count+(count===1?' matching subscription record':' matching subscription records'):
   'Showing '+(subscriberOffset+1)+'–'+(subscriberOffset+count);
- if(!data.rows.length)emptyRow(list,'No matching subscribers.');
+ list.closest('.website-table-wrap').hidden=!data.rows.length;
+ $('subscriber-empty').hidden=Boolean(data.rows.length);
  for(const item of data.rows){
   row(list,[item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)]);
  }
@@ -489,6 +491,7 @@ function renderRedirects(){
  for(const item of matching.slice(0,200)){
   const actions=make('div');
   if(item.type==='manual')actions.append(button('Edit',()=>{
+   $('redirect-editor').open=true;
    redirectForm.elements.source.value=item.source;
    redirectForm.elements.source.readOnly=true;
    redirectForm.elements.target.value=item.target;
@@ -501,10 +504,12 @@ function renderRedirects(){
   })));
   row(list,[item.source,item.destination||'Unavailable',item.status+' · '+item.type+(item.active===false?' · inactive':''),actions]);
  }
- if(!matching.length)emptyRow(list,'No matching redirects.');
+ list.closest('.website-table-wrap').hidden=!matching.length;
+ $('redirect-empty').hidden=Boolean(matching.length);
  if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.',false);
 }
 function resetRedirect(){
+ $('redirect-editor').open=false;
  redirectForm.reset();
  redirectForm.elements.source.readOnly=false;
 }
@@ -670,7 +675,7 @@ $('redirect-export').onclick=()=>{
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 $('automation-load').onclick=action('automation-status',loadAutomations);
-$('automation-new').onclick=()=>{editAutomation();$('automation-editor').open=true;automationForm.elements.name.focus();};
+$('automation-new').onclick=()=>{editAutomation();$('automation-title').focus();};
 automationForm.elements.event.onchange=automationInputs;
 automationForm.elements.action.onchange=automationInputs;
 automationForm.onsubmit=action('automation-status',async()=>{
@@ -739,6 +744,10 @@ window.TMCWebsite={open,clear(){
  edit();
  $('compose').hidden=true;$('campaign-directory').hidden=false;
  for(const id of ['campaign-list','subscriber-list','analytics-report','seo-report','scan-output','redirect-list','automation-rules','automation-history','dialog-content'])$(id).replaceChildren();
+ for(const id of ['campaign','subscriber','redirect']){
+  $(id+'-empty').hidden=true;
+  $(id+'-list').closest('.website-table-wrap').hidden=false;
+ }
  $('automation-empty').hidden=true;
  $('automation-rules').closest('.website-table-wrap').hidden=false;
  for(const element of panel.querySelectorAll('[role=status]'))element.textContent='';
