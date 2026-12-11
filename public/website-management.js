@@ -560,7 +560,7 @@ async function loadAutomations(){
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
  editAutomation();
- if(!data.rules.length)emptyRow(list,'No automations yet.');
+ if(!data.rules.length)emptyRow(list,'No custom automations yet.');
  for(const item of data.rules){
   const actions=make('div');
   actions.className='hub-tools';
