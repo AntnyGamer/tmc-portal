@@ -16,7 +16,7 @@
  <script defer src="/assets/app.b80a94d36751.js"></script>
  <script defer src="/content-features.js?v=8abb195a9d55"></script>
  <script defer src="/member-hub.js?v=0e12391d0ac2"></script>
- <script defer src="/website-management.js?v=d7c4db37b153"></script>
+ <script defer src="/website-management.js?v=41d6cbe1f7ec"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -486,19 +486,19 @@
   <h4>Built-in automations</h4>
   <p class="muted">These existing automations are managed by the Portal. Their delivery and notification preferences are unchanged.</p>
   <div class="website-table-wrap"><table class="website-record-table" aria-label="Built-in automations"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th></tr></thead><tbody>
-   <tr><td>Application received</td><td><span class="website-cell-label">Trigger</span>Application email verified</td><td><span class="website-cell-label">Action</span>Email</td></tr>
-   <tr><td>Getting Started</td><td><span class="website-cell-label">Trigger</span>Three days after application approval</td><td><span class="website-cell-label">Action</span>Email</td></tr>
-   <tr><td>Inactivity reminder</td><td><span class="website-cell-label">Trigger</span>Seven days of inactivity</td><td><span class="website-cell-label">Action</span>Email</td></tr>
-   <tr><td>Assignment deadline reminder</td><td><span class="website-cell-label">Trigger</span>Deadline within 24 hours</td><td><span class="website-cell-label">Action</span>Portal, email or push notification</td></tr>
-   <tr><td>Event reminder</td><td><span class="website-cell-label">Trigger</span>RSVP'd event within 24 hours</td><td><span class="website-cell-label">Action</span>Portal or push notification</td></tr>
-   <tr><td>Guest registration confirmation</td><td><span class="website-cell-label">Trigger</span>Guest registration confirmed</td><td><span class="website-cell-label">Action</span>Email</td></tr>
-   <tr><td>Guest event reminder</td><td><span class="website-cell-label">Trigger</span>Registered event within 22 hours</td><td><span class="website-cell-label">Action</span>Email</td></tr>
+   <tr><td>Application received</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Application email verified</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Getting Started</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Three days after application approval</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Inactivity reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Seven days of inactivity</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Assignment deadline reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Deadline within 24 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Portal, email or push notification</td></tr>
+   <tr><td>Event reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>RSVP'd event within 24 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Portal or push notification</td></tr>
+   <tr><td>Guest registration confirmation</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Guest registration confirmed</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
+   <tr><td>Guest event reminder</td><td><span class="website-cell-label" aria-hidden="true">Trigger</span>Registered event within 22 hours</td><td><span class="website-cell-label" aria-hidden="true">Action</span>Email</td></tr>
   </tbody></table></div>
   <h4>Custom automations</h4>
   <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Custom automation rules"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th><th>Status</th><th>Actions</th></tr></thead><tbody id="automation-rules"></tbody></table></div>
   <p id="automation-empty" class="portal-empty-state" hidden>No custom automations yet.</p>
+  <details id="automation-editor" class="resources-admin"><summary id="automation-title">New automation</summary>
   <form id="automation-form" class="hub-form">
-   <h3 id="automation-title">New automation</h3>
    <div class="hub-fields website-fields">
     <label>Name <input maxlength="100" required name="name"></label><label>Trigger <select name="event" required></select></label>
     <label>Action <select name="action"><option value="portal">Portal notification</option><option value="email">Administrator email</option></select></label>
@@ -508,8 +508,8 @@
    <label>Message <textarea name="content" maxlength="1000" required></textarea></label>
    <label class="hub-check"><input type="checkbox" name="enabled"><span>Enable this rule when saved</span></label>
    <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">New rule</button></div>
-  </form>
-  <div id="automation-history"></div>
+  </form></details>
+  <details class="resources-admin"><summary>Recent executions</summary><div id="automation-history"></div></details>
  </section>
   <dialog id="campaign-dialog" class="modal website-campaign-dialog" aria-labelledby="dialog-title">
    <div class="dialog-heading"><h2 id="dialog-title"></h2></div><div id="dialog-content"></div>
@@ -618,7 +618,7 @@
    <div class="form-actions"><button id="deactivateCancel" class="text-btn" type="button">Cancel</button><button id="deactivateSubmit" class="small-btn settings-danger" type="submit">Deactivate account</button></div>
   </form>
  </dialog>
- <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Assignments and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Remind me after 7 days away from the portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preference</button></div></form></dialog>
+ <dialog id="emailDialog" class="modal" aria-labelledby="emailHeading"><div class="dialog-heading"><h2 id="emailHeading">Email alerts</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="emailForm" class="form-fields"><p class="muted">Choose which updates to receive by email. In-app notifications still work independently.</p><label for="emailAddress">Your email address</label><input id="emailAddress" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com"><label class="admin-checkbox"><input id="emailEnabled" type="checkbox" checked> <span>Assignments and deadlines</span></label><label class="admin-checkbox"><input id="emailAnnouncementsEnabled" type="checkbox"> <span>Announcements</span></label><label class="admin-checkbox"><input id="emailInactivityEnabled" type="checkbox"> <span>Remind me after 7 days away from the portal</span></label><p id="emailMessage" class="muted" role="status"></p><div class="form-actions"><button id="emailSave" type="submit" class="primary">Save preferences</button></div></form></dialog>
  <dialog id="notificationSetupDialog" class="modal" aria-labelledby="notificationSetupHeading">
   <div class="dialog-heading"><h2 id="notificationSetupHeading">Set up notifications</h2><button type="button" class="close" data-close aria-label="Close"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="notificationSetupForm" class="form-fields">
