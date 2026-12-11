@@ -560,7 +560,9 @@ async function loadAutomations(){
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
  editAutomation();
- if(!data.rules.length)emptyRow(list,'No custom automations yet.');
+ const tableWrap=list.closest('.website-table-wrap');
+ tableWrap.hidden=!data.rules.length;
+ $('automation-empty').hidden=Boolean(data.rules.length);
  for(const item of data.rules){
   const actions=make('div');
   actions.className='hub-tools';
@@ -572,8 +574,14 @@ async function loadAutomations(){
   row(list,[item.name,data.events[item.event]||item.event,item.action==='portal'?'Portal notification':'Administrator email',
    pill(item.enabled_at?'enabled':'disabled'),actions]);
  }
- $('automation-history').replaceChildren(reportTable('Recent executions',['Rule','Trigger','Scheduled','Status','Attempts'],
-  data.jobs.map(item=>[item.name,data.events[item.event]||item.event,date(item.run_at),item.state,String(item.attempts)])));
+ const history=reportTable('Recent executions',['Rule','Trigger','Scheduled','Status','Attempts'],
+  data.jobs.map(item=>[item.name,data.events[item.event]||item.event,date(item.run_at),item.state,String(item.attempts)]));
+ if(!data.jobs.length){
+  const empty=history.querySelector('p');
+  empty.className='portal-empty-state';
+  empty.textContent='No automation executions yet.';
+ }
+ $('automation-history').replaceChildren(history);
 }
 
 $('block-add').onclick=()=>addBlock();
