@@ -303,10 +303,15 @@ function applicationOrigin(req,res,next){
  next();
 }
 
-function analyticsReceipt(key,subscribed){
- const data=['v1',Date.now(),crypto.randomUUID(),subscribed?'2':'1'].join('.');
+function analyticsReceipt(key,subscribed,newsletterOnly=false){
+ const data=['v1',Date.now(),crypto.randomUUID(),newsletterOnly?'3':subscribed?'2':'1'].join('.');
  const signature=crypto.createHmac('sha256',key).update('tmc-analytics-verification-v1\n'+data).digest('hex');
  return data+'.'+signature;
+}
+function allowAnalyticsReceipt(res){
+ const policy=res.get('Content-Security-Policy');
+ if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/(?:form-action|frame-src)[^;]*/g,'$& https://www.themoralcoalition.org'));
+ res.set('Referrer-Policy','strict-origin');
 }
 
 function verificationPage(state,receipt=''){
@@ -343,11 +348,7 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
  app.post(CONFIRM,urlencoded,throttle('membership-verification'),ensureDatabase,async(req,res)=>{
   const result=await verifyApplication(pool,key,req.body?.token,{includeOutcome:true});
   const receipt=productionAnalytics&&result?.completed&&analyticsKey.length>=32?analyticsReceipt(analyticsKey,result.subscribed):'';
-  if(receipt){
-   const website='https://www.themoralcoalition.org';
-   const policy=res.get('Content-Security-Policy');
-   if(typeof policy==='string')res.set('Content-Security-Policy',policy.replace(/(?:form-action|frame-src)[^;]*/g,'$& '+website));
-  }
+  if(receipt)allowAnalyticsReceipt(res);
   // The receipt form needs a real Origin header. Strict origin sends only the portal host.
   res.set({'Cache-Control':'no-store','Referrer-Policy':receipt?'strict-origin':'no-referrer'})
    .status(result?200:400).send(verificationPage(result?'done':'invalid',receipt));
@@ -375,4 +376,5 @@ function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,
 }
 
 module.exports={APPLY,CONFIRM,schema,settings,parseApplication,saveApplication,verifyApplication,verificationToken,
- activationCode,activationDigest,listPortalApplications,resendPortalApplicationEmail,decidePortalApplication,registerMembershipIntake};
+ activationCode,activationDigest,listPortalApplications,resendPortalApplicationEmail,decidePortalApplication,registerMembershipIntake,
+ analyticsReceipt,allowAnalyticsReceipt};

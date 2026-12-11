@@ -752,6 +752,7 @@
   const manage=expanded&&data.canManage&&!review?
    details(event?'Manage event':'Manage opportunity',
     '<div class="hub-tools"><button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">'+(event?'Attendance &amp; RSVPs':'Manage signups')+'</button>'+
+    (event?'<a class="small-btn" href="/event-registration/'+esc(item.id)+'/manage">Public registration and attendees</a>':'')+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
     '<div id="hubParticipants" class="hidden"></div>',false,event?'hub-manage-action':'')+
     (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item),false,event?'hub-edit-event':'')):'';
@@ -1387,7 +1388,7 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
    ...announcementNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>b.at-a.at);
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
@@ -1479,6 +1480,7 @@
   if (own) return goToAssignment(target.id,target,jump);
   if (target.kind==='resource') return openResource(target.id);
   if (target.kind==='integration') return open('diagnostics');
+  if (target.kind==='automation') return;
   if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
  }
 

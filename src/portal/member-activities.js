@@ -1,6 +1,7 @@
 'use strict';
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
  publicCalendarFeed, managerRoles} = require('./member-hub-common');
+const {schema:publicRegistrationSchema}=require('./public-event-registration');
 
 const DAILY_OPPORTUNITY_LIMIT = 10;
 
@@ -94,6 +95,7 @@ const schema = `
  END $$;
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
+ ${publicRegistrationSchema}
 `;
 
 function eventPhoto(value) {
@@ -193,8 +195,11 @@ const activeSlot = "response IN ('going','approved')";
 async function guardCapacity(db, item, personId) {
  if (item.capacity === null) return;
  const {rows:[row]} = await db.query(`SELECT EXISTS (
-  SELECT 1 FROM hub_participation WHERE item_id=$1 AND person_id<>$2 AND ${activeSlot}
-  LIMIT 1 OFFSET $3) AS full`, [item.id, personId, item.capacity-1]);
+  SELECT 1 FROM (
+   SELECT 1 FROM hub_participation WHERE item_id=$1 AND person_id<>$2 AND ${activeSlot}
+   UNION ALL SELECT 1 FROM hub_event_guest g WHERE g.item_id=$1 AND g.status='going' AND NOT EXISTS(
+    SELECT 1 FROM people WHERE id=$2 AND lower(email_address)=g.email)
+  ) occupied LIMIT 1 OFFSET $3) AS full`, [item.id, personId, item.capacity-1]);
  if (row.full) throw problem('All available places have been filled.', 409);
 }
 
@@ -236,7 +241,8 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
   a.make_assignment,a.published,a.event_tag,a.review_status,CASE WHEN a.kind='opportunity' THEN (SELECT name FROM people WHERE id=a.creator_id) END AS creator_name,($3 OR a.audience='all' OR a.audience=$4) AS can_respond,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
-  (SELECT count(*)::int FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot}) AS taken`;
+  ((SELECT count(*) FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot})+
+   (SELECT count(*) FROM hub_event_guest g WHERE g.item_id=a.id AND g.status='going'))::int AS taken`;
  const {rows} = await db.query(`SELECT ${fields}
   FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$1
   WHERE a.kind=$2 AND (
@@ -396,13 +402,16 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (capacity !== null || audience !== 'all') {
      const {rows:[conflicts]} = await db.query(`SELECT
       ($3::int IS NOT NULL AND EXISTS (
-       SELECT 1 FROM hub_participation WHERE item_id=$1 AND ${activeSlot} LIMIT 1 OFFSET $3
+       SELECT 1 FROM (
+        SELECT 1 FROM hub_participation WHERE item_id=$1 AND ${activeSlot}
+        UNION ALL SELECT 1 FROM hub_event_guest WHERE item_id=$1 AND status='going'
+       ) occupied LIMIT 1 OFFSET $3
       )) AS over_capacity,
-      ($2<>'all' AND EXISTS (
+      ($2<>'all' AND (EXISTS (
        SELECT 1 FROM hub_participation p JOIN people member ON member.id=p.person_id
        WHERE p.item_id=$1 AND p.response IN ('going','approved','pending','maybe')
         AND member.portal_type<>$2 AND NOT member.is_admin
-      )) AS excluded`,[id,audience,capacity]);
+      ) OR EXISTS(SELECT 1 FROM hub_event_guest WHERE item_id=$1 AND status='going'))) AS excluded`,[id,audience,capacity]);
      if (conflicts.over_capacity) throw problem('Capacity cannot be below the number of confirmed participants.', 409);
      if (conflicts.excluded) throw problem('The new audience excludes confirmed participants.', 409);
     }
@@ -453,6 +462,9 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
      ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,task_id=EXCLUDED.task_id,updated_at=NOW()`,
     [id, actor.personId, response, taskId]);
+    if(kind==='event')await db.query(`UPDATE hub_event_guest g SET status='merged'
+     FROM people p WHERE p.id=$2 AND lower(p.email_address)=g.email AND g.item_id=$1 AND g.status IN ('pending','going')`,
+     [id,actor.personId]);
     return {response, task_id:taskId};
    });
    res.json(updated);

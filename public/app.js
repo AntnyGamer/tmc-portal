@@ -112,24 +112,11 @@ function canAccessRoster(){
 }
 const nameInitials=name=>name.trim().split(/\s+/,2).map(part=>part[0]||'').join('').toUpperCase();
 const websiteManagementButtons=[...document.querySelectorAll('[data-website-management]')];
-let websiteManagementSession=-1;
 for(const button of websiteManagementButtons){
  button.addEventListener('click',()=>window.location.assign('/website-management'));
 }
 function updatePortalIdentity(){
- if(!state.admin){
-  websiteManagementSession=-1;
-  for(const button of websiteManagementButtons)button.disabled=true;
- }else if(websiteManagementSession!==sessionVersion){
-  const current=sessionVersion;
-  websiteManagementSession=current;
-  for(const button of websiteManagementButtons)button.disabled=true;
-  fetch('/api/website/status',{cache:'no-store',signal:AbortSignal.timeout(3000)}).then(response=>{
-   if(state.admin&&sessionVersion===current&&response.status===204){
-    for(const button of websiteManagementButtons)button.disabled=false;
-   }
-  }).catch(()=>{});
- }
+ for(const button of websiteManagementButtons)button.disabled=!state.admin;
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
  $('portalAvatar').textContent=nameInitials(name);

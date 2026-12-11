@@ -54,8 +54,10 @@ function registerMemberHub(app, dependencies) {
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
-  const {rows} = await pool.query(`SELECT id::text,kind,reason,created_at,read_at,CASE WHEN kind='integration' THEN target_id END AS integration_name FROM hub_notices
-   WHERE person_id=$1 AND ($2::bigint IS NULL OR id<$2) AND ($3 OR kind<>'integration') ORDER BY id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin']);
+  const {rows} = await pool.query(`SELECT n.id::text,n.kind,n.reason,n.created_at,n.read_at,
+   CASE WHEN n.kind='integration' THEN n.target_id END AS integration_name,j.content AS automation_message
+   FROM hub_notices n LEFT JOIN website_automation_job j ON n.kind='automation' AND n.target_id=j.id::text AND j.recipient=n.person_id
+   WHERE n.person_id=$1 AND ($2::bigint IS NULL OR n.id<$2) AND ($3 OR n.kind<>'integration') ORDER BY n.id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin']);
   res.json({items:rows.slice(0,15),nextCursor:rows.length>15?rows[14].id:null});
  });
  app.post('/api/hub/notices/:id/open', ...member, async (req,res) => {

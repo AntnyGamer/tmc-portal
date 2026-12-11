@@ -1,0 +1,31 @@
+:root{color-scheme:light dark;--page:#f7f4f8;--surface:#fff;--text:#261e2a;--border:#ded4e2;--accent:#563164;--button:#fff}
+@media(prefers-color-scheme:dark){:root{--page:#201923;--surface:#2a2230;--text:#fbf6fc;--border:#594d5f;--accent:#d5acdf;--button:#241328}}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:1rem/1.5 system-ui,sans-serif}
+header,main{padding:1.2rem max(1rem,calc((100vw - 72rem)/2))}
+header{background:var(--surface);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:1rem}
+a{color:var(--accent);text-underline-offset:.2em}
+nav,.actions,.fields{display:flex;align-items:end;gap:.75rem;flex-wrap:wrap}
+nav{margin-bottom:1.25rem}
+section{background:var(--surface);border:1px solid var(--border);border-radius:1rem;margin:0 0 1rem;padding:clamp(.75rem,3vw,1.5rem)}
+h1,h2,h3,p{margin-top:0}
+fieldset,form#compose{margin-top:1rem}
+fieldset{border:1px solid var(--border);border-radius:.5rem;padding:1rem;min-inline-size:0}
+label{display:flex;flex-direction:column;gap:.25rem;min-inline-size:0}
+input,button,select,textarea{font:inherit;max-inline-size:100%;padding:.45rem .65rem;border:1px solid var(--border);border-radius:.4rem}
+button{background:var(--accent);color:var(--button);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+textarea{min-height:4rem;resize:vertical}
+.block{display:grid;grid-template-columns:minmax(7.5rem,1fr) minmax(10rem,3fr);gap:.6rem;padding:.65rem;margin:.6rem 0;border:1px solid var(--border);border-radius:.5rem;align-items:start}
+.block button{justify-self:start}
+.scroll{overflow:auto;margin:.75rem 0}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:.5rem .7rem;border-bottom:1px solid var(--border);vertical-align:top}
+td button{margin:.15rem}
+dialog{max-width:min(46rem,calc(100vw - 2rem));max-height:90vh;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:1rem;padding:1.5rem}
+dialog::backdrop{background:#1e1528a6}
+iframe{border:1px solid var(--border);width:min(38rem,100%);height:55vh}
+#audience-list{max-height:14rem;overflow:auto}
+#audience-list label{display:flex;flex-direction:row;align-items:center;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:34rem){.block{grid-template-columns:minmax(0,1fr)}.fields>*{max-width:100%}}

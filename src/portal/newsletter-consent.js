@@ -4,7 +4,7 @@ const schema=
  "CREATE TABLE IF NOT EXISTS newsletter_consent ("+
  " email VARCHAR(254) PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('subscribed','unsubscribed','suppressed')),"+
  " source TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL, application_id UUID REFERENCES membership_applications(id) ON DELETE SET NULL"+
- " );";
+ " ); CREATE INDEX IF NOT EXISTS newsletter_consent_normalized ON newsletter_consent(lower(email),status);";
 
 const independentContacts=(env=process.env)=>env.TMC_WEBSITE_CONTACTS_MODE==='portal';
 
