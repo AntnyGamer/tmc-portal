@@ -665,6 +665,69 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-applicant-copy strong,.hub-application-person-copy strong{font-size:14px;color:var(--portal-text);overflow-wrap:anywhere}
 .hub-roster-applicant-email,.hub-application-person-copy span{font-size:12px;color:var(--portal-muted);overflow-wrap:anywhere}
 .hub-roster-applicant-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12px;color:var(--portal-muted)}
+
+.hub-registration-heading,.hub-registration-search,.website-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.hub-registration-heading{justify-content:space-between}
+#hubEventRegistration{margin-top:14px;min-width:0}
+.hub-registration-heading h4,.hub-registration-section h5{margin:0;color:var(--portal-text);font-size:15px}
+#hubRegistrationHeading:focus{outline:none}
+.hub-registration-section{border-top:1px solid var(--portal-line);margin-top:10px;padding:12px 0 4px}
+.hub-registration-section a.small-btn{text-decoration:none}
+.hub-registration-section .hub-form p{margin:0}
+.hub-registration-section .hub-form p:empty,.hub-registration-section [role=status]:empty{display:none}
+.hub-registration-notice{margin:8px 0;padding:9px 12px;border-inline-start:3px solid var(--hub-accent);background:var(--hub-soft);border-radius:6px;color:var(--portal-text)}
+.hub-registration-notice ul{margin:4px 0;padding-inline-start:20px}
+.hub-registration-search{align-items:end}
+.hub-registration-search label{flex:1 1 180px}
+.hub-attendee-list{list-style:none;padding:0;margin:0 0 10px}
+.hub-attendee-list .hub-roster-row+li{border-top:1px solid var(--portal-line)}
+.hub-attendee-list .hub-roster-meta{flex-wrap:wrap}
+.website-status-badge,.hub-attendee-list .hub-event-badge{display:inline-block;padding:3px 8px;border-radius:999px;background:var(--hub-soft);color:var(--portal-text);font-size:12px;line-height:1.4;font-weight:650}
+.website-tabs{padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--portal-line)}
+.website-tabs .hub-view-button[aria-current=page]{border-color:var(--hub-accent);background:var(--hub-soft);color:var(--portal-text)}
+#websiteManagementPanel :is([data-website-section],.website-fields,.website-table-wrap){min-width:0}
+#websiteManagementPanel [data-website-section] h3{color:var(--portal-text);font-size:17px;margin:0 0 10px}
+#websiteManagementPanel :is(h4,.website-actions,fieldset){margin:10px 0}
+#websiteManagementPanel [role=status]:empty{display:none}
+#websiteManagementPanel [aria-busy=true]{cursor:progress}
+#websiteManagementPanel fieldset{min-width:0;border:1px solid var(--portal-line);padding:10px 12px;border-radius:10px}
+#websiteManagementPanel fieldset legend{padding-inline:5px;font-weight:650}
+#websiteManagementPanel .website-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end}
+#websiteManagementPanel .website-fields>button{justify-self:start}
+#websiteManagementPanel .website-fields>a.small-btn{justify-self:start;text-decoration:none}
+#websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
+.website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
+.website-table-wrap table{width:100%;border-collapse:collapse;text-align:start;line-height:1.45}
+.website-table-wrap :is(th,td){padding:9px 10px;vertical-align:top;overflow-wrap:anywhere}
+.website-table-wrap th{background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
+.website-table-wrap td{border-top:1px solid var(--portal-line);font-size:13px}
+.website-table-wrap td .hub-tools{margin:0}
+.website-cell-label{display:none}
+.website-status-badge{white-space:nowrap}
+#subscribers th:nth-child(2){min-width:95px}
+#subscribers th:nth-child(3){min-width:105px}
+.website-campaign-block{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,3fr);gap:8px;margin:8px 0;padding:10px 0;border-top:1px solid var(--portal-line)}
+.website-campaign-block :is(label:nth-child(3),.hub-tools){grid-column:1/-1}
+.website-campaign-block textarea{min-height:75px;resize:vertical}
+#compose>button{justify-self:start}
+#audience-list{max-height:15rem;overflow:auto}
+#audience-list label{min-height:44px;align-items:center;overflow-wrap:anywhere}
+#websiteManagementPanel .hub-tool-card{text-decoration:none}
+.website-campaign-dialog{width:min(92vw,670px)}
+.website-email-preview{display:block;width:100%;height:min(62vh,560px);border:1px solid var(--portal-line);border-radius:8px;background:#fff}
+@media(max-width:640px){
+ .hub-attendee-list .hub-roster-row,.website-campaign-block{grid-template-columns:minmax(0,1fr);gap:8px}
+ .hub-attendee-list .hub-roster-meta{justify-content:flex-start}
+ .website-table-wrap table{min-width:420px}
+ .website-table-wrap .website-record-table{min-width:0;display:block}
+ .website-record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .website-record-table tbody{display:block}
+ .website-record-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;padding:10px 12px}
+ .website-record-table tbody tr+tr{border-top:1px solid var(--portal-line)}
+ .website-record-table tbody td{padding:0;border:0}
+ .website-record-table tbody td:first-child{grid-column:1/-1;font-weight:650}
+ .website-cell-label{display:block;color:var(--portal-muted);font-size:12px}
+}
 .hub-verify-badge{display:inline-flex;align-items:center;width:fit-content;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;line-height:1.4;white-space:nowrap}
 .hub-verify-badge.is-sent{background:#e7f4eb;color:#1e6637}
 .hub-verify-badge.is-pending{background:#fcf2de;color:#825312}

@@ -71,7 +71,7 @@ app.use((req,res,next)=>{
  if(apiPath.test(req.path))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|website-management|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
 app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  const websiteUpload=req.method==='POST'&&/^\/website\/upload$/i.test(req.path)&&req.is(['image/png','image/jpeg','image/webp','image/avif','video/mp4']);
@@ -1591,9 +1591,9 @@ app.post('/api/email-preferences',session,requireMember,async(req,res,next)=>{tr
 function emailVerifyPage({kind='confirm',token=null}={}){
  const valid=kind==='confirm';
  const success=kind==='success';
- const title=valid?'Confirm email alerts':success?'Email confirmed':'Confirmation link unavailable';
- const message=valid?'Confirm your email address to receive your selected portal notifications. You can change your preferences in Settings at any time.':
-  success?'Your email is verified and your selected email alerts are enabled. You can return to your portal.':
+ const title=valid?'Confirm your email address':success?'Email confirmed':'Confirmation link unavailable';
+ const message=valid?'Confirm that this email address belongs to you. You can manage notifications in Portal settings.':
+  success?'Your email address is verified. You can return to the Portal.':
   'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
  const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
   '<a class="button" href="/">Return to portal</a>';

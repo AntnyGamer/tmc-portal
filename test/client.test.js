@@ -2085,7 +2085,8 @@ test('expanded hybrid events offer a join link and management controls',async t=
  assert.equal(actions.querySelector(':scope > a').getAttribute('href'),item.meeting_url);
  assert.equal(actions.querySelector('.hub-event-response [aria-pressed="true"]')?.textContent,'Going');
  const manage=card.querySelector('.hub-manage-action');assert.equal(manage.querySelector('summary').textContent,'Manage event');
- assert.equal(manage.open,false);assert.ok(manage.querySelector('[data-hub="participants"]'));
+ assert.equal(manage.open,false);
+ assert.equal(manage.querySelector('[data-event-registration]').getAttribute('href'),'/events#event-registration-51');
  const edit=card.querySelector('.hub-edit-event');
  assert.equal(edit.open,true);assert.equal(edit.parentElement,card);
  assert.equal(edit.querySelector('form').elements.title.value,item.title);
@@ -4706,32 +4707,37 @@ test('recap photo previews, selection, inline count and removal',async t=>{
  assert.equal(saved.photo_data,'');assert.equal(popup.open,false);
 });
 
-test('attendance and RSVPs can be opened, closed and reopened',async t=>{
+test('registration and attendance can be opened, closed and reopened without restoring stale responses',async t=>{
  const item={id:'84',kind:'event',title:'Event',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
  let reads=0,finishOld;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events/84')return json({item,canManage:true});
   if(url==='/api/hub/events/84/participants/1'&&options?.method==='PATCH')return json({ok:true});
-  if(url==='/api/hub/events/84/participants'){
+  if(url.startsWith('/api/hub/events/84/registration')){
    if(++reads===3)return new Promise(resolve=>{finishOld=resolve;});
-   return json({items:[{person_id:'1',name:'Test member',response:'going',...(reads===4?{attended_at:'2027-01-02T14:30:00Z'}:{})}]});
+   return json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
+    items:[{member_id:'1',name:'Test member',status:'going',...(reads===4?{attended_at:'2027-01-02T14:30:00Z'}:{})}]});
   }
  },{withHub:true});
  p.w.location.hash='#event-84';p.activate();await turn();await turn();
- const control=p.$('hubDialogContent').querySelector('[data-hub="participants"]'),panel=p.$('hubParticipants');
+ const control=p.$('hubDialogContent').querySelector('[data-event-registration]'),panel=p.$('hubEventRegistration');
+ const close=()=>panel.querySelector('[data-registration-close]').click();
  control.click();await turn();await turn();
- assert.equal(control.getAttribute('aria-expanded'),'true');assert.match(panel.textContent,/Test member/);
- control.click();await turn();
- assert.equal(control.getAttribute('aria-expanded'),'false');assert.ok(panel.classList.contains('hidden'));assert.equal(reads,1);
+ assert.equal(panel.hidden,false);assert.match(panel.textContent,/Test member/);
+ assert.equal(p.w.location.hash,'#event-registration-84');
+ close();await turn();
+ assert.equal(panel.hidden,true);assert.equal(reads,1);
+ assert.equal(p.w.location.hash,'#event-84');
  control.click();await turn();await turn();
- assert.equal(control.getAttribute('aria-expanded'),'true');assert.equal(reads,2);
- panel.querySelector('[data-hub="attendance"]').click();await turn();await turn();
+ assert.equal(panel.hidden,false);assert.equal(reads,2);
+ panel.querySelector('[data-attendee]').click();await turn();await turn();
  assert.equal(reads,3);
- control.click();await turn();
+ close();await turn();
  control.click();await turn();await turn();
  assert.equal(reads,4);assert.match(panel.textContent,/Remove attendance/);
- finishOld(json({items:[{person_id:'1',name:'Stale member',response:'going'}]}));
+ finishOld(json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
+  items:[{member_id:'1',name:'Stale member',status:'going'}]}));
  await turn();await turn();
  assert.match(panel.textContent,/Remove attendance/);assert.doesNotMatch(panel.textContent,/Stale member/);
 });
@@ -5689,20 +5695,21 @@ test('external service status remains available when diagnostics fails to load',
  assert.equal(p.$('hubDialog').open,false);
 });
 
-test('attendance can be closed while responses are loading',async t=>{
+test('registration can be closed while the attendee roster is loading',async t=>{
  const item={id:'84',kind:'event',title:'Event',description:'Test',audience:'all',mode:'in_person',location:'Hall',meeting_url:'',starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
  let finish;
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events/84')return json({item,canManage:true});
-  if(url==='/api/hub/events/84/participants')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/hub/events/84/registration')return new Promise(resolve=>{finish=resolve;});
  },{withHub:true});
  p.w.location.hash='#event-84';p.activate();await turn();await turn();
- const control=p.$('hubDialogContent').querySelector('[data-hub="participants"]'),panel=p.$('hubParticipants');
- control.click();await turn();assert.equal(control.disabled,false);assert.equal(control.getAttribute('aria-expanded'),'true');assert.match(panel.textContent,/Loading responses/);
- control.click();assert.equal(control.getAttribute('aria-expanded'),'false');assert.ok(panel.classList.contains('hidden'));
- finish(json({items:[{person_id:'1',name:'Late response',response:'going'}]}));await turn();await turn();
- assert.ok(panel.classList.contains('hidden'));assert.doesNotMatch(panel.textContent,/Late response/);
+ const control=p.$('hubDialogContent').querySelector('[data-event-registration]'),panel=p.$('hubEventRegistration');
+ control.click();await turn();assert.equal(panel.hidden,false);assert.match(panel.textContent,/Loading registration/);
+ panel.querySelector('[data-registration-close]').click();assert.equal(panel.hidden,true);
+ finish(json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
+  items:[{member_id:'1',name:'Late response',status:'going'}]}));await turn();await turn();
+ assert.equal(panel.hidden,true);assert.doesNotMatch(panel.textContent,/Late response/);
 });
 
 test('failed hub pages can be retried without changing their route',async t=>{
