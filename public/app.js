@@ -1157,7 +1157,7 @@ function renderArchive(){
  if(Number.isFinite(nextExpiry)&&$('archiveToggle').open){
   archiveUndoTimer=setTimeout(()=>{archiveUndoTimer=null;renderArchive();},Math.max(1,nextExpiry-now+1));
  }
- $('loadArchiveMore').textContent='Show more';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
+ $('loadArchiveMore').textContent='Show more assignments';$('loadArchiveMore').classList.toggle('hidden',!archive.nextCursor);
 }
 function archivedTask(id){
  return archive.tasks.find(task=>same(task.id,id))||(same(archive.focusedTask?.id,id)?archive.focusedTask:null);
@@ -1194,7 +1194,7 @@ async function undoCompletion(id,fromToast=false){
 function renderTrash(){
  if(!state.admin||!authenticated())return;
  $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty portal-empty-state">No deleted tasks.</p>';
- const more=$('loadTrashMore');more.textContent='Show more';more.classList.toggle('hidden',!trash.nextCursor);
+ const more=$('loadTrashMore');more.textContent='Show more deleted assignments';more.classList.toggle('hidden',!trash.nextCursor);
 }
 function loadTrash(){
  return loadPagedSection(trash,{
@@ -3138,7 +3138,7 @@ function loadActivity(){
    activity.renderedCount=activity.items.length;
    activity.renderDateFormat=displaySettings.dateFormat;activity.renderTimeFormat=displaySettings.timeFormat;
    const more=$('loadActivityMore');
-   more.textContent='Show more';more.classList.toggle('hidden',!activity.nextCursor);
+   more.textContent='Show older activity';more.classList.toggle('hidden',!activity.nextCursor);
   },
   onError(error,list){
    if(!activity.loaded)list.textContent=error.message;else notice(error.message);
