@@ -592,7 +592,7 @@
     '</svg>'+(recap&&!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
    list.innerHTML=nav+
     (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
-     '<p class="muted">No compatible photos here.</p>')+
+     '<p class="portal-empty-state">No compatible photos here.</p>')+
     (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'')+
     (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
    syncPhotoHighlight(panel.closest('form'));
@@ -1450,7 +1450,7 @@
   };
   const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') '+disclosureArrow+'</summary><div class="archive-list">'+applicants.map(applicantRow).join('')+'</div></details>':'';
   return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><div class="hub-roster-actions"><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(state.admin?button('roster-add','+ Person','','','primary'):'')+'</div></div></div>'+
-   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
+   (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted portal-empty-state" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applicationFields(item,fields){
   return '<dl class="hub-application-fields">'+fields.map(([label,key])=>'<div class="hub-application-field"><dt>'+esc(label)+'</dt><dd>'+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</dd></div>').join('')+'</dl>';
@@ -1483,7 +1483,7 @@
   const failedCount=unverified.filter(item=>item.verifyStatus==='Delivery failed').length;
   const waitingSummary='<summary><span class="hub-application-waiting-title"><span>Awaiting email verification ('+unverified.length+')</span>'+(failedCount?'<span class="hub-verify-badge is-failed">'+failedCount+' failed</span>':'')+'</span>'+disclosureArrow+'</summary>';
   const waiting='<details class="archive-toggle hub-application-waiting">'+waitingSummary+'<div class="archive-list">'+
-   (unverified.length?unverified.map(item=>unverifiedCard(item,fields,now)).join(''):'<p class="archive-empty">No applicants are waiting for email verification.</p>')+
+   (unverified.length?unverified.map(item=>unverifiedCard(item,fields,now)).join(''):'<p class="archive-empty portal-empty-state">No applicants are waiting for email verification.</p>')+
    '</div></details>';
   return applicationControls()+
    (!data.canDecide?'<p class="muted">You can view applications, but cannot approve or reject them right now.</p>':'')+
