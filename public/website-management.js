@@ -36,11 +36,16 @@ function row(target,values){
  }
  return element;
 }
-function emptyRow(target,text){
+function emptyState(text){
+ const message=make('p',text);
+ message.className='portal-empty-state';
+ return message;
+}
+function emptyRow(target,text,empty=true){
  const cell=target.insertRow().insertCell();
  cell.colSpan=target.closest('table').tHead.rows[0].cells.length;
  cell.className='muted';
- cell.textContent=text;
+ if(empty)cell.append(emptyState(text));else cell.textContent=text;
 }
 const jsonRequest=(url,body)=>api(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
 const request=(path,body)=>jsonRequest(base+path,body);
@@ -312,7 +317,7 @@ function reportTable(title,columns,values,thresholded){
  const section=make('article');
  section.append(make('h4',title));
  if(thresholded)section.append(make('p','Google applied data thresholds to this report.'));
- if(!values.length){section.append(make('p','No rows returned for this period.'));return section;}
+ if(!values.length){section.append(emptyState('No rows returned for this period.'));return section;}
  const scroll=make('div');
  scroll.className='website-table-wrap';
  const table=make('table');
@@ -349,7 +354,7 @@ function analyticsBreakdown(title,report){
  section.append(make('h5',title));
  if(report.thresholded)section.append(make('p','Google withheld some data for privacy.'));
  const entries=report.rows.filter(item=>Number.isFinite(item.metrics[0]));
- if(!entries.length){section.append(make('p','No data for this period.'));return section;}
+ if(!entries.length){section.append(emptyState('No data for this period.'));return section;}
  const list=make('ol');
  const max=Math.max(1,...entries.map(item=>item.metrics[0]));
  for(const item of entries){
@@ -441,7 +446,7 @@ async function seo(){
    if(item.issues.length){const issues=make('ul');for(const issue of item.issues)issues.append(make('li',issue));card.append(issues);}
    list.append(card);
   }
-  if(!matching.length)list.append(make('p','No matching pages.'));
+  if(!matching.length)list.append(emptyState('No matching pages.'));
  };
  search.addEventListener('input',render);filter.addEventListener('change',render);
  output.append(summary,toolbar,list);render();
@@ -458,7 +463,7 @@ async function scanStatus(){
  if(scan.running)output.append(make('p','Scan running since '+date(scan.started)+'.'));
  if(scan.failure)output.append(make('p',scan.failure));
  if(!scan.result){
-  output.append(make('p','No scan results yet.'));
+  if(!scan.running&&!scan.failure)output.append(emptyState('No scan results yet.'));
   return;
  }
  const data=scan.result;
@@ -496,7 +501,7 @@ function renderRedirects(){
   row(list,[item.source,item.destination||'Unavailable',item.status+' · '+item.type+(item.active===false?' · inactive':''),actions]);
  }
  if(!matching.length)emptyRow(list,'No matching redirects.');
- if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.');
+ if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.',false);
 }
 function resetRedirect(){
  redirectForm.reset();
