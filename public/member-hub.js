@@ -17,7 +17,7 @@
  const audience = {all:'Everyone',leadership:'Leadership',other:'Members & volunteers'};
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
- const entryHash = /^#(task|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
+ const entryHash = /^#(task|event-registration|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
  const rosterNameOrder=new Intl.Collator(undefined,{sensitivity:'base'});
  const rosterSearchCache=new WeakMap();
  const calendarMonthFormat=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'});
@@ -294,7 +294,7 @@
   return token===revision && version===sessionVersion && dialog.open && authenticated();
  }
 
- async function open(section,id='',preserve=false,expandForm=false) {
+ async function open(section,id='',preserve=false,expandForm=false,registration=false) {
   if (!authenticated() || !Object.hasOwn(renderers,section)) return;
   if(section==='applications'&&!state.admin)return;
   if(section==='roster'&&!canAccessRoster())return;
@@ -305,7 +305,7 @@
   toggleAccountMenu(false);
   content.innerHTML=section==='diagnostics'?diagnosticsActions():section==='applications'?applicationControls():'';$('hubDialogTitle').textContent=portalPages[section];
   status('Loading…');
-  showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(section==='events'?'event':'opportunity')+'-'+id:'');
+  showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(registration?'event-registration':section==='events'?'event':'opportunity')+'-'+id:'');
   if(section==='applications')void refreshDashboard(true);
   try {
    const target = section==='onboarding'?'profile':section==='applications'?'portal-applications':section;
@@ -329,6 +329,11 @@
     }
    }
    status('');
+   if(registration&&data.canManage&&data.item){
+    await openRegistration(data.item.id);
+    return;
+   }
+   if(registration)showPortalPage(dialog,section,'#event-'+id,true);
    if (focused) {
     const row=$('hub-item-'+focused);
     const editor=section==='events'&&expandForm?row?.querySelector('.hub-edit-event'):null;
@@ -339,7 +344,7 @@
   } catch (error) {
    if(fresh(token,version)){
     status(error.message);
-    const retry=button('retry-page','Retry','',expandForm?'expand':'');
+    const retry=button('retry-page','Retry','',registration?'registration':expandForm?'expand':'');
     content.innerHTML=section==='diagnostics'?diagnosticsActions(retry):retry;
    }
   }
@@ -751,10 +756,11 @@
     details('Edit opportunity',activityEditor(item)):'';
   const manage=expanded&&data.canManage&&!review?
    details(event?'Manage event':'Manage opportunity',
-    '<div class="hub-tools"><button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">'+(event?'Attendance &amp; RSVPs':'Manage signups')+'</button>'+
-    (event?'<a class="small-btn" href="/event-registration/'+esc(item.id)+'/manage">Public registration and attendees</a>':'')+
+    '<div class="hub-tools">'+(event?
+     '<a class="small-btn" data-event-registration aria-controls="hubEventRegistration" href="/events#event-registration-'+esc(item.id)+'">Registration &amp; attendees</a>':
+     '<button type="button" class="small-btn" data-hub="participants" data-item="'+esc(item.id)+'" aria-controls="hubParticipants" aria-expanded="false">Manage signups</button>')+
     (archived?'':button('archive',event?'Cancel event':'Archive opportunity',item.id))+'</div>'+
-    '<div id="hubParticipants" class="hidden"></div>',false,event?'hub-manage-action':'')+
+    (event?'<section id="hubEventRegistration" aria-labelledby="hubRegistrationHeading" hidden></section>':'<div id="hubParticipants" class="hidden"></div>'),false,event?'hub-manage-action':'')+
     (archived?'':details(event?'Edit event':'Edit opportunity',activityEditor(item),false,event?'hub-edit-event':'')):'';
   const edit=event&&data.canManage&&!archived&&!expanded?(
    `<button type="button" class="hub-event-edit-button" data-hub="edit-event" data-item="${esc(item.id)}" aria-label="Edit event: ${esc(item.title)}" title="Edit event"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5M4 15l12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z"/></svg></button>`):'';
@@ -896,6 +902,167 @@
  }
 
  let participantLoad=0;
+ const registrationDrafts=new Map();
+ window.addEventListener('beforeunload',event=>{
+  if(registrationDrafts.size){event.preventDefault();event.returnValue=true;}
+ });
+ async function openRegistration(id){
+  const panel=$('hubEventRegistration');
+  if(!panel||!data.canManage)return;
+  panel.closest('details').open=true;
+  showPortalPage(dialog,'events','#event-registration-'+id);
+  panel.hidden=false;
+  panel.innerHTML='<div class="hub-registration-heading"><h4 id="hubRegistrationHeading" tabindex="-1">Registration &amp; attendees</h4><button class="small-btn" type="button" data-registration-close>Close</button></div>'+
+   '<div data-registration-content><p class="muted" role="status">Loading registration…</p></div>';
+  const heading=$('hubRegistrationHeading');
+  heading.focus({preventScroll:true});
+  panel.scrollIntoView?.({block:'nearest'});
+  const token=revision,version=sessionVersion;
+  const region=panel.querySelector('[data-registration-content]');
+  const current=()=>fresh(token,version)&&region.isConnected&&!panel.hidden;
+  const endpoint='events/'+id+'/registration';
+  panel.querySelector('[data-registration-close]').onclick=()=>{
+   panel.hidden=true;
+   showPortalPage(dialog,'events','#event-'+id);
+   panel.closest('details').querySelector('[data-event-registration]').focus();
+  };
+  try{
+   const result=await request(endpoint);
+   if(current())renderRegistration(region,id,endpoint,result,current);
+  }catch(error){
+   if(!current())return;
+   region.innerHTML='<p class="error" role="alert">'+esc(error.message)+'</p><button type="button" class="small-btn">Retry</button>';
+   region.querySelector('button').onclick=()=>openRegistration(id);
+  }
+ }
+ function renderRegistration(region,id,endpoint,{settings,items,previous:previousPage,next},current){
+  const {editable,timeZone}=settings;
+  const wall=instant=>instant?zoneWallTime(zoneFormatter(timeZone),+new Date(instant)):'';
+  const deadline=wall(settings.deadline);
+  const occurrence=clockChoice(settings.deadline,wall);
+  region.innerHTML=(settings.issues.length&&editable?'<aside class="hub-registration-notice"><strong>Guest registration is unavailable</strong><ul>'+
+   settings.issues.map(issue=>'<li>'+esc(issue)+'</li>').join('')+'</ul></aside>':'')+
+   '<div class="hub-registration-section"><h5>Guest registration</h5>'+
+   (editable?'<form class="hub-form" data-registration-settings aria-label="Guest registration settings">'+
+    check('enabled','Allow public registration',settings.enabled)+
+    check('required','Require registration',settings.required)+
+    '<p class="muted" id="hubRegistrationTimeZone">Optional deadline. Registration otherwise closes at the event start. '+esc(zoneLabel(timeZone,settings.deadline||settings.startsAt))+'.</p>'+
+    '<div class="hub-fields">'+input('deadline','Deadline date',deadline.slice(0,10),'type="date" aria-describedby="hubRegistrationTimeZone"')+
+    input('deadline_time','Deadline time',deadline.slice(11),'type="time" aria-describedby="hubRegistrationTimeZone"')+
+    occurrenceControl('occurrence','Repeated deadline time',occurrence,deadline,timeZone)+'</div>'+hidden('time_zone',timeZone)+
+    '<div class="hub-tools"><button class="primary" type="submit">Save settings</button><button type="reset" class="small-btn" hidden>Discard changes</button></div>'+
+    '<p class="muted" role="status"></p></form>':
+    '<p class="muted">Registration settings can be edited for upcoming public events. '+(settings.enabled?'Guest registration was enabled.':'Guest registration is off.')+'</p>')+
+   '<a class="small-btn" data-registration-public hidden>Open public registration</a></div>'+
+   '<div class="hub-registration-section"><h5>Attendees</h5>'+
+   '<form class="hub-form hub-registration-search" aria-label="Search attendees"><label>Search name or guest email<input type="search" name="q" maxlength="254"></label>'+
+   '<button type="submit" class="small-btn">Search</button><a class="small-btn" href="/event-registration/'+esc(id)+'/manage/export">Export CSV</a></form>'+
+   '<p class="muted" data-registration-status role="status"></p><div data-registration-roster aria-busy="false"></div>'+
+   '<div class="hub-tools"><button class="small-btn" type="button" data-previous hidden>Previous</button><button class="small-btn" type="button" data-next hidden>Next</button></div></div>';
+  const publicLink=region.querySelector('[data-registration-public]');
+  const updateLink=url=>{publicLink.hidden=!url;if(url)publicLink.href=url;else publicLink.removeAttribute('href');};
+  updateLink(settings.publicUrl);
+  const element=region.querySelector('[data-registration-settings]');
+  if(element){
+   const fields=element.elements,feedback=element.querySelector('[role=status]'),save=element.querySelector('button[type=submit]');
+   const discard=element.querySelector('button[type=reset]');
+   const timeLabel=$('hubRegistrationTimeZone');
+   const values=()=>({enabled:fields.enabled.checked,required:fields.enabled.checked&&fields.required.checked,
+    day:fields.deadline.value,time:fields.deadline_time.value,occurrence:fields.occurrence.value});
+   let baseline={...values(),occurrence};
+   const sync=()=>{
+    fields.required.disabled=!fields.enabled.checked;
+    fields.deadline.required=Boolean(fields.deadline_time.value||fields.deadline_time.validity.badInput);
+    fields.deadline_time.required=Boolean(fields.deadline.value||fields.deadline.validity.badInput);
+    syncOccurrenceControls(element);
+    const local=activityTime(element,'deadline');
+    timeLabel.textContent='Optional deadline. Registration otherwise closes at the event start. '+
+     zoneLabel(timeZone,local||settings.startsAt,Boolean(local),fields.occurrence.value)+'.';
+    const changed=JSON.stringify(values())!==JSON.stringify(baseline);
+    save.disabled=discard.hidden=!changed;
+    if(changed)registrationDrafts.set(id,values());else registrationDrafts.delete(id);
+   };
+   const setValues=value=>{
+    fields.enabled.checked=value.enabled;fields.required.checked=value.required;
+    fields.deadline.value=value.day;fields.deadline_time.value=value.time;
+    syncOccurrenceControls(element);fields.occurrence.value=value.occurrence;
+   };
+   setValues(registrationDrafts.get(id)||baseline);
+   sync();
+   element.oninput=sync;
+   element.onreset=event=>{
+    event.preventDefault();setValues(baseline);sync();
+    feedback.classList.remove('error');feedback.textContent='Changes discarded.';
+    fields.enabled.focus();
+   };
+   element.onsubmit=async event=>{
+    event.preventDefault();
+    const saved=values();
+    const restore=temporarilyDisable(element.querySelectorAll('input,select,button'));
+    feedback.classList.remove('error');
+    feedback.textContent='Saving…';
+    try{
+     const result=await request(endpoint,'PATCH',{enabled:saved.enabled,required:saved.required,deadline:saved.day?saved.day+'T'+saved.time:'',occurrence:saved.occurrence});
+     baseline=saved;
+     registrationDrafts.delete(id);
+     if(current()){updateLink(result.publicUrl);feedback.textContent='Registration settings saved.';}
+    }catch(error){if(current()){feedback.classList.add('error');feedback.textContent=error.message;}}
+    finally{restore();if(current())sync();}
+   };
+  }
+  const search=region.querySelector('.hub-registration-search'),list=region.querySelector('[data-registration-roster]');
+  const message=region.querySelector('[data-registration-status]'),previous=region.querySelector('[data-previous]'),following=region.querySelector('[data-next]');
+  let offset=0,query='',previousOffset=previousPage??null,nextOffset=next,pending=false;
+  function display(records){
+   list.innerHTML=records.length?'<ul class="hub-roster-list hub-attendee-list" aria-label="Attendee roster">'+records.map(item=>{
+    const guest=Boolean(item.guest),person=guest?item.guest:item.member_id;
+    const canMark=settings.attendance&&(!guest||item.status==='going');
+    const attendance=item.attended_at?'Attended':settings.attendance&&(item.status==='going'||!guest)?'Not marked':'';
+    const label=guest?({going:'Confirmed',cancelled:'Cancelled',pending:'Awaiting verification'})[item.status]:labels[item.status];
+    return '<li class="hub-roster-row"><div class="hub-roster-identity">'+avatarBadge(item.name)+
+     '<div class="hub-roster-applicant-copy"><strong>'+esc(item.name)+'</strong><span class="hub-roster-applicant-email">'+
+     (guest?'Guest'+(item.email?' · '+esc(item.email):''):'Member')+'</span></div></div><div class="hub-roster-meta">'+
+     '<span class="hub-event-badge">'+esc(label||item.status)+'</span>'+(attendance?'<span class="muted">'+attendance+'</span>':'')+
+     (canMark?'<button type="button" class="small-btn" data-attendee="'+esc(person)+'" data-guest="'+guest+'" aria-pressed="'+Boolean(item.attended_at)+
+      '" aria-label="Attendance for '+esc(item.name)+'">'+(item.attended_at?'Remove attendance':'Mark attended')+'</button>':'')+'</div></li>';
+   }).join('')+'</ul>':empty(query?'No attendees match this search.':'No responses or guest registrations yet.');
+   previous.hidden=previousOffset===null;following.hidden=nextOffset===null;
+   message.textContent=records.length?'Showing '+(offset+1)+'–'+(offset+records.length)+' attendees.':'';
+  }
+  async function load(page,term,focus=false){
+   if(pending)return;
+   pending=true;list.setAttribute('aria-busy','true');message.textContent='Loading attendees…';
+   const restore=temporarilyDisable([previous,following,search.querySelector('button')]);
+   try{
+    const result=await request(endpoint+'?'+new URLSearchParams({q:term,offset:page}));
+    if(!current())return;
+    query=term;offset=page;previousOffset=result.previous;nextOffset=result.next;display(result.items);
+    if(focus){list.tabIndex=-1;list.focus({preventScroll:true});}
+    return true;
+   }catch(error){if(current())message.textContent=error.message;}
+   finally{pending=false;restore();list.setAttribute('aria-busy','false');}
+  }
+  display(items);
+  search.onsubmit=event=>{event.preventDefault();void load(0,search.elements.q.value.trim());};
+  previous.onclick=()=>load(previousOffset,query,true);
+  following.onclick=()=>load(nextOffset,query,true);
+  list.onclick=async event=>{
+   const control=event.target.closest('[data-attendee]');
+   if(!control||pending||control.disabled)return;
+   const {attendee,guest}=control.dataset;
+   const attended=control.getAttribute('aria-pressed')!=='true';
+   const target=guest==='true'?endpoint+'/guests/'+attendee:'events/'+id+'/participants/'+attendee;
+   const restore=temporarilyDisable([control]);
+   try{
+    await request(target,'PATCH',{attended});
+    if(current()&&await load(offset,query)&&current()){
+     list.querySelector('[data-attendee="'+CSS.escape(attendee)+'"]')?.focus();
+     message.textContent=attended?'Attendance recorded.':'Attendance removed.';
+    }
+   }catch(error){if(current())message.textContent=error.message;}
+   finally{restore();}
+  };
+ }
  async function participants(id,initialButton) {
   const token=revision,version=sessionVersion,activeView=view;
   const panel=$('hubParticipants'),control=initialButton||content.querySelector('[data-hub="participants"]');
@@ -913,11 +1080,10 @@
   catch(error){if(current()){if(initialButton){control.setAttribute('aria-expanded','false');panel.classList.add('hidden');panel.replaceChildren();}throw error;}return;}
   if(!current())return;
   control.setAttribute('aria-expanded','true');panel.classList.remove('hidden');
-  const event=activeView==='events';
   const archived=Boolean(data?.item?.archived_at);
   panel.innerHTML=items.map(person=>{
    const key=id+'/'+person.person_id;
-   const actions=archived?'':event?button('attendance',person.attended_at?'Remove attendance':'Mark attended',key,person.attended_at?'no':'yes'):
+   const actions=archived?'':
     person.response==='pending'?button('decision','Approve',key,'approved')+button('decision','Decline',key,'denied'):
      person.response==='approved'?form('minutes',input('minutes','Verified minutes',person.verified_minutes??'','type="number" min="0" max="60000" required'),'Save',key)+
       button('decision','Withdraw signup',key,'withdrawn'):'';
@@ -1497,7 +1663,7 @@
    if (kind==='resource') await openResource(id);
    else if (kind==='task') await goToAssignment(id);
    else if (kind==='notice'||kind==='hub-notice') await openNotice(kind,id);
-   else await open(kind==='event'?'events':'opportunities',id);
+   else await open(kind==='event'||kind==='event-registration'?'events':'opportunities',id,false,false,kind==='event-registration');
   } catch(error) { if (authenticated()) notice(error.message); }
  }
 
@@ -1508,6 +1674,7 @@
   renderApplicationCount();
   nextAssignment=null;requiredAnnouncement=null;$('hubPriority').hidden=true;
   pendingEventResponses.clear();
+  registrationDrafts.clear();
   view='';focused='';data=null;month=null;past=false;renderedLists.clear();
   unreadHub=null;latestHubId=null;unreadAnnouncements=null;hubNotices=[];hubCursor=null;noticeRequest=null;
   hubNeedsRefresh=true;announcementNotices=[];
@@ -1554,7 +1721,7 @@
    return;
   }
   if (code==='edit-event'&&validId(id)&&view==='events'&&data?.canManage) return open('events',id,false,true);
-  if(code==='retry-page')return open(view,focused,true,value==='expand');
+  if(code==='retry-page')return open(view,focused,true,value==='expand',value==='registration');
   if(code==='rsvp')return saveEventResponse(id,value,target);
   if(code==='memory-reservation'&&state.admin&&view==='diagnostics'&&data?.memoryReservation){
    const token=revision,version=sessionVersion;
@@ -2024,6 +2191,12 @@
  const applicationActions='button[data-hub="application-dismiss"],button[data-hub="application-resend"],button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
+  const registration=event.target.closest('[data-event-registration]');
+  if(registration&&authenticated()&&event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){
+   event.preventDefault();
+   if(focused)await openRegistration(focused);
+   return;
+  }
   const locations=locationSearch;
   if(locations){
    const option=event.target.closest('[data-location-option]');

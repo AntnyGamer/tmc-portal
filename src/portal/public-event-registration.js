@@ -32,6 +32,15 @@ const registrationOpen=event=>event.registration_enabled&&event.starts_at>new Da
  (!event.registration_deadline||event.registration_deadline>new Date());
 const canRegister=env=>productionMain(env)&&env.TMC_PUBLIC_EVENT_REGISTRATION==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_EVENT_TURNSTILE_SITE_KEY&&env.TMC_EVENT_TURNSTILE_SECRET);
+function registrationIssues(env){
+ if(!productionMain(env))return ['Public registration is available in production.'];
+ const issues=[];
+ if(!publicCalendarFeed())issues.push('The public events feed is disabled.');
+ if(env.TMC_PUBLIC_EVENT_REGISTRATION!=='true')issues.push('Public registration is disabled for this deployment.');
+ if(!env.RESEND_API_KEY||!env.EMAIL_FROM)issues.push('The registration email sender needs configuration.');
+ if(!env.TMC_EVENT_TURNSTILE_SITE_KEY||!env.TMC_EVENT_TURNSTILE_SECRET)issues.push('The guest security check needs configuration.');
+ return issues;
+}
 const signature=(key,kind,id,item)=>createHmac('sha256',key).update('event-registration-v1:'+kind+':'+item+':'+id).digest();
 const makeToken=(key,kind,id,item)=>id+'.'+signature(key,kind,id,item).toString('hex');
 const path='/event-registration';
@@ -78,18 +87,24 @@ const button=label=>'<button class="button" type="submit">'+label+'</button>';
 const selfForm=body=>'<form method="post">'+body+'</form>';
 const date=(value,zone)=>new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:zone}).format(new Date(value));
 const managerPath=path+'/:id/manage';
-async function roster(db,id){
- return (await db.query(`SELECT member.name,NULL::text AS email,p.response AS status,p.attended_at,NULL::text AS guest
+const managementApi='/api/hub/events/:id/registration';
+const rosterPageSize=50;
+async function roster(db,id,{search='',offset=0,limit=10001,includePending=false}={}){
+ return (await db.query(`SELECT name,email,status,attended_at,guest,member_id FROM (
+  SELECT member.name,NULL::text AS email,p.response AS status,p.attended_at,NULL::text AS guest,member.id::text AS member_id
   FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1
-  UNION ALL SELECT name,email,status,attended_at,id::text FROM hub_event_guest
-  WHERE item_id=$1 AND status IN ('going','cancelled') ORDER BY name,email LIMIT 10001`,[id])).rows;
+  UNION ALL SELECT name,CASE WHEN status='pending' THEN NULL ELSE email END,status,attended_at,id::text,NULL FROM hub_event_guest
+  WHERE item_id=$1 AND (status IN ('going','cancelled') OR ($5 AND status='pending' AND expires_at>NOW()))
+  ) attendees WHERE $2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(email),lower($2))>0
+  ORDER BY lower(name),email,member_id,guest LIMIT $3 OFFSET $4`,[id,search,limit,offset,includePending])).rows;
 }
 async function authorizedEvent(db,id,lock=false){
- const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,starts_at,time_zone,archived_at,registration_enabled,registration_deadline,registration_required
+ const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,review_status,starts_at,time_zone,archived_at,registration_enabled,registration_deadline,registration_required
   FROM hub_activities WHERE id=$1 AND kind='event'${lock?' FOR UPDATE':''}`,[id]);
  if(!event)throw problem('Event unavailable.',404);
  return event;
 }
+const editableRegistration=event=>event.published&&event.audience==='all'&&event.review_status==='approved'&&!event.archived_at&&event.starts_at>new Date();
 
 function registerPublicEvents(app,{pool,key,session,requireMember,safeId,throttle,restrictOrigin,env=process.env,fetcher=fetch}){
  const parser=express.urlencoded({extended:false,limit:'5kb'});
@@ -98,44 +113,49 @@ function registerPublicEvents(app,{pool,key,session,requireMember,safeId,throttl
  const getId=req=>requiredId(req.params.id,safeId);
  app.get(managerPath,privatePage,...manager,async(req,res)=>{
   const id=getId(req);
-  const event=await authorizedEvent(pool,id);
-  const records=await roster(pool,id);
-  const note=canRegister(env)?'':'<p>Public registration email and security checks require production configuration.</p>';
-  const editable=event.published&&event.audience==='all'&&!event.archived_at&&event.starts_at>new Date();
-  const current=event.registration_deadline?new Intl.DateTimeFormat('sv-SE',{timeZone:event.time_zone,dateStyle:'short',timeStyle:'short'})
-   .format(new Date(event.registration_deadline)).replace(' ','T'):'';
-  const settings=editable?selfForm('<label><input type="checkbox" name="enabled"'+(event.registration_enabled?' checked':'')+'> Allow public registration</label>'+
-   '<label><input type="checkbox" name="required"'+(event.registration_required?' checked':'')+'> Mark registration as required</label>'+
-   '<p>Registrations close at the event start unless you specify an earlier deadline.</p><label>Deadline ('+e(event.time_zone)+
-   ') <input type="datetime-local" name="deadline" value="'+e(current)+'"></label><label>Clock-change occurrence <select name="occurrence">'+
-   '<option value="earlier">Earlier</option><option value="later">Later</option></select></label>'+button('Save registration settings')):'';
-  res.send(page(event.title+' — Registration',note+settings+
-   (event.registration_enabled&&canRegister(env)?'<p><a href="'+path+'/'+id+'">Open public registration</a></p>':'')+
-   '<p><a href="'+path+'/'+id+'/manage/export">Export attendees CSV</a></p><h2>Attendees</h2>'+
-   (!records.length?'<p>No attendees yet.</p>':'<ul>'+records.slice(0,250).map(item=>'<li><strong>'+e(item.name)+'</strong> '+e(item.email??'')+
-    ' · '+e(item.status)+(item.attended_at?' · Attended':'')+(item.guest&&item.status==='going'&&event.starts_at<=new Date()&&!event.archived_at?
-     selfForm('<input type="hidden" name="guest" value="'+e(item.guest)+'"><input type="hidden" name="attended" value="'+(item.attended_at?'no':'yes')+'">'+
-      button(item.attended_at?'Remove attendance':'Mark attended')):'')+'</li>').join('')+'</ul>')+
-   (records.length>250?'<p>Export the full attendee list.</p>':'')+'<p><a href="/events">Back to portal events</a></p>'));
+  await authorizedEvent(pool,id);
+  res.redirect(302,'/events#event-registration-'+id);
  });
- app.post(managerPath,privatePage,...manager,restrictOrigin,parser,async(req,res)=>{
+ app.get(managementApi,...manager,async(req,res)=>{
   const id=getId(req);
+  const event=await authorizedEvent(pool,id);
+  const search=field(req.query.q,'search',254)||'';
+  const offset=Number(req.query.offset??0);
+  if(typeof req.query.offset==='object'||!Number.isSafeInteger(offset)||offset<0||offset>=10000)throw problem('Invalid attendee page.');
+  const rows=await roster(pool,id,{search,offset,limit:rosterPageSize+1,includePending:true});
+  const issues=registrationIssues(env);
+  res.json({settings:{enabled:event.registration_enabled,required:event.registration_required,deadline:event.registration_deadline,
+   timeZone:event.time_zone,startsAt:event.starts_at,editable:editableRegistration(event),attendance:!event.archived_at&&event.starts_at<=new Date(),
+   issues,publicUrl:event.published&&event.audience==='all'&&event.review_status==='approved'&&!event.archived_at&&event.registration_enabled&&!issues.length?path+'/'+id:null},
+   items:rows.slice(0,rosterPageSize),previous:offset>0?Math.max(0,offset-rosterPageSize):null,
+   next:rows.length>rosterPageSize&&offset+rosterPageSize<10000?offset+rosterPageSize:null});
+ });
+ app.patch(managementApi,...manager,restrictOrigin,async(req,res)=>{
+  const id=getId(req);
+  const {enabled,required,deadline,occurrence}=req.body??{};
+  if(typeof enabled!=='boolean'||typeof required!=='boolean'||typeof deadline!=='string')throw problem('Choose valid registration settings.');
   await transaction(pool,req.user,async db=>{
    const event=await authorizedEvent(db,id,true);
-   if(req.body.guest){
-    if(!uuid.test(req.body.guest)||!['yes','no'].includes(req.body.attended)||event.starts_at>new Date()||event.archived_at)throw problem('Invalid attendance change.');
-    await db.query(`UPDATE hub_event_guest SET attended_at=CASE WHEN $3 THEN COALESCE(attended_at,NOW()) ELSE NULL END
-     WHERE item_id=$1 AND id=$2 AND status='going'`,[id,req.body.guest,req.body.attended==='yes']);
-    return;
-   }
-   if(!event.published||event.audience!=='all'||event.archived_at||event.starts_at<=new Date())throw problem('Only upcoming public events can accept guest registrations.',409);
-   const deadline=zonedInstant(req.body.deadline,event.time_zone,req.body.occurrence,true);
-   if(deadline&&deadline>event.starts_at)throw problem('Choose a deadline on or before the event starts.');
-   const enabled=req.body.enabled==='on';
+   if(!editableRegistration(event))throw problem('Only upcoming public events can accept guest registrations.',409);
+   const instant=zonedInstant(deadline,event.time_zone,occurrence,true);
+   if(instant&&instant>event.starts_at)throw problem('Choose a deadline on or before the event starts.');
    await db.query('UPDATE hub_activities SET registration_enabled=$2,registration_deadline=$3,registration_required=$4 WHERE id=$1',
-    [id,enabled,deadline,enabled&&req.body.required==='on']);
+    [id,enabled,instant,enabled&&required]);
   },'events');
-  res.redirect(303,path+'/'+id+'/manage');
+  res.json({ok:true,publicUrl:enabled&&!registrationIssues(env).length?path+'/'+id:null});
+ });
+ app.patch(managementApi+'/guests/:guest',...manager,restrictOrigin,async(req,res)=>{
+  const id=getId(req),guest=req.params.guest,attended=req.body?.attended;
+  if(!uuid.test(guest)||typeof attended!=='boolean')throw problem('Invalid attendance change.');
+  const item=await transaction(pool,req.user,async db=>{
+   const event=await authorizedEvent(db,id,true);
+   if(event.starts_at>new Date()||event.archived_at)throw problem('Attendance is unavailable for this event.',409);
+   const {rows:[updated]}=await db.query(`UPDATE hub_event_guest SET attended_at=CASE WHEN $3 THEN COALESCE(attended_at,NOW()) ELSE NULL END
+    WHERE item_id=$1 AND id=$2 AND status='going' RETURNING attended_at`,[id,guest,attended]);
+   if(!updated)throw problem('This guest registration has changed. Refresh the attendee list.',409);
+   return updated;
+  },'events');
+  res.json(item);
  });
  app.get(managerPath+'/export',privatePage,...manager,async(req,res)=>{
   const id=getId(req);

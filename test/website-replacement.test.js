@@ -24,12 +24,13 @@ const env={
 };
 const profiles=`CREATE TABLE people (
  id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,roles TEXT[] DEFAULT '{}',participation_mode TEXT,password_hash TEXT,
- is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ
+ is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ,
+ portal_type TEXT DEFAULT 'other',credential_version INTEGER DEFAULT 1
  );
  CREATE TABLE membership_applications(id UUID PRIMARY KEY,verified_at TIMESTAMPTZ,status TEXT,decided_at TIMESTAMPTZ,person_id BIGINT);
  CREATE TABLE hub_activities(id BIGINT PRIMARY KEY,kind TEXT,published BOOLEAN,audience TEXT,review_status TEXT, archived_at TIMESTAMPTZ,
   starts_at TIMESTAMPTZ,time_zone TEXT,capacity INTEGER,title TEXT,schedule_revision INTEGER DEFAULT 1,location TEXT,meeting_url TEXT,updated_at TIMESTAMPTZ DEFAULT NOW());
- CREATE TABLE hub_participation(item_id BIGINT,person_id BIGINT,response TEXT);
+ CREATE TABLE hub_participation(item_id BIGINT,person_id BIGINT,response TEXT,attended_at TIMESTAMPTZ);
  CREATE TABLE hub_notices(id BIGSERIAL PRIMARY KEY,person_id BIGINT,kind TEXT,target_id TEXT,reason TEXT,UNIQUE(person_id,kind,target_id,reason));
  `;
 async function fixture(t){
@@ -237,7 +238,7 @@ test('confirmed public registrations share capacity, protect private events and 
  const token=(action,id,event='10')=>registration.makeToken(key,action,id,event);
  const confirm=(id,event='10')=>registration.confirmRegistration(pool,event,'confirm',key,token('confirm',id,event));
  await assert.rejects(confirm(privateId,'11'),error=>error.status===409);
- await db.exec("INSERT INTO hub_participation VALUES(10,99,'going')");
+ await db.exec("INSERT INTO hub_participation(item_id,person_id,response) VALUES(10,99,'going')");
  await assert.rejects(confirm(first),/filled/);
  await db.exec('DELETE FROM hub_participation');
  assert.equal(await confirm(first),'Registration confirmed');
@@ -250,6 +251,61 @@ test('confirmed public registrations share capacity, protect private events and 
  await registration.eventRegistrationDelivery(pool,key,env,async item=>sent.push(item));
  assert.equal(sent.length,1);
  assert.match(sent[0].text,/Two|Service day/);
+});
+
+test('event management authorizes the roster and settings, preserves deadline folds, and supports guest check-in',async t=>{
+ const {db,pool}=await fixture(t);
+ const guest=randomUUID();
+ await db.exec(`INSERT INTO people(id,name,is_admin,password_hash) VALUES(1,'Organizer',TRUE,'fixture'),(2,'Portal member',FALSE,'fixture');
+  INSERT INTO hub_activities(id,kind,published,audience,review_status,starts_at,time_zone,title)
+   VALUES(10,'event',TRUE,'all','approved','2099-11-02T20:00:00Z','America/New_York','Upcoming'),
+   (11,'event',TRUE,'all','approved',NOW()-INTERVAL '1 hour','UTC','Check-in');
+  INSERT INTO hub_participation(item_id,person_id,response) VALUES(11,2,'going');
+  INSERT INTO hub_event_guest(id,item_id,email,name,status)
+   SELECT gen_random_uuid(),11,n||'@example.test','Registrant '||n,'pending' FROM generate_series(1,51) AS n;`);
+ await db.query("INSERT INTO hub_event_guest(id,item_id,email,name,status) VALUES($1,11,'guest@example.test','Guest with a long name','going')",[guest]);
+ const app=express();
+ app.use(express.json());
+ const pass=(_req,_res,next)=>next();
+ registration.registerPublicEvents(app,{pool,key:'fixture-key',env,session:(req,_res,next)=>{
+  const admin=req.get('x-fixture-role')==='admin';
+  req.user={personId:admin?'1':'2',version:1,level:admin?'admin':'member',gateType:'other'};
+  next();
+ },requireMember:pass,safeId:id=>/^\d+$/.test(id)?id:null,throttle:()=>pass,restrictOrigin:pass});
+ app.use((error,_req,res,_next)=>res.status(error.status??500).json({error:error.message}));
+ const server=app.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base='http://127.0.0.1:'+server.address().port;
+ const route=(id=11)=>'/api/hub/events/'+id+'/registration';
+ const get=(path,role='admin')=>fetch(base+path,{headers:{'x-fixture-role':role},redirect:'manual'});
+ const patch=(path,body)=>fetch(base+path,{method:'PATCH',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await get(route(),'member')).status,403);
+ assert.equal((await get('/event-registration/11/manage')).headers.get('location'),'/events#event-registration-11');
+ const first=await (await get(route())).json();
+ assert.equal(first.items.length,50);
+ assert.equal(first.next,50);
+ const second=await (await get(route()+'?offset=50')).json();
+ assert.equal(second.items.length,3);
+ assert.equal(second.next,null);
+ const filtered=await (await get(route()+'?q='+encodeURIComponent('guest@example.test'))).json();
+ assert.deepEqual(filtered.items.map(item=>item.guest),[guest]);
+ assert.equal(filtered.settings.attendance,true);
+ assert.ok((await (await patch(route()+'/guests/'+guest,{attended:true})).json()).attended_at);
+ assert.equal((await (await patch(route()+'/guests/'+guest,{attended:false})).json()).attended_at,null);
+ const csv=await (await get('/event-registration/11/manage/export')).text();
+ assert.match(csv,/guest@example\.test/);
+ assert.match(csv,/Portal member/);
+ assert.doesNotMatch(csv,/Registrant/);
+ const wall='2099-11-01T01:30';
+ const result=await patch(route(10),{enabled:true,required:true,deadline:wall,occurrence:'later'});
+ assert.equal(result.status,200,await result.clone().text());
+ const upcoming=await (await get(route(10))).json();
+ assert.equal(upcoming.settings.required,true);
+ assert.equal(upcoming.settings.deadline,'2099-11-01T06:30:00.000Z');
+ assert.equal(upcoming.settings.publicUrl,null);
+ assert.equal((await patch(route(10),{enabled:true,required:true,deadline:'2099-11-03T01:30'})).status,400);
+ assert.equal((await patch(route(),{enabled:false,required:false,deadline:''})).status,409);
 });
 
 test('rules enqueue once, respect delay and disable switches, and write one existing portal notice',async t=>{

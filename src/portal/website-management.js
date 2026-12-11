@@ -4,7 +4,6 @@ const http = require('node:http');
 const { isPreview } = require('./deployment-env');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
-const path=require('node:path');
 
 const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|(?:sortable|components)\.js|index|draft|history|export|canvas|section-source|form-inbox|templates|media-library|site-settings|articles|article-campaign|seo|redirects|form-inbox-export|link-scan))$/;
 const writeEditor = /^\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|upload|site-settings|article-schedule|redirects|form-inbox|link-scan)$/;
@@ -47,9 +46,12 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
  const forward=request??(preview?requestOverSocket:fetch);
  const authorization=req=>({'Authorization':'Bearer '+key,'X-TMC-Actor':String(req.user.personId)});
  const access=[session,requireMember,requireAdmin];
- app.get('/website-management',...access,(_req,res)=>res.set('Cache-Control','no-store')
-  .set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https://www.themoralcoalition.org; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-  .sendFile('website-management.html',{root:path.join(__dirname,'../../content')}));
+ app.get('/website-management/campaign-preview',...access,(_req,res)=>res.set({
+  'Cache-Control':'no-store','X-Frame-Options':'SAMEORIGIN',
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src https://www.themoralcoalition.org; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+ }).type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Email preview</title>'+
+  '<style>html,body,iframe{width:100%;height:100%;display:block;margin:0;border:0}iframe{background:#fff}</style>'+
+  '<script src="/campaign-preview.js" defer></script></head><body><iframe title="Campaign email" sandbox></iframe></body></html>'));
  app.get(base+'/status',...access,async(req,res)=>{
   res.set('Cache-Control','no-store');
   if(!enabled)return res.sendStatus(503);
