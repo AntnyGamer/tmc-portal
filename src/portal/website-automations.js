@@ -55,7 +55,11 @@ const labels={
  website_form:'Website form submitted',article_published:'Blog article published'
 };
 const bad=(message,status=400)=>Object.assign(Error(message),{status});
-const bounded=(value,min,max)=>typeof value==='string'&&value.trim().length>=min&&value.trim().length<=max&&!value.includes('\0');
+const bounded=(value,min,max)=>{
+ if(typeof value!=='string'||value.includes('\0'))return false;
+ const length=value.trim().length;
+ return length>=min&&length<=max;
+};
 const validId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const emailAllowed=env=>productionMain(env)&&env.TMC_AUTOMATION_EMAIL_ENABLED==='true'&&Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM);
 const stopPending=(db,id)=>db.query(`UPDATE website_automation_job
