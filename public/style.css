@@ -694,14 +694,18 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel fieldset legend{padding-inline:5px;font-weight:650}
 #websiteManagementPanel .website-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end}
 #websiteManagementPanel .website-fields>button{justify-self:start}
+#websiteManagementPanel .website-fields>a.small-btn{justify-self:start;text-decoration:none}
 #websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
 .website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
 .website-table-wrap table{width:100%;border-collapse:collapse;text-align:start;line-height:1.45}
 .website-table-wrap :is(th,td){padding:9px 10px;vertical-align:top;overflow-wrap:anywhere}
-.website-table-wrap th{background:var(--portal-bg);color:var(--portal-muted);font-size:12px}
+.website-table-wrap th{background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
 .website-table-wrap td{border-top:1px solid var(--portal-line);font-size:13px}
 .website-table-wrap td .hub-tools{margin:0}
 .website-cell-label{display:none}
+.website-status-badge{white-space:nowrap}
+#subscribers th:nth-child(2){min-width:95px}
+#subscribers th:nth-child(3){min-width:105px}
 .website-campaign-block{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,3fr);gap:8px;margin:8px 0;padding:10px 0;border-top:1px solid var(--portal-line)}
 .website-campaign-block :is(label:nth-child(3),.hub-tools){grid-column:1/-1}
 .website-campaign-block textarea{min-height:75px;resize:vertical}
