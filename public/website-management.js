@@ -736,6 +736,8 @@ window.TMCWebsite={open,clear(){
  edit();
  $('compose').hidden=true;$('campaign-directory').hidden=false;
  for(const id of ['campaign-list','subscriber-list','analytics-report','seo-report','scan-output','redirect-list','automation-rules','automation-history','dialog-content'])$(id).replaceChildren();
+ $('automation-empty').hidden=true;
+ $('automation-rules').closest('.website-table-wrap').hidden=false;
  for(const element of panel.querySelectorAll('[role=status]'))element.textContent='';
  for(const form of [redirectForm,automationForm,$('subscriber-filters')])form.reset();
  editAutomation();
