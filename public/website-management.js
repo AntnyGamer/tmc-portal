@@ -113,8 +113,8 @@ function addBlock(initial={type:'text',text:'',url:''}){
 }
 function audience(display=false){
  const selected=!display&&$('selection').value==='selected';
- if(selected&&!chosen.size)throw Error('Select at least one individual subscriber.');
- return {member:$('member').value,role:$('role').value.trim(),participation:$('participation').value,
+ if(selected&&!chosen.size)throw Error('Select at least one individual recipient.');
+ return {includeNonSubscribers:$('include-non-subscribers').checked,member:$('member').value,role:$('role').value.trim(),participation:$('participation').value,
   query:selected?'':$('audience-query').value,selected:selected?[...chosen]:[]};
 }
 function draftContent(){
@@ -129,7 +129,7 @@ function composition(){
  if(!$('compose').reportValidity())throw Error('Complete the required campaign fields.');
  return draftContent();
 }
-const draftState=()=>JSON.stringify([draftContent(),['member','role','participation','audience-query','selection','schedule'].map(id=>$(id).value),[...chosen]]);
+const draftState=()=>JSON.stringify([draftContent(),$('include-non-subscribers').checked,['member','role','participation','audience-query','selection','schedule'].map(id=>$(id).value),[...chosen]]);
 function showComposer(show){
  $('compose').hidden=!show;
  $('campaign-directory').hidden=show;
@@ -145,6 +145,7 @@ function edit(item=null,asCopy=false){
  $('blocks').replaceChildren();
  for(const block of item?.blocks||[{type:'text',text:''}])addBlock(block);
  for(const name of ['member','role','participation'])$(name).value=item?.audience?.[name]||'';
+ $('include-non-subscribers').checked=item?.audience?.includeNonSubscribers===true;
  $('audience-query').value=item?.audience?.query||'';
  $('selection').value=item?.audience?.selected?.length?'selected':'all';
  chosen.clear();
@@ -205,7 +206,7 @@ async function recipients(append){
  const result=await request('campaigns/audience',{audience:audience(true),after:append?audienceAfter:null});
  const list=$('audience-list');
  if(!append)list.replaceChildren();
- const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching subscribers':result.count+' matching subscribers')+
+ const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching recipients':result.count+' matching recipients')+
   ($('selection').value==='selected'?' · '+chosen.size+' selected':'');
  for(const email of result.emails){
   const label=make('label');
@@ -253,11 +254,11 @@ async function confirmation(){
  const scheduled=scheduledAt();
  const {id,revision,subject,article}=await save();
  const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
- if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' newsletter subscribers.');
+ if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' recipients.');
  const details=make('div');
  details.className='hub-form';
  const when=scheduled?'on '+scheduleFormatter.format(new Date(scheduled))+(schedulingZone?' ('+schedulingZone+')':''):'now';
- details.append(make('p',`Send “${subject}” to ${info.count} eligible newsletter subscribers ${when}?`));
+ details.append(make('p',`Send “${subject}” to ${info.count} eligible recipients ${when}?`));
  if(article)details.append(make('p','Delivery waits until the selected article is public.'));
  const label=make('label','Enter the recipient count to confirm ');
  const count=make('input');
@@ -292,7 +293,7 @@ async function subscribers(){
  $('subscriber-status').textContent=count===0?'':subscriberOffset===0&&!data.more?
   count+(count===1?' matching subscription record':' matching subscription records'):
   'Showing '+(subscriberOffset+1)+'–'+(subscriberOffset+count);
- if(!data.rows.length)emptyRow(list,'No matching subscribers.');
+ if(!data.rows.length)emptyRow(list,'No matching recipients.');
  for(const item of data.rows){
   row(list,[item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)]);
  }
@@ -549,7 +550,7 @@ $('campaign-back').onclick=()=>{
 };
 $('compose').onsubmit=action('compose-status',()=>save());
 $('template').onclick=action('compose-status',()=>save(true));
-$('preview').onclick=action('compose-status',()=>preview(composition()));
+$('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
 $('test-email').onclick=action('compose-status',async()=>{
  const item=composition();
  const fingerprint=JSON.stringify(item);
@@ -558,6 +559,12 @@ $('test-email').onclick=action('compose-status',async()=>{
  testRequest=null;
  $('compose-status').textContent='Test email accepted.';
 });
+$('include-non-subscribers').onchange=()=>{
+ chosen.clear();
+ $('audience-list').replaceChildren();
+ $('audience-count').textContent='';
+ $('audience-more').hidden=true;
+};
 $('audience-load').onclick=action('compose-status',()=>recipients(false));
 $('audience-more').onclick=action('compose-status',()=>recipients(true));
 $('confirm-open').onclick=action('compose-status',confirmation);
