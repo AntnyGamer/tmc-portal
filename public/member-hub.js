@@ -272,7 +272,7 @@
    if (version!==sessionVersion || dashboardPending!==pending) return;
    dashboard = result;
    renderDashboard();
-   if(result.recap&&!document.querySelector('dialog[open]'))showRecap(result.recap);
+   if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap);
   } catch {
    if (version===sessionVersion && !dashboard) {
     if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
@@ -909,7 +909,9 @@
  async function openRegistration(id){
   const panel=$('hubEventRegistration');
   if(!panel||!data.canManage)return;
-  panel.closest('details').open=true;
+  const controls=panel.closest('details'),trigger=controls.querySelector('[data-event-registration]');
+  controls.open=true;
+  trigger.hidden=true;
   showPortalPage(dialog,'events','#event-registration-'+id);
   panel.hidden=false;
   panel.innerHTML='<div class="hub-registration-heading"><h4 id="hubRegistrationHeading" tabindex="-1">Registration &amp; attendees</h4><button class="small-btn" type="button" data-registration-close>Close</button></div>'+
@@ -923,8 +925,9 @@
   const endpoint='events/'+id+'/registration';
   panel.querySelector('[data-registration-close]').onclick=()=>{
    panel.hidden=true;
+   trigger.hidden=false;
    showPortalPage(dialog,'events','#event-'+id);
-   panel.closest('details').querySelector('[data-event-registration]').focus();
+   trigger.focus();
   };
   try{
    const result=await request(endpoint);

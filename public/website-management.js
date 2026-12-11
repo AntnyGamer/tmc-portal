@@ -6,6 +6,8 @@ if(!panel)return;
 const base='/api/website-management/';
 const make=(tag,text)=>Object.assign(document.createElement(tag),text===undefined?{}:{textContent:text});
 const date=value=>value?dateTimeString(value):'—';
+const scheduleFormatter=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+const schedulingZone=Intl.DateTimeFormat(undefined,{timeZoneName:'longGeneric'}).formatToParts().find(part=>part.type==='timeZoneName')?.value;
 const pill=value=>{
  const text=value.replaceAll('_',' ');
  const element=make('span',text[0].toUpperCase()+text.slice(1));
@@ -21,9 +23,16 @@ function button(text,handler){
 }
 function row(target,values){
  const element=target.insertRow();
- for(const value of values){
+ const stacked=target.closest('table').classList.contains('website-record-table');
+ for(const [index,value] of values.entries()){
   const cell=element.insertCell();
-  if(value instanceof Node)cell.append(value);else cell.textContent=value;
+  if(stacked&&index){
+   const label=make('span',target.closest('table').tHead.rows[0].cells[index].textContent);
+   label.className='website-cell-label';
+   label.setAttribute('aria-hidden','true');
+   cell.append(label);
+  }
+  cell.append(value);
  }
  return element;
 }
@@ -120,7 +129,7 @@ function composition(){
  if(!$('compose').reportValidity())throw Error('Complete the required campaign fields.');
  return draftContent();
 }
-const draftState=()=>JSON.stringify([draftContent(),['member','role','participation','audience-query','selection'].map(id=>$(id).value),[...chosen]]);
+const draftState=()=>JSON.stringify([draftContent(),['member','role','participation','audience-query','selection','schedule'].map(id=>$(id).value),[...chosen]]);
 function showComposer(show){
  $('compose').hidden=!show;
  $('campaign-directory').hidden=show;
@@ -247,7 +256,8 @@ async function confirmation(){
  if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' newsletter subscribers.');
  const details=make('div');
  details.className='hub-form';
- details.append(make('p',`Send “${subject}” to ${info.count} eligible newsletter subscribers ${scheduled?'on '+date(scheduled):'now'}?`));
+ const when=scheduled?'on '+scheduleFormatter.format(new Date(scheduled))+(schedulingZone?' ('+schedulingZone+')':''):'now';
+ details.append(make('p',`Send “${subject}” to ${info.count} eligible newsletter subscribers ${when}?`));
  if(article)details.append(make('p','Delivery waits until the selected article is public.'));
  const label=make('label','Enter the recipient count to confirm ');
  const count=make('input');
@@ -415,6 +425,7 @@ async function prepareArticle(id){
   const valid=new Date(data.scheduled);
   if(+valid>Date.now()+60_000)$('schedule').value=new Date(+valid-valid.getTimezoneOffset()*60_000).toISOString().slice(0,16);
  }
+ draftBaseline=draftState();
  showComposer(true);
 }
 async function loadRedirects(){
@@ -507,7 +518,6 @@ function moveSubscriberPage(increment){
 }
 $('subscriber-prev').onclick=moveSubscriberPage(-50);
 $('subscriber-next').onclick=moveSubscriberPage(50);
-const schedulingZone=Intl.DateTimeFormat(undefined,{timeZoneName:'longGeneric'}).formatToParts().find(part=>part.type==='timeZoneName')?.value;
 $('time-zone').textContent='Schedule uses '+(schedulingZone||'your device time zone')+'. Review the exact time before sending.';
 const analyticsDate=days=>{
  const value=new Date();
