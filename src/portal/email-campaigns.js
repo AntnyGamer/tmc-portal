@@ -76,7 +76,7 @@ async function eligible(db,filters,{email=null,limit=MAX_RECIPIENTS+1,after=''}=
    SELECT email FROM newsletter_consent WHERE status='subscribed'
    UNION SELECT email_address AS email FROM people WHERE $9::boolean AND email_address IS NOT NULL
   ) n
-  WHERE length(n.email)<=254 AND lower(n.email) ~ $10 AND strpos(n.email,'..')=0 AND lower(n.email)>$6 AND length(n.email)<=254
+  WHERE lower(n.email)>$6 AND length(n.email)<=254
    AND lower(n.email) ~ $10 AND strpos(n.email,'..')=0 AND ($7::text IS NULL OR lower(n.email)=$7)
    AND NOT EXISTS(SELECT 1 FROM newsletter_consent excluded WHERE lower(excluded.email)=lower(n.email) AND excluded.status<>'subscribed')
    AND (cardinality($4::text[])=0 OR lower(n.email)=ANY($4::text[]))
