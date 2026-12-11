@@ -16,6 +16,8 @@ Each campaign can target up to 1,000 subscribers. The worker sends gradually, ba
 
 The portal uses its own subscriber consent records and signed provider exclusion events. No full-access Resend management credential or contact synchronization is needed for campaign delivery.
 
+Open **Email campaigns → Newsletter subscriptions** to review or export consent records, including withdrawals and suppressions. This directory shows the Portal's newsletter records. The member roster and Wix contact list do not confer newsletter consent.
+
 Keep Resend open and click tracking off unless the organization has agreed to use it. If enabled in Resend, subscribe the webhook to `email.opened` and `email.clicked` and set `TMC_CAMPAIGN_ENGAGEMENT_EVENTS=true`. The dashboard represents provider-reported events.
 
 ## Standalone signup and article emails

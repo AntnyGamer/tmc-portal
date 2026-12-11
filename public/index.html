@@ -12,11 +12,11 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.0585d3b4cf9c.css">
+ <link rel="stylesheet" href="/assets/style.4913c68c118a.css">
  <script defer src="/assets/app.3f4391ff9d46.js"></script>
  <script defer src="/content-features.js?v=8abb195a9d55"></script>
  <script defer src="/member-hub.js?v=152b3e0544dc"></script>
- <script defer src="/website-management.js?v=8379490a33d0"></script>
+ <script defer src="/website-management.js?v=3ff448530e2a"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -383,7 +383,6 @@
   <nav class="hub-tools website-tabs" aria-label="Website management sections">
    <a class="small-btn hub-view-button" href="/website-management" data-website-tab="overview">Overview</a>
    <a class="small-btn hub-view-button" href="/website-management#campaigns" data-website-tab="campaigns">Email campaigns</a>
-   <a class="small-btn hub-view-button" href="/website-management#subscribers" data-website-tab="subscribers">Subscribers</a>
    <a class="small-btn hub-view-button" href="/website-management#analytics" data-website-tab="analytics">Analytics</a>
    <a class="small-btn hub-view-button" href="/website-management#automations" data-website-tab="automations">Automations</a>
    <a class="small-btn hub-view-button" href="/website-management#seo" data-website-tab="seo">SEO and links</a>
@@ -434,9 +433,9 @@
    </fieldset>
    <p id="compose-status" class="muted" role="status"></p>
   </form>
- </section>
- <section id="subscribers" data-website-section aria-labelledby="website-subscribers-title" hidden>
-  <h3 id="website-subscribers-title" tabindex="-1">Newsletter subscribers</h3>
+ <details id="subscribers" class="hub-details website-subscribers">
+  <summary>Newsletter subscriptions</summary>
+  <p class="muted">Only people who confirmed a newsletter opt-in can receive campaigns.</p>
   <form id="subscriber-filters" class="hub-form hub-fields website-fields">
    <label>Search email <input type="search" name="q" maxlength="254"></label>
    <label>Status <select name="status"><option value="">All</option><option value="subscribed">Subscribed</option><option value="unsubscribed">Unsubscribed</option><option value="suppressed">Suppressed</option></select></label>
@@ -446,12 +445,14 @@
   <p id="subscriber-status" class="muted" role="status"></p>
   <div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Newsletter subscribers"><thead><tr><th>Email</th><th>Status</th><th>Source</th><th>Recorded</th></tr></thead><tbody id="subscriber-list"></tbody></table></div>
   <div class="hub-tools website-actions"><button class="small-btn" id="subscriber-prev" type="button" disabled>Previous</button><button class="small-btn" id="subscriber-next" type="button" disabled>Next</button></div>
+ </details>
  </section>
  <section id="analytics" data-website-section aria-labelledby="website-analytics-title" hidden>
   <h3 id="website-analytics-title" tabindex="-1">Website analytics</h3>
   <form id="analytics-range" class="hub-form hub-fields website-fields">
+   <label>Period <select id="analytics-period"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option><option value="custom">Custom dates</option></select></label>
    <label>From <input type="date" name="from" required></label><label>Through <input type="date" name="through" required></label>
-   <button class="primary" type="submit">Load report</button>
+   <button class="primary" type="submit">Update report</button>
   </form>
   <p id="analytics-status" class="muted" role="status"></p><div id="analytics-report"></div>
  </section>

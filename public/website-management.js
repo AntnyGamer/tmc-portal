@@ -286,16 +286,19 @@ async function subscribers(){
  const data=await request('subscribers?'+parameters+'&offset='+subscriberOffset);
  const list=$('subscriber-list');
  list.replaceChildren();
- $('subscriber-prev').disabled=subscriberOffset===0;
- $('subscriber-next').disabled=!data.more;
- $('subscriber-status').textContent='';
+ $('subscriber-prev').hidden=$('subscriber-prev').disabled=subscriberOffset===0;
+ $('subscriber-next').hidden=$('subscriber-next').disabled=!data.more;
+ const count=data.rows.length;
+ $('subscriber-status').textContent=count===0?'':subscriberOffset===0&&!data.more?
+  count+(count===1?' matching subscription record':' matching subscription records'):
+  'Showing '+(subscriberOffset+1)+'–'+(subscriberOffset+count);
  if(!data.rows.length)emptyRow(list,'No matching subscribers.');
  for(const item of data.rows){
   row(list,[item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)]);
  }
 }
 
-const totals=['Visitors (active users)','Sessions','Page views','Engagement rate','Average session duration'];
+const totals=['Active visitors','Sessions','Page views','Engagement rate','Average session'];
 const reports={pages:'Popular pages',sources:'Traffic sources',referrals:'Referrals',countries:'Countries',
  devices:'Devices',browsers:'Browsers',systems:'Operating systems',campaigns:'Traffic campaigns'};
 const conversions={membership_application_completed:'Membership application completions',newsletter_subscription_confirmed:'Newsletter confirmations'};
@@ -319,33 +322,83 @@ function reportTable(title,columns,values,thresholded){
 const metric=(value,index)=>value===null||value===undefined?'—':index===3?
  new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1}).format(value):
  index===4?Math.round(value).toLocaleString()+' s':value.toLocaleString();
+const reportDate=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'});
+function analyticsCards(summary){
+ const period=name=>summary.rows.find(item=>item.dimensions.includes(name))?.metrics;
+ const current=period('current'),previous=period('previous');
+ const cards=make('dl');
+ cards.className='website-analytics-metrics';
+ totals.forEach((label,i)=>{
+  const tile=make('div');
+  const comparison=make('span','Previous '+metric(previous?.[i],i));
+  comparison.className='muted';
+  tile.append(make('dt',label),make('dd',metric(current?.[i],i)),comparison);
+  cards.append(tile);
+ });
+ return cards;
+}
+function analyticsBreakdown(title,report){
+ const section=make('section');
+ section.className='website-analytics-breakdown';
+ section.append(make('h5',title));
+ if(report.thresholded)section.append(make('p','Google withheld some data for privacy.'));
+ const entries=report.rows.filter(item=>Number.isFinite(item.metrics[0]));
+ if(!entries.length){section.append(make('p','No data for this period.'));return section;}
+ const list=make('ol');
+ const max=Math.max(1,...entries.map(item=>item.metrics[0]));
+ for(const item of entries){
+  const element=make('li');
+  const label=make('span',item.dimensions[0]);
+  const value=make('strong',metric(item.metrics[0]));
+  const bar=make('meter');
+  bar.max=max;
+  bar.value=item.metrics[0];
+  bar.setAttribute('aria-hidden','true');
+  element.append(label,value,bar);
+  list.append(element);
+ }
+ section.append(list);
+ return section;
+}
+let analyticsPending=false;
 async function analytics(){
- const range=new URLSearchParams(new FormData($('analytics-range')));
+ if(analyticsPending)return;
+ const form=$('analytics-range');
+ const range=new URLSearchParams(new FormData(form));
  const output=$('analytics-report');
- output.replaceChildren();
+ analyticsPending=true;
+ output.setAttribute('aria-busy','true');
  $('analytics-status').textContent='Loading Google Analytics…';
- const data=await request('analytics?'+range);
+ let data;
+ try{data=await request('analytics?'+range);}
+ finally{analyticsPending=false;output.setAttribute('aria-busy','false');}
  $('analytics-status').textContent=data.available?'':data.reason;
  if(!data.available)return;
  const [selected,previous]=data.dateRanges;
- const dates=item=>item.startDate+' through '+item.endDate;
- output.append(make('p','Comparing '+dates(selected)+' with '+dates(previous)+'.'));
+ const dates=item=>reportDate.formatRange(new Date(item.startDate),new Date(item.endDate));
+ const comparison=make('p',dates(selected)+' compared with '+dates(previous));
+ comparison.className='muted website-analytics-period';
+ output.replaceChildren(comparison);
  const summary=data.reports.summary;
  if(summary){
-  const period=name=>summary.rows.find(item=>item.dimensions.includes(name));
-  output.append(reportTable('Overview',['Metric','Selected period','Previous period'],
-   totals.map((label,i)=>[label,metric(period('current')?.metrics[i],i),metric(period('previous')?.metrics[i],i)]),summary.thresholded));
+  output.append(analyticsCards(summary));
+  if(summary.thresholded)output.append(make('p','Google withheld some overview data for privacy.'));
  }
  const conversion=data.reports.conversions;
  if(conversion){
   const value=(event,period)=>conversion.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period))?.metrics[0];
-  output.append(reportTable('Website outcomes',['Event','Selected period','Previous period'],
-   Object.entries(conversions).map(([name,label])=>[label,metric(value(name,'current')),metric(value(name,'previous'))]),conversion.thresholded));
+  const outcomes=reportTable('Website outcomes',['Event','Selected period','Previous period'],
+   Object.entries(conversions).map(([name,label])=>[label,metric(value(name,'current')),metric(value(name,'previous'))]),conversion.thresholded);
+  outcomes.className='website-analytics-outcomes';
+  output.append(outcomes);
  }
- for(const [key,title] of Object.entries(reports)){
-  const report=data.reports[key];
-  if(report)output.append(reportTable(title,['Value',key==='pages'?'Page views':'Sessions'],
-   report.rows.map(item=>[item.dimensions[0],metric(item.metrics[0])]),report.thresholded));
+ for(const [heading,keys] of [['Content and traffic',['pages','sources','referrals','campaigns']],['Audience',['devices','countries','browsers','systems']]]){
+  const cards=keys.filter(key=>data.reports[key]).map(key=>analyticsBreakdown(reports[key],data.reports[key]));
+  if(!cards.length)continue;
+  const grid=make('div');
+  grid.className='website-analytics-breakdowns';
+  grid.append(...cards);
+  output.append(make('h4',heading),grid);
  }
  if(data.unavailableReports.length)output.append(make('p','Reports unavailable: '+data.unavailableReports.map(key=>reports[key]||key).join(', ')+'.'));
 }
@@ -526,6 +579,15 @@ const analyticsDate=days=>{
 };
 $('analytics-range').elements.from.value=analyticsDate(28);
 $('analytics-range').elements.through.value=analyticsDate(1);
+$('analytics-period').onchange=event=>{
+ const days=Number(event.target.value);
+ if(!days)return;
+ $('analytics-range').elements.from.value=analyticsDate(days);
+ $('analytics-range').elements.through.value=analyticsDate(1);
+};
+for(const field of [$('analytics-range').elements.from,$('analytics-range').elements.through]){
+ field.oninput=()=>$('analytics-period').value='custom';
+}
 $('analytics-range').onsubmit=action('analytics-status',analytics);
 $('seo-load').onclick=action('seo-status',seo);
 $('scan-status-load').onclick=action('seo-status',scanStatus);
@@ -562,26 +624,34 @@ const initializers={
   try{await api('/api/website/status');}catch{if(authenticated())$('website-overview-status').textContent='The website editor is currently unavailable.';}
  }),
  campaigns:action('campaign-status',campaigns),
- subscribers:action('subscriber-status',subscribers),
  analytics:action('analytics-status',analytics),
  automations:action('automation-status',loadAutomations),
  seo:action('seo-status',async()=>{await seo();await scanStatus();}),
  redirects:action('redirect-status',loadRedirects)
 };
 const loaded=new Set();
+$('subscribers').addEventListener('toggle',()=>{
+ if(!$('subscribers').open||!authenticated()||!state.admin||loaded.has('subscribers'))return;
+ loaded.add('subscribers');
+ void action('subscriber-status',subscribers)();
+});
 let preparedArticle=null;
 const tabs=[...panel.querySelectorAll('[data-website-tab]')];
 function open(hash='',focus=false){
  if(!authenticated()||!state.admin)return;
  const requested=hash.slice(1);
- const section=Object.hasOwn(initializers,requested)?requested:'overview';
- showPortalPage(panel,'website',section==='overview'?'':'#'+section);
+ const subscriptionLink=requested==='subscribers';
+ const section=subscriptionLink?'campaigns':Object.hasOwn(initializers,requested)?requested:'overview';
+ showPortalPage(panel,'website',section==='overview'?'':'#'+(subscriptionLink?requested:section));
  for(const tab of tabs){
   if(tab.dataset.websiteTab===section)tab.setAttribute('aria-current','page');
   else tab.removeAttribute('aria-current');
  }
  for(const child of panel.querySelectorAll('[data-website-section]'))child.hidden=child.id!==section;
- if(focus)$('website-'+section+'-title').focus();
+ if(subscriptionLink){
+  $('subscribers').open=true;
+  $('subscribers').querySelector('summary').focus();
+ }else if(focus)$('website-'+section+'-title').focus();
  if(!loaded.has(section)){
   loaded.add(section);
   void initializers[section]();
@@ -603,6 +673,7 @@ window.addEventListener('beforeunload',event=>{
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
  loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;deliveryEnabled=false;
+ $('subscribers').open=false;
  $('campaign-dialog').close();
  edit();
  $('compose').hidden=true;$('campaign-directory').hidden=false;
