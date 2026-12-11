@@ -399,7 +399,6 @@
  </section>
  <section id="campaigns" data-website-section aria-labelledby="website-campaigns-title" hidden>
   <h3 id="website-campaigns-title" tabindex="-1">Email campaigns</h3>
-  <p>Send campaigns to verified newsletter subscribers.</p>
   <p id="campaign-status" class="muted" role="status"></p>
   <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div></div>
   <form id="compose" class="hub-form" hidden><button type="button" id="campaign-back" class="small-btn">Back to campaigns</button>
@@ -410,12 +409,13 @@
    <button class="small-btn" type="button" id="block-add">Add content block</button>
    <fieldset>
     <legend>Recipients</legend>
+    <label class="hub-check"><input type="checkbox" id="include-non-subscribers"> Include contacts who are not newsletter subscribers</label>
     <div class="hub-fields website-fields">
      <label>Membership status <select id="member"><option value="">Any</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="no_account">No portal account</option></select></label>
      <label>Role <input id="role" maxlength="100" placeholder="Exact portal role"></label>
      <label>Participation <select id="participation"><option value="">Any</option><option value="in_person">In person</option><option value="remote">Remote</option></select></label>
      <label>Search recipients <input type="search" id="audience-query" maxlength="254"></label>
-     <label>Send to <select id="selection"><option value="all">All matching subscribers</option><option value="selected">Individually selected subscribers</option></select></label>
+     <label>Send to <select id="selection"><option value="all">All matching recipients</option><option value="selected">Individually selected recipients</option></select></label>
     </div>
     <div class="hub-tools website-actions"><button class="small-btn" type="button" id="audience-load">Check recipients</button><button class="small-btn" type="button" id="audience-more" hidden>More recipients</button></div>
     <p id="audience-count" class="muted" role="status"></p>
@@ -435,7 +435,7 @@
   </form>
  <details id="subscribers" class="hub-details website-subscribers">
   <summary>Newsletter subscriptions</summary>
-  <p class="muted">Only people who confirmed a newsletter opt-in can receive campaigns.</p>
+  <p class="muted">Newsletter subscription preferences and delivery exclusions.</p>
   <form id="subscriber-filters" class="hub-form hub-fields website-fields">
    <label>Search email <input type="search" name="q" maxlength="254"></label>
    <label>Status <select name="status"><option value="">All</option><option value="subscribed">Subscribed</option><option value="unsubscribed">Unsubscribed</option><option value="suppressed">Suppressed</option></select></label>
