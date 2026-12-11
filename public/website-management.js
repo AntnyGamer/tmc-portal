@@ -113,15 +113,17 @@ function edit(item=null,asCopy=false){
  $('schedule').value='';
 }
 async function save(template=false){
- const item={...composition(),audience:audience(),template,revision:current?.revision,article:template?null:article};
- const fresh=template||!current;
- const result=await request('campaigns'+(fresh?'':'/'+current.id),item);
- current={...item,...result,status:template?'template':fresh?'draft':current.status};
+ const existing=current;
+ const item={...composition(),audience:audience(),template,revision:existing?.revision,article:template?null:article};
+ const fresh=template||!existing;
+ const result=await request('campaigns'+(fresh?'':'/'+existing.id),item);
+ const saved={...item,...result,status:template?'template':existing?.status??'draft'};
+ current=saved;
  if(template){article=null;$('campaign-article').hidden=true;}
  $('compose-title').textContent=current.status==='template'?'Edit template':'Edit campaign';
  $('compose-status').textContent=template?'Template saved.':'Campaign saved.';
  await campaigns();
- return result;
+ return saved;
 }
 async function campaigns(){
  const data=await request('campaigns');
@@ -143,7 +145,7 @@ async function campaigns(){
    edit(await request('campaigns/'+item.id),true);
    $('compose-title').scrollIntoView();
   })));
-  if(item.status==='queued'&&Date.parse(item.scheduled_at)>Date.now())actions.append(button('Cancel',action('campaign-status',async()=>{
+  if(item.can_cancel)actions.append(button('Cancel',action('campaign-status',async()=>{
    if(window.confirm('Cancel this scheduled campaign?')){await request('campaigns/'+item.id+'/cancel',{});await campaigns();}
   })));
   const {stats}=item;
@@ -200,14 +202,13 @@ function scheduledAt(){
 }
 async function confirmation(){
  if(current?.status==='template')throw Error('Use the template to create a new campaign before sending.');
- await save();
- const id=current.id;
  const scheduled=scheduledAt();
- const info=await request('campaigns/'+id+'/confirmation');
+ const {id,revision,subject,article}=await save();
+ const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
  if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' newsletter subscribers.');
  const details=make('div');
- details.append(make('p',`Send “${current.subject}” to ${info.count} eligible newsletter subscribers ${scheduled?'on '+date(scheduled):'now'}?`));
- if(current.article)details.append(make('p','Delivery waits until the selected article is public.'));
+ details.append(make('p',`Send “${subject}” to ${info.count} eligible newsletter subscribers ${scheduled?'on '+date(scheduled):'now'}?`));
+ if(article)details.append(make('p','Delivery waits until the selected article is public.'));
  const label=make('label','Enter the recipient count to confirm ');
  const count=make('input');
  count.inputMode='numeric';

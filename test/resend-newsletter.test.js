@@ -53,12 +53,14 @@ test('signed Resend withdrawals are sticky, idempotent and confined to approved 
  assert.equal((await submit(payload,{age:301})).status,401);
  assert.equal((await status(recipient)).status,'subscribed');
  assert.equal((await submit(payload)).status,200);
- assert.equal((await submit({...payload,created_at:'2026-12-07T19:00:00Z'})).status,200);
+ const later='2026-12-07T19:00:00Z';
+ assert.equal((await submit({...payload,created_at:later})).status,200);
+ assert.equal((await submit(payload)).status,200);
  assert.equal((await submit({...payload,data:{email:recipient,unsubscribed:false}})).status,200);
  assert.equal((await submit({...payload,data:{email:filtered,unsubscribed:true}})).status,200);
  assert.equal((await submit({...payload,data:{email:'malformed',unsubscribed:true}})).status,400);
  assert.equal(await recordApplicationConsent(db,{...application,submitted_at:'2026-12-07T20:00:00Z'}),false);
- assert.deepEqual(await status(recipient),{status:'unsubscribed',source:'resend_contact_updated',recorded_at:new Date(time)});
+ assert.deepEqual(await status(recipient),{status:'unsubscribed',source:'resend_contact_updated',recorded_at:new Date(later)});
  assert.equal((await status(filtered)).status,'suppressed');
  assert.equal((await db.query('SELECT count(*)::int AS count FROM newsletter_consent')).rows[0].count,2);
 });

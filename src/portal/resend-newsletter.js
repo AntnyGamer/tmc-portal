@@ -61,7 +61,7 @@ function registerNewsletterExclusions(app,{getDatabase,env=process.env}){
    }else await db.query(
     "INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES ($1,'unsubscribed','resend_contact_updated',$2) "+
     "ON CONFLICT(email) DO UPDATE SET status=EXCLUDED.status,source=EXCLUDED.source,recorded_at=EXCLUDED.recorded_at "+
-    "WHERE newsletter_consent.status='subscribed' AND newsletter_consent.recorded_at<=EXCLUDED.recorded_at",[email,new Date(time).toISOString()]
+    "WHERE newsletter_consent.status<>'suppressed' AND newsletter_consent.recorded_at<EXCLUDED.recorded_at",[email,new Date(time).toISOString()]
    );
   }catch(error){
    console.error('Newsletter withdrawal could not be stored:',error.code||error.name);

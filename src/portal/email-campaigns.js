@@ -175,7 +175,9 @@ function startCampaignDelivery(pool,env=process.env,send=sendEmail){
 }
 
 async function deliverCampaignRecipient(db,env,send,articleReady=publishedArticleCheck(env)){
- await db.query(`UPDATE newsletter_campaign c SET status='finished',updated_at=NOW()
+ await db.query(`UPDATE newsletter_campaign c SET status=CASE WHEN c.article IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM newsletter_delivery d WHERE d.campaign=c.id AND d.first_attempt IS NOT NULL
+ ) THEN 'cancelled' ELSE 'finished' END,updated_at=NOW()
   WHERE c.status='queued' AND NOT EXISTS(SELECT 1 FROM newsletter_delivery d WHERE d.campaign=c.id AND d.state='pending')`);
  const claim=randomUUID();
  const {rows:[recipient]}=await db.query(`WITH next AS (
@@ -212,10 +214,13 @@ async function deliverCampaignRecipient(db,env,send,articleReady=publishedArticl
  if(recipient.attempted_payload&&recipient.attempted_payload!==digest){await settle('attention');return true;}
  const [email]=await eligible(db,recipient.audience,{email:recipient.email,limit:1});
  if(!email){await settle(recipient.attempts?'attention':'skipped');return true;}
- const marked=await db.query(`UPDATE newsletter_delivery d SET first_attempt=COALESCE(first_attempt,NOW()),attempts=attempts+1,attempted_payload=$3
-  WHERE d.id=$1 AND claim=$2 AND EXISTS(SELECT 1 FROM newsletter_campaign c WHERE c.id=d.campaign AND c.status='queued')
+ const marked=await db.query(`WITH active AS (
+  SELECT id FROM newsletter_campaign WHERE id=$4 AND status='queued' FOR UPDATE
+ ) UPDATE newsletter_delivery d SET first_attempt=COALESCE(first_attempt,NOW()),attempts=attempts+1,attempted_payload=$3
+  FROM active WHERE d.campaign=active.id AND d.id=$1 AND d.claim=$2 AND d.state='pending'
   AND EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status='subscribed')
-  AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status<>'subscribed')`,[recipient.id,claim,digest]);
+  AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=d.email AND n.status<>'subscribed')`,
+ [recipient.id,claim,digest,recipient.campaign]);
  if(!marked.rowCount){await settle(recipient.attempts?'attention':'skipped');return true;}
  try{
   const id=await send(payload,env);
@@ -251,6 +256,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
 
  router.get('/',async(_req,res)=>{
   const {rows}=await pool.query(`SELECT c.id,c.subject,c.status,c.revision,c.scheduled_at,c.updated_at,c.article,
+    (c.status='queued' AND count(d.first_attempt)=0) AS can_cancel,
     jsonb_build_object('recipients',count(d.id),'accepted',count(d.id) FILTER(WHERE d.state='accepted'),
       'delivered',count(d.delivered_at),'bounced',count(d.bounced_at),'failed',count(d.id) FILTER(WHERE d.state='failed' OR d.failed_at IS NOT NULL),
       'skipped',count(d.id) FILTER(WHERE d.state='skipped'),'attention',count(d.id) FILTER(WHERE d.state='attention'),
@@ -333,15 +339,21 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
  router.get('/:id/confirmation',async(req,res)=>{
   const {rows:[row]}=await pool.query("SELECT audience,revision FROM newsletter_campaign WHERE id=$1 AND status='draft'",[identify(req)]);
   if(!row)throw bad('Save the campaign as a draft before confirming.',409);
+  if(req.query.revision!==undefined&&req.query.revision!==String(row.revision)){
+   throw bad('The campaign changed after you saved it. Reopen the latest draft before confirming.',409);
+  }
   const emails=await eligible(pool,row.audience);
   res.json({count:emails.length,limit:MAX_RECIPIENTS,revision:row.revision,
    audienceFingerprint:createHash('sha256').update(emails.join('\n')).digest('hex')});
  });
  router.post('/:id/cancel',change(async(req,db)=>{
   const id=identify(req);
-  const result=await db.query("UPDATE newsletter_campaign SET status='cancelled',updated_at=NOW() WHERE id=$1 AND status='queued' AND scheduled_at>NOW()",[id]);
-  if(!result.rowCount)throw bad('Only campaigns that have not started can be cancelled.',409);
-  await db.query("UPDATE newsletter_delivery SET state='skipped' WHERE campaign=$1 AND state='pending'",[id]);
+  const locked=await db.query("SELECT 1 FROM newsletter_campaign WHERE id=$1 AND status='queued' FOR UPDATE",[id]);
+  if(!locked.rowCount)throw bad('Only campaigns that have not started can be cancelled.',409);
+  const started=await db.query('SELECT 1 FROM newsletter_delivery WHERE campaign=$1 AND first_attempt IS NOT NULL LIMIT 1',[id]);
+  if(started.rowCount)throw bad('Only campaigns that have not started can be cancelled.',409);
+  await db.query("UPDATE newsletter_campaign SET status='cancelled',updated_at=NOW() WHERE id=$1",[id]);
+  await db.query("UPDATE newsletter_delivery SET state='skipped',claim=NULL,claim_until=NULL WHERE campaign=$1 AND state='pending'",[id]);
   return {cancelled:true};
  }));
 }
@@ -360,7 +372,7 @@ function registerCampaignUnsubscribe(app,{pool,env=process.env}){
   if(!UUID.test(req.params.id))return res.sendStatus(404);
   if(req.get('origin')&&req.get('origin')!==publicPortalOrigin()&&req.body?.['List-Unsubscribe']!=='One-Click')return res.sendStatus(403);
   await pool.query(`UPDATE newsletter_consent n SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
-   FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status='subscribed'`,[req.params.id]);
+   FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status<>'suppressed'`,[req.params.id]);
   return res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Unsubscribed</title><main><h1>Newsletter unsubscribe recorded</h1></main></html>');
  });
 }

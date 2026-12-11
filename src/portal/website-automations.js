@@ -1,6 +1,6 @@
 'use strict';
 
-const {randomUUID}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
@@ -8,9 +8,14 @@ const {renderEmail}=require('../notifications/email-template');
 
 const schema=`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
- ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
- ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check
-  CHECK(kind IN ('event','opportunity','resource','integration','automation'));
+ DO $automation_notice$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
+   AND pg_get_constraintdef(oid) ILIKE '%automation%') THEN
+   ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
+   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check
+    CHECK(kind IN ('event','opportunity','resource','integration','automation'));
+  END IF;
+ END $automation_notice$;
  CREATE TABLE IF NOT EXISTS website_automation_rule (
   id UUID PRIMARY KEY, name TEXT NOT NULL, event TEXT NOT NULL, action TEXT NOT NULL,
   audience TEXT NOT NULL, content TEXT NOT NULL, delay_minutes INTEGER NOT NULL CHECK(delay_minutes BETWEEN 0 AND 43200),
@@ -26,6 +31,9 @@ const schema=`
   attempted_address TEXT, finished_at TIMESTAMPTZ, UNIQUE(rule,event_key,recipient)
  );
  CREATE INDEX IF NOT EXISTS website_automation_job_due ON website_automation_job(run_at) WHERE state='pending';
+ ALTER TABLE website_automation_rule ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS rule_revision INTEGER NOT NULL DEFAULT 1;
+ ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS attempted_payload TEXT;
 `;
 const events={
  application_submitted:`SELECT id::text AS id,verified_at AS occurred,NULL::bigint AS target FROM membership_applications WHERE verified_at IS NOT NULL`,
@@ -50,6 +58,9 @@ const bad=(message,status=400)=>Object.assign(Error(message),{status});
 const bounded=(value,min,max)=>typeof value==='string'&&value.trim().length>=min&&value.trim().length<=max&&!value.includes('\0');
 const validId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const emailAllowed=env=>productionMain(env)&&env.TMC_AUTOMATION_EMAIL_ENABLED==='true'&&Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM);
+const stopPending=(db,id)=>db.query(`UPDATE website_automation_job
+ SET state=CASE WHEN first_attempt IS NULL THEN 'skipped' ELSE 'attention' END,finished_at=NOW()
+ WHERE rule=$1 AND state='pending' AND claim_until IS NULL`,[id]);
 
 function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
  const path='/api/website-management/automations';
@@ -66,10 +77,10 @@ function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
   const id=input.id;
   if(id!==undefined&&!validId.test(id))throw bad('Choose a valid automation.');
   const result=await adminWrite(req.user,async db=>{
-   if(input.enabled===false&&id){
-    const row=await db.query('UPDATE website_automation_rule SET enabled_at=NULL,changed_at=NOW() WHERE id=$1',[id]);
+   if(input.enabled===false&&id&&!Object.hasOwn(input,'name')){
+    const row=await db.query('UPDATE website_automation_rule SET enabled_at=NULL,changed_at=NOW(),revision=revision+1 WHERE id=$1',[id]);
     if(!row.rowCount)throw bad('Automation not found.',404);
-    await db.query("UPDATE website_automation_job SET state='skipped',finished_at=NOW() WHERE rule=$1 AND state='pending' AND claim_until IS NULL",[id]);
+    await stopPending(db,id);
     return {id};
    }
    const {name,event,action,audience,content,delayMinutes}=input;
@@ -81,10 +92,10 @@ function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
    if(!id&&(await db.query('SELECT count(*)::int AS count FROM website_automation_rule')).rows[0].count>=40)throw bad('Edit an existing automation to stay within the 40-rule limit.',409);
    if(id){
     const updated=await db.query(`UPDATE website_automation_rule SET name=$2,event=$3,action=$4,audience=$5,content=$6,delay_minutes=$7,
-     changed_at=NOW(),enabled_at=CASE WHEN $8 THEN NOW() ELSE NULL END WHERE id=$1`,
+     changed_at=NOW(),revision=revision+1,enabled_at=CASE WHEN $8 THEN NOW() ELSE NULL END WHERE id=$1`,
     [id,name.trim(),event,action,audience,content.trim(),delayMinutes,input.enabled===true]);
     if(!updated.rowCount)throw bad('Automation not found.',404);
-    await db.query("UPDATE website_automation_job SET state='skipped',finished_at=NOW() WHERE rule=$1 AND state='pending' AND claim_until IS NULL",[id]);
+    await stopPending(db,id);
     return {id};
    }
    const created=randomUUID();
@@ -97,14 +108,16 @@ function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
 }
 
 async function queueRule(db,rule,source,parameters=[]){
- await db.query(`INSERT INTO website_automation_job(rule,event_key,recipient,event,name,action,content,subject_ref,run_at)
-  SELECT $1,signal.id,p.id,$2,$3,$4,$5,signal.id,GREATEST(NOW(),signal.occurred)+$6::integer*INTERVAL '1 minute'
+ const revisionParameter=9+parameters.length;
+ await db.query(`INSERT INTO website_automation_job(rule,event_key,recipient,event,name,action,content,subject_ref,run_at,rule_revision)
+  SELECT $1,signal.id,p.id,$2,$3,$4,$5,signal.id,GREATEST(NOW(),signal.occurred)+$6::integer*INTERVAL '1 minute',r.revision
   FROM (${source}) signal JOIN people p ON p.is_active AND p.password_hash IS NOT NULL
     AND (($7='admins' AND p.is_admin) OR ($7='member' AND p.id=signal.target))
+  JOIN website_automation_rule r ON r.id=$1 AND r.revision=$${revisionParameter} AND r.enabled_at IS NOT NULL
   WHERE signal.occurred>=$8 AND signal.occurred<=NOW()
     AND NOT EXISTS(SELECT 1 FROM website_automation_job j WHERE j.rule=$1 AND j.event_key=signal.id AND j.recipient=p.id)
   ORDER BY signal.occurred,signal.id,p.id LIMIT 100 ON CONFLICT(rule,event_key,recipient) DO NOTHING`,
- [rule.id,rule.event,rule.name,rule.action,rule.content,rule.delay_minutes,rule.audience,rule.enabled_at,...parameters]);
+ [rule.id,rule.event,rule.name,rule.action,rule.content,rule.delay_minutes,rule.audience,rule.enabled_at,...parameters,rule.revision]);
 }
 
 async function websiteSignals(env,fetcher){
@@ -142,7 +155,8 @@ async function deliverAutomation(pool,env,send){
  const {rows:[current]}=await pool.query(`SELECT p.email_address,p.email_announcements_enabled,
   EXISTS(SELECT 1 FROM newsletter_consent n WHERE n.email=p.email_address AND n.status='suppressed') AS suppressed
   FROM website_automation_rule r JOIN people p ON p.id=$2 AND p.is_active AND p.password_hash IS NOT NULL
-  WHERE r.id=$1 AND r.enabled_at IS NOT NULL AND r.enabled_at<=$3 AND (r.audience='member' OR p.is_admin)`,[job.rule,job.recipient,job.created_at]);
+  WHERE r.id=$1 AND r.enabled_at IS NOT NULL AND r.revision=$3 AND r.enabled_at<=$4 AND (r.audience='member' OR p.is_admin)`,
+ [job.rule,job.recipient,job.rule_revision,job.created_at]);
  if(!current){await finish(job.first_attempt?'attention':'skipped');return true;}
  if(job.event==='member_inactive'){
   const {rows}=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND id::text||':'||extract(epoch from portal_activity_at)::text=$2
@@ -152,16 +166,23 @@ async function deliverAutomation(pool,env,send){
    const actor=job.subject_ref?.split(':')[0];
    const {rows:inactive}=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND
      id::text||':'||extract(epoch from portal_activity_at)::text=$2 AND portal_activity_at<=NOW()-INTERVAL '7 days'`,[actor,job.subject_ref]);
-   if(!inactive.length){await finish('skipped');return true;}
+   if(!inactive.length){await finish(job.first_attempt?'attention':'skipped');return true;}
   }
  }
  if(job.event==='upcoming_event'){
   const {rows}=await pool.query(`SELECT 1 FROM hub_activities WHERE id=$1 AND id::text||':'||schedule_revision::text=$2
    AND starts_at>NOW() AND published AND audience='all' AND archived_at IS NULL`,[job.subject_ref?.split(':')[0],job.subject_ref]);
-  if(!rows.length){await finish('skipped');return true;}
+  if(!rows.length){await finish(job.first_attempt?'attention':'skipped');return true;}
  }
  if(job.action==='portal'){
   await withTransaction(pool,async db=>{
+   const {rowCount}=await db.query(`SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=$3 AND p.is_active
+    AND p.password_hash IS NOT NULL AND (r.audience='member' OR p.is_admin)
+    WHERE r.id=$1 AND r.revision=$2 AND r.enabled_at IS NOT NULL FOR SHARE OF r,p`,[job.rule,job.rule_revision,job.recipient]);
+   if(!rowCount){
+    await db.query("UPDATE website_automation_job SET state='skipped',finished_at=NOW(),claim_until=NULL WHERE id=$1 AND claim=$2",[job.id,claim]);
+    return;
+   }
    await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
     SELECT $1,'automation',$2::uuid::text,'configured' WHERE EXISTS(SELECT 1 FROM website_automation_job WHERE id=$2::uuid AND claim=$3 AND state='pending')
     ON CONFLICT DO NOTHING`,[job.recipient,job.id,claim]);
@@ -177,12 +198,21 @@ async function deliverAutomation(pool,env,send){
    (job.first_attempt&&Date.now()-Date.parse(job.first_attempt)>23*3600_000)){
   await finish('attention');return true;
  }
- await pool.query(`UPDATE website_automation_job SET first_attempt=COALESCE(first_attempt,NOW()),attempted_address=$3,attempts=attempts+1
-  WHERE id=$1 AND claim=$2`,[job.id,claim,to]);
+ const origin=publicPortalOrigin();
+ const mail={to,subject:'TMC Portal: '+job.name,text:job.content+'\n\n'+origin,
+  html:renderEmail({title:job.name,paragraphs:[job.content],action:{label:'Open portal',url:origin},
+   footer:['You can manage announcement emails in Portal Settings.']}),idempotencyKey:'tmc-automation-'+job.id};
+ const digest=createHash('sha256').update(JSON.stringify([env.EMAIL_FROM,env.RESEND_API_KEY,mail])).digest('hex');
+ if(job.first_attempt&&job.attempted_payload!==digest){await finish('attention');return true;}
+ const marked=await pool.query(`UPDATE website_automation_job j SET first_attempt=COALESCE(first_attempt,NOW()),
+  attempted_address=$3,attempted_payload=$4,attempts=attempts+1 WHERE j.id=$1 AND j.claim=$2
+  AND EXISTS(SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=j.recipient
+   WHERE r.id=j.rule AND r.revision=j.rule_revision AND r.enabled_at IS NOT NULL AND p.is_admin AND p.is_active
+    AND p.password_hash IS NOT NULL AND p.email_announcements_enabled AND p.email_address=$3)
+  AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=lower($3) AND n.status='suppressed')`,[job.id,claim,to,digest]);
+ if(!marked.rowCount){await finish(job.first_attempt?'attention':'skipped');return true;}
  try{
-  await send({to,subject:'TMC Portal: '+job.name,text:job.content+'\n\n'+publicPortalOrigin(),
-   html:renderEmail({title:job.name,paragraphs:[job.content],action:{label:'Open portal',url:publicPortalOrigin()},
-    footer:['You can manage announcement emails in Portal Settings.']}),idempotencyKey:'tmc-automation-'+job.id},env);
+  await send(mail,env);
   await finish('complete');
  }catch(error){
   if([400,401,403,422].includes(error.providerStatus))await finish(job.first_attempt?'attention':'failed');

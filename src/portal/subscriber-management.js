@@ -28,7 +28,7 @@ async function subscribers(pool,{status,search,offset,sort},limit){
  return (await pool.query(`SELECT n.email,n.status,n.source,n.recorded_at,
   s.status AS sync_status,s.checked_at AS synced_at,s.provider_status
   FROM newsletter_consent n LEFT JOIN newsletter_contact_sync s ON s.email=n.email
-  WHERE ($1='' OR n.status=$1) AND ($2='' OR strpos(n.email,$2)>0)
+  WHERE ($1='' OR n.status=$1) AND ($2='' OR strpos(lower(n.email),$2)>0)
   ORDER BY ${order[sort]} LIMIT $3 OFFSET $4`,[status,search,limit,offset])).rows;
 }
 function csvField(value){
@@ -70,8 +70,9 @@ function registerSubscribers(app,{pool,access,env=process.env,fetcher=fetch}){
      ON CONFLICT(email) DO UPDATE SET status=$2,provider_status=$3,checked_at=NOW()`,[email,status,code]);
     return res.json({status,providerStatus:code});
    };
-   const eligible=async()=> (await db.query('SELECT status FROM newsletter_consent WHERE email=$1',[email])).rows[0]?.status;
-   if(await eligible()!=='subscribed')throw bad('Only currently subscribed contacts can be synchronized.',409);
+   const eligible=async()=> (await db.query(`SELECT 1 FROM newsletter_consent n WHERE n.email=$1 AND n.status='subscribed'
+    AND NOT EXISTS(SELECT 1 FROM newsletter_consent x WHERE lower(x.email)=$1 AND x.status<>'subscribed')`,[email])).rowCount>0;
+   if(!await eligible())throw bad('Only currently subscribed contacts can be synchronized.',409);
    const encoded=encodeURIComponent(email);
    try{
     const suppression=await request('/suppressions/'+encoded);
@@ -93,7 +94,7 @@ function registerSubscribers(app,{pool,access,env=process.env,fetcher=fetch}){
     }
     discardResponseBody(contact);
     if(contact.status!==404)return await record('error',contact.status);
-    if(await eligible()!=='subscribed')return await record('excluded');
+    if(!await eligible())return await record('excluded');
     // Omitting unsubscribed prevents an update from reactivating an existing contact.
     const created=await request('/contacts',{email});
     discardResponseBody(created);

@@ -30,7 +30,7 @@ const signature=(key,record)=>createHmac('sha256',key)
 
 async function requestSignup(db,email){
  await db.query(`INSERT INTO newsletter_verification(id,email)
-  SELECT $1,$2::text WHERE NOT EXISTS(SELECT 1 FROM newsletter_consent WHERE email=$2 AND status IN ('subscribed','suppressed'))
+  SELECT $1,$2::text WHERE NOT EXISTS(SELECT 1 FROM newsletter_consent WHERE lower(email)=$2 AND status IN ('subscribed','suppressed'))
   ON CONFLICT(email) DO UPDATE SET id=EXCLUDED.id,requested_at=NOW(),expires_at=EXCLUDED.expires_at,
    sent_at=NULL,completed_at=NULL,attempts=0,retry_at=NULL,claimed_until=NULL
   WHERE newsletter_verification.expires_at<=NOW()`,[randomUUID(),email]);
@@ -39,12 +39,18 @@ async function verifySignup(pool,key,token){
  const parts=typeof token==='string'&&token.match(tokenPattern);
  if(!parts)return false;
  return withTransaction(pool,async db=>{
-  const {rows:[record]}=await db.query('SELECT * FROM newsletter_verification WHERE id=$1 AND expires_at>NOW() AND completed_at IS NULL FOR UPDATE',[parts[1]]);
+  const {rows:[record]}=await db.query(`SELECT *,requested_at::text AS requested_precise FROM newsletter_verification
+   WHERE id=$1 AND expires_at>NOW() AND completed_at IS NULL FOR UPDATE`,[parts[1]]);
   if(!record||!timingSafeEqual(signature(key,record),Buffer.from(parts[2],'hex')))return false;
   const changed=await db.query(`INSERT INTO newsletter_consent(email,status,source,recorded_at)
-   VALUES($1,'subscribed','verified_website_signup',NOW()) ON CONFLICT(email) DO UPDATE
+   SELECT $1::text,'subscribed','verified_website_signup',NOW() WHERE NOT EXISTS(
+    SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=$1
+     AND (n.status='suppressed' OR (n.status='unsubscribed' AND n.recorded_at>=$2))
+   ) ON CONFLICT(email) DO UPDATE
    SET status='subscribed',source=EXCLUDED.source,recorded_at=EXCLUDED.recorded_at
-   WHERE newsletter_consent.status='unsubscribed' AND newsletter_consent.recorded_at<$2`,[record.email,record.requested_at]);
+   WHERE newsletter_consent.status='unsubscribed' AND newsletter_consent.recorded_at<$2`,[record.email,record.requested_precise]);
+  if(changed.rowCount)await db.query(`UPDATE newsletter_consent SET status='subscribed',source='verified_website_signup',recorded_at=NOW()
+   WHERE lower(email)=$1 AND email<>$1 AND status='unsubscribed' AND recorded_at<$2`,[record.email,record.requested_precise]);
   await db.query('UPDATE newsletter_verification SET completed_at=NOW(),claimed_until=NULL WHERE id=$1',[record.id]);
   return {completed:true,subscribed:changed.rowCount===1};
  });
@@ -91,8 +97,8 @@ async function sendVerification(db,key,env,send){
  const link=publicPortalOrigin()+confirm+'#'+item.id+'.'+signature(key,item).toString('hex');
  const intro='Confirm that you want to receive newsletters from The Moral Coalition. This link expires in one hour.';
  try{
-  const {rows:[consent]}=await db.query('SELECT status FROM newsletter_consent WHERE email=$1',[item.email]);
-  if(consent?.status!=='suppressed'&&consent?.status!=='subscribed'){
+  const {rowCount:alreadyExcluded}=await db.query("SELECT 1 FROM newsletter_consent WHERE lower(email)=$1 AND status IN ('suppressed','subscribed') LIMIT 1",[item.email]);
+  if(!alreadyExcluded){
    await send({to:item.email,subject:'Confirm your TMC newsletter subscription',text:intro+'\n\n'+link,
     html:renderEmail({title:'Confirm your newsletter subscription',paragraphs:[intro],action:{label:'Confirm subscription',url:link},
      footer:['You can ignore this message if you did not request it.']}),idempotencyKey:'tmc-newsletter-verify-'+item.id},env);

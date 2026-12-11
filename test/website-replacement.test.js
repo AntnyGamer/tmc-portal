@@ -62,6 +62,7 @@ test('campaign confirmation freezes the audience, skips withdrawals, and safely 
  registerNewsletterExclusions(app,{env,getDatabase:async()=>pool});
  app.use(express.json());
  campaigns.registerCampaigns(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
+ campaigns.registerCampaignUnsubscribe(app,{pool,env});
  subscribers.registerSubscribers(app,{pool,access,env});
  app.use((error,_req,res,_next)=>res.status(error.status??500).json({error:error.message}));
  const server=app.listen(0,'127.0.0.1');
@@ -82,8 +83,12 @@ test('campaign confirmation freezes the audience, skips withdrawals, and safely 
  assert.equal(audience.count,1);
  const saved=await request('campaigns',campaign);
  assert.equal(saved.status,201,await saved.clone().text());
- const {id}=await saved.json();
- const confirmed=await (await request('campaigns/'+id+'/confirmation')).json();
+ const {id,revision}=await saved.json();
+ const updated=await request('campaigns/'+id,{...campaign,subject:'Updated newsletter',revision});
+ assert.equal(updated.status,200);
+ assert.equal((await request('campaigns/'+id+'/confirmation?revision='+revision)).status,409);
+ const {revision:latest}=await updated.json();
+ const confirmed=await (await request('campaigns/'+id+'/confirmation?revision='+latest)).json();
  assert.equal(confirmed.count,2);
  const queue='campaigns/'+id+'/queue';
  assert.equal((await request(queue,{...confirmed,confirm:1})).status,409);
@@ -119,10 +124,48 @@ test('campaign confirmation freezes the audience, skips withdrawals, and safely 
  assert.equal(listing.rows[0].stats.accepted,1);
  assert.equal(listing.rows[0].stats.delivered,1);
  assert.equal(listing.rows[0].stats.skipped,1);
+ const unsubscribe=new URL(sent[0].headers['List-Unsubscribe'].slice(1,-1));
+ const stop=()=>fetch(url+unsubscribe.pathname,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click'});
+ assert.equal((await stop()).status,200);
+ await signup.requestSignup(pool,'editor@example.test');
+ const verification=[];
+ await signup.sendVerification(pool,'test-secret',env,async payload=>verification.push(payload));
+ assert.equal(verification.length,1);
+ assert.equal((await stop()).status,200);
+ const token=verification[0].text.match(/#([a-f0-9.-]+)/)[1];
+ assert.deepEqual(await signup.verifySignup(pool,'test-secret',token),{completed:true,subscribed:false});
  const excluded=await (await request('subscribers?status=suppressed')).json();
  assert.equal(excluded.rows.length,1);
  assert.match(await (await request('subscribers/export?status=unsubscribed')).text(),/member@example\.test/);
  assert.equal(subscribers.csvField('=1+1'),"\"'=1+1\"");
+});
+
+test('a due article campaign can be cancelled before the first attempt, including after a worker claim',async t=>{
+ const {db,pool}=await fixture(t);
+ const id=randomUUID();
+ await db.exec("INSERT INTO people(id,name,is_admin,password_hash) VALUES(1,'Admin',TRUE,'fixture');"+
+  "INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES('subscriber@example.test','subscribed','fixture',NOW())");
+ const article={id:'new-page-'+randomUUID(),canonical:'https://www.themoralcoalition.org/blog/post/fixture',digest:'a'.repeat(64)};
+ await db.query(`INSERT INTO newsletter_campaign(id,subject,content,audience,article,status,scheduled_at)
+  VALUES($1,'Article fixture',$2,$3,$4,'queued',NOW()-INTERVAL '1 minute')`,
+ [id,JSON.stringify(campaign.blocks),{member:'',role:'',participation:'',selected:[],query:''},article]);
+ await db.query("INSERT INTO newsletter_delivery(campaign,email) VALUES($1,'subscriber@example.test')",[id]);
+ const app=express();
+ app.use(express.json());
+ campaigns.registerCampaigns(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
+ const server=app.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const cancel=()=>fetch('http://127.0.0.1:'+server.address().port+path+'campaigns/'+id+'/cancel',{
+  method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},body:'{}'
+ });
+ await campaigns.deliverCampaignRecipient(pool,env,()=>assert.fail('A cancelled campaign cannot send'),async()=>{
+  const response=await cancel();
+  assert.equal(response.status,200,await response.clone().text());
+  return true;
+ });
+ const {rows:[row]}=await db.query("SELECT c.status,d.state,d.first_attempt FROM newsletter_campaign c JOIN newsletter_delivery d ON d.campaign=c.id");
+ assert.deepEqual(row,{status:'cancelled',state:'skipped',first_attempt:null});
 });
 
 test('blog email readiness requires the pinned publication and a public HTML response',async()=>{
@@ -196,7 +239,8 @@ test('standalone signup needs verification, preserves suppression and rejects a 
  assert.deepEqual(await signup.verifySignup(pool,signing,token),{completed:true,subscribed:true});
  assert.equal(await signup.verifySignup(pool,signing,token),false);
  await db.exec(`INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES
-  ('suppressed@example.test','suppressed','fixture',NOW()),('left@example.test','unsubscribed','fixture',NOW()-INTERVAL '1 day');`);
+  ('SUPPRESSED@example.test','suppressed','fixture',NOW()),('left@example.test','unsubscribed','fixture',NOW()-INTERVAL '1 day'),
+  ('RETURNING@example.test','unsubscribed','fixture',NOW()-INTERVAL '1 day');`);
  await signup.requestSignup(pool,'suppressed@example.test');
  assert.equal((await db.query("SELECT * FROM newsletter_verification WHERE email='suppressed@example.test'")).rows.length,0);
  await signup.requestSignup(pool,'left@example.test');
@@ -205,6 +249,12 @@ test('standalone signup needs verification, preserves suppression and rejects a 
  await db.exec("UPDATE newsletter_consent SET recorded_at=NOW() WHERE email='left@example.test'");
  assert.deepEqual(await signup.verifySignup(pool,signing,withdrawn),{completed:true,subscribed:false});
  assert.equal((await db.query("SELECT status FROM newsletter_consent WHERE email='left@example.test'")).rows[0].status,'unsubscribed');
+ await signup.requestSignup(pool,'returning@example.test');
+ await signup.sendVerification(pool,signing,env,async item=>mail.push(item));
+ const fresh=mail[2].text.match(/#([a-f0-9.-]+)/)[1];
+ assert.deepEqual(await signup.verifySignup(pool,signing,fresh),{completed:true,subscribed:true});
+ assert.deepEqual((await db.query("SELECT DISTINCT status FROM newsletter_consent WHERE lower(email)='returning@example.test'")).rows,
+  [{status:'subscribed'}]);
 });
 
 test('confirmed public registrations share capacity, protect private events and support cancellation',async t=>{
@@ -251,6 +301,60 @@ test('rules enqueue once, respect delay and disable switches, and write one exis
  await db.query("UPDATE website_automation_job SET run_at=NOW() WHERE rule=$1",[skipped]);
  await workflows.deliverAutomation(pool,env,()=>assert.fail('Disabled automation must remain silent'));
  assert.equal((await db.query("SELECT state FROM website_automation_job WHERE rule=$1",[skipped])).rows[0].state,'skipped');
+});
+
+test('disabled rule edits persist and a job from an older revision cannot send a notice',async t=>{
+ const {db,pool}=await fixture(t);
+ const id=randomUUID();
+ await db.exec("INSERT INTO people(id,name,is_admin,password_hash) VALUES(1,'Admin',TRUE,'fixture')");
+ await db.query(`INSERT INTO website_automation_rule(id,name,event,action,audience,content,delay_minutes)
+  VALUES($1,'Original','application_submitted','portal','admins','First message',0)`,[id]);
+ const app=express();
+ app.use(express.json());
+ workflows.registerAutomations(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
+ const server=app.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const change=await fetch('http://127.0.0.1:'+server.address().port+path+'automations',{
+  method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},
+  body:JSON.stringify({id,name:'Edited rule',event:'application_submitted',action:'portal',audience:'admins',
+   content:'Updated while disabled',delayMinutes:15,enabled:false})
+ });
+ assert.equal(change.status,200);
+ const {rows:[rule]}=await db.query('SELECT name,enabled_at,content FROM website_automation_rule WHERE id=$1',[id]);
+ assert.deepEqual(rule,{name:'Edited rule',enabled_at:null,content:'Updated while disabled'});
+ await db.query("UPDATE website_automation_rule SET enabled_at=NOW()-INTERVAL '1 minute' WHERE id=$1",[id]);
+ await db.query(`INSERT INTO website_automation_job(rule,event_key,recipient,event,name,action,content,run_at)
+  VALUES($1,'fixture',1,'application_submitted','Original','portal','First message',NOW())`,[id]);
+ await workflows.deliverAutomation(pool,env,()=>assert.fail('Stale automation must remain silent'));
+ assert.equal((await db.query('SELECT state FROM website_automation_job')).rows[0].state,'skipped');
+ assert.equal((await db.query('SELECT * FROM hub_notices')).rows.length,0);
+});
+
+test('website automation email treats an uncertain attempt as reviewable after sender credentials change',async t=>{
+ const {db,pool}=await fixture(t);
+ const id=randomUUID(), signal={id:'form:'+randomUUID(),event:'website_form',occurred:new Date().toISOString()};
+ const config={...env,TMC_AUTOMATION_EMAIL_ENABLED:'true',TMC_WEBSITE_EDITOR_KEY:'synthetic-automation-website-shared-key'};
+ await db.exec(`INSERT INTO people(id,name,is_admin,password_hash,email_address,email_announcements_enabled)
+  VALUES(1,'Admin',TRUE,'fixture','admin@example.test',TRUE)`);
+ await db.query(`INSERT INTO website_automation_rule(id,name,event,action,audience,content,delay_minutes,enabled_at)
+  VALUES($1,'Website form','website_form','email','admins','Check the submission inbox',0,NOW()-INTERVAL '1 minute')`,[id]);
+ const read=async(url,options)=>{
+  assert.equal(url,'http://127.0.0.1:4174/_manage/automation-events');
+  assert.equal(options.headers['X-TMC-Actor'],'0');
+  return Response.json([signal]);
+ };
+ await workflows.scanAutomationRules(pool,config,read);
+ await workflows.scanAutomationRules(pool,config,read);
+ assert.equal((await db.query('SELECT * FROM website_automation_job')).rows.length,1);
+ await workflows.deliverAutomation(pool,config,async mail=>{
+  assert.equal(mail.to,'admin@example.test');
+  throw Error('Response lost');
+ });
+ await db.exec('UPDATE website_automation_job SET run_at=NOW()');
+ await workflows.deliverAutomation(pool,{...config,RESEND_API_KEY:'changed-synthetic-credential'},
+  ()=>assert.fail('A changed provider credential cannot retry an ambiguous send'));
+ assert.equal((await db.query('SELECT state FROM website_automation_job')).rows[0].state,'attention');
 });
 
 test('GA4 reports compare equivalent periods and handle missing permissions without inventing data',async t=>{
