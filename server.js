@@ -16,6 +16,12 @@ const {UPLOAD_TIMEOUT,uploadPolicy,checkUploadSize,withResourceUpload,reapAbando
 const {schema:RESOURCE_RECENCY_SCHEMA,createRecentResourceCounter}=require('./src/data/resource-recency');
 const {registerWebsiteManagement}=require('./src/portal/website-management');
 const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
+const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
+const {registerSubscribers}=require('./src/portal/subscriber-management');
+const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
+const {schema:NEWSLETTER_SIGNUP_SCHEMA,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
+const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
+const {schema:AUTOMATION_SCHEMA,registerAutomations,startAutomations}=require('./src/portal/website-automations');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
 const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('./src/portal/member-hub');
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
@@ -80,8 +86,10 @@ const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
 const websiteJson=express.json({limit:'512kb'});
+const campaignJson=express.json({limit:'96kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
+ /^\/api\/website-management\/campaigns(?:\/|$)/i.test(req.path)&&req.method==='POST'?campaignJson(req,res,next):
  /^\/api\/website\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
@@ -423,6 +431,9 @@ async function initializeDatabase(){await pool.query(`
  ${MEMBER_HUB_SCHEMA}
  ${INTEGRATION_HEALTH_SCHEMA}
  ${MEMBERSHIP_INTAKE_SCHEMA}
+ ${CAMPAIGN_SCHEMA}
+ ${NEWSLETTER_SIGNUP_SCHEMA}
+ ${AUTOMATION_SCHEMA}
  CREATE TABLE IF NOT EXISTS portal_host_settings (
   owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
   memory_reservation_enabled BOOLEAN NOT NULL DEFAULT FALSE
@@ -1104,7 +1115,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
  const hasReferral=referral!==undefined&&referral!==null&&referral!=='';
  const activate=async db=>{
   const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
-   activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE) WHERE id=$1 AND portal_type=$2
+   activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE),activated_at=NOW() WHERE id=$1 AND portal_type=$2
    AND ($5::text IS NULL OR lower(name)=lower($5))
    AND is_active=TRUE AND password_hash IS NULL
    AND ((activation_hash=$4 AND activation_expires_at>NOW()) OR EXISTS(SELECT 1 FROM manual_membership_deliveries m WHERE m.person_id=people.id AND m.kind='activate' AND m.activation_hash=$4 AND m.activation_expires_at>NOW()))
@@ -1924,6 +1935,14 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 });
 registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 registerWebsiteManagement(app,{session,requireMember,requireAdmin});
+const websiteAdminAccess=[session,requireMember,requireAdmin];
+registerCampaigns(app,{pool,access:websiteAdminAccess,adminWrite});
+registerCampaignUnsubscribe(app,{pool});
+registerSubscribers(app,{pool,access:websiteAdminAccess});
+registerWebsiteAnalytics(app,{access:websiteAdminAccess});
+registerNewsletterSignup(app,{pool,key:SESSION_KEY,throttle,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
+registerPublicEvents(app,{pool,key:SESSION_KEY,session,requireMember,safeId,throttle,restrictOrigin});
+registerAutomations(app,{pool,access:websiteAdminAccess,adminWrite});
 registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
  adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
@@ -1953,6 +1972,10 @@ if(require.main===module)initDb().then(()=>{
  const stopIntegrationMonitor=startIntegrationMonitor(pool,integrationHealth);
  const stopCalendarSync=startGoogleCalendarSync(pool);
  const stopMembershipDelivery=startMembershipDelivery(pool,SESSION_KEY);
+ const stopCampaignDelivery=startCampaignDelivery(pool);
+ const stopNewsletterVerification=startNewsletterVerification(pool,SESSION_KEY);
+ const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
+ const stopAutomations=startAutomations(pool);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
@@ -2054,7 +2077,8 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{if(stopping)return;stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- process.once('SIGTERM',stop);process.once('SIGINT',stop);
+ const stop=()=>{if(stopping)return;stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stop();};
+ process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
