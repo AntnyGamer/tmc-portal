@@ -82,7 +82,7 @@ function audience(display=false){
  const selected=!display&&$('selection').value==='selected';
  if(selected&&!chosen.size)throw Error('Select at least one individual subscriber.');
  return {member:$('member').value,role:$('role').value.trim(),participation:$('participation').value,
-  query:$('audience-query').value,selected:selected?[...chosen]:[]};
+  query:selected?'':$('audience-query').value,selected:selected?[...chosen]:[]};
 }
 function composition(){
  if(!$('compose').reportValidity())throw Error('Complete the required campaign fields.');
