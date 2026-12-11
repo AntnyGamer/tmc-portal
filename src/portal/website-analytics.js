@@ -1,7 +1,7 @@
 'use strict';
 
 const {JWT}=require('google-auth-library');
-const {productionMain,isPreview}=require('./deployment-env');
+const {productionMain}=require('./deployment-env');
 const DAY=86400_000;
 const iso=value=>new Date(value).toISOString().slice(0,10);
 const summary=['activeUsers','sessions','screenPageViews','engagementRate','averageSessionDuration'];
@@ -23,7 +23,7 @@ function reportDates({from,through}){
 }
 
 function clientFor(env){
- if(!(productionMain(env)||(isPreview(env)&&env.TMC_GA4_PREVIEW_REPORTING==='true'))||!/^\d{3,20}$/.test(env.TMC_GA4_PROPERTY_ID??'')||!env.TMC_GA4_SERVICE_ACCOUNT_JSON)return null;
+ if(!productionMain(env)||!/^\d{3,20}$/.test(env.TMC_GA4_PROPERTY_ID??'')||!env.TMC_GA4_SERVICE_ACCOUNT_JSON)return null;
  try{
   const credential=JSON.parse(env.TMC_GA4_SERVICE_ACCOUNT_JSON);
   if(credential.type!=='service_account'||!credential.client_email||!credential.private_key)return null;
