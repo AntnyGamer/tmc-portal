@@ -23,11 +23,12 @@ function button(text,handler){
 }
 function row(target,values){
  const element=target.insertRow();
- const stacked=target.closest('table').classList.contains('website-record-table');
+ const table=target.closest('table');
+ const stacked=table.classList.contains('website-record-table');
  for(const [index,value] of values.entries()){
   const cell=element.insertCell();
   if(stacked&&index){
-   const label=make('span',target.closest('table').tHead.rows[0].cells[index].textContent);
+   const label=make('span',table.tHead.rows[0].cells[index].textContent);
    label.className='website-cell-label';
    label.setAttribute('aria-hidden','true');
    cell.append(label);
