@@ -76,7 +76,8 @@ async function eligible(db,filters,{email=null,limit=MAX_RECIPIENTS+1,after=''}=
    SELECT email FROM newsletter_consent WHERE status='subscribed'
    UNION SELECT email_address AS email FROM people WHERE $9::boolean AND email_address IS NOT NULL
   ) n
-  WHERE lower(n.email)>$6 AND ($7::text IS NULL OR lower(n.email)=$7)
+  WHERE lower(n.email)>$6 AND length(n.email)<=254
+   AND lower(n.email) ~ $10 AND strpos(n.email,'..')=0 AND ($7::text IS NULL OR lower(n.email)=$7)
    AND NOT EXISTS(SELECT 1 FROM newsletter_consent excluded WHERE lower(excluded.email)=lower(n.email) AND excluded.status<>'subscribed')
    AND (cardinality($4::text[])=0 OR lower(n.email)=ANY($4::text[]))
    AND ($5='' OR strpos(lower(n.email),$5)>0 OR EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=lower(n.email) AND strpos(lower(p.name),$5)>0))
@@ -85,7 +86,7 @@ async function eligible(db,filters,{email=null,limit=MAX_RECIPIENTS+1,after=''}=
     OR EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=lower(n.email) AND p.password_hash IS NOT NULL
       AND ($1='' OR ($1='active' AND p.is_active) OR ($1='inactive' AND NOT p.is_active))
       AND ($2='' OR $2=ANY(p.roles)) AND ($3='' OR $3=p.participation_mode)))
-  ORDER BY email LIMIT $8`,[filters.member,filters.role,filters.participation,filters.selected,filters.query,after,email,limit,filters.includeNonSubscribers===true])).rows.map(row=>row.email).filter(email=>emailAddress(email)===email);
+  ORDER BY email LIMIT $8`,[filters.member,filters.role,filters.participation,filters.selected,filters.query,after,email,limit,filters.includeNonSubscribers===true,"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}$"])).rows.map(row=>row.email);
 }
 
 function articleTarget(value){
@@ -375,8 +376,12 @@ function registerCampaignUnsubscribe(app,{pool,env=process.env}){
   headers(res);
   if(!UUID.test(req.params.id))return res.sendStatus(404);
   if(req.get('origin')&&req.get('origin')!==publicPortalOrigin()&&req.body?.['List-Unsubscribe']!=='One-Click')return res.sendStatus(403);
-  await pool.query(`INSERT INTO newsletter_consent(email,status,source,recorded_at)
-   SELECT email,'unsubscribed','campaign_unsubscribe',NOW() FROM newsletter_delivery WHERE id=$1
+  await pool.query(`WITH existing AS (
+   UPDATE newsletter_consent n SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
+   FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status<>'suppressed'
+   RETURNING n.email
+  ) INSERT INTO newsletter_consent(email,status,source,recorded_at)
+   SELECT email,'unsubscribed','campaign_unsubscribe',NOW() FROM newsletter_delivery d WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM existing e WHERE e.email=d.email)
    ON CONFLICT(email) DO UPDATE SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
    WHERE newsletter_consent.status<>'suppressed'`,[req.params.id]);
   return res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Unsubscribed</title><main><h1>Newsletter unsubscribe recorded</h1></main></html>');
