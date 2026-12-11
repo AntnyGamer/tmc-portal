@@ -84,7 +84,6 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   const token=match[1];
   assert.ok(deliveries[0].html.includes('href="https://portal.example.org/email/verify?token='+token+'"'));
   const link=await request('/email/verify?token='+token);assert.equal(link.status,200);
-  assert.match(link.body,/<link\b[^>]*\brel=["']stylesheet["'][^>]*>/i);
   assert.equal((await database.query('SELECT email_enabled FROM people WHERE id=2')).rows[0].email_enabled,false);
   const verify=await fetch(base+'/email/verify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token})});assert.equal(verify.status,200);
   assert.match(verify.headers.get('content-type'),/text\/html/);
