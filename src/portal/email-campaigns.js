@@ -381,7 +381,7 @@ function registerCampaignUnsubscribe(app,{pool,env=process.env}){
    FROM newsletter_delivery d WHERE d.id=$1 AND lower(n.email)=d.email AND n.status<>'suppressed'
    RETURNING n.email
   ) INSERT INTO newsletter_consent(email,status,source,recorded_at)
-   SELECT email,'unsubscribed','campaign_unsubscribe',NOW() FROM newsletter_delivery d WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM existing e WHERE e.email=d.email)
+   SELECT email,'unsubscribed','campaign_unsubscribe',NOW() FROM newsletter_delivery d WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM existing e WHERE lower(e.email)=d.email)
    ON CONFLICT(email) DO UPDATE SET status='unsubscribed',source='campaign_unsubscribe',recorded_at=NOW()
    WHERE newsletter_consent.status<>'suppressed'`,[req.params.id]);
   return res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Unsubscribed</title><main><h1>Newsletter unsubscribe recorded</h1></main></html>');
