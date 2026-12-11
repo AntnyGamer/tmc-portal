@@ -408,16 +408,38 @@ async function seo(){
  const {rows}=await editor('seo');
  const output=$('seo-report');
  output.replaceChildren();
- const list=reportTable('Published site metadata',['Page','Title','Description','Canonical','Sitemap','Review','Actions'],
-  rows.map(item=>{
-   const edit=make('a',item.path);
-   edit.href='/api/website/?page='+encodeURIComponent(item.id);
-   const actionLink=make('a','Edit page');
-   actionLink.href=edit.href;
-   actionLink.className='small-btn';
-   return [edit,item.title,item.description||'—',item.canonical,item.indexable?'Included':'Excluded',item.issues.join(', ')||'—',actionLink];
-  }));
- output.append(list);
+ const summary=make('div');
+ summary.className='website-analytics-metrics';
+ for(const [label,value] of [['Published pages',rows.length],['Sitemap included',rows.filter(p=>p.indexable).length],['Pages to review',rows.filter(p=>p.issues.length).length]]){
+  const card=make('div');const dl=make('dl');dl.append(make('dt',label),make('dd',String(value)));card.append(dl);summary.append(card);
+ }
+ const toolbar=make('div');toolbar.className='hub-fields website-fields';
+ const searchLabel=make('label','Search pages');const search=make('input');search.type='search';search.placeholder='Page, title or description';searchLabel.append(search);
+ const filterLabel=make('label','Show');const filter=make('select');
+ for(const [value,label] of [['all','All pages'],['issues','Needs review'],['excluded','Excluded from sitemap']])filter.add(new Option(label,value));
+ filterLabel.append(filter);toolbar.append(searchLabel,filterLabel);
+ const list=make('div');list.className='website-seo-list';
+ const render=()=>{
+  list.replaceChildren();
+  const query=search.value.trim().toLowerCase();
+  const matching=rows.filter(p=>[p.path,p.title,p.description].some(v=>String(v||'').toLowerCase().includes(query))&&(filter.value==='all'||(filter.value==='issues'?p.issues.length:!p.indexable)));
+  for(const item of matching){
+   const card=make('article');card.className='website-seo-card';
+   const header=make('div');header.className='website-seo-card-heading';
+   const heading=make('div');heading.append(make('h4',item.title||item.path),make('p',item.path));
+   const edit=make('a','Edit page');edit.href='/api/website/?page='+encodeURIComponent(item.id);edit.className='small-btn';
+   header.append(heading,edit);
+   const badges=make('div');badges.className='website-actions';badges.append(pill(item.indexable?'Sitemap included':'Sitemap excluded'),pill(item.issues.length?'Needs review':'No metadata issues'));
+   const fields=make('dl');fields.className='website-seo-fields';
+   for(const [label,value] of [['Description',item.description||'No description'],['Canonical URL',item.canonical||'Not set']]){const field=make('div');field.append(make('dt',label),make('dd',value));fields.append(field);}
+   card.append(header,badges,fields);
+   if(item.issues.length){const issues=make('ul');for(const issue of item.issues)issues.append(make('li',issue));card.append(issues);}
+   list.append(card);
+  }
+  if(!matching.length)list.append(make('p','No matching pages.'));
+ };
+ search.addEventListener('input',render);filter.addEventListener('change',render);
+ output.append(summary,toolbar,list);render();
 }
 async function scanStatus(){
  const scan=await editor('link-scan');
