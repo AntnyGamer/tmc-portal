@@ -407,12 +407,15 @@ async function analytics(){
 async function seo(){
  const {rows}=await editor('seo');
  const output=$('seo-report');
- output.replaceChildren(make('p','Sitemap inclusion reflects published site settings. Search engine indexing status is unavailable.'));
- const list=reportTable('Published site metadata',['Page','Title','Description','Canonical','Sitemap','Review'],
+ output.replaceChildren();
+ const list=reportTable('Published site metadata',['Page','Title','Description','Canonical','Sitemap','Review','Actions'],
   rows.map(item=>{
    const edit=make('a',item.path);
    edit.href='/api/website/?page='+encodeURIComponent(item.id);
-   return [edit,item.title,item.description||'—',item.canonical,item.indexable?'Included':'Excluded',item.issues.join(', ')||'—'];
+   const actionLink=make('a','Edit page');
+   actionLink.href=edit.href;
+   actionLink.className='small-btn';
+   return [edit,item.title,item.description||'—',item.canonical,item.indexable?'Included':'Excluded',item.issues.join(', ')||'—',actionLink];
   }));
  output.append(list);
 }
@@ -520,7 +523,7 @@ async function loadAutomations(){
  const list=$('automation-rules');
  list.replaceChildren();
  $('automation-status').textContent=data.runner?
-  (data.emailAvailable?'Administrator email uses the existing announcement preferences.':'Automated emails are unavailable in this configuration.'):
+  (data.emailAvailable?'':'Automated emails are unavailable in this configuration.'):
   'Rules can be prepared in preview. Executions are disabled here.';
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
@@ -597,7 +600,6 @@ for(const field of [$('analytics-range').elements.from,$('analytics-range').elem
 }
 $('analytics-range').onsubmit=action('analytics-status',analytics);
 $('seo-load').onclick=action('seo-status',seo);
-$('scan-status-load').onclick=action('seo-status',scanStatus);
 $('scan-start').onclick=action('seo-status',async()=>{await editor('link-scan',{});await scanStatus();});
 $('redirect-load').onclick=action('redirect-status',loadRedirects);
 $('redirect-query').oninput=renderRedirects;
