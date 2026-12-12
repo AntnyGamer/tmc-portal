@@ -161,7 +161,8 @@ root-owned `/opt/tmc-node/current` symlink to the verified installation.
 Review and update the installed root-owned `/opt/tmc-deploy/deploy.sh`,
 production `tmc-portal.service` unit and drop-ins (including executable
 and PATH entries), preview controller and service units, and both backup
-service units to use the stable path. These installed files are not
+service units and their installed scripts under `/opt/tmc-backup` to use the
+stable path. These installed files are not
 automatically replaced when a Git commit deploys. Never install scripts
 from an untrusted PR. Verify units with `systemd-analyze verify` and
 reload systemd.

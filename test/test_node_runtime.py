@@ -15,13 +15,16 @@ class NodeRuntimeTests(unittest.TestCase):
             "ops/preview/preview-receiver.service",
             "ops/systemd/tmc-config-backup.service",
             "ops/systemd/tmc-db-backup.service",
+            "scripts/ops/backup-config.sh",
+            "scripts/ops/backup-postgres.sh",
         )
         for path in paths:
             with self.subTest(path=path):
                 content = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(RUNTIME, content)
                 self.assertNotRegex(content, r"/opt/tmc-node/node-v[0-9]")
-        for path in ("scripts/ops/oracle-deploy.sh", "ops/preview/install.sh"):
+        for path in ("scripts/ops/oracle-deploy.sh", "ops/preview/install.sh",
+                     "scripts/ops/backup-config.sh", "scripts/ops/backup-postgres.sh"):
             subprocess.run(["bash", "-n", str(ROOT / path)], check=True)
 
     def test_ci_and_deployer_share_release_pin(self):
