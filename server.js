@@ -965,7 +965,10 @@ app.post('/api/people/:id/reminder',session,requireMember,requirePermission('mem
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a reminder email. Try again later.'});next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
- const manageAccounts=allowed(req.user,'members');
+ const manageAccounts=allowed(req.user,'members'),owner=isHostOwner(req.user);
+ // History has a non-null people FK. Only group-scoped reads need to
+ // look up the original assignee, who may differ from today's assignee.
+ const history=group===null?'task_cycle_history h':'task_cycle_history h JOIN people hp ON hp.id=h.person_id AND hp.portal_type=$1';
  const personFields=manageAccounts
   ? `id::text,name,rank,roles,is_admin,is_active,extra_permissions,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
@@ -975,16 +978,16 @@ app.get('/api/overview',session,requireMember,async(req,res)=>{
   pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,
    goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,
    CASE WHEN response_status<>'accepted' THEN response_note END AS response_note,response_updated_at,
-   EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id
-    AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
+   EXISTS(SELECT 1 FROM ${history} WHERE h.task_id=tasks.id
+    AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
    FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))
    ${activeOnly?"AND status IN ('current','future')":''} AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC`,[group,self])
  ]);
  if(manageAccounts)for(const person of p.rows){
   person.has_extra_permissions=Boolean(person.extra_permissions?.length);
   person.owner=person.id===hostOwnerId;
-  person.protected=!isHostOwner(req.user)&&protectedAccount(person);
-  if(!isHostOwner(req.user))delete person.extra_permissions;
+  person.protected=!owner&&protectedAccount(person);
+  if(!owner)delete person.extra_permissions;
  }
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 });
@@ -1419,7 +1422,8 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
   return res.status(400).json({error:'Invalid notification cursor.'});
  if(before===undefined)await Promise.all([queueDeadlineReminders(pool,req.user.personId),
   queueEventReminders(pool,req.user.personId)]);
- const group=visibleGroup(req.user);
+ // Assignment management does not expand the audience for notices.
+ const group=req.user.level==='admin'?null:req.user.gateType;
  const scoped=group!==null;
  // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
  const unreadCountQuery=scoped

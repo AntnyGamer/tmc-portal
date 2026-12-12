@@ -36,7 +36,7 @@ portalLinks.set('resources',resourceViewLinks.querySelector('[data-page-link="re
 for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
  if(mobileLinks.has(link.dataset.pageLink))link.classList.add('mobile-nav-duplicate');
 }
-let portalNavigationRevision=0;
+let portalNavigationRevision=0,restoringInitialRoute=false;
 function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page);
  if(!link)return;
@@ -663,10 +663,28 @@ function setAccess(user){
  state.canAccessRoster=user.canAccessRoster;
  $('deactivateAccount').hidden=state.owner;
 }
-async function refreshSession(){const revision=portalVisitRevision,report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&(!authenticated()||Date.now()-lastVisitReportAt>=60000);const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);lastVisitReportAt=Date.now();}if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');const accessChanged=JSON.stringify(r.permissions)!==JSON.stringify(state.permissions)||Boolean(r.owner)!==Boolean(state.owner)||r.canAccessRoster!==state.canAccessRoster;
- const unchanged=!accessChanged&&authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&r.personName===state.personName;if(authenticated()&&(accessChanged||!same(r.personId,state.personId)||r.stage!==state.stage))clearPrivateData();
+async function refreshSession(){
+ const revision=portalVisitRevision;
+ const report=revision!==reportedPortalVisitRevision&&document.visibilityState!=='hidden'&&
+  (!authenticated()||Date.now()-lastVisitReportAt>=60000);
+ const r=await api('/api/session',report?{headers:{'X-TMC-Portal-Visit':'1'}}:{});
+ if(report&&r.stage!=='locked'&&r.portalVisitRecorded!==false){
+  reportedPortalVisitRevision=Math.max(reportedPortalVisitRevision,revision);
+  lastVisitReportAt=Date.now();
+ }
+ if(r.stage!=='locked'&&!isSignedInStage(r.stage))throw Error('Invalid session response.');
+ const gateType=r.gateType||'leadership';
+ const sameSession=authenticated()&&same(r.personId,state.personId)&&r.stage===state.stage&&
+  gateType===state.gateType&&Boolean(r.admin)===state.admin&&Boolean(r.owner)===Boolean(state.owner)&&
+  r.canAccessRoster===state.canAccessRoster&&JSON.stringify(r.permissions)===JSON.stringify(state.permissions);
+ const redraw=!sameSession||r.personName!==state.personName||(r.otherLabel||null)!==state.otherLabel;
+ if(authenticated()&&!sameSession)clearPrivateData();
  setAccess(r);
- state.gateType=r.gateType||'leadership';state.otherLabel=r.otherLabel||null;state.admin=r.admin||false;state.personId=r.personId||null;state.personName=r.personName||null;state.needsEmailPrompt=Boolean(r.emailPrompt);if(!unchanged)screen(r.stage);return r;}
+ Object.assign(state,{gateType,otherLabel:r.otherLabel||null,admin:Boolean(r.admin),
+  personId:r.personId||null,personName:r.personName||null,needsEmailPrompt:Boolean(r.emailPrompt)});
+ if(redraw)screen(r.stage);
+ return r;
+}
 function closeSignInSuggestions(){
  signInMatches=[];signInActive=-1;
  const input=$('signInFullName');
@@ -807,16 +825,21 @@ async function loadOverview({background=false}={}){
  }
  const firstOverview=!overviewLoaded;
  overviewLoaded=true;$('overviewError').classList.add('hidden');
- // Activity statistics do not affect assignments, archives or person labels.
- const profileSignature=people=>JSON.stringify(canDo('members')?people.map(({portal_visit_count,portal_activity_at,...profile})=>profile):people);
- const peopleChanged=background&&profileSignature(d.people)!==profileSignature(state.people);
- if(canDo('members')&&$('personDialog').open)updatePersonVisitStats(d.people.find(p=>same(p.id,$('personId').value)));
- if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
-  if(canDo('members'))for(let i=0;i<d.people.length;i++){
-   const person=state.people[i];
-   person.portal_visit_count=d.people[i].portal_visit_count;
-   person.portal_activity_at=d.people[i].portal_activity_at;
+ // Merge visit-only changes before comparing the profiles. Avoid copying
+ // both rosters just to omit these two fields on each background poll.
+ if(canDo('members')){
+  if($('personDialog').open)updatePersonVisitStats(d.people.find(p=>same(p.id,$('personId').value)));
+  if(background&&d.people.length===state.people.length){
+   for(let i=0;i<d.people.length;i++){
+    const person=state.people[i],next=d.people[i];
+    if(person.id!==next.id)break;
+    person.portal_visit_count=next.portal_visit_count;
+    person.portal_activity_at=next.portal_activity_at;
+   }
   }
+ }
+ const peopleChanged=background&&JSON.stringify(d.people)!==JSON.stringify(state.people);
+ if(background&&!peopleChanged&&JSON.stringify(d.tasks)===JSON.stringify(state.tasks)&&JSON.stringify(d.ranks)===JSON.stringify(state.ranks)){
   refreshDeadlines();renderAdminMemberSummary();return;
  }
  let archiveChanged=!background||peopleChanged||d.tasks.length!==state.tasks.length;
@@ -829,7 +852,12 @@ async function loadOverview({background=false}={}){
   resetTaskHistory();
  }
  render();renderAdminMemberSummary();window.TMCContent?.onRender();window.TMCHub?.onRender();
- if(firstOverview&&location.pathname!=='/'&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home')restorePortalRoute();
+ if(firstOverview&&location.pathname!=='/'&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home'){
+  // Sign-in already started the dashboard requests. Only reuse those results
+  // during this synchronous navigation, never on refresh or back/forward.
+  restoringInitialRoute=true;
+  try{restorePortalRoute();}finally{restoringInitialRoute=false;}
+ }
  if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
@@ -1242,6 +1270,7 @@ function clearActivationCode(){
 }
 function showPermissions(person){
  const panel=$('extraPermissions'),admin=$('personAdmin'),apply=$('permissionApply'),list=$('permissionChoices');
+ panel.ontoggle=admin.onchange=list.onchange=null;
  panel.open=false;
  panel.classList.toggle('hidden',!state.owner||Boolean(person?.owner));
  admin.checked=Boolean(person?.is_admin);
@@ -1251,14 +1280,15 @@ function showPermissions(person){
  const configured=person?.extra_permissions!=null||person?.is_admin;
  $('permissionSummary').textContent='Saved · '+([person?.is_admin?'Administrator':'',person?.has_extra_permissions?'Has Extra Perms':''].filter(Boolean).join(' · ')||'None');
  $('permissionConfirm').classList.toggle('hidden',Boolean(configured));
+ const boxes=[];
  for(const [key,text] of Object.entries(state.permissionLabels)){
   const label=document.createElement('label'),box=document.createElement('input');
   label.className='role-check';
   box.type='checkbox';box.value=key;
   box.checked=person?.extra_permissions?.includes(key)??admin.checked;
+  boxes.push(box);
   label.append(box,document.createTextNode(text));list.append(label);
  }
- const boxes=[...list.querySelectorAll('input')];
  const selectAll=()=>{for(const box of boxes)box.checked=admin.checked;};
  admin.onchange=()=>{
   if(boxes.every(box=>box.checked!==admin.checked))selectAll();
@@ -2004,7 +2034,7 @@ function appendResourceFiles(files){
   resources.files.push(file);
  }
 }
-async function loadResources(){
+async function loadResources({initial=false}={}){
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope,folderId=resources.folderId;
@@ -2032,7 +2062,7 @@ async function loadResources(){
   if(resources.files.length||resources.nextPageToken)$('resourcesMessage').textContent=resources.files.length?'':'Show more files to continue browsing.';
    else $('resourcesMessage').innerHTML='<span class="portal-empty-state">'+(folderId?'This folder is empty.':'No resources have been added yet.')+'</span>';
   renderResourceFiles();
-  if(scope==='member'&&!folderId)window.TMCContent?.onResources();
+  if(scope==='member'&&!folderId&&!initial)window.TMCContent?.onResources();
   applyResourceSort();
  }catch(error){
   if(revision===resources.revision&&isCurrentResourceFolder(version,scope,folderId))$('resourcesMessage').textContent=error.message;
@@ -2129,7 +2159,7 @@ $('shortcutResources').addEventListener('click',()=>{
  }
  updateResourceScopeControl();
  showPortalPage($('resourcesDialog'),'library');
- loadResources();
+ loadResources({initial:restoringInitialRoute});
  if(canDo('resources')&&$('resourcesHistoryPanel').open)void loadResourceActivity();
 });
 $('resourcesScope').addEventListener('change',()=>{

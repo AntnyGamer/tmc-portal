@@ -306,7 +306,7 @@
   content.innerHTML=section==='diagnostics'?diagnosticsActions():section==='applications'?applicationControls():'';$('hubDialogTitle').textContent=portalPages[section];
   status('Loading…');
   showPortalPage(dialog,section,id&&['events','opportunities'].includes(section)?'#'+(registration?'event-registration':section==='events'?'event':'opportunity')+'-'+id:'');
-  if(section==='applications')void refreshDashboard(true);
+  if(section==='applications'&&(!restoringInitialRoute||!dashboard&&!dashboardPending))void refreshDashboard(true);
   try {
    const target = section==='onboarding'?'profile':section==='applications'?'portal-applications':section;
    const dateOnly = ms => new Date(ms).toISOString().slice(0,10);
@@ -2006,48 +2006,40 @@
    if(!left)return 1;if(!right)return -1;
    return (sort==='newest'?-1:1)*left.localeCompare(right);
   };
-  const rankCache=new Map();
   const matchRank=row=>{
-   if(rankCache.has(row))return rankCache.get(row);
    const {searchableName,fullText}=cachedRosterText(row);
+   if(searchableName===query)return 0;
    const words=searchableName.split(' ');
-   let rank=Infinity;
-   if(searchableName===query)rank=0;
-   else if(words[0]===query)rank=1;
-   else if(words.includes(query))rank=2;
-   else{
-    const score=nameMatchScore(query,searchableName,tokens);
-    rank=Number.isFinite(score)?score+2:fullText.includes(query)?100:Infinity;
-   }
-   rankCache.set(row,rank);
-   return rank;
+   if(words[0]===query)return 1;
+   if(words.includes(query))return 2;
+   const score=nameMatchScore(query,searchableName,tokens);
+   return Number.isFinite(score)?score+2:fullText.includes(query)?100:Infinity;
   };
-  const groups=Array.from(content.querySelectorAll('[data-roster-group]'),group=>({
-   group,
-   list:group.querySelector('ul'),
-   rows:Array.from(group.querySelectorAll('[data-roster-member]'))
-  }));
-  if(query)groups.sort((a,b)=>{
-   const rank=entry=>Math.min(...entry.rows
-    .filter(row=>participation==='all'||row.dataset.participation===participation).map(matchRank),Infinity);
-   const left=rank(a),right=rank(b);
-   return left===right?0:left-right;
-  });
-  for(const {group,list,rows} of groups){
+  const groups=[];
+  for(const group of content.querySelectorAll('[data-roster-group]')){
+   const rows=Array.from(group.querySelectorAll('[data-roster-member]'));
+   const ranks=new Map();
+   let best=Infinity;
+   for(const row of rows){
+    const rank=query?matchRank(row):0;
+    if(query)ranks.set(row,rank);
+    const hidden=rank===Infinity||(participation!=='all'&&row.dataset.participation!==participation);
+    if(row.hidden!==hidden)row.hidden=hidden;
+    total++;
+    if(!hidden){count++;best=Math.min(best,rank);}
+   }
    rows.sort((a,b)=>{
-    if(query){const left=matchRank(a),right=matchRank(b);if(left!==right)return left-right;}
+    if(query){
+     const left=ranks.get(a),right=ranks.get(b);
+     if(left!==right)return left-right;
+    }
     return compareRosterOrder(a,b);
    });
-   for(const row of rows){
-    const matchesName=!query||matchRank(row)!==Infinity;
-    const matchesParticipation=participation==='all'||row.dataset.participation===participation;
-    const hidden=!matchesName||!matchesParticipation;
-    if(row.hidden!==hidden)row.hidden=hidden;
-    total++;if(!hidden)count++;
-   }
-   syncChildOrder(list,rows);
-   group.hidden=!rows.some(row=>!row.hidden);
+   syncChildOrder(group.querySelector('ul'),rows);
+   group.hidden=best===Infinity;
+   groups.push({group,best});
   }
+  if(query)groups.sort((a,b)=>a.best===b.best?0:a.best-b.best);
   const applicantRows=content.querySelectorAll('[data-roster-applicant]');
   let anyVisibleApplicant=false;
   for(const row of applicantRows){
@@ -2334,7 +2326,22 @@
  cardDialog.addEventListener('close',()=>{if(!cardDialog.open){cardRevision++;cardContent.replaceChildren();}});
  dialog.addEventListener('close',()=>{if(!dialog.open){status('');closeLocationSearch();revision++;data=null;content.replaceChildren();}});
  taskDialog.addEventListener('close',()=>{if(!taskDialog.open){taskRevision++;$('hubAssignmentContent').replaceChildren();}});
+ async function refreshRoster(){
+  if(!dialog.open||view!=='roster'||!canAccessRoster())return;
+  const filters=['rosterSearch','rosterSort','rosterParticipation'];
+  const control=name=>content.querySelector('[name='+name+']');
+  const values=filters.map(name=>control(name)?.value);
+  const [query,sort,participation]=values;
+  const token=revision+1,version=sessionVersion;
+  await open('roster');
+  if(!fresh(token,version)||view!=='roster')return;
+  filters.forEach((name,i)=>{
+   const input=control(name),value=values[i];
+   if(input&&value!=null)input.value=value;
+  });
+  if(query||sort!=='name'||participation!=='all')updateRoster();
+ }
  window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
-  refreshChecklist:()=>refreshDashboard(true),refreshRoster:async()=>{if(!dialog.open||view!=='roster'||!canAccessRoster())return;const query=content.querySelector('[name=rosterSearch]')?.value||'',sort=content.querySelector('[name=rosterSort]')?.value||'name',participation=content.querySelector('[name=rosterParticipation]')?.value||'all',token=revision+1,version=sessionVersion;await open('roster');if(!fresh(token,version)||view!=='roster')return;const search=content.querySelector('[name=rosterSearch]'),sortSelect=content.querySelector('[name=rosterSort]'),participationSelect=content.querySelector('[name=rosterParticipation]');if(search)search.value=query;if(sortSelect)sortSelect.value=sort;if(participationSelect)participationSelect.value=participation;if(query||sort!=='name'||participation!=='all')updateRoster();},openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
+  refreshChecklist:()=>refreshDashboard(true),refreshRoster,openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

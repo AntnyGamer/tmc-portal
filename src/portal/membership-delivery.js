@@ -1,5 +1,4 @@
 'use strict';
-const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 const builtins=require('./builtin-automations');

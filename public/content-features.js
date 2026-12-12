@@ -11,6 +11,9 @@
  }
  const alertDialog=$('announcementsDialog');
  const scopeLabel=a=>a.audience==='leadership'?'Leadership':a.audience==='other'?'Members & volunteers':'Everyone';
+ // A delegated editor can manage another group's posts without becoming
+ // a recipient or being asked to acknowledge them.
+ const addressedToMe=item=>state.admin||!item.audience||item.audience==='all'||item.audience===state.gateType;
  function setDashboardText(id,text){
   const element=$(id);
   if(element.textContent!==text)element.textContent=text;
@@ -34,11 +37,12 @@
   if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
   setDashboardText('dashboardNotice',bits.join(' · '));
   $('dashboardNotice').hidden=!bits.length;
-  window.TMCHub?.announcements(f.items);
+  window.TMCHub?.announcements(state.admin?f.items:f.items.filter(addressedToMe));
  }
  function recalc(){
   let unread=0,pending=f.rules&&!f.rules.acknowledged?1:0;
   for(const item of f.items){
+   if(!addressedToMe(item))continue;
    if(!item.is_read)unread++;
    if(item.requires_ack&&!item.is_acknowledged)pending++;
   }
@@ -94,7 +98,7 @@
       $('announcementsList').scrollTop=0;
       row.scrollIntoView?.({block:'nearest'});
       const item=f.items.find(entry=>entry.id===id);
-      if(item&&!item.is_read){
+      if(item&&addressedToMe(item)&&!item.is_read){
        try{
         await confirmAnnouncement(item,'read');
         if(version!==sessionVersion)return;
@@ -152,12 +156,6 @@
   })();
   return trackRequest('newFilesRequest',pending);
  }
- function onResources(){
-  // Reload the cached tree total when members refresh the resource directory;
-  // a single page (or the first 100 alphabetical results) is not a total.
-  renderDashboard();
-  void updateNewResourceCount();
- }
  function announcementSignature(){return JSON.stringify([canDo('announcements'),f.items]);}
  function renderAnnouncements(force=false){
   const signature=announcementSignature();
@@ -170,15 +168,16 @@
   const action=restoreFocus?active.dataset.annAction:null;
   const rows=f.items.map(a=>{
    const id=encodeURIComponent(a.id);
-   const needsAck=a.requires_ack&&!a.is_acknowledged;
-   const mark=a.is_read?'':`<button class="${needsAck?'text-btn':'small-btn'}" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
-   const ack=a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
+   const recipient=addressedToMe(a),unread=recipient&&!a.is_read;
+   const needsAck=recipient&&a.requires_ack&&!a.is_acknowledged;
+   const mark=!unread?'':`<button class="${needsAck?'text-btn':'small-btn'}" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
+   const ack=recipient&&a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
     `<button class="primary" type="button" data-ann-action="ack" data-id="${id}">Acknowledge</button>`):'';
    const admin=canDo('announcements')?`<button class="inline-button icon-control" type="button" data-ann-action="edit" data-id="${id}" aria-label="Edit announcement" title="Edit announcement">${controlIcon('edit')}</button>
     <button class="inline-button" type="button" data-ann-action="archive" data-id="${id}">Archive</button>
     ${a.requires_ack?`<button class="inline-button" type="button" data-ann-action="report" data-id="${id}">Responses</button>`:''}`:'';
    const badges=[a.pinned?'<span class="announcement-pill">Pinned</span>':'',
-    !a.is_read?'<span class="announcement-pill pending">Unread</span>':''].join(' ');
+    unread?'<span class="announcement-pill pending">Unread</span>':''].join(' ');
    return `<article id="announcement-${id}" class="announcement-row${alertDialog.open&&a.id===f.focusedAnnouncementId?' hub-highlight':''}" tabindex="-1">
     <h3 class="announcement-title">${escapeHtml(a.title)} ${badges}</h3>
     <p class="announcement-meta">${escapeHtml(scopeLabel(a))} · ${escapeHtml(dateTimeString(a.created_at))}</p>
@@ -231,7 +230,8 @@
   showPortalPage(alertDialog,'announcements',hash);
   $('announcementsNew').classList.toggle('hidden',!canDo('announcements'));
   $('rulesReview').classList.toggle('hidden',!canDo('content'));
-  refreshAnnouncementList(force);refreshRules();
+  if(force||!restoringInitialRoute||f.renderedAnnouncements===null)refreshAnnouncementList(force);
+  if(!restoringInitialRoute||!f.rules)refreshRules();
  }
  async function openReport(kind,id){
   if(!authenticated()||!canDo(kind==='rules'?'content':'announcements'))return;
@@ -361,7 +361,7 @@
   finally{if(current())setEditorSaving(false);}
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
- window.TMCContent={onRender,onLock,onResources,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
+ window.TMCContent={onRender,onLock,onResources:updateNewResourceCount,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};
  // Home-screen mode is deliberately network-only: no offline copies of private data.
  if('serviceWorker' in navigator&&window.location.protocol==='https:'){
   navigator.serviceWorker.register('/sw.js').catch(()=>{});

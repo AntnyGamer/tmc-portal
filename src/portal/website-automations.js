@@ -61,9 +61,9 @@ function registerAutomations(app,{pool,access,adminWrite,permissionWrite,env=pro
  const path='/api/website-management/automations';
  builtins.registerBuiltins(app,{path,access,permissionWrite,publicPortalOrigin});
  app.get(path,...access,async(req,res)=>{
-  const builtin=await builtins.listBuiltins(pool);
-  if(!allowed(req.user,'automations'))return res.json({builtin,rules:[],jobs:[],events:{}});
-  const [rules,jobs]=await Promise.all([
+  if(!allowed(req.user,'automations'))return res.json({builtin:await builtins.listBuiltins(pool),rules:[],jobs:[],events:{}});
+  const [builtin,rules,jobs]=await Promise.all([
+   builtins.listBuiltins(pool),
    pool.query('SELECT * FROM website_automation_rule ORDER BY changed_at DESC LIMIT 40'),
    pool.query(`SELECT name,event,action,state,run_at,finished_at,attempts FROM website_automation_job
     ORDER BY created_at DESC LIMIT 75`)
@@ -82,9 +82,10 @@ function registerAutomations(app,{pool,access,adminWrite,permissionWrite,env=pro
     return {id};
    }
    const {name,event,action,audience,content,delayMinutes}=input;
-   if(action==='email'&&!allowed(actor,'automationEmail')){
+   if(!allowed(actor,'automationEmail')){
     const previous=id&&(await db.query("SELECT name,content FROM website_automation_rule WHERE id=$1 AND action='email' FOR UPDATE",[id])).rows[0];
-    if(!previous||previous.name!==name||previous.content!==content)throw bad('Email editing permission required.',403);
+    if((action==='email'||previous)&&(!previous||action!=='email'||previous.name!==name||previous.content!==content))
+     throw bad('Email editing permission required.',403);
    }
    if(!bounded(name,1,100)||!bounded(content,1,1000)||!Object.hasOwn(labels,event)||
       !['portal','email'].includes(action)||!['admins','member'].includes(audience)||
