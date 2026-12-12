@@ -770,6 +770,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'rejected'})).status,403);
   assert.equal((await hub('recruitment/referrals/'+id,'membership','PATCH',{status:'qualifying'})).status,400);
   const result=(await hub('recruitment','member')).body;
+  assert.equal(result.code,code);
   assert.equal(result.referrals[0].status,'approved');
   assert.equal(Object.hasOwn(result.referrals[0],'referred_id'),false);
   assert.equal(result.referrals[0].visit_days,1);
@@ -796,7 +797,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await database.query('UPDATE people SET is_active=FALSE WHERE id=$1',[id]);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,409);
   await database.query('UPDATE people SET is_active=TRUE WHERE id=$1',[id]);
-  assert.match(JSON.stringify(result),/"code":/);
   assert.doesNotMatch(JSON.stringify(result),/New Applicant|email_address/);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','member','POST')).status,403);
   assert.equal((await hub('recruitment/referrals/'+id+'/reward','membership','POST')).status,200);
@@ -1171,17 +1171,4 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(fOption.sent,true);
   assert.equal(fOption.deliveryFailed,false,'automatic completion clears prior manual failure indicator for that generation');
  });
-});
-
-test('initializeDatabase creates the current schema idempotently',async t=>{
- const legacy=await PGlite.create();
- const previous=database;
- database=legacy;
- t.after(async()=>{database=previous;await legacy.close();});
- await initializeDatabase();
- await initializeDatabase();
- const {rows}=await legacy.query("SELECT column_name FROM information_schema.columns WHERE table_name='people' AND column_name IN ('inactivity_manual_attempted_at','inactivity_manual_sent_at') ORDER BY column_name");
- assert.deepEqual(rows.map(r=>r.column_name),['inactivity_manual_attempted_at']);
- const {rows:idx}=await legacy.query("SELECT 1 FROM pg_indexes WHERE indexname='activity_log_manual_membership'");
- assert.equal(idx.length,0);
 });

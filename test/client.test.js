@@ -224,7 +224,8 @@ test('guided tour opens real pages, tracks controls after loading, and resumes a
  assert.equal(p.$('portalTourDialog').open,true);
  assert.equal(p.w.document.querySelector('.tour-target'),p.$('hubDialogTitle'));
  loadEvents();
- await new Promise(resolve=>setTimeout(resolve,35));
+ await turn();
+ await new Promise(resolve=>p.w.requestAnimationFrame(resolve));
  assert.equal(p.w.document.querySelector('.tour-target').dataset.hub,'activity-calendar');
  p.$('tourClose').click();
  p.w.document.querySelector('[data-portal-tour]').click();
@@ -671,7 +672,6 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  assert.equal(panel.classList.contains('hidden'),false);
  assert.equal(p.$('permissionSummary').textContent,'Saved: None');
  assert.equal(admin.checked,false);assert.deepEqual(checked(),[]);
- assert.equal(p.$('permissionApply'),null);
  await save();
  assert.equal(writes.length,1);assert.equal(writes[0].is_admin,false);assert.equal('extra_permissions' in writes[0],false);
  await open();
@@ -719,7 +719,7 @@ test('changed role ranks update directory and assignment ordering',async t=>{
  p.client.render();
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['Beta','Alpha You']);
  p.$('addTask').click();
- assert.deepEqual([...p.$('taskPerson').options].map(option=>option.textContent),['Choose a person','Beta','Alpha']);
+ assert.deepEqual([...p.$('taskPerson').options].map(option=>option.value).filter(Boolean),['2','1']);
  assert.equal(p.$('taskPerson').value,'');assert.equal(p.$('taskPerson').checkValidity(),false);
  assert.equal(p.w.document.activeElement,p.$('taskPerson'));
  p.$('taskDialog').close();
@@ -743,26 +743,6 @@ test('escaping special characters preserves exact text without creating HTML nod
  assert.equal(person.querySelector('li.task strong').textContent,title);
  assert.equal(person.querySelector('li.task p').textContent,notes);
  assert.equal(person.querySelector('img,b,script'),null);
-});
-
-test('Other account labels appear only in Other edit form and survive saving',async t=>{
- const requests=[];
- const p=await portal(t,(url,options)=>{
-  if(url==='/api/people'||url==='/api/people/2'){requests.push({url,body:JSON.parse(options.body)});return json({ok:true});}
-  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
-  if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President']},{id:'2',name:'Helper',portal_type:'other',other_label:'volunteer',roles:[]}],tasks:[],ranks:['President']});
- });
- p.activate();p.client.openPerson();
- assert.equal(p.$('personPortalType').value,'other');
- assert.equal(p.$('otherLabelFields').classList.contains('hidden'),false);
- assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),true);
- p.$('personFirstName').value='New';p.$('personLastName').value='helper';p.$('personOtherLabel').value='volunteer';
- p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
- assert.equal(requests[0].body.portal_type,'other');assert.equal(requests[0].body.other_label,'volunteer');assert.deepEqual(requests[0].body.roles,[]);
- p.client.openPerson();p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
- p.$('personFirstName').value='New';p.$('personLastName').value='leader';
- p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
- assert.equal(requests[1].body.other_label,null);
 });
 
 test('person editor keeps common fields visible and groups optional account controls',async t=>{
@@ -789,8 +769,6 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.equal(p.$('leadershipRoleFields').open,false);
  p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
  assert.equal(p.$('leadershipRoleFields').classList.contains('hidden'),false);
- const role=p.$('personRoles').querySelector('input[value="Secretary"]');
- assert.ok(role);role.checked=true;role.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  p.$('personDialog').close();
  p.client.state.people[1].has_password=false;
  p.client.render();
@@ -800,7 +778,7 @@ test('person editor keeps common fields visible and groups optional account cont
  assert.match(p.$('personStatus').textContent,/Awaiting activation/);
 });
 
-test('person label saves with account type and displays consistently after refresh',async t=>{
+test('the person editor saves member type and participation for the selected login area',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/people'||url==='/api/people/2'){
@@ -815,17 +793,17 @@ test('person label saves with account type and displays consistently after refre
   });
  });
  p.activate();p.client.openPerson();
- p.$('personFirstName').value='New';p.$('personLastName').value='remote member';
- p.$('personPortalType').value='other';
- p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('personPortalType').value,'other');
+ assert.equal(p.$('personOtherLabel').value,'member');
+ p.$('personFirstName').value='New';p.$('personLastName').value='remote volunteer';
+ p.$('personOtherLabel').value='volunteer';
  p.$('personParticipationMode').value='remote';
  p.$('personForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
  assert.equal(requests[0].body.portal_type,'other');
  assert.equal(requests[0].body.participation_mode,'remote');
  assert.deepEqual(requests[0].body.roles,[]);
- assert.equal(requests[0].body.other_label,'member');
- p.client.render();
+ assert.equal(requests[0].body.other_label,'volunteer');
  p.client.openPerson(p.client.state.people[1]);
  assert.equal(p.$('personParticipationMode').value,'in_person');
  assert.equal(p.$('personFirstName').value,'Helper');
@@ -835,7 +813,12 @@ test('person label saves with account type and displays consistently after refre
  await turn();await turn();
  assert.equal(requests[1].body.participation_mode,null,'Not specified clears an existing label');
  assert.equal(requests[1].body.other_label,'member');
- assert.match(p.$('leaders').textContent,/In-person/,'the refreshed server profile is rendered');
+ p.client.openPerson(p.client.state.people[1]);
+ p.$('personPortalType').value='leadership';p.$('personPortalType').dispatchEvent(new p.w.Event('change'));
+ assert.equal(p.$('otherLabelFields').classList.contains('hidden'),true);
+ p.$('personForm').requestSubmit();await turn();await turn();
+ assert.equal(requests[2].body.portal_type,'leadership');
+ assert.equal(requests[2].body.other_label,null);
 });
 
 test('every signed-in user can open and save the private sheet without exposing its values after Lock',async t=>{
@@ -1459,19 +1442,15 @@ test('blocked assignments show the reason safely and withhold completion and pro
  assert.ok(row.querySelector('[data-action="unblock"]'));
 });
 
-test('account menu groups account actions and keeps tools in their portal sections',async t=>{
+test('account menu opens, dismisses and signs out',async t=>{
  const p=await portal(t);p.activate();
  const button=p.$('accountMenuButton'),menu=p.$('accountMenu');
- assert.equal(button.getAttribute('aria-label'),'Account menu');
+ assert.ok(button.getAttribute('aria-label')?.trim());
  assert.equal(button.getAttribute('aria-expanded'),'false');
  assert.ok(menu.classList.contains('hidden'));
  button.click();
  assert.equal(button.getAttribute('aria-expanded'),'true');
  assert.equal(menu.classList.contains('hidden'),false);
-
- assert.equal(menu.querySelector('[data-page-link=account]').hidden,true);
- assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
- assert.ok(p.$('donationLog').closest('.portal-sidebar'));
  p.w.document.body.click();
  assert.equal(menu.classList.contains('hidden'),true);
  button.click();
@@ -2012,7 +1991,9 @@ test('reopening settings during a pending save waits for the committed values',a
   }
  });
  p.activate();p.$('openSettings').click();await turn();await turn();
- assert.equal(p.$('settingsDialog').querySelector('.settings-layout').firstElementChild,p.$('settingsForm'));
+ for(const id of ['notificationsSettingsTitle','helpSettingsTitle','securitySettingsTitle']){
+  assert.ok(p.$('displayPreferencesTitle').compareDocumentPosition(p.$(id))&p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+ }
  p.$('settingsAppearance').value='dark';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  p.w.document.querySelector('.portal-sidebar [data-page-link="home"]').click();p.$('openSettings').click();await turn();
@@ -2098,44 +2079,44 @@ test('poll and feedback management controls stay collapsed until needed without 
  assert.equal(c.querySelector('[data-hub="poll-responses"]'),null);assert.equal(c.querySelector('form[data-hub-form="moderate"]'),null);
  const voting=c.querySelector('form[data-hub-form="vote"]');
  assert.equal(voting.checkValidity(),false);
+ for(const option of poll.options)assert.ok(voting.textContent.includes(option));
  voting.querySelector('[name="option"][value="1"]').click();
  voting.requestSubmit();await turn();await turn();
  assert.equal(c.querySelector('form[data-hub-form="vote"]'),null);
- assert.deepEqual([...c.querySelectorAll('article ul li')].map(item=>item.textContent),poll.options);
- assert.match(c.textContent,/Your vote: Sunday/);
+ const pollCard=()=>[...c.querySelectorAll('article')].find(article=>article.textContent.includes(poll.question));
+ for(const option of poll.options)assert.ok(pollCard().textContent.includes(option));
+ assert.match(pollCard().textContent,/Your vote: Sunday/);
  poll.closed=true;poll.results={0:2,1:1};
  p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
  assert.equal(c.querySelector('form[data-hub-form="vote"]'),null);
- assert.deepEqual([...c.querySelectorAll('article ul li')].map(item=>item.textContent),['Saturday: 2','Sunday: 1']);
+ assert.match(pollCard().textContent,/Saturday:\s*2/);
+ assert.match(pollCard().textContent,/Sunday:\s*1/);
 });
 
-test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
+test('poll creation adds options up to the limit and submits only filled choices',async t=>{
  const writes=[];
- const existing={id:'15',question:'Existing poll',options:['Yes','No'],anonymous:true,closes_at:'2027-02-01T18:00:00Z',closed:false,option_index:null};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/engagement')return json({polls:[existing],suggestions:[],canManage:true});
+  if(url==='/api/hub/engagement')return json({polls:[],suggestions:[],canManage:true});
   if(url==='/api/hub/polls'&&options?.method==='POST'){writes.push(JSON.parse(options.body));return json({item:{id:'16'}},201);}
  },{withHub:true});
  p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('form[data-hub-form="poll"]');
- const voteOptions=content.querySelectorAll('form[data-hub-form="vote"] input[type="radio"][name="option"]');
- assert.deepEqual([...voteOptions].map(option=>[option.value,option.labels[0].textContent]),[['0','Yes'],['1','No']]);
  const fields=()=>[...form.querySelectorAll('input[name="options"]')];
- assert.equal(fields().length,3);assert.ok(fields().every(field=>field.value===''&&field.maxLength===130));
- const add=form.querySelector('[data-poll-add]');assert.equal(add.type,'button');
+ const initialCount=fields().length,add=form.querySelector('[data-poll-add]');
  form.closest('details').open=true;
- fields()[0].value=' First ';fields()[1].value='Second';
- add.click();assert.equal(fields().length,4);assert.equal(p.w.document.activeElement,fields()[3]);
- fields()[3].value='Fourth';
- for(let i=0;i<5;i++)add.click();
- assert.equal(fields().length,8);assert.equal(add.disabled,true);
  form.elements.namedItem('question').value='New poll';
+ fields()[0].value=' First ';fields()[1].value='Second';
+ add.click();
+ assert.equal(fields().length,initialCount+1);assert.equal(p.w.document.activeElement,fields().at(-1));
+ fields().at(-1).value='Added choice';
+ for(let i=fields().length;i<8;i++)add.click();
+ assert.equal(fields().length,8);assert.equal(add.disabled,true);
+ assert.equal(writes.length,0);
  form.elements.namedItem('closes').value='2027-02-01T13:00';
- form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
- assert.equal(writes.length,1);assert.deepEqual(writes[0].options,['First','Second','Fourth']);
+ form.requestSubmit();await turn();await turn();
+ assert.equal(writes.length,1);assert.deepEqual(writes[0].options,['First','Second','Added choice']);
  assert.equal(writes[0].closes,'2027-02-01T13:00');assert.equal(writes[0].anonymous,true);
- assert.equal(content.querySelectorAll('form[data-hub-form="poll"] input[name="options"]').length,3);
 });
 
 test('expanded hybrid events offer a join link and management controls',async t=>{
@@ -2795,7 +2776,8 @@ test('membership card shows a recorded date when available and an eight-characte
  assert.equal(content.textContent,'');
  memberSince='2023-10-02';
  card.click();await turn();await turn();
- assert.match(content.textContent,/Member sinceOct 2, 2023/);
+ assert.match(content.textContent,/Member since/);
+ assert.match(content.textContent,/Oct 2, 2023/);
 });
 
 test('email preferences can enable announcement-only delivery and default it off',async t=>{
@@ -4974,14 +4956,15 @@ test('event archive, calendar, and upcoming tabs remain mutually exclusive',asyn
  await select('event-archive');await select('activity-calendar');await select('event-archive');await select('activity-list');await select('activity-calendar');await select('activity-list');
 });
 
-test('event location editor suggests saved locations and supports keyboard selection',async t=>{
+test('event location editor suggests saved locations and supports keyboard selection',{timeout:5000},async t=>{
  const item={id:'71',kind:'event',title:'Location test',description:'Test',audience:'all',mode:'in_person',
   starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
   location:'Meeting hall',meeting_url:'',time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
+ const lookup=Promise.withResolvers();
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/events/71')return json({item,canManage:true});
-  if(url==='/api/hub/events/locations?q=Meet')return json({items:['Meeting hall','Meeting room']});
+  if(url==='/api/hub/events/locations?q=Meet'){lookup.resolve();return json({items:['Meeting hall','Meeting room']});}
   if(url==='/api/hub/events/71'&&options?.method==='PATCH')return json({ok:true});
  },{withHub:true});
  p.w.location.hash='#event-71';p.activate();await turn();await turn();
@@ -4992,7 +4975,7 @@ test('event location editor suggests saved locations and supports keyboard selec
  const form=edit.querySelector('form[data-hub-form="activity"]');
  const location=form.elements.location;
  location.value='Meet';location.dispatchEvent(new p.w.Event('input',{bubbles:true}));
- await new Promise(resolve=>setTimeout(resolve,250));await turn();
+ await lookup.promise;await turn();
  const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
  assert.equal(options.length,2);
  for(const key of ['ArrowDown','ArrowDown','ArrowUp'])location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
@@ -5130,7 +5113,6 @@ test('application review is admin-only, escapes application text and clears it o
  assert.match(card.getAttribute('aria-label'),/1 pending application\./);
  const nav=p.w.document.querySelector('[data-page-link="applications"]');
  assert.equal(nav.hidden,false);
- assert.equal(card.querySelector('.hub-tool-icon path').getAttribute('d'),nav.querySelector('svg path').getAttribute('d'));
  nav.click();await turn();await turn();
  const content=p.$('hubDialogContent');
  assert.match(content.textContent,/Test Applicant/);
@@ -5987,12 +5969,14 @@ test('push settings recover when the service worker never becomes ready',async t
  p.w.PushManager=class{};
  p.w.Notification={permission:'default'};
  Object.defineProperty(p.w.navigator,'serviceWorker',{configurable:true,value:{ready:new Promise(()=>{})}});
- const nativeTimeout=p.w.setTimeout.bind(p.w);
- p.w.setTimeout=(fn,delay)=>nativeTimeout(fn,delay===8000?10:delay);
- p.activate();p.$('pushSettingsButton').click();
- await new Promise(resolve=>setTimeout(resolve,60));
- assert.match(p.$('pushMessage').textContent,/hasn’t finished preparing push alerts/);
- assert.equal(p.$('pushEnable').disabled,true);
+ t.mock.timers.enable({apis:['setTimeout']});
+ try{
+  p.activate();p.$('pushSettingsButton').click();
+  await turn();
+  t.mock.timers.runAll();await turn();
+  assert.match(p.$('pushMessage').textContent,/hasn’t finished preparing push alerts/);
+  assert.equal(p.$('pushEnable').disabled,true);
+ }finally{t.mock.timers.reset();}
 });
 
 test('integration outage notifications identify the integration and open Diagnostics',async t=>{

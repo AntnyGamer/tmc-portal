@@ -6,7 +6,9 @@ const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {reapAbandonedUploads}=require('../src/data/resource-upload');
 
-test('upload staging cleanup removes only dead-process portal directories',async t=>{
+test('upload staging cleanup removes only dead-process portal directories',{
+ skip:process.platform==='win32'&&'Requires POSIX directory permissions'
+},async t=>{
  const root=await mkdtemp(join(tmpdir(),'upload-reap-test-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const names=['tmc-upload-111-abcdef','tmc-poster-555-abcdef','tmc-upload-222-AbCd12','tmc-upload-333-abcdef','tmc-upload-999999999999-abcdef','unrelated','tmc-upload-legacy'];
