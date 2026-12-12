@@ -35,9 +35,9 @@ const schema=`
   name TEXT PRIMARY KEY,
   failures INTEGER NOT NULL DEFAULT 0,
   incident BIGINT NOT NULL DEFAULT 0,
-  checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  recovered BOOLEAN NOT NULL DEFAULT FALSE
  );
- ALTER TABLE portal_integration_incidents ADD COLUMN IF NOT EXISTS recovered BOOLEAN NOT NULL DEFAULT FALSE;
 `;
 async function recordIntegrationHealth(pool,health){
  for(const [name,status] of Object.entries(health)){

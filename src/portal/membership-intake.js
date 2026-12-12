@@ -27,11 +27,9 @@ const schema=`
   decided_at TIMESTAMPTZ,
   decided_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
   parental_permission_confirmed_at TIMESTAMPTZ,
-  wix_contact_id UUID
+  wix_contact_id UUID,
+  dismissed_at TIMESTAMPTZ
  );
- ALTER TABLE membership_applications ADD COLUMN IF NOT EXISTS dismissed_at TIMESTAMPTZ;
- ALTER TABLE membership_applications DROP CONSTRAINT IF EXISTS membership_applications_status_check;
- ALTER TABLE membership_applications ADD CONSTRAINT membership_applications_status_check CHECK(status IN ('unverified','pending','approved','rejected','blocked'));
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
@@ -45,9 +43,9 @@ const schema=`
   sent_at TIMESTAMPTZ,
   failed_at TIMESTAMPTZ,
   last_error TEXT,
+  admin_resend_at TIMESTAMPTZ,
   PRIMARY KEY(application_id,kind)
  );
- ALTER TABLE membership_delivery ADD COLUMN IF NOT EXISTS admin_resend_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,(kind='contact'),kind)
   WHERE sent_at IS NULL AND failed_at IS NULL;
  CREATE TABLE IF NOT EXISTS membership_delivery_history (
@@ -60,11 +58,6 @@ const schema=`
   UNIQUE(application_id,kind,generation)
  );
  CREATE INDEX IF NOT EXISTS membership_delivery_history_recent ON membership_delivery_history(sent_at DESC,id DESC);
- INSERT INTO membership_delivery_history(application_id,kind,recipient,generation,sent_at)
- SELECT d.application_id,d.kind,a.email,d.generation,d.sent_at
- FROM membership_delivery d JOIN membership_applications a ON a.id=d.application_id
- WHERE d.sent_at IS NOT NULL AND d.kind IN ('verify','acknowledge','activate','onboarding')
- ON CONFLICT(application_id,kind,generation) DO NOTHING;
  ${NEWSLETTER_CONSENT_SCHEMA}
 `;
 

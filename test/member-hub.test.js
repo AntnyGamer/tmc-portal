@@ -1173,25 +1173,11 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 });
 
-test('initializeDatabase idempotently adds manual reminder columns to legacy people tables',async t=>{
+test('initializeDatabase creates the current schema idempotently',async t=>{
  const legacy=await PGlite.create();
  const previous=database;
  database=legacy;
  t.after(async()=>{database=previous;await legacy.close();});
- await legacy.exec(`CREATE TABLE people(
-  id BIGSERIAL PRIMARY KEY,name VARCHAR(100) NOT NULL,rank VARCHAR(100) NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',
-  password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
-  portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership',other_label VARCHAR(9),participation_mode VARCHAR(9),member_since DATE,
-  email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE,
-  portal_last_visit_at TIMESTAMPTZ,portal_activity_at TIMESTAMPTZ,portal_visit_count INTEGER NOT NULL DEFAULT 0,
-  inactivity_reminder_for TIMESTAMPTZ,inactivity_first_attempt_at TIMESTAMPTZ,inactivity_attempted_at TIMESTAMPTZ,
-  inactivity_attempts INTEGER NOT NULL DEFAULT 0,inactivity_sent_at TIMESTAMPTZ,email_address VARCHAR(254),
-  email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_enabled_at TIMESTAMPTZ,email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-  email_announcements_enabled_at TIMESTAMPTZ,email_pending_tasks BOOLEAN NOT NULL DEFAULT TRUE,email_pending_announcements BOOLEAN NOT NULL DEFAULT FALSE,
-  email_pending VARCHAR(254),email_verify_hash VARCHAR(64),email_verify_expires TIMESTAMPTZ,email_verification_sent_at TIMESTAMPTZ,
-  email_prompt_dismissed_at TIMESTAMPTZ,is_active BOOLEAN NOT NULL DEFAULT TRUE,ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
-  activation_hash VARCHAR(64),activation_expires_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- )`);
  await initializeDatabase();
  await initializeDatabase();
  const {rows}=await legacy.query("SELECT column_name FROM information_schema.columns WHERE table_name='people' AND column_name IN ('inactivity_manual_attempted_at','inactivity_manual_sent_at') ORDER BY column_name");
