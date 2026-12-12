@@ -437,6 +437,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-form .hub-minutes-controls>input{flex:0 1 7rem;min-width:3.5rem}
 .hub-minutes-controls>button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:0;text-align:center;white-space:normal;overflow-wrap:anywhere}
 .hub-minutes-controls>button[type=submit]{flex:none}
+@media(max-width:520px){
+ #hubParticipants .hub-entry{padding-inline:8px}
+ .hub-minutes-controls{gap:6px}
+ #hubParticipants .hub-minutes-controls>button{padding-inline:4px;min-height:44px}
+ .hub-minutes-controls>button:last-child{min-width:min(4.5rem,40%)}
+}
 .hub-form[data-hub-form="onboarding"]>button[type=submit]{margin-top:5px}
 #hubLocationSuggestions {max-height:240px;overflow:auto;overscroll-behavior:contain}
 #hubLocationSuggestions button {display:block;width:100%;min-height:42px;text-align:left;padding:10px 12px;background:transparent;color:inherit;border:0;border-radius:0}
