@@ -943,7 +943,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .resource-view-links a{flex:1;justify-content:center}
 }
 #app .portal-panel .hub-code{font-size:clamp(20px,4vw,26px)}
-#app .portal-panel input:not([type=checkbox]),#app .portal-panel select{min-height:42px}
+#app .portal-panel input:not([type=checkbox],[type=radio]),#app .portal-panel select{min-height:42px}
 .portal-more :is(h1,h2){margin:0;font-size:26px;letter-spacing:-.03em}
 .portal-more-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:0}
 .portal-more-grid .portal-nav-item{background:var(--portal-surface);border:1px solid var(--portal-line);min-height:54px;color:var(--portal-text);font-weight:650}
@@ -974,7 +974,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #app .portal-panel[open]{padding:17px 14px;border-radius:12px}
  #app .portal-panel .dialog-heading h2{font-size:24px}
  #app .portal-panel .resources-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,155px),1fr))}
- #app .portal-panel .hub-form input:not([type=checkbox]),#app .portal-panel .hub-form select,#app .portal-panel textarea{font-size:16px}
+ #app .portal-panel .hub-form input:not([type=checkbox],[type=radio]),#app .portal-panel .hub-form select,#app .portal-panel textarea{font-size:16px}
  #app .portal-panel .hub-tools button:not(.icon-control),#app .portal-panel .hub-tools a{min-height:44px}
  .portal-more-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,154px),1fr));gap:8px}
  .portal-more-grid .portal-nav-item{min-height:48px}
@@ -1085,9 +1085,17 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .password-reveal{position:absolute;inset-inline-end:2px;top:2px;bottom:2px;width:42px;padding:0;border:0;border-radius:6px;display:grid;place-items:center;background:transparent;color:inherit}
 .password-reveal-slash{display:none}
 .password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
-.hub-poll-choices{display:grid;gap:4px;min-width:0;margin:0;padding:0;border:0}
-.hub-poll-choices legend{font-weight:650}
-.hub-poll-choices .hub-check{min-height:44px;box-sizing:border-box;padding-block:10px}
+.hub-poll-choices{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;max-width:28rem;margin:0;padding:0;border:0}
+.hub-poll-choices legend{margin-bottom:8px;padding:0;font-weight:650}
+.hub-poll-choices>.hub-check{
+ align-items:center;min-height:46px;box-sizing:border-box;padding:9px 12px;font-size:14px;
+ border:2px solid var(--control-edge);border-radius:8px;background:var(--control-fill);
+}
+.hub-poll-choices>.hub-check>input{margin:0}
+.hub-poll-choices>.hub-check:hover{background:var(--control-hover)}
+.hub-poll-choices>.hub-check:has(>input:checked){background:var(--control-hover);border-color:var(--control-focus)}
+.hub-poll-choices>.hub-check:has(>input:focus-visible){outline:2px solid var(--control-focus);outline-offset:2px}
+.hub-poll-choices>.hub-check:has(>input:focus-visible)>input{outline:none}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
 .hub-poll-add{justify-self:start;min-height:42px;display:inline-flex;align-items:center;gap:6px}
 .hub-poll-add+p,.hub-form[data-hub-form="campaign"]>.hub-fields+p{margin-top:6px}
