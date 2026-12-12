@@ -1276,25 +1276,17 @@ function showPermissions(person){
  personPermissionsEditable=Boolean(state.owner&&!person?.owner&&!$('personAccessFields').disabled);
  $('extraPermissions').open=false;
  admin.checked=admin.defaultChecked=Boolean(person?.is_admin);
- admin.onchange=null;
  list.replaceChildren();
  if(!personPermissionsEditable)return;
  const saved=[person?.is_admin?'Administrator':'',person?.has_extra_permissions?'Has Extra Perms':''].filter(Boolean);
  $('permissionSummary').textContent='Saved: '+(saved.join(', ')||'None');
- const boxes=[];
  for(const [key,text] of Object.entries(state.permissionLabels)){
   const label=document.createElement('label'),box=document.createElement('input');
   label.className='role-check';
   box.type='checkbox';box.value=key;
   box.checked=box.defaultChecked=person?.extra_permissions?.includes(key)??admin.checked;
-  boxes.push(box);
   label.append(box,document.createTextNode(text));list.append(label);
  }
- admin.onchange=()=>{
-  if(boxes.every(box=>box.checked!==admin.checked)){
-   for(const box of boxes)box.checked=admin.checked;
-  }
- };
 }
 function openPerson(p=null,membership=null,roster=null){
  if(!authenticated()||(!canDo('members')&&(!membership||!canAccessRoster())))return;
@@ -1404,11 +1396,12 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  personAreaFields();$('deletePerson').classList.toggle('hidden',!p||same(p.id,state.personId));$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
 }
 function personAreaFields(){
- const other=$('personPortalType').value==='other',permissions=$('extraPermissions');
+ const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
  $('leadershipRoleFields').classList.toggle('hidden',other||state.owner===false);
  $('otherLabelFields').classList.toggle('hidden',!other);
- permissions.classList.toggle('hidden',other||!personPermissionsEditable);
- if(other)permissions.open=false;
+ const show=area==='leadership'&&personPermissionsEditable;
+ permissions.classList.toggle('hidden',!show);
+ if(!show)permissions.open=false;
 }
 function updatePersonRolesSummary(){
  const count=$('personRoles').querySelectorAll('input:checked').length;

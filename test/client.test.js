@@ -674,19 +674,33 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  assert.equal(p.$('permissionApply'),null);
  await save();
  assert.equal(writes.length,1);assert.equal(writes[0].is_admin,false);assert.equal('extra_permissions' in writes[0],false);
+ await open();
+ admin.click();
+ assert.equal(admin.checked,true);assert.deepEqual(checked(),[]);
+ await save();
+ assert.equal(writes.length,2);assert.equal(writes[1].is_admin,true);assert.deepEqual(writes[1].extra_permissions,[]);
  leader.extra_permissions=['assignments'];leader.has_extra_permissions=true;
  await open();
  assert.deepEqual(checked(),['assignments']);
  p.$('permissionChoices').querySelector('[value="activities"]').click();
  await save();
- assert.equal(writes.length,2);assert.deepEqual(writes[1].extra_permissions,['assignments','activities']);
+ assert.equal(writes.length,3);assert.deepEqual(writes[2].extra_permissions,['assignments','activities']);
  await open();
  p.$('permissionChoices').querySelector('[value="assignments"]').click();
  area.value='other';area.dispatchEvent(new p.w.Event('change'));
  assert.equal(panel.classList.contains('hidden'),true);assert.equal(panel.open,false);
  await save();
- assert.equal(writes.length,3);assert.equal(writes[2].portal_type,'other');assert.equal('extra_permissions' in writes[2],false);
+ assert.equal(writes.length,4);assert.equal(writes[3].portal_type,'other');assert.equal('extra_permissions' in writes[3],false);
  p.client.openPerson({...leader,portal_type:'other'});
+ assert.equal(panel.classList.contains('hidden'),true);
+ p.client.openPerson({...leader,is_admin:true,extra_permissions:null});
+ assert.equal(admin.checked,true);assert.deepEqual(checked(),['assignments','activities']);
+ p.client.openPerson({...leader,is_admin:true,extra_permissions:[]});
+ admin.click();admin.click();
+ assert.equal(admin.checked,true);assert.deepEqual(checked(),[]);
+ p.client.openPerson(owner);
+ assert.equal(panel.classList.contains('hidden'),true);
+ p.client.state.owner=false;p.client.openPerson(leader);
  assert.equal(panel.classList.contains('hidden'),true);
 });
 
@@ -2089,6 +2103,10 @@ test('poll and feedback management controls stay collapsed until needed without 
  assert.equal(c.querySelector('form[data-hub-form="vote"]'),null);
  assert.deepEqual([...c.querySelectorAll('article ul li')].map(item=>item.textContent),poll.options);
  assert.match(c.textContent,/Your vote: Sunday/);
+ poll.closed=true;poll.results={0:2,1:1};
+ p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
+ assert.equal(c.querySelector('form[data-hub-form="vote"]'),null);
+ assert.deepEqual([...c.querySelectorAll('article ul li')].map(item=>item.textContent),['Saturday: 2','Sunday: 1']);
 });
 
 test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
