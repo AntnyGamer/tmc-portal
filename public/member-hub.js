@@ -1088,8 +1088,11 @@
    const key=id+'/'+person.person_id;
    const actions=archived?'':
     person.response==='pending'?button('decision','Approve',key,'approved')+button('decision','Decline',key,'denied'):
-     person.response==='approved'?form('minutes',input('minutes','Verified minutes',person.verified_minutes??'','type="number" min="0" max="60000" required'),'Save',key)+
-      button('decision','Withdraw signup',key,'withdrawn'):'';
+     person.response==='approved'?`<form class="hub-form" data-hub-form="minutes" data-item="${esc(key)}">
+       <label for="hub-minutes-${esc(key)}">Verified minutes</label>
+       <div class="hub-minutes-controls"><input id="hub-minutes-${esc(key)}" name="minutes" value="${esc(person.verified_minutes??'')}" type="number" min="0" max="60000" required>
+        <button type="submit" class="primary">Save</button>${button('decision','Withdraw signup',key,'withdrawn')}</div>
+      </form>`:'';
    return `<div class="hub-entry"><strong>${esc(person.name)}</strong><p class="muted">${esc(labels[person.response])}${person.attended_at?' · Attended':''}</p><div class="hub-tools">${actions}</div></div>`;
   }).join('') || empty('No responses yet.');
   if (initialButton) panel.firstElementChild?.scrollIntoView?.({block:'nearest'});
