@@ -940,7 +940,7 @@
    region.querySelector('button').onclick=()=>openRegistration(id);
   }
  }
- function renderRegistration(region,id,endpoint,{settings,items,previous:previousPage,next},current){
+ function renderRegistration(region,id,endpoint,{settings,items,total,previous:previousPage,next},current){
   const {editable,timeZone}=settings;
   const wall=instant=>instant?zoneWallTime(zoneFormatter(timeZone),+new Date(instant)):'';
   const deadline=wall(settings.deadline);
@@ -949,7 +949,7 @@
    settings.issues.map(issue=>'<li>'+esc(issue)+'</li>').join('')+'</ul></aside>':'')+
    '<div class="hub-registration-section"><h5>Guest registration</h5>'+
    (editable?'<form class="hub-form" data-registration-settings aria-label="Guest registration settings">'+
-    check('enabled','Allow public registration',settings.enabled)+
+    '<p class="muted">Public events automatically accept guest registration.</p>'+
     check('required','Require registration',settings.required)+
     '<p class="muted" id="hubRegistrationTimeZone">Optional deadline. Registration otherwise closes at the event start. '+esc(zoneLabel(timeZone,settings.deadline||settings.startsAt))+'.</p>'+
     '<div class="hub-fields">'+input('deadline','Deadline date',deadline.slice(0,10),'type="date" aria-describedby="hubRegistrationTimeZone"')+
@@ -972,11 +972,10 @@
    const fields=element.elements,feedback=element.querySelector('[role=status]'),save=element.querySelector('button[type=submit]');
    const discard=element.querySelector('button[type=reset]');
    const timeLabel=$('hubRegistrationTimeZone');
-   const values=()=>({enabled:fields.enabled.checked,required:fields.enabled.checked&&fields.required.checked,
+   const values=()=>({required:fields.required.checked,
     day:fields.deadline.value,time:fields.deadline_time.value,occurrence:fields.occurrence.value});
    let baseline={...values(),occurrence};
    const sync=()=>{
-    fields.required.disabled=!fields.enabled.checked;
     fields.deadline.required=Boolean(fields.deadline_time.value||fields.deadline_time.validity.badInput);
     fields.deadline_time.required=Boolean(fields.deadline.value||fields.deadline.validity.badInput);
     syncOccurrenceControls(element);
@@ -988,7 +987,7 @@
     if(changed)registrationDrafts.set(id,values());else registrationDrafts.delete(id);
    };
    const setValues=value=>{
-    fields.enabled.checked=value.enabled;fields.required.checked=value.required;
+    fields.required.checked=value.required;
     fields.deadline.value=value.day;fields.deadline_time.value=value.time;
     syncOccurrenceControls(element);fields.occurrence.value=value.occurrence;
    };
@@ -998,7 +997,7 @@
    element.onreset=event=>{
     event.preventDefault();setValues(baseline);sync();
     feedback.classList.remove('error');feedback.textContent='Changes discarded.';
-    fields.enabled.focus();
+    fields.required.focus();
    };
    element.onsubmit=async event=>{
     event.preventDefault();
@@ -1007,7 +1006,7 @@
     feedback.classList.remove('error');
     feedback.textContent='Saving…';
     try{
-     const result=await request(endpoint,'PATCH',{enabled:saved.enabled,required:saved.required,deadline:saved.day?saved.day+'T'+saved.time:'',occurrence:saved.occurrence});
+     const result=await request(endpoint,'PATCH',{required:saved.required,deadline:saved.day?saved.day+'T'+saved.time:'',occurrence:saved.occurrence});
      baseline=saved;
      registrationDrafts.delete(id);
      if(current()){updateLink(result.publicUrl);feedback.textContent='Registration settings saved.';}
@@ -1032,7 +1031,7 @@
       '" aria-label="Attendance for '+esc(item.name)+'">'+(item.attended_at?'Remove attendance':'Mark attended')+'</button>':'')+'</div></li>';
    }).join('')+'</ul>':empty(query?'No attendees match this search.':'No responses or guest registrations yet.');
    previous.hidden=previousOffset===null;following.hidden=nextOffset===null;
-   message.textContent=records.length?'Showing '+(offset+1)+'–'+(offset+records.length)+' attendees.':'';
+   message.textContent='Showing '+(offset&&records.length?(offset+1)+'\u2013':'')+(records.length?Math.min(offset+records.length,total):0)+'/'+total+' '+(total===1?'attendee.':'attendees.');
   }
   async function load(page,term,focus=false){
    if(pending)return;
@@ -1041,7 +1040,7 @@
    try{
     const result=await request(endpoint+'?'+new URLSearchParams({q:term,offset:page}));
     if(!current())return;
-    query=term;offset=page;previousOffset=result.previous;nextOffset=result.next;display(result.items);
+    query=term;offset=page;total=result.total;previousOffset=result.previous;nextOffset=result.next;display(result.items);
     if(focus){list.tabIndex=-1;list.focus({preventScroll:true});}
     return true;
    }catch(error){if(current())message.textContent=error.message;}

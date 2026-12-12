@@ -102,11 +102,11 @@ function registerCalendar(app, {pool, session, requireMember, safeId}) {
   res.set('Cache-Control','no-store');
   if (!publicCalendarFeed()) return res.sendStatus(404);
   const {rows} = await pool.query(`SELECT id::text,title,description,location,mode,event_tag,time_zone,starts_at,ends_at,CASE WHEN octet_length(photo_data)>0 THEN '/tmc-event-photo/'||id||'?v='||revision END AS photo_url,
-   ($1::boolean AND registration_enabled AND COALESCE(registration_deadline,starts_at)>NOW() AND starts_at>NOW()) AS registration_open,
-   ($1::boolean AND registration_enabled AND registration_required) AS registration_required,
+   ($1::boolean AND COALESCE(registration_deadline,starts_at)>NOW() AND starts_at>NOW()) AS registration_open,
+   ($1::boolean AND registration_required) AS registration_required,
    CASE WHEN COALESCE(ends_at,starts_at)<=NOW() THEN recap_description ELSE '' END AS recap_description,
    CASE WHEN COALESCE(ends_at,starts_at)<=NOW() AND recap_description<>'' AND octet_length(recap_photo_data)>0 THEN '/tmc-event-recap-photo/'||id||'?v='||revision END AS recap_photo_url
-   FROM hub_activities WHERE kind='event' AND published AND audience='all' AND archived_at IS NULL
+   FROM hub_activities WHERE kind='event' AND published AND audience='all' AND review_status='approved' AND archived_at IS NULL
    ORDER BY starts_at,id`,[Boolean(canRegister(process.env))]);
   res.set('Access-Control-Allow-Origin','*').json({items:rows});
  });

@@ -25,7 +25,7 @@ const schema=`
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const token=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([a-f0-9]{64})$/;
 const publicEvent="kind='event' AND published AND audience='all' AND review_status='approved' AND archived_at IS NULL";
-const registrationOpen=event=>event.registration_enabled&&event.starts_at>new Date()&&
+const registrationOpen=event=>event.starts_at>new Date()&&
  (!event.registration_deadline||event.registration_deadline>new Date());
 const canRegister=env=>productionMain(env)&&env.TMC_PUBLIC_EVENT_REGISTRATION==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_EVENT_TURNSTILE_SITE_KEY&&env.TMC_EVENT_TURNSTILE_SECRET);
@@ -43,7 +43,7 @@ const makeToken=(key,kind,id,item)=>id+'.'+signature(key,kind,id,item).toString(
 const path='/event-registration';
 
 async function publicRecord(db,id,lock=false){
- const {rows:[event]}=await db.query('SELECT id::text,title,starts_at,time_zone,capacity,registration_enabled,registration_deadline,registration_required '+
+ const {rows:[event]}=await db.query('SELECT id::text,title,starts_at,time_zone,capacity,registration_deadline,registration_required '+
   'FROM hub_activities WHERE id=$1 AND '+publicEvent+(lock?' FOR UPDATE':''),[id]);
  return event;
 }
@@ -86,22 +86,24 @@ const date=(value,zone)=>new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeS
 const managerPath=path+'/:id/manage';
 const managementApi='/api/hub/events/:id/registration';
 const rosterPageSize=50;
-async function roster(db,id,{search='',offset=0,limit=10001,includePending=false}={}){
- return (await db.query(`SELECT name,email,status,attended_at,guest,member_id FROM (
+const rosterSource=`FROM (
   SELECT member.name,NULL::text AS email,p.response AS status,p.attended_at,NULL::text AS guest,member.id::text AS member_id
   FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1
   UNION ALL SELECT name,CASE WHEN status='pending' THEN NULL ELSE email END,status,attended_at,id::text,NULL FROM hub_event_guest
-  WHERE item_id=$1 AND (status IN ('going','cancelled') OR ($5 AND status='pending' AND expires_at>NOW()))
-  ) attendees WHERE $2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(email),lower($2))>0
-  ORDER BY lower(name),email,member_id,guest LIMIT $3 OFFSET $4`,[id,search,limit,offset,includePending])).rows;
+  WHERE item_id=$1 AND (status IN ('going','cancelled') OR ($3 AND status='pending' AND expires_at>NOW()))
+  ) attendees WHERE $2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(email),lower($2))>0`;
+async function roster(db,id,{search='',offset=0,limit=10001,includePending=false}={}){
+ return (await db.query(`SELECT name,email,status,attended_at,guest,member_id ${rosterSource}
+  ORDER BY lower(name),email,member_id,guest LIMIT $4 OFFSET $5`,[id,search,includePending,limit,offset])).rows;
 }
 async function authorizedEvent(db,id,lock=false){
- const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,review_status,starts_at,time_zone,archived_at,registration_enabled,registration_deadline,registration_required
+ const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,review_status,starts_at,time_zone,archived_at,registration_deadline,registration_required
   FROM hub_activities WHERE id=$1 AND kind='event'${lock?' FOR UPDATE':''}`,[id]);
  if(!event)throw problem('Event unavailable.',404);
  return event;
 }
-const editableRegistration=event=>event.published&&event.audience==='all'&&event.review_status==='approved'&&!event.archived_at&&event.starts_at>new Date();
+const publicRegistration=event=>event.published&&event.audience==='all'&&event.review_status==='approved'&&!event.archived_at;
+const editableRegistration=event=>publicRegistration(event)&&event.starts_at>new Date();
 
 function registerPublicEvents(app,{pool,key,session,requireMember,safeId,throttle,restrictOrigin,env=process.env,fetcher=fetch}){
  const parser=express.urlencoded({extended:false,limit:'5kb'});
@@ -120,26 +122,27 @@ function registerPublicEvents(app,{pool,key,session,requireMember,safeId,throttl
   const offset=Number(req.query.offset??0);
   if(typeof req.query.offset==='object'||!Number.isSafeInteger(offset)||offset<0||offset>=10000)throw problem('Invalid attendee page.');
   const rows=await roster(pool,id,{search,offset,limit:rosterPageSize+1,includePending:true});
+  const {rows:[{total}]}=await pool.query(`SELECT count(*)::int AS total ${rosterSource}`,[id,search,true]);
   const issues=registrationIssues(env);
-  res.json({settings:{enabled:event.registration_enabled,required:event.registration_required,deadline:event.registration_deadline,
+  res.json({settings:{enabled:publicRegistration(event),required:event.registration_required,deadline:event.registration_deadline,
    timeZone:event.time_zone,startsAt:event.starts_at,editable:editableRegistration(event),attendance:!event.archived_at&&event.starts_at<=new Date(),
-   issues,publicUrl:event.published&&event.audience==='all'&&event.review_status==='approved'&&!event.archived_at&&event.registration_enabled&&!issues.length?path+'/'+id:null},
-   items:rows.slice(0,rosterPageSize),previous:offset>0?Math.max(0,offset-rosterPageSize):null,
+   issues,publicUrl:publicRegistration(event)&&!issues.length?path+'/'+id:null},
+   items:rows.slice(0,rosterPageSize),total,previous:offset>0?Math.max(0,offset-rosterPageSize):null,
    next:rows.length>rosterPageSize&&offset+rosterPageSize<10000?offset+rosterPageSize:null});
  });
  app.patch(managementApi,...manager,restrictOrigin,async(req,res)=>{
   const id=getId(req);
-  const {enabled,required,deadline,occurrence}=req.body??{};
-  if(typeof enabled!=='boolean'||typeof required!=='boolean'||typeof deadline!=='string')throw problem('Choose valid registration settings.');
+  const {required,deadline,occurrence}=req.body??{};
+  if(typeof required!=='boolean'||typeof deadline!=='string')throw problem('Choose valid registration settings.');
   await transaction(pool,req.user,async db=>{
    const event=await authorizedEvent(db,id,true);
    if(!editableRegistration(event))throw problem('Only upcoming public events can accept guest registrations.',409);
    const instant=zonedInstant(deadline,event.time_zone,occurrence,true);
    if(instant&&instant>event.starts_at)throw problem('Choose a deadline on or before the event starts.');
-   await db.query('UPDATE hub_activities SET registration_enabled=$2,registration_deadline=$3,registration_required=$4 WHERE id=$1',
-    [id,enabled,instant,enabled&&required]);
+   await db.query('UPDATE hub_activities SET registration_deadline=$2,registration_required=$3 WHERE id=$1',
+    [id,instant,required]);
   },'events');
-  res.json({ok:true,publicUrl:enabled&&!registrationIssues(env).length?path+'/'+id:null});
+  res.json({ok:true,publicUrl:!registrationIssues(env).length?path+'/'+id:null});
  });
  app.patch(managementApi+'/guests/:guest',...manager,restrictOrigin,async(req,res)=>{
   const id=getId(req),guest=req.params.guest,attended=req.body?.attended;
@@ -171,7 +174,7 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
  const check=(_req,res,next)=>canRegister(env)&&publicCalendarFeed()?next():res.sendStatus(404);
  app.get(publicPath,privatePage,check,async(req,res)=>{
   const event=await publicRecord(pool,getId(req));
-  if(!event?.registration_enabled)return res.sendStatus(404);
+  if(!event)return res.sendStatus(404);
   res.set('Content-Security-Policy',"default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self'; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   res.send(page(event.title,'<p>'+e(date(event.starts_at,event.time_zone))+'</p>'+
    (event.registration_required?'<p>Registration is required to attend.</p>':'')+
@@ -200,7 +203,7 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
   }catch{}
   if(!answer?.success||answer.action!=='event_rsvp'||answer.hostname!==new URL(publicPortalOrigin()).hostname)throw problem('Complete a fresh security check.');
   await pool.query(`INSERT INTO hub_event_guest(id,item_id,email,name,status)
-   SELECT $1,a.id,$3,$4,'pending' FROM hub_activities a WHERE a.id=$2 AND ${publicEvent} AND registration_enabled
+   SELECT $1,a.id,$3,$4,'pending' FROM hub_activities a WHERE a.id=$2 AND ${publicEvent}
     AND LEAST(starts_at,COALESCE(registration_deadline,starts_at))>NOW()
     AND NOT EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=$3 AND p.is_active AND p.password_hash IS NOT NULL)
    ON CONFLICT(item_id,email) DO UPDATE SET id=EXCLUDED.id,name=EXCLUDED.name,status='pending',
@@ -235,9 +238,9 @@ async function eventRegistrationDelivery(db,key,env,send){
  const claim=randomUUID();
  const {rows:[item]}=await db.query(`WITH next AS (
    SELECT g.id FROM hub_event_guest g JOIN hub_activities a ON a.id=g.item_id
-   WHERE a.kind='event' AND a.published AND a.audience='all' AND a.archived_at IS NULL AND a.starts_at>NOW()
+   WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW()
     AND (g.claim_until IS NULL OR g.claim_until<=NOW()) AND (g.retry_at IS NULL OR g.retry_at<=NOW()) AND g.attempts<6
-    AND ((g.status='pending' AND a.registration_enabled AND g.verification_sent_at IS NULL AND g.expires_at>NOW()
+    AND ((g.status='pending' AND g.verification_sent_at IS NULL AND g.expires_at>NOW()
      AND COALESCE(a.registration_deadline,a.starts_at)>NOW())
     OR (g.status='going' AND (${builtins.enabled('confirmation')} AND g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours'
      OR (${builtins.enabled('guest')} AND g.reminded_revision IS DISTINCT FROM a.schedule_revision AND a.starts_at<=NOW()+${builtins.timing('guest')}*INTERVAL '1 hour'
@@ -261,8 +264,8 @@ async function eventRegistrationDelivery(db,key,env,send){
   const setting=pending?null:confirmed?'confirmation':'guest';
   const valid=await db.query(`SELECT config.content FROM hub_event_guest g JOIN hub_activities a ON a.id=g.item_id
    LEFT JOIN portal_builtin_automation config ON config.kind=$5
-   WHERE g.id=$1 AND g.claim=$2 AND g.status=$3 AND COALESCE(config.enabled,TRUE) AND a.published AND a.audience='all' AND a.archived_at IS NULL
-    AND a.schedule_revision=$4 AND a.starts_at>NOW() AND ($3<>'pending' OR (a.registration_enabled AND COALESCE(a.registration_deadline,a.starts_at)>NOW()))`,
+   WHERE g.id=$1 AND g.claim=$2 AND g.status=$3 AND COALESCE(config.enabled,TRUE) AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL
+    AND a.schedule_revision=$4 AND a.starts_at>NOW() AND ($3<>'pending' OR (COALESCE(a.registration_deadline,a.starts_at)>NOW()))`,
    [item.id,claim,item.status,item.schedule_revision,setting]);
   if(!valid.rowCount)return;
   const meeting=URL.parse(item.meeting_url??'');
