@@ -692,7 +692,7 @@
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
-  return '<div class="hub-tools" role="group" aria-label="Views">'+controls+'</div>'+
+  return '<div class="hub-tools hub-activity-views" role="group" aria-label="Views">'+controls+'</div>'+
    subscription+editor+submissions+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
    empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
  }
@@ -718,9 +718,11 @@
   const days=byDay.map((matches,i)=>{
    const day=i-start, outside=day<0||day>=count;
    const date=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),day+1));
-   const events=matches.map(item=>outside?
-    `<span class="hub-cal-event hub-cal-event-preview" title="${esc(item.title)}">${esc(item.title)}</span>`:
-    button('events',item.title,item.id,'','hub-cal-event')).join('');
+   const events=matches.map(item=>{
+    const title=esc(item.title);
+    return outside?`<span class="hub-cal-event hub-cal-event-preview" title="${title}"><span>${title}</span></span>`:
+     `<button type="button" class="hub-cal-event" data-hub="events" data-item="${esc(item.id)}" title="${title}"><span>${title}</span></button>`;
+   }).join('');
    return `<li class="hub-calendar-day${outside?' hub-calendar-outside':''}"><time datetime="${date.toISOString().slice(0,10)}" aria-label="${esc(calendarDateFormat.format(date))}">${date.getUTCDate()}</time>${events}</li>`;
   }).join('');
   return `<div class="hub-month-nav">${iconButton('month','Previous month','left','','-1')}<h3>${esc(name)}</h3>${iconButton('month','Next month','right','','1')}</div>
@@ -1324,8 +1326,15 @@
  function diagnosticsActions(control=''){
   return '<div class="hub-tools">'+control+'<a class="small-btn" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a></div>';
  }
+ function integrationBadge(value){
+  const tone=value==='Operational'?'is-sent':value==='Unavailable'?'is-failed':value==='Configured'?'is-neutral':'';
+  return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
+ }
+ function diagnosticPanel(title,values,footer='',format=esc){
+  const rows=values.map(([name,value])=>`<div><dt>${esc(name)}</dt><dd>${format(value??'Not reported')}</dd></div>`);
+  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3><dl class="hub-diagnostics-list">${rows.join('')}</dl>${footer}</section>`;
+ }
  function diagnostics(){
-  const rows=(values)=>'<dl class="hub-diagnostics-list">'+values.map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value??'Not reported')+'</dd></div>').join('')+'</dl>';
   const n=navigator,screenSize=window.screen,ua=n.userAgentData;
   const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
   const device=[
@@ -1357,13 +1366,21 @@
    ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
   ]:[];
   const backup=data.databaseBackup,reservation=data.memoryReservation;
+  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'',integrationBadge):'';
+  const backups=state.admin&&backup?diagnosticPanel('Database backups',[
+   ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
+  ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
+  const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
+   '<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>'):'';
+  const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
+   ['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],
+   ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']
+  ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
+   '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
+  const local=diagnosticPanel('This device',device,
+   '<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
-   '<h3>Portal</h3>'+rows(release)+
-   '<h3>This device</h3>'+rows(device)+'<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>'+
-   (state.admin&&data.integrationHealth?'<h3>Integrations</h3>'+rows(Object.entries(data.integrationHealth)):'')+
-   (state.admin&&host?'<h3>Server resources</h3>'+rows(hostRows)+'<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>':'')+
-   (state.admin&&backup?'<h3>Database backups</h3>'+rows([['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]])+'<p class="muted">Backups are scheduled every three hours.</p>':'')+
-   (state.admin&&reservation?'<h3>Owner controls</h3>'+rows([['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']])+((reservation.supported||reservation.enabled)?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):'<p class="muted">RAM reservation is unavailable on this server.</p>'):'');
+   diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){

@@ -536,8 +536,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-calendar-day {min-width:0;min-height:42px;border:1px solid var(--hub-border);border-radius:5px;padding:3px;font-size:12px}
 .hub-calendar-outside {color:var(--portal-muted);background:var(--portal-bg);border-color:transparent}
 .hub-calendar-outside .hub-cal-event-preview{color:inherit;cursor:default;opacity:.8}
-.hub-cal-event {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-radius:4px;
- background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:24px;padding:4px}
+.hub-cal-event {display:grid;place-items:center;width:100%;border:0;border-radius:4px;
+ background:var(--hub-soft);color:var(--hub-accent);cursor:pointer;font:inherit;min-height:28px;padding:4px}
+.hub-cal-event>span{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:560px){
+ .hub-cal-event>span{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+ .hub-cal-event::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+}
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
 .hub-code {display:block;margin:8px 0;font-size:clamp(25px,5vw,32px);font-weight:700;line-height:1.3;letter-spacing:.07em;overflow-wrap:anywhere;font-family:monospace}
 .hub-qr-tools {display:grid;justify-items:center;gap:12px}
@@ -684,8 +689,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-roster-applicant-email,.hub-application-person-copy span{font-size:12px;color:var(--portal-muted);overflow-wrap:anywhere}
 .hub-roster-applicant-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12px;color:var(--portal-muted)}
 
-.hub-registration-heading,.hub-registration-search,.website-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.hub-registration-heading{justify-content:space-between}
+.hub-registration-heading,.hub-registration-search,.website-section-heading,.website-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.hub-registration-heading,.website-section-heading{justify-content:space-between}
 #hubEventRegistration{margin-top:14px;min-width:0}
 .hub-registration-heading h4,.hub-registration-section h5{margin:0;color:var(--portal-text);font-size:15px}
 #hubRegistrationHeading:focus{outline:none}
@@ -701,13 +706,18 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-attendee-list .hub-roster-row+li{border-top:1px solid var(--portal-line)}
 .hub-attendee-list .hub-roster-meta{flex-wrap:wrap}
 .website-status-badge,.hub-attendee-list .hub-event-badge{display:inline-block;padding:3px 8px;border-radius:999px;background:var(--hub-soft);color:var(--portal-text);font-size:12px;line-height:1.4;font-weight:650}
-@media(min-width:560px) and (max-width:1060px){
- #websiteManagementPanel .website-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.website-tabs{--action-display:flex;padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--portal-line)}
+.website-tabs .hub-view-button{flex:1 1 0}
+@media(max-width:1120px){
+ .website-tabs .hub-view-button{flex-basis:calc((100% - 16px)/3)}
 }
-.website-tabs{padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--portal-line)}
+@media(max-width:490px){
+ .website-tabs .hub-view-button{flex-basis:calc((100% - 8px)/2)}
+}
 .website-tabs .hub-view-button[aria-current=page]{border-color:var(--hub-accent);background:var(--hub-soft);color:var(--portal-text)}
 #websiteManagementPanel :is([data-website-section],.website-fields,.website-table-wrap){min-width:0}
 #websiteManagementPanel [data-website-section] h3{color:var(--portal-text);font-size:17px;margin:0 0 10px}
+#websiteManagementPanel .website-section-heading h3{margin:0}
 #websiteManagementPanel :is(h4,.website-actions,fieldset){margin:10px 0}
 #websiteManagementPanel .hub-form>:is(h4,.website-actions,fieldset,.hub-form){margin:0}
 #websiteManagementPanel :is(#compose,#builtin-form,#automation-form){gap:14px}
@@ -731,7 +741,10 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel :is(#redirect-form,#subscriber-filters)>label{flex:1 1 150px}
 #websiteManagementPanel .website-fields>.icon-control{width:44px}
 #websiteManagementPanel #redirect-export{height:44px;min-height:44px;padding-block:0;align-self:end;white-space:nowrap}
-@media(max-width:360px){#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:44px 1fr}}
+@media(max-width:360px){
+ #websiteManagementPanel .website-redirect-toolbar{grid-template-columns:44px minmax(0,1fr)}
+ #websiteManagementPanel #redirect-export{grid-column:1/-1;width:100%}
+}
 #websiteManagementPanel .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn),.hub-registration-section .hub-form :is(input:not([type=checkbox]),select,button,a.small-btn){min-height:44px}
 .website-table-wrap{margin:10px 0;overflow:auto;border:1px solid var(--portal-line);border-radius:10px}
 .website-table-wrap table{width:100%;border-collapse:collapse;text-align:start;line-height:1.45}
@@ -891,6 +904,10 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-tool-arrow{flex:none;color:var(--portal-muted)}
 .hub-application-count{display:inline-block;min-width:18px;padding:1px 5px;border-radius:999px;background:var(--portal-soft);color:var(--portal-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:baseline}
 @media(max-width:550px){#app .hub-utility{padding:12px}#app .hub-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#app .hub-tool-card{min-height:48px;padding:7px 8px;gap:6px}.hub-tool-copy small,.hub-tool-arrow{display:none}.hub-tool-icon{width:26px;height:26px}}
+@media(max-width:640px){
+ #app #overview .hub-tool-grid{grid-template-columns:1fr}
+ #overview .hub-tool-copy small{display:block}
+}
 @media(max-width:340px){#app .hub-tool-grid{grid-template-columns:1fr}}
 #app .dashboard-grid{gap:12px}
 #app .dashboard-metric{border:1px solid var(--portal-line);border-radius:13px;background:var(--portal-surface);padding:15px 18px;text-align:left}
@@ -919,6 +936,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .portal-panel .announcement-body{font-size:14px}
 #app .portal-panel .resources-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));max-height:none}
 #app .portal-panel .resources-toolbar{gap:10px}
+#app #resourcesDialog .resources-toolbar select{min-height:44px}
+@media(max-width:560px){
+ #resourcesDialog .resources-toolbar select{flex:1 1 9rem;min-width:0;max-width:none;padding-inline-start:6px}
+ #resourcesDialog #resourcesScope{flex-basis:9.875rem}
+ .resource-view-links a{flex:1;justify-content:center}
+}
 #app .portal-panel .hub-code{font-size:clamp(20px,4vw,26px)}
 #app .portal-panel input:not([type=checkbox]),#app .portal-panel select{min-height:42px}
 .portal-more :is(h1,h2){margin:0;font-size:26px;letter-spacing:-.03em}
@@ -952,7 +975,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #app .portal-panel .dialog-heading h2{font-size:24px}
  #app .portal-panel .resources-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,155px),1fr))}
  #app .portal-panel .hub-form input:not([type=checkbox]),#app .portal-panel .hub-form select,#app .portal-panel textarea{font-size:16px}
- #app .portal-panel .hub-tools button:not(.icon-control),#app .portal-panel .hub-tools a{min-height:42px}
+ #app .portal-panel .hub-tools button:not(.icon-control),#app .portal-panel .hub-tools a{min-height:44px}
  .portal-more-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,154px),1fr));gap:8px}
  .portal-more-grid .portal-nav-item{min-height:48px}
  #portalMore .mobile-nav-duplicate{display:none}
@@ -960,9 +983,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .notice{bottom:calc(82px + env(safe-area-inset-bottom,0px))}
 }
 
-#app .portal-profile-links{display:flex;flex-wrap:nowrap;gap:7px;margin:14px 0 24px;padding:2px 2px 5px;overflow-x:auto;scrollbar-width:thin}
-#app .portal-profile-links button{flex:0 0 auto;min-height:42px;padding:7px 10px;white-space:nowrap}
-@media(max-width:550px){#app .portal-profile-links{gap:5px}#app .portal-profile-links button{font-size:12px;padding:7px 8px}}
+#app .portal-profile-links{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 20px}
+#app .portal-profile-links button{min-height:44px;padding:7px 10px;white-space:normal}
+@media(max-width:550px){
+ #app .portal-profile-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #app .portal-profile-links button:last-child:nth-child(odd){grid-column:1/-1}
+}
 #app:not([data-page=notifications]) #portalNotificationsHost{display:none}
 #portalAllNotifications{display:block;width:100%;min-height:44px;padding:10px 16px;border:0;border-top:1px solid var(--portal-line);border-radius:0 0 12px 12px;background:transparent;color:var(--portal-accent);font-size:13px;font-weight:650;text-align:center}
 #portalAllNotifications:where(:not(:disabled)):hover{background:var(--portal-soft)}
@@ -974,27 +1000,24 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #portalNotificationAnchor #markNotificationsRead:not(:disabled):hover{background:var(--portal-soft)}
 #portalNotificationAnchor #closeNotifications{width:36px;height:36px;border-radius:7px;color:var(--portal-muted)}
 #portalNotificationAnchor .notifications-body{max-height:min(420px,max(120px,calc(100dvh - 190px)));overflow:auto;overscroll-behavior:contain}
-#portalNotificationAnchor :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
-#portalNotificationAnchor article.notification-item{padding:0}
-#portalNotificationAnchor :is(article.notification-item>.hub-notice,button.notification-item){padding:12px 16px;line-height:1.5;gap:4px;border-radius:0;overflow-wrap:anywhere}
-#portalNotificationAnchor .notification-item{border-bottom:1px solid var(--portal-line)}
-#portalNotificationAnchor .notifications-list>.notification-item:last-child{border-bottom:0}
-#portalNotificationAnchor button.notification-item:not(.unread){border-left:0}
-#portalNotificationAnchor .notification-item.unread{border-left:3px solid var(--portal-accent)}
-#portalNotificationAnchor :is(article.notification-item.unread>.hub-notice,button.notification-item.unread){padding-left:13px}
-#portalNotificationAnchor .hub-notice:where(:not(:disabled)):hover{background:var(--portal-soft);text-decoration:none}
-#portalNotificationAnchor .hub-notice:focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px;text-decoration:none}
-#portalNotificationAnchor .notification-item time{color:var(--portal-muted)}
-#portalNotificationAnchor .notifications-footer{border-color:var(--portal-line)}
-#portalNotificationAnchor .hub-extra-notices:empty{display:none}
-#portalNotificationAnchor .hub-extra-notices>.text-btn{margin:8px 12px}
-@media(max-width:520px){#portalNotificationAnchor>.notifications-panel{right:-66px}#portalNotificationAnchor .notifications-heading{padding-inline:12px;gap:5px}}
-#portalNotificationsHost .notifications-panel{position:relative;inset:auto;width:100%;border:1px solid var(--portal-line);border-radius:15px;background:var(--portal-surface);box-shadow:none}
+#notificationsPanel :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
+#notificationsPanel article.notification-item{padding:0}
+#notificationsPanel .hub-notice{padding:var(--notice-padding,12px 16px);line-height:1.5;gap:4px;border-radius:0;overflow-wrap:anywhere}
+#notificationsPanel .notification-item{border-bottom:1px solid var(--portal-line)}
+#notificationsPanel .notifications-list>.notification-item:last-child{border-bottom:0}
+#notificationsPanel button.notification-item:not(.unread){border-left:0}
+#notificationsPanel .notification-item.unread{border-left:3px solid var(--portal-accent)}
+#notificationsPanel :is(article.notification-item.unread>.hub-notice,button.notification-item.unread){padding-left:var(--notice-unread-inset,13px)}
+#notificationsPanel .hub-notice:where(:not(:disabled)):hover{background:var(--portal-soft);text-decoration:none}
+#notificationsPanel .hub-notice:focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px;text-decoration:none}
+#notificationsPanel .notification-item time{color:var(--portal-muted)}
+#notificationsPanel :is(.notifications-heading,.notifications-footer){border-color:var(--portal-line)}
+#notificationsPanel .hub-extra-notices:empty,#notificationsPanel .hub-extra-notices:not(:empty)+.notifications-list>.notifications-empty{display:none}
+#notificationsPanel .hub-extra-notices>.text-btn{margin:8px 12px}
+@media(max-width:520px){#portalNotificationAnchor>.notifications-panel{right:-52px}#portalNotificationAnchor .notifications-heading{padding-inline:12px;gap:5px}}
+#portalNotificationsHost .notifications-panel{--notice-padding:16px 20px;--notice-unread-inset:17px;position:relative;inset:auto;width:100%;overflow:hidden;border:1px solid var(--portal-line);border-radius:15px;background:var(--portal-surface);box-shadow:none}
 #portalNotificationsHost .notifications-heading{padding:20px;gap:12px}
 #portalNotificationsHost .notifications-heading h2{font-size:clamp(22px,3vw,30px);letter-spacing:-.03em}
-#portalNotificationsHost .notifications-list{max-height:none;overflow:visible}
-#portalNotificationsHost .notification-item{padding:16px 20px}
-#portalNotificationsHost .notification-item.unread{padding-left:17px}
 #portalNotificationsHost #portalAllNotifications{display:none}
 #portalNotificationsHost .notifications-footer{padding:16px 20px}
 #portalNotificationsHost .notifications-footer .small-btn{width:auto;align-self:flex-start}
@@ -1101,16 +1124,22 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-more-group{margin-top:22px}
 .portal-more-group h2{font-size:13px;color:var(--portal-muted);margin:0 0 8px;font-weight:650}
 :is(.portal-nav-group,.portal-more-group):not(:has(.portal-nav-item:not([hidden]))){display:none}
-.hub-social-list{display:grid;gap:10px}
+.hub-social-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:10px}
 .hub-social-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;text-decoration:none;color:inherit}
-.hub-social-link:hover{background:var(--portal-soft)}
+#app .hub-social-link:is(:hover,:focus-visible){background:var(--portal-soft);border-color:var(--portal-accent)}
+.hub-social-link svg{flex-shrink:0;color:var(--portal-accent)}
 .hub-social-link strong,.hub-social-link span{display:block;overflow-wrap:anywhere}
 .hub-social-link span{margin-top:4px;font-size:12px}
-.hub-diagnostics-list{margin:0 0 12px;display:grid;gap:0}
-.hub-diagnostics-list>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--portal-line)}
-.hub-diagnostics-list>div:first-child{padding-top:2px}
-.hub-diagnostics-list dt{color:var(--portal-muted);font-size:13px}
-.hub-diagnostics-list dd{margin:0;overflow-wrap:anywhere;font-size:13px}
+.hub-diagnostic{margin-top:14px;padding:0 clamp(12px,2vw,18px) 4px}
+.hub-diagnostic h3{margin:0;padding:14px 0 10px;font-size:16px}
+.hub-diagnostic>.muted{margin:4px 0 10px;font-size:13px;line-height:1.5}
+.hub-diagnostic>button{margin:6px 0 10px}
+.hub-diagnostics-list{margin:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.hub-diagnostics-list>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--portal-line)}
+.hub-diagnostics-list dt{color:var(--portal-muted)}
+.hub-diagnostics-list dd{margin:0;flex-shrink:0;max-width:60%;text-align:right;font-variant-numeric:tabular-nums}
+.hub-diagnostics-list .hub-verify-badge{font-size:12px;max-width:100%;white-space:normal}
+.hub-diagnostics-list .hub-verify-badge:not(.is-sent,.is-failed,.is-neutral){color:var(--portal-muted);background:var(--portal-bg)}
 
 .resource-actions .download-button span{display:none}
 @container resource-actions (min-width:10.5rem){
@@ -1290,6 +1319,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .resources-path button.text-btn{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px;padding-inline:4px}
 .resources-path button.text-btn:disabled{pointer-events:none}
 #app button:is(.notification-button,.account-menu-button){width:44px;height:44px;border:2px solid var(--control-edge);border-radius:8px}
+#app button:is(.notification-button,.account-menu-button):not(:disabled):is(:hover,[aria-expanded=true]){background:var(--portal-soft);border-color:var(--portal-accent)}
 #app :is(.dashboard-metric,.hub-tool-card,.portal-more-grid .portal-nav-item),
 #app :is(.hub-panel,.hub-utility,.hub-onboarding-tip,.people-list,.profile-hero,.profile-panel,.profile-stat,.profile-action,.portal-empty-state,.hub-details,.resource-row,.donation-grid),
 #app .portal-panel[open],#app .portal-panel .announcement-row,#portalNotificationsHost .notifications-panel,
@@ -1363,6 +1393,7 @@ button.danger{border:2px solid currentColor;border-radius:8px;padding:6px 10px;m
 }
 :is(.form-actions,.onboarding-actions,.hub-tools)>:is(button,a)[hidden]{display:none}
 .tour-actions{--action-width:4.5rem}
+.hub-activity-views,.hub-response-tools{--action-width:4.25rem;--action-padding-inline:5px}
 .admin-member-actions{--action-width:6rem}
 .onboarding-actions{width:min(100%,22rem)}
 .task-scope>.small-btn{flex:0 1 7rem;min-height:44px}

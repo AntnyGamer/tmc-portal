@@ -20,7 +20,8 @@ const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
 const {registerSubscribers}=require('./src/portal/subscriber-management');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
-const {schema:NEWSLETTER_SIGNUP_SCHEMA,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
+const {independentContacts}=require('./src/portal/newsletter-consent');
+const {schema:NEWSLETTER_SIGNUP_SCHEMA,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
 const {schema:AUTOMATION_SCHEMA,registerAutomations,startAutomations}=require('./src/portal/website-automations');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
@@ -29,7 +30,7 @@ const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake,activationCode}=require('./src/portal/membership-intake');
 const builtins=require('./src/portal/builtin-automations');
-const {applicationEmail,startMembershipDelivery}=require('./src/portal/membership-delivery');
+const {applicationEmail,checkMembershipDelivery,startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
@@ -564,33 +565,28 @@ function syncMemoryReservation(){
 }
 
 const integrationHealth=createIntegrationHealth(()=>{
- const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
+ const env=process.env;
+ const calendarConfigured=Boolean(env.GOOGLE_CALENDAR_ID||env.GOOGLE_CALENDAR_CREDENTIALS);
+ const intake=membershipIntakeSettings();
  return [
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
-  ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
+  ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Membership applications',membershipIntakeSettings().enabled,async()=>{
-   const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
-    COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
-    FROM membership_delivery WHERE sent_at IS NULL`);
-   const {failed,delayed}=result.rows[0];
-   if(Number(failed)||Number(delayed))throw Error('Membership delivery needs attention.');
-  }],
+  ['Membership applications',intake.enabled,()=>checkMembershipDelivery(pool)],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
    if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
   }],
+  independentContacts(env)
+   ?['Newsletter confirmation queue',newsletterSignupEnabled(env),()=>checkNewsletterQueue(pool)]
+   :['Wix contact integration',Boolean(intake.wixKey),async()=>{
+     await checkMembershipDelivery(pool,{wix:true});
+     return 'Configured';
+    }],
   // These providers may not grant read-only health-check scopes. Inspect
   // persistent delivery failures without sending test messages or declaring
   // a configured credential operational merely because no jobs are pending.
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey),async()=>{
-   const {rowCount}=await pool.query(`SELECT 1 FROM membership_delivery
-    WHERE kind IN ('contact','newsletter') AND sent_at IS NULL
-    AND (failed_at IS NOT NULL OR run_at<NOW()-INTERVAL '10 minutes') LIMIT 1`);
-   if(rowCount)throw Error('Wix delivery needs attention.');
-   return 'Configured';
-  }],
   ['Email alerts',emailAvailable(),async()=>{
    const {rowCount}=await pool.query(`SELECT 1 FROM notification_recipients r
     JOIN task_notifications n ON n.id=r.notification_id

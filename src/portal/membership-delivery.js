@@ -154,6 +154,17 @@ function applicationEmail(item,key,origin){
  }
 }
 
+const enabledDelivery=`(kind<>'acknowledge' OR ${builtins.enabled('acknowledge')})
+ AND (kind<>'onboarding' OR admin_resend_at IS NOT NULL OR ${builtins.enabled('onboarding')})`;
+
+async function checkMembershipDelivery(pool,{wix=false}={}){
+ // The two queues have separate diagnostics. Old Wix jobs stay dormant in portal mode.
+ const {rowCount}=await pool.query(`SELECT 1 FROM membership_delivery WHERE sent_at IS NULL
+  AND (kind IN ('contact','newsletter'))=$1 AND ${enabledDelivery}
+  AND (failed_at IS NOT NULL OR run_at<NOW()-INTERVAL '10 minutes') LIMIT 1`,[wix]);
+ if(rowCount)throw Error('Membership delivery needs attention.');
+}
+
 async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=sendEmail}){
  const expired=await pool.query(`UPDATE membership_delivery SET failed_at=NOW(),last_error='expired'
   WHERE sent_at IS NULL AND failed_at IS NULL AND expires_at<=NOW()
@@ -163,8 +174,7 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
  for(let i=0;i<15;i++){
   const {rows:[item]}=await pool.query(`WITH next AS (
    SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
-    AND (kind<>'acknowledge' OR ${builtins.enabled('acknowledge')})
-    AND (kind<>'onboarding' OR admin_resend_at IS NOT NULL OR ${builtins.enabled('onboarding')})
+    AND ${enabledDelivery}
     AND (expires_at IS NULL OR expires_at>NOW()) AND (claimed_until IS NULL OR claimed_until<=NOW())
     AND (CASE WHEN kind IN ('contact','newsletter') THEN $1::boolean ELSE $2::boolean END)
    ORDER BY run_at,application_id,(kind='contact'),kind LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -227,4 +237,4 @@ function startMembershipDelivery(pool,key){
  return ()=>{clearInterval(timer);clearTimeout(initial);};
 }
 
-module.exports={applicationEmail,processMembershipDelivery,startMembershipDelivery,syncContact,syncNewsletter};
+module.exports={applicationEmail,checkMembershipDelivery,processMembershipDelivery,startMembershipDelivery,syncContact,syncNewsletter};

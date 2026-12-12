@@ -12,10 +12,10 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.7025a421538a.css">
+ <link rel="stylesheet" href="/assets/style.70e141cd44d1.css">
  <script defer src="/assets/app.986ddc9d4e8b.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
- <script defer src="/member-hub.js?v=343298dd78c1"></script>
+ <script defer src="/member-hub.js?v=38a599b4eab6"></script>
  <script defer src="/website-management.js?v=1f880683b142"></script>
 </head>
 <body>
@@ -480,9 +480,11 @@
   </form></details>
  </section>
  <section id="automations" data-website-section aria-labelledby="website-automations-title" hidden>
-  <h3 id="website-automations-title" tabindex="-1">Automations</h3>
+  <div class="website-section-heading">
+   <h3 id="website-automations-title" tabindex="-1">Automations</h3>
+   <button class="small-btn icon-control" type="button" id="automation-load" aria-label="Refresh automations" title="Refresh automations"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button>
+  </div>
   <p id="automation-status" class="muted" role="status"></p>
-  <button class="small-btn icon-control" type="button" id="automation-load" aria-label="Refresh automations" title="Refresh automations"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button>
   <h4>Built-in automations</h4>
   <p class="muted">These automations are managed automatically by the Portal.</p>
   <div class="website-table-wrap"><table class="website-record-table" aria-label="Built-in automations"><thead><tr><th>Name</th><th>Trigger</th><th>Action</th><th>Status</th><th>Settings</th></tr></thead><tbody id="builtin-list"></tbody></table></div>
@@ -529,7 +531,9 @@
  </dialog>
 
  <dialog id="resourcesDialog" data-portal-panel class="modal portal-panel resources-modal" aria-labelledby="resourcesHeading">
-  <div class="dialog-heading"><h2 id="resourcesHeading">Resources</h2></div>
+  <div class="dialog-heading"><h2 id="resourcesHeading">Resources</h2>
+   <button id="resourcesRefresh" type="button" class="small-btn icon-control" aria-label="Refresh resources" title="Refresh resources"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button>
+  </div>
   <div id="libraryResourceViews"><nav id="resourceViewLinks" class="resource-view-links" aria-label="Resources">
    <a href="/resources" class="small-btn" data-page-link="library" data-hub="library">Browse</a>
    <a href="/saved-files" class="small-btn" data-page-link="resources" data-hub="resources">Saved files</a>
@@ -537,7 +541,7 @@
   <div class="resources-toolbar"><label class="sr-only" for="resourcesSearch">Search resources</label><div class="resource-search-wrap"><input id="resourcesSearch" type="search" placeholder="Search files…" autocomplete="off"><button id="clearResourcesSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
    <label class="sr-only" for="resourcesScope">Resource folder</label><select id="resourcesScope" class="hidden" aria-label="Resource folder"><option value="member">Shared resources</option><option value="admin" class="hidden">Admin-only resources</option></select>
    <label class="sr-only" for="resourcesSort">Sort resources</label><select id="resourcesSort"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-asc">Size (smallest first)</option><option value="size-desc">Size (largest first)</option></select>
-   <button id="resourcesRefresh" type="button" class="small-btn icon-control" aria-label="Refresh resources" title="Refresh resources"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button></div>
+  </div>
   <nav id="resourcesPath" class="resources-path" aria-label="Resource folder path"></nav>
   <details id="resourcesUploadPanel" class="resources-admin hidden"><summary id="resourcesUploadLabel">Upload a file</summary>
    <div class="resources-upload"><label class="sr-only" for="resourcesFile">Choose a file</label><input id="resourcesFile" type="file" aria-describedby="resourcesUploadTypes"><button id="resourcesUpload" class="small-btn" type="button">Upload</button></div>

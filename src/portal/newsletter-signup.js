@@ -12,8 +12,8 @@ const api='/api/newsletter/website-signup';
 const confirm='/newsletter/verify';
 const tokenPattern=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([a-f0-9]{64})$/;
 const hash=value=>createHash('sha256').update(value).digest();
-const enabled=env=>productionMain(env)&&independentContacts(env)&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'&&
- env.TMC_WEBSITE_EDITOR_KEY?.length>=32&&env.RESEND_API_KEY&&env.EMAIL_FROM;
+const newsletterSignupEnabled=env=>Boolean(productionMain(env)&&independentContacts(env)&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'&&
+ env.TMC_WEBSITE_EDITOR_KEY?.length>=32&&env.RESEND_API_KEY&&env.EMAIL_FROM);
 const schema=`
  CREATE TABLE IF NOT EXISTS newsletter_verification (
   id UUID PRIMARY KEY, email VARCHAR(254) UNIQUE NOT NULL, requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -63,7 +63,7 @@ function page(title,content,script=''){
 }
 function registerNewsletterSignup(app,{pool,key,throttle,urlencoded,env=process.env}){
  app.post(api,async(req,res)=>{
-  if(!enabled(env))return res.status(503).json({error:'Newsletter signup is temporarily unavailable.'});
+  if(!newsletterSignupEnabled(env))return res.status(503).json({error:'Newsletter signup is temporarily unavailable.'});
   if(!timingSafeEqual(hash(req.get('authorization')??''),hash('Bearer '+env.TMC_WEBSITE_EDITOR_KEY)))return res.sendStatus(401);
   const email=emailAddress(req.body?.email);
   if(!email||req.body.consent!==true)return res.status(400).json({error:'Enter your email and confirm your subscription choice.'});
@@ -76,7 +76,7 @@ function registerNewsletterSignup(app,{pool,key,throttle,urlencoded,env=process.
   '<script src="/confirm-membership-email.js" defer></script>')));
  app.post(confirm,urlencoded,throttle('newsletter-verification'),async(req,res)=>{
   res.set('Cache-Control','no-store');
-  const outcome=enabled(env)?await verifySignup(pool,key,req.body?.token):false;
+  const outcome=newsletterSignupEnabled(env)?await verifySignup(pool,key,req.body?.token):false;
   if(!outcome)return res.status(400).send(page('Verification link unavailable','<p>Use the latest verification email or submit the newsletter form again.</p>'));
   const receipt=outcome.subscribed&&env.TMC_WEBSITE_ANALYTICS_ENABLED==='true'?analyticsReceipt(env.TMC_WEBSITE_EDITOR_KEY,true,true):'';
   if(receipt)allowAnalyticsReceipt(res);
@@ -84,6 +84,17 @@ function registerNewsletterSignup(app,{pool,key,throttle,urlencoded,env=process.
    '<p>Your email address has been verified. If it is eligible for delivery, you can receive newsletter updates.</p>',
    receipt?'<meta name="website-analytics-receipt" content="'+receipt+'"><script src="/membership-analytics.js" defer></script>':''));
  });
+}
+
+async function checkNewsletterQueue(db){
+ // The worker increments attempts when it claims a message, before the send finishes.
+ const {rowCount}=await db.query(`SELECT 1 FROM newsletter_verification v
+  WHERE v.sent_at IS NULL AND v.completed_at IS NULL AND v.expires_at>NOW()
+   AND (v.claimed_until IS NULL OR v.claimed_until<NOW())
+   AND (v.attempts>=5 OR v.requested_at<NOW()-INTERVAL '10 minutes')
+   AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=v.email AND n.status IN ('suppressed','subscribed'))
+  LIMIT 1`);
+ if(rowCount)throw Error('Newsletter confirmation needs attention.');
 }
 
 async function sendVerification(db,key,env,send){
@@ -112,7 +123,7 @@ async function sendVerification(db,key,env,send){
  }
 }
 function startNewsletterVerification(pool,key,env=process.env,send=sendEmail){
- if(!enabled(env))return ()=>{};
+ if(!newsletterSignupEnabled(env))return ()=>{};
  let active=false;
  let cleanedAt=0;
  const timer=setInterval(async()=>{
@@ -131,4 +142,4 @@ function startNewsletterVerification(pool,key,env=process.env,send=sendEmail){
  return ()=>clearInterval(timer);
 }
 
-module.exports={schema,registerNewsletterSignup,startNewsletterVerification,requestSignup,verifySignup,sendVerification};
+module.exports={schema,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification,requestSignup,verifySignup,sendVerification};
