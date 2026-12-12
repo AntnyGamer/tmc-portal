@@ -430,7 +430,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-feed-label {display:grid;gap:6px;margin-top:10px;font-size:13px}
 .hub-form,.hub-form label:not(.hub-check) {display:grid;gap:7px;min-width:0}
 .hub-form {margin:10px 0;font-size:13px}
-.hub-form :is(input:not([type=checkbox]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
+.hub-form :is(input:not([type=checkbox],[type=radio]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
 .hub-form[data-hub-form="minutes"]{width:100%;margin:0}
 .hub-minutes-controls{display:flex;align-items:stretch;gap:8px;min-width:0}
@@ -496,7 +496,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-review-summary {display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px;font-size:13px;margin:8px 0 12px}
 .hub-review-summary dt {font-weight:650}
 .hub-review-summary dd {margin:0;overflow-wrap:anywhere}
-.hub-check input[type=checkbox] {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
+.hub-check input:is([type=checkbox],[type=radio]) {width:17px;height:17px;min-height:0;flex:0 0 17px;padding:0;margin:2px 0 0;accent-color:var(--hub-accent);cursor:pointer}
 .hub-check span {min-width:0;overflow-wrap:anywhere}
 .hub-form .hub-check:has(>input[name=published]) {margin-top:6px}
 .hub-setup {border:2px solid var(--hub-border);border-radius:12px;overflow:hidden}
@@ -524,7 +524,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  width:21px;height:21px;min-height:0;flex:none;padding:0;margin:0;accent-color:var(--hub-accent);cursor:pointer;
 }
 .hub-setup-list :is(a,.text-btn) {
- display:flex;align-items:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
+ display:flex;align-items:center;justify-content:center;text-align:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
  font-size:13px;font-weight:650;text-decoration:underline;text-underline-offset:3px;
 }
 .hub-setup-reminder {margin:14px 0 5px;font-size:12px;line-height:1.5}
@@ -588,14 +588,14 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-utility > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;text-align:left}
  .hub-utility button {text-align:left}
  .hub-setup-list li {grid-template-columns:minmax(0,1fr) minmax(0,auto);padding-inline:12px}
- .hub-setup-list :is(a,.text-btn) {max-width:7rem;text-align:right}
+ .hub-setup-list :is(a,.text-btn) {max-width:7rem}
  .hub-month-nav .small-btn {font-size:11px;padding:6px}
  .hub-calendar-day {min-height:36px;padding:2px}
 }
 @media(max-width:360px) {
  .hub-setup-list li {grid-template-columns:1fr;gap:0;padding:0 12px 5px}
  .hub-setup-list label {min-height:43px}
- .hub-setup-list :is(a,.text-btn) {width:fit-content;max-width:none;margin-left:32px;text-align:left}
+ .hub-setup-list :is(a,.text-btn) {width:fit-content;max-width:none;margin-left:32px}
 }
 @media print {
  body:has(.hub-card-dialog[open]) > :not(.hub-card-dialog) {display:none!important}
@@ -1085,6 +1085,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .password-reveal{position:absolute;inset-inline-end:2px;top:2px;bottom:2px;width:42px;padding:0;border:0;border-radius:6px;display:grid;place-items:center;background:transparent;color:inherit}
 .password-reveal-slash{display:none}
 .password-reveal[aria-pressed=true] .password-reveal-slash{display:block}
+.hub-poll-choices{display:grid;gap:4px;min-width:0;margin:0;padding:0;border:0}
+.hub-poll-choices legend{font-weight:650}
+.hub-poll-choices .hub-check{min-height:44px;box-sizing:border-box;padding-block:10px}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
 .hub-poll-add{justify-self:start;min-height:42px;display:inline-flex;align-items:center;gap:6px}
 .hub-poll-add+p,.hub-form[data-hub-form="campaign"]>.hub-fields+p{margin-top:6px}

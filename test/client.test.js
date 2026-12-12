@@ -652,6 +652,44 @@ test('switching a person to Other and back does not silently erase selected lead
  assert.equal(president.checked,true);
 });
 
+test('Extra Permissions show saved selections only for Leadership and save changes directly',async t=>{
+ const owner={id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President'],is_admin:true,owner:true};
+ const leader={id:'2',name:'Synthetic Leader',portal_type:'leadership',roles:['Secretary'],is_admin:false,extra_permissions:null};
+ const access={owner:true,permissionLabels:{assignments:'Manage assignments',activities:'Manage events and opportunities'}};
+ const writes=[];
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/people/2'){writes.push(JSON.parse(options.body));return json({ok:true});}
+  if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:owner.name,gateType:'leadership',...access});
+  if(url==='/api/overview?active=1')return json({people:[owner,leader],tasks:[],ranks:['President','Secretary']});
+ });
+ p.activate();Object.assign(p.client.state,access,{people:[owner,leader]});
+ const panel=p.$('extraPermissions'),admin=p.$('personAdmin'),area=p.$('personPortalType');
+ const checked=()=>[...p.$('permissionChoices').querySelectorAll('input:checked')].map(input=>input.value);
+ const save=async()=>{p.$('personForm').requestSubmit();await turn();await turn();};
+ const open=async()=>{p.client.openPerson(leader);panel.open=true;await turn();};
+ await open();
+ assert.equal(panel.classList.contains('hidden'),false);
+ assert.equal(p.$('permissionSummary').textContent,'Saved: None');
+ assert.equal(admin.checked,false);assert.deepEqual(checked(),[]);
+ assert.equal(p.$('permissionApply'),null);
+ await save();
+ assert.equal(writes.length,1);assert.equal(writes[0].is_admin,false);assert.equal('extra_permissions' in writes[0],false);
+ leader.extra_permissions=['assignments'];leader.has_extra_permissions=true;
+ await open();
+ assert.deepEqual(checked(),['assignments']);
+ p.$('permissionChoices').querySelector('[value="activities"]').click();
+ await save();
+ assert.equal(writes.length,2);assert.deepEqual(writes[1].extra_permissions,['assignments','activities']);
+ await open();
+ p.$('permissionChoices').querySelector('[value="assignments"]').click();
+ area.value='other';area.dispatchEvent(new p.w.Event('change'));
+ assert.equal(panel.classList.contains('hidden'),true);assert.equal(panel.open,false);
+ await save();
+ assert.equal(writes.length,3);assert.equal(writes[2].portal_type,'other');assert.equal('extra_permissions' in writes[2],false);
+ p.client.openPerson({...leader,portal_type:'other'});
+ assert.equal(panel.classList.contains('hidden'),true);
+});
+
 test('changed role ranks update directory and assignment ordering',async t=>{
  const p=await portal(t);p.activate();
  const state=p.client.state;
@@ -666,11 +704,12 @@ test('changed role ranks update directory and assignment ordering',async t=>{
  state.ranks=['Secretary','President'];
  p.client.render();
  assert.deepEqual([...p.$('leaders').querySelectorAll('section.person h2')].map(x=>x.textContent.trim()),['Beta','Alpha You']);
- p.client.openTask();
- assert.deepEqual([...p.$('taskPerson').options].map(option=>option.textContent),['Beta','Alpha']);
- assert.equal(p.$('taskPerson').value,'1');
+ p.$('addTask').click();
+ assert.deepEqual([...p.$('taskPerson').options].map(option=>option.textContent),['Choose a person','Beta','Alpha']);
+ assert.equal(p.$('taskPerson').value,'');assert.equal(p.$('taskPerson').checkValidity(),false);
+ assert.equal(p.w.document.activeElement,p.$('taskPerson'));
  p.$('taskDialog').close();
- p.client.openTask(null,'2');
+ p.$('leaders').querySelector('[data-action="newtask"][data-id="2"]').click();
  assert.equal(p.$('taskPerson').value,'2');
  p.$('taskDialog').close();
  p.client.openTask({id:'101',person_id:'1',title:'Assignment',status:'current'});
@@ -1189,7 +1228,7 @@ test('one-time task date and time round-trip through local controls to an absolu
 });
 
 test('a time without a date is rejected before sending a task',async t=>{
- const p=await portal(t);p.activate();p.client.openTask();p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
+ const p=await portal(t);p.activate();p.client.openTask(null,'1');p.$('taskTitle').value='Meeting';p.$('taskTime').value='17:30';
  const button=p.$('taskForm').querySelector('button[type="submit"]');p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:button}));await turn();
  assert.match(p.$('taskError').textContent,/Choose a date/);assert.equal(p.$('taskExtras').open,true);assert.equal(p.w.document.activeElement,p.$('taskDate'));assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,0);
 });
@@ -1462,7 +1501,7 @@ test('clicking dialog padding keeps the form open while a backdrop click closes 
 });
 
 test('a form submission without a submitter still saves the task',async t=>{
- const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskTitle').value='Submit without a button';
+ const p=await portal(t,url=>url==='/api/tasks'?json({id:'102'},201):url==='/api/overview?active=1'?json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],ranks:['President'],tasks:[]}):undefined);p.activate();p.client.openTask();p.$('taskPerson').value='1';p.$('taskTitle').value='Submit without a button';
  p.$('taskForm').dispatchEvent(new p.w.SubmitEvent('submit',{bubbles:true,cancelable:true}));await turn();await turn();assert.equal(p.requests.filter(r=>r.url==='/api/tasks').length,1);assert.equal(p.$('taskDialog').open,false);assert.equal(p.$('taskForm').querySelector('button[type="submit"]').disabled,false);
 });
 
@@ -1959,6 +1998,7 @@ test('reopening settings during a pending save waits for the committed values',a
   }
  });
  p.activate();p.$('openSettings').click();await turn();await turn();
+ assert.equal(p.$('settingsDialog').querySelector('.settings-layout').firstElementChild,p.$('settingsForm'));
  p.$('settingsAppearance').value='dark';
  p.$('settingsForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  p.w.document.querySelector('.portal-sidebar [data-page-link="home"]').click();p.$('openSettings').click();await turn();
@@ -2027,6 +2067,9 @@ test('poll and feedback management controls stay collapsed until needed without 
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/engagement')return json({polls:[poll],suggestions:[suggestion],canManage:manages});
   if(url==='/api/hub/polls/15/responses')return json({items:[{name:'Synthetic Member',option_index:0}]});
+  if(url==='/api/hub/polls/15/vote'&&options?.method==='POST'){
+   assert.deepEqual(JSON.parse(options.body),{option:1});poll.option_index=1;return json({ok:true});
+  }
   if(url==='/api/hub/suggestions/16'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{status:'planned'});moderated=true;return json({ok:true});}
  },{withHub:true});
  p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
@@ -2039,7 +2082,13 @@ test('poll and feedback management controls stay collapsed until needed without 
  await turn();await turn();assert.equal(moderated,true);
  manages=false;p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
  assert.equal(c.querySelector('[data-hub="poll-responses"]'),null);assert.equal(c.querySelector('form[data-hub-form="moderate"]'),null);
- assert.ok(c.querySelector('form[data-hub-form="vote"]'));
+ const voting=c.querySelector('form[data-hub-form="vote"]');
+ assert.equal(voting.checkValidity(),false);
+ voting.querySelector('[name="option"][value="1"]').click();
+ voting.requestSubmit();await turn();await turn();
+ assert.equal(c.querySelector('form[data-hub-form="vote"]'),null);
+ assert.deepEqual([...c.querySelectorAll('article ul li')].map(item=>item.textContent),poll.options);
+ assert.match(c.textContent,/Your vote: Sunday/);
 });
 
 test('poll creation starts with three fields and adds options up to the existing limit',async t=>{
@@ -2052,8 +2101,8 @@ test('poll creation starts with three fields and adds options up to the existing
  },{withHub:true});
  p.activate();p.w.document.querySelector('[data-page-link="engagement"]').click();await turn();await turn();
  const content=p.$('hubDialogContent'),form=content.querySelector('form[data-hub-form="poll"]');
- const voteOptions=content.querySelector('form[data-hub-form="vote"] select[name="option"]').options;
- assert.deepEqual([...voteOptions].map(option=>[option.value,option.textContent]),[['0','Yes'],['1','No']]);
+ const voteOptions=content.querySelectorAll('form[data-hub-form="vote"] input[type="radio"][name="option"]');
+ assert.deepEqual([...voteOptions].map(option=>[option.value,option.labels[0].textContent]),[['0','Yes'],['1','No']]);
  const fields=()=>[...form.querySelectorAll('input[name="options"]')];
  assert.equal(fields().length,3);assert.ok(fields().every(field=>field.value===''&&field.maxLength===130));
  const add=form.querySelector('[data-poll-add]');assert.equal(add.type,'button');
@@ -5063,6 +5112,7 @@ test('application review is admin-only, escapes application text and clears it o
  assert.match(card.getAttribute('aria-label'),/1 pending application\./);
  const nav=p.w.document.querySelector('[data-page-link="applications"]');
  assert.equal(nav.hidden,false);
+ assert.equal(card.querySelector('.hub-tool-icon path').getAttribute('d'),nav.querySelector('svg path').getAttribute('d'));
  nav.click();await turn();await turn();
  const content=p.$('hubDialogContent');
  assert.match(content.textContent,/Test Applicant/);

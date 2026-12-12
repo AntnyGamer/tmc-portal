@@ -1286,15 +1286,17 @@
  const pollOptionField=index=>input('options','Option '+index,'','maxlength="130"');
  function engagement() {
   const polls=data.polls.map(poll=>{
-   const results=poll.results?`<ul>${poll.options.map((item,index)=>`<li>${esc(item)}: ${poll.results[index]||0}</li>`).join('')}</ul>`:'';
-   const controls=poll.closed?'':poll.option_index===null?
-    form('vote',select('option','Your choice',poll.options,''),'Vote',poll.id):
-    `<p class="muted">Your vote: ${esc(poll.options[poll.option_index])}</p>`;
+   const choices=poll.options.map((option,index)=>esc(option)+(poll.results?': '+esc(poll.results[index]||0):''));
+   const canVote=!poll.closed&&poll.option_index===null;
+   const options=canVote?form('vote','<fieldset class="hub-poll-choices"><legend>Your choice</legend>'+
+    choices.map((choice,index)=>`<label class="hub-check"><input type="radio" name="option" value="${index}" required><span>${choice}</span></label>`).join('')+
+    '</fieldset>','Vote',poll.id):'<ul>'+choices.map(choice=>'<li>'+choice+'</li>').join('')+'</ul>';
+   const vote=poll.option_index===null?'':`<p class="muted">Your vote: ${esc(poll.options[poll.option_index])}</p>`;
    const actions=(data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):'')+
     (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
-    ${controls}${results}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
+    ${options}${vote}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};
   const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
@@ -1444,7 +1446,7 @@
  function rosterEmailControl(label,itemId,options){
   options=options?.filter(option=>option.kind==='verify');
   if(!options?.length)return '';
-  const optionMarkup=options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?' · '+option.reason:''))+'</option>').join('');
+  const optionMarkup=options.map(option=>'<option value="'+esc(option.kind)+'"'+(option.disabled?' disabled':'')+'>'+esc(option.label+(option.deliveryFailed?' (failed)':option.sent?' (sent)':' (not sent)')+(option.reason?': '+option.reason:''))+'</option>').join('');
   return '<div class="hub-roster-email"><select aria-label="'+esc(label)+'" data-roster-email-kind><option value="">Send an email…</option>'+optionMarkup+'</select><button type="button" class="small-btn" data-hub="roster-email" data-item="'+esc(itemId)+'" disabled>Send</button></div>';
  }
  function roster(){
