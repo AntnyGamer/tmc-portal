@@ -53,11 +53,11 @@ as_deploy mkdir "$stage/release"
 as_deploy git -C "$repo" archive "$sha" | as_deploy tar -xf - -C "$stage/release"
 expected_node=$(as_deploy cat "$stage/release/.node-version")
 [[ $expected_node =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release Node version" >&2; exit 1; }
-[[ $(as_deploy node --version) == "v$expected_node" ]] || { echo "Installed Node runtime does not match approved release .node-version" >&2; exit 1; }
-as_deploy env TMC_RELEASE_COMMIT="$sha" TMC_DEPLOYMENT_BRANCH=main TMC_DEPLOYMENT_PREVIEW=false npm --prefix "$stage/release" ci --omit=dev --no-audit --no-fund
-as_deploy node --check "$stage/release/server.js"
+[[ $(as_deploy /opt/tmc-node/current/bin/node --version) == "v$expected_node" ]] || { echo "Installed Node runtime does not match approved release .node-version" >&2; exit 1; }
+as_deploy env TMC_RELEASE_COMMIT="$sha" TMC_DEPLOYMENT_BRANCH=main TMC_DEPLOYMENT_PREVIEW=false /opt/tmc-node/current/bin/node /opt/tmc-node/current/bin/npm --prefix "$stage/release" ci --omit=dev --no-audit --no-fund
+as_deploy /opt/tmc-node/current/bin/node --check "$stage/release/server.js"
 as_deploy bash -n "$stage/release/scripts/ops/backup-postgres.sh"
-as_deploy node -e 'const r=require(process.argv[1]);if(r.commit!==process.argv[2])process.exit(1)' "$stage/release/.portal-release.json" "$sha"
+as_deploy /opt/tmc-node/current/bin/node -e 'const r=require(process.argv[1]);if(r.commit!==process.argv[2])process.exit(1)' "$stage/release/.portal-release.json" "$sha"
 [[ $(main_sha) == "$sha" ]] || exit 0
 # Recheck CI after the build in case the workflow was rerun or cancelled.
 if /usr/bin/python3 /opt/tmc-deploy/check-ci.py "$sha"; then :; else

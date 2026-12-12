@@ -1,5 +1,4 @@
 import pathlib
-import re
 import subprocess
 import unittest
 
@@ -42,7 +41,7 @@ stage=/unused
 as_deploy() {
   case "$1" in
     cat) printf '%s\n' "$EXPECTED_PIN" ;;
-    node) printf '%s\n' "$ACTUAL_NODE" ;;
+    /opt/tmc-node/current/bin/node) printf '%s\n' "$ACTUAL_NODE" ;;
     *) return 1 ;;
   esac
 }
@@ -51,6 +50,7 @@ as_deploy() {
             (version, "v" + version, 0),
             (version, "v0.0.0", 1),
             ("malformed", "vmalformed", 1),
+            (version, "", 1),
         ):
             with self.subTest(expected=expected, actual=actual):
                 result = subprocess.run(

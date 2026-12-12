@@ -16,6 +16,7 @@ StateDirectoryMode=0755
 RuntimeDirectory=tmc-backup
 RuntimeDirectoryMode=0700
 UMask=0077
+ExecStartPre=/usr/bin/test -x /opt/tmc-node/current/bin/node
 ExecStart=/bin/bash /opt/tmc-backup/backup-postgres.sh
 TimeoutStartSec=20min
 NoNewPrivileges=true

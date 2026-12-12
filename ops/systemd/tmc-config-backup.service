@@ -15,6 +15,7 @@ StateDirectoryMode=0755
 RuntimeDirectory=tmc-config-backup
 RuntimeDirectoryMode=0700
 UMask=0077
+ExecStartPre=/usr/bin/test -x /opt/tmc-node/current/bin/node
 ExecStart=/bin/bash /opt/tmc-backup/backup-config.sh
 TimeoutStartSec=5min
 NoNewPrivileges=true
