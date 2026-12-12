@@ -10,7 +10,7 @@ repo="$home/repo.git"
 remote=git@github.com:AntnyGamer/tmc-portal.git
 exec 9>/run/lock/tmc-portal-deploy.lock
 flock -n 9 || exit 0
-as_deploy(){ runuser -u tmc_deploy -- env -i HOME="$home" PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/bin:/bin GIT_SSH_COMMAND="ssh -i $home/.ssh/repo -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$home/.ssh/known_hosts" "$@"; }
+as_deploy(){ runuser -u tmc_deploy -- env -i HOME="$home" PATH=/opt/tmc-node/node-v26.15.0-linux-arm64/bin:/usr/bin:/bin GIT_SSH_COMMAND="ssh -i $home/.ssh/repo -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$home/.ssh/known_hosts" "$@"; }
 main_sha(){ as_deploy git ls-remote --exit-code "$remote" refs/heads/main | cut -f1; }
 sha=$(main_sha)
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 1

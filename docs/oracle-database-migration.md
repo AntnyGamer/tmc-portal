@@ -143,6 +143,35 @@ not included in backups. Database schema changes must be backward-compatible.
 Cloudflare Worker and installed infrastructure-script changes still require
 operator review.
 
+## Node.js runtime upgrades
+
+The CI and preview build target Node.js 26.15.0 (LTS, December 9 security
+release). The application and lockfile require the 26.x line starting at
+26.15.0. The checked-in infrastructure templates use the corresponding
+`/opt/tmc-node/node-v26.15.0-linux-arm64/bin` runtime.
+
+Before merging a runtime upgrade, an operator must install the official
+Linux ARM64 distribution side by side with the currently installed version,
+verify its signed SHA-256 manifest and `node --version`, and confirm the new
+`node` and `npm` are executable by the service accounts. Keep the previous
+runtime and copies of the installed service configuration for rollback.
+
+Review and update the root-owned deployed script at
+`/opt/tmc-deploy/deploy.sh`, the production `tmc-portal.service` unit and
+drop-ins (including any Node executable or PATH entries), the installed
+preview controller and service units, and both backup service units using
+the reviewed repository templates. These installed files are not changed
+automatically by deploying a Git commit. Do not execute infrastructure scripts
+from an untrusted PR. Verify units with `systemd-analyze verify`, reload
+systemd and restart affected services in a controlled maintenance window.
+Check the production and preview health endpoints, confirm a successful
+database and configuration backup, and verify the actual service processes
+are using the new Node executable. Restore the previous configuration and
+runtime if any check fails. Do not remove the old runtime until recovery and
+deployment checks pass.
+
+Release: https://nodejs.org/en/blog/release/v26.15.0/
+
 Database and configuration archives use distinct private Drive backup tags,
 encrypted to the offline recovery key every three hours, with 15-day retention.
 Configuration backup includes the explicit service and credential allowlist,
