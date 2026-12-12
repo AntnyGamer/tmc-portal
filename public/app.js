@@ -2034,7 +2034,8 @@ function appendResourceFiles(files){
   resources.files.push(file);
  }
 }
-async function loadResources({initial=false}={}){
+async function loadResources(){
+ const initial=restoringInitialRoute;
  if(!authenticated())return;
  const version=sessionVersion,revision=++resources.revision;
  const scope=resources.scope,folderId=resources.folderId;
@@ -2159,7 +2160,7 @@ $('shortcutResources').addEventListener('click',()=>{
  }
  updateResourceScopeControl();
  showPortalPage($('resourcesDialog'),'library');
- loadResources({initial:restoringInitialRoute});
+ loadResources();
  if(canDo('resources')&&$('resourcesHistoryPanel').open)void loadResourceActivity();
 });
 $('resourcesScope').addEventListener('change',()=>{
