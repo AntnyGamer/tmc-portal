@@ -10,7 +10,7 @@ repo="$home/repo.git"
 remote=git@github.com:AntnyGamer/tmc-portal.git
 exec 9>/run/lock/tmc-portal-deploy.lock
 flock -n 9 || exit 0
-as_deploy(){ runuser -u tmc_deploy -- env -i HOME="$home" PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/bin:/bin GIT_SSH_COMMAND="ssh -i $home/.ssh/repo -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$home/.ssh/known_hosts" "$@"; }
+as_deploy(){ runuser -u tmc_deploy -- env -i HOME="$home" PATH=/opt/tmc-node/current/bin:/usr/bin:/bin GIT_SSH_COMMAND="ssh -i $home/.ssh/repo -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$home/.ssh/known_hosts" "$@"; }
 main_sha(){ as_deploy git ls-remote --exit-code "$remote" refs/heads/main | cut -f1; }
 sha=$(main_sha)
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -51,10 +51,13 @@ chown tmc_deploy:tmc_deploy "$stage"
 chmod 0700 "$stage"
 as_deploy mkdir "$stage/release"
 as_deploy git -C "$repo" archive "$sha" | as_deploy tar -xf - -C "$stage/release"
-as_deploy env TMC_RELEASE_COMMIT="$sha" TMC_DEPLOYMENT_BRANCH=main TMC_DEPLOYMENT_PREVIEW=false npm --prefix "$stage/release" ci --omit=dev --no-audit --no-fund
-as_deploy node --check "$stage/release/server.js"
+expected_node=$(as_deploy cat "$stage/release/.node-version")
+[[ $expected_node =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release Node version" >&2; exit 1; }
+[[ $(as_deploy /opt/tmc-node/current/bin/node --version) == "v$expected_node" ]] || { echo "Installed Node runtime does not match approved release .node-version" >&2; exit 1; }
+as_deploy env TMC_RELEASE_COMMIT="$sha" TMC_DEPLOYMENT_BRANCH=main TMC_DEPLOYMENT_PREVIEW=false /opt/tmc-node/current/bin/node /opt/tmc-node/current/bin/npm --prefix "$stage/release" ci --omit=dev --no-audit --no-fund
+as_deploy /opt/tmc-node/current/bin/node --check "$stage/release/server.js"
 as_deploy bash -n "$stage/release/scripts/ops/backup-postgres.sh"
-as_deploy node -e 'const r=require(process.argv[1]);if(r.commit!==process.argv[2])process.exit(1)' "$stage/release/.portal-release.json" "$sha"
+as_deploy /opt/tmc-node/current/bin/node -e 'const r=require(process.argv[1]);if(r.commit!==process.argv[2])process.exit(1)' "$stage/release/.portal-release.json" "$sha"
 [[ $(main_sha) == "$sha" ]] || exit 0
 # Recheck CI after the build in case the workflow was rerun or cancelled.
 if /usr/bin/python3 /opt/tmc-deploy/check-ci.py "$sha"; then :; else

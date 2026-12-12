@@ -8,13 +8,14 @@ Type=oneshot
 User=root
 Group=root
 EnvironmentFile=/etc/tmc-backup/backup.env
-Environment=PATH=/opt/tmc-node/node-v26.14.0-linux-arm64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=/opt/tmc-node/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LoadCredential=drive-auth:/etc/tmc-backup/drive-auth.json
 StateDirectory=tmc-config-backup-status
 StateDirectoryMode=0755
 RuntimeDirectory=tmc-config-backup
 RuntimeDirectoryMode=0700
 UMask=0077
+ExecStartPre=/usr/bin/test -x /opt/tmc-node/current/bin/node
 ExecStart=/bin/bash /opt/tmc-backup/backup-config.sh
 TimeoutStartSec=5min
 NoNewPrivileges=true

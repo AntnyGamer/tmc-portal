@@ -34,7 +34,7 @@ done
 for f in "${files[@]}"; do [[ -f "/$f" && ! -L "/$f" ]] || { echo "Required recovery file missing: $f"; exit 1; }; done
 tar --no-recursion -C / -czf - -- "${files[@]}" |
  gpg --batch --no-tty --trust-model always --recipient "$recipient" --encrypt --output "$work/config.tar.gz.gpg"
-node /opt/tmc-backup/backup-drive.cjs "$work/config.tar.gz.gpg" tmc_portal_config
+/opt/tmc-node/current/bin/node /opt/tmc-backup/backup-drive.cjs "$work/config.tar.gz.gpg" tmc_portal_config
 marker=$(mktemp "$STATE_DIRECTORY/.last-success.XXXXXXXX")
 trap 'rm -f -- "$marker"; rm -rf -- "$work"' EXIT
 date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"

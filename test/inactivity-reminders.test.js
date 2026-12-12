@@ -18,7 +18,8 @@ test('inactivity reminder respects opt-in and real visits, sends once per period
   return {ok:!fail};
  };
  t.after(async()=>{global.fetch=originalFetch;for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}await db.close();});
- await db.exec(`CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ,${peopleColumns})`);
+ await db.exec(`${require('../src/portal/builtin-automations').schema}
+  CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ,${peopleColumns})`);
  await db.exec(`
   INSERT INTO people(id,name,email_address,email_inactivity_enabled,portal_last_visit_at) VALUES
    (1,'Sam <Test>','eligible@example.org',TRUE,NOW()-INTERVAL '8 days'),

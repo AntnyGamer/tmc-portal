@@ -1,4 +1,5 @@
 'use strict';
+const {allowed}=require('./permissions');
 const {withTransaction}=require('../data/transaction');
 
 const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
@@ -51,7 +52,8 @@ function webUrl(value, label) {
 }
 
 function canManage(user, area) {
- return user.level === 'admin' || (user.gateType === 'leadership' && managerRoles[area].some(role => user.roles?.includes(role)));
+ const key=area==='membership'?'members':area==='engagement'?'engagement':'activities';
+ return allowed(user,key) || (user.extra_permissions==null && user.gateType === 'leadership' && managerRoles[area].some(role => user.roles?.includes(role)));
 }
 
 function requireManager(area) {
@@ -60,7 +62,7 @@ function requireManager(area) {
 
 function transaction(pool, user, work, area) {
  return withTransaction(pool, async db => {
-  const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, roles,
+  const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, extra_permissions, roles,
    portal_type AS "gateType" FROM people WHERE id=$1 AND credential_version=$2
    AND is_active AND password_hash IS NOT NULL FOR SHARE`, [user.personId, user.version]);
   if (!actor) throw problem('Please sign in again.', 401);

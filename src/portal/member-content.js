@@ -1,4 +1,5 @@
 'use strict';
+const {permissionSql}=require('./permissions');
 const {deploymentBranch,isPreview}=require('./deployment-env');
 const path=require('node:path');
 const {isDeepStrictEqual}=require('node:util');
@@ -59,7 +60,7 @@ function checkRevision(body,current){
 }
 async function saveContent(pool,scope,kind,current,body,token,user){
  const result=await pool.query(`INSERT INTO portal_member_content(scope,kind,revision,body,ack_token)
- SELECT $1,$2,$3+1,$4::jsonb,$5 WHERE EXISTS(SELECT 1 FROM people WHERE id=$6 AND is_admin AND is_active AND password_hash IS NOT NULL AND credential_version=$7)
+ SELECT $1,$2,$3+1,$4::jsonb,$5 WHERE EXISTS(SELECT 1 FROM people WHERE id=$6 AND ${permissionSql('content')} AND is_active AND password_hash IS NOT NULL AND credential_version=$7)
  ON CONFLICT(scope,kind) DO UPDATE SET revision=EXCLUDED.revision,body=EXCLUDED.body,ack_token=EXCLUDED.ack_token
  WHERE portal_member_content.revision=$3 RETURNING revision`,[scope,kind,current.revision,JSON.stringify(body),token,user.personId,user.version]);
  if(!result.rowCount)throw problem('The page changed or your administrator access was revoked. Refresh and try again.',409);

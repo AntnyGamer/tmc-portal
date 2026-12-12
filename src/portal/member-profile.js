@@ -1,4 +1,5 @@
 'use strict';
+const {allowed}=require('./permissions');
 const crypto = require('node:crypto');
 const qrcode = require('qrcode-generator');
 const {problem, requiredId, field, choice, amount, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
@@ -299,7 +300,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
   const rows = manages ? referrals.rows : referrals.rows.map(({created_at,status,campaign,rewarded_at,reward_ready,reward_eligible_at,visit_days,minimum_visits}) =>
    ({created_at,status,campaign,...(rewarded_at?{rewarded_at}:{}),
     ...(reward_eligible_at?{reward_ready,reward_eligible_at,visit_days,minimum_visits}:{})}));
-  res.json({code:codes.referral_code,link,qr:referralQR(link),campaigns:campaigns.rows,referrals:rows,canManage:manages,canDisqualify:req.user.level==='admin'});
+  res.json({code:codes.referral_code,link,qr:referralQR(link),campaigns:campaigns.rows,referrals:rows,canManage:manages,canDisqualify:allowed(req.user,'members')});
  });
  app.patch('/api/hub/recruitment/referrals/:id', ...manager, async (req,res) => {
   const id = requiredId(req.params.id,safeId);
@@ -313,7 +314,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
     WHERE r.referred_id=$1 FOR UPDATE OF r`,[id]);
    if (!record) throw problem('Referral not found.',404);
    if(status==='rejected'){
-    if(actor.level!=='admin') throw problem('Only administrators can disqualify referrals.',403);
+    if(!allowed(actor,'members')) throw problem('Account management permission required.',403);
     if(record.status==='rejected') return;
    }else{
     if([record.referrer_id,record.referred_id].includes(actor.personId)) throw problem('Another reviewer must assign your campaign.',403);

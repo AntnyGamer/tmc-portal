@@ -1,4 +1,5 @@
 'use strict';
+const {permissionSql}=require('./permissions');
 
 const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
@@ -13,7 +14,7 @@ const schema=`
   id UUID PRIMARY KEY, subject TEXT NOT NULL, content JSONB NOT NULL, audience JSONB NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('draft','template','queued','cancelled','finished')),
   author BIGINT REFERENCES people(id) ON DELETE SET NULL, revision INTEGER NOT NULL DEFAULT 1,
-  scheduled_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  scheduled_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), article JSONB
  );
  CREATE TABLE IF NOT EXISTS newsletter_delivery (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), campaign UUID NOT NULL REFERENCES newsletter_campaign(id),
@@ -26,7 +27,6 @@ const schema=`
   UNIQUE(campaign,email)
  );
  CREATE INDEX IF NOT EXISTS newsletter_delivery_pending ON newsletter_delivery(campaign,retry_at) WHERE state='pending';
- ALTER TABLE newsletter_campaign ADD COLUMN IF NOT EXISTS article JSONB;
  CREATE UNIQUE INDEX IF NOT EXISTS newsletter_campaign_one_article ON newsletter_campaign((article->>'id'))
   WHERE article IS NOT NULL AND status IN ('queued','finished');
 `;
@@ -289,7 +289,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   const {subject,blocks}=campaignContent(req.body);
   const key=req.body.key;
   if(!UUID.test(key??''))throw bad('Invalid test request.');
-  const {rows:[person]}=await pool.query('SELECT email_address FROM people WHERE id=$1 AND is_active AND is_admin',[req.user.personId]);
+  const {rows:[person]}=await pool.query(`SELECT email_address FROM people WHERE id=$1 AND is_active AND ${permissionSql('campaigns')} AND credential_version=$2`,[req.user.personId,req.user.version]);
   const to=emailAddress(person?.email_address);
   if(!to)throw bad('Verify your own portal email address before sending a test.');
   await sendEmail({...message({subject:'[Test] '+subject,content:blocks,audience:audience(req.body.audience)},null,env),to,idempotencyKey:'tmc-campaign-test-'+req.user.personId+'-'+key},env);

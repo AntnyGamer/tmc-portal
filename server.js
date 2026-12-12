@@ -9,6 +9,7 @@ const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
+const {allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
@@ -19,7 +20,8 @@ const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
 const {registerSubscribers}=require('./src/portal/subscriber-management');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
-const {schema:NEWSLETTER_SIGNUP_SCHEMA,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
+const {independentContacts}=require('./src/portal/newsletter-consent');
+const {schema:NEWSLETTER_SIGNUP_SCHEMA,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
 const {schema:AUTOMATION_SCHEMA,registerAutomations,startAutomations}=require('./src/portal/website-automations');
 const {schema:FEATURES_SCHEMA,registerPortalFeatures,scopeFrom}=require('./src/portal/portal-features');
@@ -27,7 +29,8 @@ const {schema:MEMBER_HUB_SCHEMA,registerMemberHub,queueEventReminders}=require('
 const {problem,transaction,canManage}=require('./src/portal/member-hub-common');
 const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require('./src/portal/member-profile');
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake,activationCode}=require('./src/portal/membership-intake');
-const {applicationEmail,startMembershipDelivery}=require('./src/portal/membership-delivery');
+const builtins=require('./src/portal/builtin-automations');
+const {applicationEmail,checkMembershipDelivery,startMembershipDelivery}=require('./src/portal/membership-delivery');
 const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
@@ -89,7 +92,7 @@ const websiteJson=express.json({limit:'512kb'});
 const campaignJson=express.json({limit:'96kb'});
 const standardJson=express.json({limit:'12kb'});
 app.use((req,res,next)=>req.path.toLowerCase()===APPLY&&req.method==='POST'?applicationJson(req,res,next):
- /^\/api\/website-management\/campaigns(?:\/|$)/i.test(req.path)&&req.method==='POST'?campaignJson(req,res,next):
+ /^\/api\/website-management\/(?:campaigns|automations\/builtin)(?:\/|$)/i.test(req.path)&&req.method==='POST'?campaignJson(req,res,next):
  /^\/api\/website\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|site-settings)$/i.test(req.path)&&req.method==='POST'?websiteJson(req,res,next):
  eventWritePath.test(req.path)&&['POST','PATCH'].includes(req.method)?
  eventJson(req,res,next):req.method==='PATCH'&&/^\/api\/hub\/(?:rules|offers)\/?$/i.test(req.path)?next():standardJson(req,res,next));
@@ -278,13 +281,13 @@ async function initializeDatabase(){await pool.query(`
   ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   activation_hash VARCHAR(64),
   activation_expires_at TIMESTAMPTZ,
+  activated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT people_other_label_check CHECK(
    (portal_type='leadership' AND other_label IS NULL) OR
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_manual_attempted_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -372,7 +375,6 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
- DROP INDEX IF EXISTS activity_log_manual_membership;
  CREATE TABLE IF NOT EXISTS manual_membership_deliveries (
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK(kind IN ('activate','onboarding')),
@@ -386,13 +388,6 @@ async function initializeDatabase(){await pool.query(`
   last_error TEXT,
   PRIMARY KEY(person_id,kind)
  );
- INSERT INTO manual_membership_deliveries(person_id,kind,generation,recipient,sent_at)
- SELECT p.id,CASE l.action WHEN 'manual_membership_activate' THEN 'activate' ELSE 'onboarding' END,
-  gen_random_uuid(),COALESCE(p.email_address,''),MAX(l.created_at)
- FROM activity_log l JOIN people p ON l.detail=p.id::text
- WHERE l.action IN ('manual_membership_activate','manual_membership_onboarding')
- GROUP BY p.id,l.action,p.email_address
- ON CONFLICT(person_id,kind) DO NOTHING;
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -426,6 +421,7 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
+ ALTER TABLE people ADD COLUMN IF NOT EXISTS extra_permissions TEXT[];
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
@@ -452,7 +448,7 @@ async function session(req,res,next){
  if(!u){req.user=null;return next();}
  try{
   await initDb();
-  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_pending,p.email_prompt_dismissed_at,p.email_inactivity_enabled,p.is_active,p.other_label,p.roles
+  const {rows}=await pool.query(`SELECT s.id,p.id::text AS person_id,p.name,p.credential_version,p.is_admin,p.portal_type,p.email_pending,p.email_prompt_dismissed_at,p.email_inactivity_enabled,p.is_active,p.other_label,p.roles,p.extra_permissions
    FROM portal_sessions s LEFT JOIN people p ON p.id=s.person_id
    WHERE s.id=$1 AND s.expires_at>NOW()`,[u.sid]);
   const row=rows[0];
@@ -466,7 +462,7 @@ async function session(req,res,next){
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
    }
-   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_pending&&!row.email_prompt_dismissed_at};
+   req.user={...u,level:row.is_admin?'admin':'member',personName:row.name,otherLabel:row.other_label,roles:row.roles,extra_permissions:row.extra_permissions,inactivityEnabled:row.email_inactivity_enabled,emailPrompt:!row.email_pending&&!row.email_prompt_dismissed_at};
    return next();
   }
   clearSession(res);req.user=null;next();
@@ -485,8 +481,8 @@ function validRoles(roles,allowEmpty=false){return Array.isArray(roles)&&(allowE
 function validPortalType(type){return type==='leadership'||type==='other';}
 function validOtherLabel(label){return label==null||label==='member'||label==='volunteer';}
 function labelRank(roles,type){return roles[0]||(type==='leadership'?'Leadership':'Other');}
-function visibleGroup(user){return user.level==='admin'?null:user.gateType;}
-function personalProfileId(user){return user.gateType==='other'&&user.level!=='admin'?user.personId:null;}
+function visibleGroup(user){return user.level==='admin'||allowed(user,'assignments')?null:user.gateType;}
+function personalProfileId(user){return user.gateType==='other'&&user.level!=='admin'&&!allowed(user,'assignments')?user.personId:null;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
@@ -525,14 +521,17 @@ async function sendAssignmentNotice(client,user,taskId,recipientId,title,kind){
  ) INSERT INTO notification_recipients(notification_id,person_id)
  SELECT id,$5::bigint FROM event`,[taskId,user.personId,title,kind,recipientId]);
 }
-function adminWrite(user,work){
+const permissionWrite=permission=>(user,work)=>{
  return withTransaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(214,1)');
-  const actor=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[user.personId]);
-  if(!actor.rows[0]?.is_admin||!actor.rows[0].is_active||!actor.rows[0].has_password||actor.rows[0].credential_version!==user.version)return {status:403,body:{error:'Administrator access required.'}};
-  return work(client);
+  const {rows:[actor]}=await client.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version,extra_permissions FROM people WHERE id=$1 FOR SHARE',[user.personId]);
+  const current={...actor,personId:user.personId};
+  if(!actor?.is_active||!actor.has_password||actor.credential_version!==user.version||
+     !(permission==='owner'?isHostOwner(current):allowed(current,permission)))
+   return {status:403,body:{error:'Permission denied.'}};
+  return work(client,current);
  });
-}
+};
 const releaseInfo=(()=>{
  const commit=releaseCommit();
  const version=/^[a-f0-9]{40}$/i.test(commit)?commit.slice(0,12):null;
@@ -547,9 +546,7 @@ app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=require('./src/portal/social-links');
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
 const serverMetrics=createServerMetrics();
-const hostOwnerId=safeId(process.env.TMC_OWNER_PERSON_ID);
 const memoryReservation=createMemoryReservation();
-const isHostOwner=user=>Boolean(hostOwnerId&&user?.level==='admin'&&user.personId===hostOwnerId);
 let reservationSync=Promise.resolve();
 function syncMemoryReservation(){
  reservationSync=reservationSync.catch(()=>{}).then(async()=>{
@@ -568,33 +565,28 @@ function syncMemoryReservation(){
 }
 
 const integrationHealth=createIntegrationHealth(()=>{
- const calendarConfigured=Boolean(process.env.GOOGLE_CALENDAR_ID||process.env.GOOGLE_CALENDAR_CREDENTIALS);
+ const env=process.env;
+ const calendarConfigured=Boolean(env.GOOGLE_CALENDAR_ID||env.GOOGLE_CALENDAR_CREDENTIALS);
+ const intake=membershipIntakeSettings();
  return [
   ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
   ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
-  ['Donation log',Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
+  ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
   ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Membership applications',membershipIntakeSettings().enabled,async()=>{
-   const result=await pool.query(`SELECT COUNT(*) FILTER (WHERE failed_at IS NOT NULL) AS failed,
-    COUNT(*) FILTER (WHERE failed_at IS NULL AND run_at<NOW()-INTERVAL '10 minutes') AS delayed
-    FROM membership_delivery WHERE sent_at IS NULL`);
-   const {failed,delayed}=result.rows[0];
-   if(Number(failed)||Number(delayed))throw Error('Membership delivery needs attention.');
-  }],
+  ['Membership applications',intake.enabled,()=>checkMembershipDelivery(pool)],
   ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
    if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
   }],
+  independentContacts(env)
+   ?['Newsletter confirmation queue',newsletterSignupEnabled(env),()=>checkNewsletterQueue(pool)]
+   :['Wix contact integration',Boolean(intake.wixKey),async()=>{
+     await checkMembershipDelivery(pool,{wix:true});
+     return 'Configured';
+    }],
   // These providers may not grant read-only health-check scopes. Inspect
   // persistent delivery failures without sending test messages or declaring
   // a configured credential operational merely because no jobs are pending.
-  ['Wix contact integration',Boolean(membershipIntakeSettings().wixKey),async()=>{
-   const {rowCount}=await pool.query(`SELECT 1 FROM membership_delivery
-    WHERE kind IN ('contact','newsletter') AND sent_at IS NULL
-    AND (failed_at IS NOT NULL OR run_at<NOW()-INTERVAL '10 minutes') LIMIT 1`);
-   if(rowCount)throw Error('Wix delivery needs attention.');
-   return 'Configured';
-  }],
   ['Email alerts',emailAvailable(),async()=>{
    const {rowCount}=await pool.query(`SELECT 1 FROM notification_recipients r
     JOIN task_notifications n ON n.id=r.notification_id
@@ -634,7 +626,7 @@ app.patch('/api/hub/diagnostics/memory-reservation',session,requireMember,requir
  const enabled=req.body?.enabled;
  if(typeof enabled!=='boolean')return res.status(400).json({error:'Choose on or off.'});
  if(enabled&&!memoryReservation.snapshot().supported)return res.status(503).json({error:'RAM reservation is not supported on this host.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('owner')(req.user,async client=>{
   await client.query(`INSERT INTO portal_host_settings(owner_person_id,memory_reservation_enabled) VALUES($1,$2)
    ON CONFLICT(owner_person_id) DO UPDATE SET memory_reservation_enabled=EXCLUDED.memory_reservation_enabled`,[hostOwnerId,enabled]);
   await recordActivity(client,req.user,'Server settings','Artificial RAM reservation',enabled?'Enabled':'Disabled');
@@ -649,7 +641,7 @@ app.get('/api/session',session,async(req,res)=>{
   portalVisitRecorded=true;
   try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
- res.json({stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
+ res.json({...sessionAccess(req.user),canAccessRoster:Boolean(req.user&&canManage(req.user,'membership')),stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
 app.get('/api/people-options',ensureDatabase,async(req,res)=>{
  const area=req.query.entry_type;
@@ -770,6 +762,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
   const account=rows[0];
   if(!account?.is_active)return {status:401,error:'Account is no longer active.'};
   if(!await verifyPassword(req.body.password,account.password_hash))return {status:403,error:'Incorrect personal password.'};
+  if(isHostOwner(req.user))return {status:409,error:'The Portal owner must remain active.'};
   if(account.is_admin){
    const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
    if(!other.rowCount)return {status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
@@ -807,10 +800,10 @@ function paginateTimestampRows(rows,limit,omitId=false){
 }
 app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  if(!canManage(req.user,'membership'))return res.status(403).json({error:'Membership management access required.'});
- const admin=req.user.level==='admin';
+ const admin=allowed(req.user,'members');
  const personId=req.query.person===undefined?null:safeId(req.query.person);
  if(req.query.person!==undefined&&(!admin||!personId))return res.status(400).json({error:'Invalid person.'});
- const {rows}=await pool.query(`SELECT people.id::text,name,roles,portal_type,other_label,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?`,is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,
+ const {rows}=await pool.query(`SELECT people.id::text,name,roles,portal_type,other_label,is_admin,COALESCE(cardinality(extra_permissions)>0,FALSE) AS has_extra_permissions,to_char(member_since,'YYYY-MM-DD') AS member_since${admin?`,is_active,participation_mode,email_address,(inactivity_sent_at IS NOT NULL AND inactivity_reminder_for IS NOT DISTINCT FROM portal_last_visit_at) AS inactivity_sent_for_visit,(password_hash IS NOT NULL) AS has_password,
   (mo.sent_at IS NOT NULL) AS onboarding_sent,(mo.claimed_until>NOW()) AS onboarding_sending,(mo.failed_at IS NOT NULL AND (mo.sent_at IS NULL OR mo.failed_at>mo.sent_at)) AS onboarding_failed,mo.generation::text AS onboarding_generation,
   (ma.sent_at IS NOT NULL) AS activation_sent,(ma.claimed_until>NOW()) AS activation_sending,(ma.failed_at IS NOT NULL AND (ma.sent_at IS NULL OR ma.failed_at>ma.sent_at)) AS activation_failed,(ma.sent_at>NOW()-INTERVAL '5 minutes') AS activation_recent`:''}
   FROM people${admin?" LEFT JOIN manual_membership_deliveries mo ON mo.person_id=people.id AND mo.kind='onboarding' LEFT JOIN manual_membership_deliveries ma ON ma.person_id=people.id AND ma.kind='activate'":''} ${personId?'WHERE people.id=$1::bigint':admin?'':"WHERE is_active AND (portal_type='leadership' OR other_label='member')"} ORDER BY lower(name),people.id`,personId?[personId]:[]);
@@ -880,16 +873,14 @@ app.get('/api/hub/roster',session,requireMember,async(req,res)=>{
  res.json({items,otherAccounts,applicants:[...applicantOptions.values()]});
 });
 const manualAttemptUnresolved=m=>Boolean(m&&(m.claimed_until||(m.failed_at&&(!m.sent_at||timestampMs(m.failed_at)>timestampMs(m.sent_at))&&m.last_error==='ambiguous'))&&timestampMs(m.claimed_until||m.failed_at)>Date.now()-23*3600_000);
-app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.post('/api/people/:id/membership-email',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
  const id=safeId(req.params.id),kind=req.body?.kind;
  if(!id||!['activate','onboarding'].includes(kind))return res.status(400).json({error:'Invalid email request.'});
  if(!emailConfigured())return res.status(503).json({error:'Email delivery is unavailable.'});
  const simulated=previewEmailSimulated();
  const origin=publicPortalOrigin();
- const result=await withTransaction(pool,async db=>{
-  const {rows:[actor]}=await db.query('SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1',[req.user.personId]);
-  if(!actor?.is_admin||!actor.is_active||!actor.has_password||actor.credential_version!==req.user.version)return {status:403,body:{error:'Administrator access required.'}};
-  const {rows:[item]}=await db.query('SELECT id::text,name,email_address,portal_type,password_hash,is_active FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE',[id]);
+ const result=await permissionWrite('members')(req.user,async db=>{
+  const {rows:[item]}=await db.query(`SELECT id::text,name,email_address,portal_type,password_hash,is_active,${builtins.content('onboarding')} AS content FROM people WHERE id=$1 AND email_address IS NOT NULL FOR UPDATE`,[id]);
   if(!item||(kind==='activate'&&(!item.is_active||item.password_hash)))return null;
   const {rows:[delivery]}=await db.query(`SELECT d.application_id,d.generation,d.claimed_until,d.sent_at,d.failed_at,d.attempts FROM membership_applications a JOIN membership_delivery d ON d.application_id=a.id WHERE a.person_id=$1 AND a.status='approved' AND a.email=$2 AND d.kind=$3 LIMIT 1 ${kind==='onboarding'?'FOR UPDATE OF d':''}`,[id,item.email_address,kind]);
   if(delivery&&(kind==='activate'||timestampMs(delivery.claimed_until)>Date.now()||(!delivery.sent_at&&!delivery.failed_at&&delivery.attempts>0)))return {status:409,body:{error:kind==='activate'?'Use the application activation email action.':'This email is already being processed.'}};
@@ -915,14 +906,14 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
    ON CONFLICT(person_id,kind) DO UPDATE SET generation=EXCLUDED.generation,recipient=EXCLUDED.recipient,
     activation_hash=EXCLUDED.activation_hash,activation_expires_at=EXCLUDED.activation_expires_at,claimed_until=EXCLUDED.claimed_until,failed_at=NULL,last_error=NULL`,
    [id,kind,generation,item.email_address,digest,expires]);
-  return {claim:{name:item.name,email:item.email_address,portalType:item.portal_type,generation,code,expires,applicationId:pendingApp?delivery.application_id:null,idempotencyKey:(pendingApp?'tmc-membership-':'tmc-manual-membership-')+generation}};
+  return {claim:{name:item.name,email:item.email_address,content:item.content,portalType:item.portal_type,generation,code,expires,applicationId:pendingApp?delivery.application_id:null,idempotencyKey:(pendingApp?'tmc-membership-':'tmc-manual-membership-')+generation}};
  });
  if(!result)return res.status(409).json({error:'This email is not applicable to this account.'});
  if(!result.claim)return res.status(result.status).json(result.body);
  const {claim}=result;
  try{
   if(!simulated){
-   await sendEmail({to:claim.email,...applicationEmail({kind,person_id:id,portal_type:claim.portalType,manualCode:claim.code,activation_expires_at:claim.expires},SESSION_KEY,origin),idempotencyKey:claim.idempotencyKey});
+   await sendEmail({to:claim.email,...applicationEmail({kind,content:claim.content,person_id:id,portal_type:claim.portalType,manualCode:claim.code,activation_expires_at:claim.expires},SESSION_KEY,origin),idempotencyKey:claim.idempotencyKey});
   }
  }catch(error){
   const definite=error?.providerStatus>=400&&error.providerStatus<500;
@@ -951,14 +942,14 @@ app.post('/api/people/:id/membership-email',session,requireMember,requireAdmin,a
  });
  res.json({ok:true,...(simulated?{simulated:true}:{})});
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send email. Try again later.'});next(error);}});
-app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.post('/api/people/:id/reminder',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(!emailConfigured())return res.status(503).json({error:'Email delivery is unavailable.'});
  const simulated=previewEmailSimulated();
- const result=await adminWrite(req.user,async db=>{
+ const result=await permissionWrite('members')(req.user,async db=>{
   const {rows:[item]}=await db.query(`UPDATE people SET inactivity_manual_attempted_at=NOW()
    WHERE id=$1 AND email_address IS NOT NULL
-   RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt`,[id]);
+   RETURNING id::text,name,email_address,portal_last_visit_at::text AS visit,inactivity_manual_attempted_at::text AS attempt,${builtins.content('inactivity')} AS content`,[id]);
   return item?{status:200,body:{ok:true,...(simulated?{simulated:true}:{})},item}:{status:409,body:{error:'No email address available for this person.'}};
  });
  if(result.item){
@@ -970,20 +961,30 @@ app.post('/api/people/:id/reminder',session,requireMember,requireAdmin,async(req
 }catch(error){if(error.status===503)return res.status(503).json({error:'Unable to send a reminder email. Try again later.'});next(error);}});
 app.get('/api/overview',session,requireMember,async(req,res)=>{
  const activeOnly=req.query.active==='1',group=visibleGroup(req.user),self=personalProfileId(req.user);
- const personFields=req.user.level==='admin'
-  ? `id::text,name,rank,roles,is_admin,is_active,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
+ const manageAccounts=allowed(req.user,'members'),owner=isHostOwner(req.user);
+ // History has a non-null people FK. Only group-scoped reads need to
+ // look up the original assignee, who may differ from today's assignee.
+ const history=group===null?'task_cycle_history h':'task_cycle_history h JOIN people hp ON hp.id=h.person_id AND hp.portal_type=$1';
+ const personFields=manageAccounts
+  ? `id::text,name,rank,roles,is_admin,is_active,extra_permissions,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
   : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
  await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
-  pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[group,self]),
+  pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[manageAccounts?null:group,manageAccounts?null:self]),
   pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,
    goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,
    CASE WHEN response_status<>'accepted' THEN response_note END AS response_note,response_updated_at,
-   EXISTS(SELECT 1 FROM task_cycle_history h JOIN people hp ON hp.id=h.person_id WHERE h.task_id=tasks.id
-    AND ($1::text IS NULL OR hp.portal_type=$1) AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
+   EXISTS(SELECT 1 FROM ${history} WHERE h.task_id=tasks.id
+    AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
    FROM tasks WHERE deleted_at IS NULL AND ($1::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$1))
    ${activeOnly?"AND status IN ('current','future')":''} AND ($2::bigint IS NULL OR person_id=$2::bigint) ORDER BY created_at DESC`,[group,self])
  ]);
+ if(manageAccounts)for(const person of p.rows){
+  person.has_extra_permissions=Boolean(person.extra_permissions?.length);
+  person.owner=person.id===hostOwnerId;
+  person.protected=!owner&&protectedAccount(person);
+  if(!owner)delete person.extra_permissions;
+ }
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 });
 app.get('/api/archive',session,requireMember,async(req,res)=>{
@@ -997,7 +998,19 @@ app.get('/api/archive',session,requireMember,async(req,res)=>{
  const {items:tasks,nextCursor}=paginateTimestampRows(result.rows,50);
  res.json({tasks,nextCursor});
 });
-app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+// A password reset, activation code or leadership role can confer access
+// just as effectively as changing an administrator checkbox.
+const protectedAccount=person=>person.id===hostOwnerId||person.is_admin||person.extra_permissions?.length>0||person.roles?.length>0;
+const ownerRequired={status:403,body:{error:'Only the Portal owner can change elevated access or manage this account.'}};
+async function guardAccount(db,user,id){
+ if(isHostOwner(user))return;
+ const {rows:[person]}=await db.query('SELECT id::text,is_admin,extra_permissions,roles FROM people WHERE id=$1 FOR UPDATE',[id]);
+ if(person&&protectedAccount(person))throw problem(ownerRequired.body.error,403);
+}
+app.post('/api/people',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
+ const permissions=req.body?.extra_permissions??null;
+ if(!validPermissions(permissions))return res.status(400).json({error:'Invalid extra permissions.'});
+ if(!isHostOwner(req.user)&&(req.body?.is_admin===true||permissions!==null||req.body?.roles?.length))return res.status(403).json(ownerRequired.body);
  const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
@@ -1006,19 +1019,22 @@ app.post('/api/people',session,requireMember,requireAdmin,async(req,res,next)=>{
  const savedLabel=portalType==='other'?otherLabel??'member':null;
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async client=>{
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Review the existing account or approve a separate verified application.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode]);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,extra_permissions,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode,permissions]);
   await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
-app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.patch('/api/people/:id',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
+ const requested=req.body?.extra_permissions;
+ if(requested!==undefined&&!validPermissions(requested))return res.status(400).json({error:'Invalid extra permissions.'});
+ if(!isHostOwner(req.user)&&(requested!==undefined||isAdmin===true||roles?.length))return res.status(403).json(ownerRequired.body);
  let portalType=req.body?.portal_type;
  const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
@@ -1028,14 +1044,17 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async client=>{
   const roleConflict=await findRoleConflict(client,ranks,id);
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
   // unlocked lookup when checking whether this edit demotes the last admin.
-  const previousResult=await client.query('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
+  const previousResult=await client.query('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,extra_permissions,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
+  if(!isHostOwner(req.user)&&protectedAccount({...previous,id}))return ownerRequired;
+  if(id===hostOwnerId&&(!isAdmin||requested!==undefined))return {status:400,body:{error:'The owner must remain an active administrator with a password and full access.'}};
+  const permissions=requested===undefined?previous.extra_permissions??null:requested;
   if(previous.name.toLowerCase()!==name.toLowerCase()){
    const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
    if(conflict.rowCount)return {status:409,body:{error:'Another person already uses that name. Verify the account before renaming it.'}};
@@ -1048,10 +1067,11 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only accounts in Members & volunteers can have a Member or Volunteer label.'}};
   const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
-  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode]);
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9,extra_permissions=$10 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode,permissions]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
   if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
+  if(JSON.stringify(previous.extra_permissions??null)!==JSON.stringify(permissions))changes.push('Extra permissions: '+(permissions?.join(', ')??'defaults'));
   if(previous.is_admin!==isAdmin)changes.push('Administrator access '+(isAdmin?'granted':'revoked'));
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
@@ -1063,11 +1083,12 @@ app.patch('/api/people/:id',session,requireMember,requireAdmin,async(req,res,nex
  });
  res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
-app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,res)=>{
+app.patch('/api/people/:id/active',session,requireMember,requirePermission('members'),async(req,res)=>{
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async client=>{
+  await guardAccount(client,req.user,id);
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
@@ -1083,14 +1104,15 @@ app.patch('/api/people/:id/active',session,requireMember,requireAdmin,async(req,
  res.status(result.status).json(result.body);
 });
 
-// Six-digit activation codes are shown only to administrators and stored as keyed hashes.
+// Six-digit activation codes are stored as keyed hashes. Elevated targets require the owner.
 const activationDigest=code=>crypto.createHmac('sha256',SESSION_KEY).update(code).digest('hex');
-app.post('/api/people/:id/activation',session,requireMember,requireAdmin,async(req,res)=>{
+app.post('/api/people/:id/activation',session,requireMember,requirePermission('members'),async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid account.'});
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
  const digest=activationDigest(code);
  const expires=new Date(Date.now()+24*60*60_000);
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async client=>{
+  await guardAccount(client,req.user,id);
   const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
@@ -1119,7 +1141,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
    AND ($5::text IS NULL OR lower(name)=lower($5))
    AND is_active=TRUE AND password_hash IS NULL
    AND ((activation_hash=$4 AND activation_expires_at>NOW()) OR EXISTS(SELECT 1 FROM manual_membership_deliveries m WHERE m.person_id=people.id AND m.kind='activate' AND m.activation_hash=$4 AND m.activation_expires_at>NOW()))
-   RETURNING id::text,name,credential_version,is_admin,portal_type,other_label`,[id,area,hash,digest,name]);
+   RETURNING id::text,name,credential_version,is_admin,portal_type,other_label,extra_permissions`,[id,area,hash,digest,name]);
   if(!rows.length)return null;
   const activatedId=rows[0].id;
   await db.query("UPDATE manual_membership_deliveries SET activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind='activate'",[activatedId]);
@@ -1134,12 +1156,13 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
  if(!person)return res.status(401).json({error:name?'Check your name and activation code. If names match, go back and choose your account from the suggestions or enter your account number here. If the code expired, contact The Moral Coalition.':'This activation code is invalid or expired. Check your most recent activation message or contact The Moral Coalition for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
- res.json({ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
+ res.json({...sessionAccess({...person,personId:person.id}),ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
 });
-app.delete('/api/people/:id',session,requireMember,requireAdmin,async(req,res)=>{
+app.delete('/api/people/:id',session,requireMember,requirePermission('members'),async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async client=>{
+  await guardAccount(client,req.user,id);
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
@@ -1172,10 +1195,10 @@ function parseTask(b,existing={}){
  }
  return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null?normalizedDueAt:null,repeatDays,goalCount};
 }
-app.post('/api/tasks',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.post('/api/tasks',session,requireMember,requirePermission('assignments'),async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
  if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('assignments')(req.user,async client=>{
   const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
   VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
   CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '24 hours' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
@@ -1185,9 +1208,9 @@ app.post('/api/tasks',session,requireMember,requireAdmin,async(req,res,next)=>{t
   return {status:201,body:r.rows[0]};
  });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
-app.patch('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res,next)=>{try{
+app.patch('/api/tasks/:id',session,requireMember,requirePermission('assignments'),async(req,res,next)=>{try{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('assignments')(req.user,async client=>{
   await advanceTaskCycles(client,id);
   const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
@@ -1344,15 +1367,15 @@ app.post('/api/tasks/:id/complete',session,requireMember,async(req,res)=>{
  if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
  res.json({ok:true});
 });
-app.delete('/api/tasks/:id',session,requireMember,requireAdmin,async(req,res)=>{
+app.delete('/api/tasks/:id',session,requireMember,requirePermission('assignments'),async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('assignments')(req.user,async client=>{
   const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING title',[id,req.user.personId]);
   if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 });
-app.get('/api/trash',session,requireMember,requireAdmin,async(req,res)=>{
+app.get('/api/trash',session,requireMember,requirePermission('assignments'),async(req,res)=>{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid trash cursor.'});}
  await pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'");
@@ -1364,9 +1387,9 @@ app.get('/api/trash',session,requireMember,requireAdmin,async(req,res)=>{
   ORDER BY t.deleted_at DESC,t.id DESC LIMIT 31`,[cursor.beforeDate,cursor.beforeId]);
  res.json(paginateTimestampRows(rows,30));
 });
-app.post('/api/tasks/:id/recover',session,requireMember,requireAdmin,async(req,res)=>{
+app.post('/api/tasks/:id/recover',session,requireMember,requirePermission('assignments'),async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
- const result=await adminWrite(req.user,async client=>{
+ const result=await permissionWrite('assignments')(req.user,async client=>{
   const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
    WHERE id=$1 AND deleted_at IS NOT NULL AND deleted_at>=NOW()-INTERVAL '30 days'
    RETURNING id::text,title,status`,[id]);
@@ -1395,7 +1418,8 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
   return res.status(400).json({error:'Invalid notification cursor.'});
  if(before===undefined)await Promise.all([queueDeadlineReminders(pool,req.user.personId),
   queueEventReminders(pool,req.user.personId)]);
- const group=visibleGroup(req.user);
+ // Assignment management does not expand the audience for notices.
+ const group=req.user.level==='admin'?null:req.user.gateType;
  const scoped=group!==null;
  // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
  const unreadCountQuery=scoped
@@ -1514,10 +1538,10 @@ app.delete('/api/push/subscription',session,requireMember,async(req,res)=>{
  res.json({ok:true});
 });
 
-app.get('/api/admin/export',session,requireMember,requireAdmin,async(req,res)=>{
+app.get('/api/admin/export',session,requireMember,requirePermission('reports'),async(req,res)=>{
  const snapshot=await withTransaction(pool,async client=>{
-  const auth=await client.query('SELECT is_admin,credential_version FROM people WHERE id=$1',[req.user.personId]);
-  if(!auth.rows[0]?.is_admin||auth.rows[0].credential_version!==req.user.version)throw problem('Administrator access required.',403);
+  const auth=await client.query('SELECT is_admin,credential_version,extra_permissions FROM people WHERE id=$1',[req.user.personId]);
+  if(!auth.rows[0]||!allowed({...auth.rows[0],personId:req.user.personId},'reports')||auth.rows[0].credential_version!==req.user.version)throw problem('Administrator access required.',403);
   const sets={
    people:'SELECT id::text,name,rank,roles,is_admin,portal_type,other_label,created_at,(password_hash IS NOT NULL) AS has_password,email_address,email_enabled,email_announcements_enabled,email_inactivity_enabled FROM people ORDER BY id',
    role_assignments:'SELECT role,person_id::text FROM person_role_assignments ORDER BY role',
@@ -1635,7 +1659,7 @@ app.post('/email/verify',express.urlencoded({extended:false,limit:'1kb'}),async(
  res.status(updated.rowCount?200:400).type('html').send(emailVerifyPage({kind:updated.rowCount?'success':'invalid'}));
 });
 registerPortalFeatures(app,{
- pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
+ pool,session,requireMember,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor
 });
 function resourceContext(req){
  const scope=scopeFrom(req);
@@ -1647,7 +1671,7 @@ async function logResourceEvent(user,action,name,scope){
 }
 app.get('/api/resources',session,requireMember,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
- const canManage=req.user.level==='admin';
+ const canManage=allowed(req.user,'resources');
  if(!drive.enabled())return res.json({configured:false,files:[],canManage,scope});
  const [{files,path,nextPageToken},{rows:favorites}]=await Promise.all([
   drive.browse(req.query.folder,{pageToken:req.query.pageToken}),
@@ -1875,13 +1899,13 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  }catch(error){console.error('Resource notification could not be recorded:',error.code||error.name);}
  res.status(201).json({file});
 }catch(error){if(!res.destroyed)next(error);}});
-app.patch('/api/resources/:id',session,requireMember,requireAdmin,async(req,res)=>{
+app.patch('/api/resources/:id',session,requireMember,requirePermission('resources'),async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  const {previousName,...file}=await drive.rename(req.params.id,req.body?.name);
  await logResourceEvent(req.user,'resource_renamed',file.name,scope);
  res.json({file,previousName});
 });
-app.delete('/api/resources/:id',session,requireMember,requireAdmin,async(req,res)=>{
+app.delete('/api/resources/:id',session,requireMember,requirePermission('resources'),async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  const result=await drive.trash(req.params.id);
  resourceRecency.invalidate(scope);
@@ -1933,18 +1957,18 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
   ...(visible?{personId:notice.person_id}:{}),
   ...(visible&&notice.completed_task?{completedTask:notice.completed_task}:{})});
 });
-registerMemberHub(app,{pool,session,requireMember,requireAdmin,safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
-registerWebsiteManagement(app,{session,requireMember,requireAdmin});
-const websiteAdminAccess=[session,requireMember,requireAdmin];
-registerCampaigns(app,{pool,access:websiteAdminAccess,adminWrite});
+registerMemberHub(app,{pool,session,requireMember,requireAdmin:requirePermission('members'),safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
+const access=(...keys)=>[session,requireMember,requirePermission(...keys)];
+registerWebsiteManagement(app,{session,requireMember,requireAdmin:requirePermission('website'),previewAccess:requirePermission('campaigns','automations','automationEmail'),campaignAccess:requirePermission('campaigns')});
+registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
-registerSubscribers(app,{pool,access:websiteAdminAccess});
-registerWebsiteAnalytics(app,{access:websiteAdminAccess});
+registerSubscribers(app,{pool,access:access('campaigns')});
+registerWebsiteAnalytics(app,{access:access('website')});
 registerNewsletterSignup(app,{pool,key:SESSION_KEY,throttle,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 registerPublicEvents(app,{pool,key:SESSION_KEY,session,requireMember,safeId,throttle,restrictOrigin});
-registerAutomations(app,{pool,access:websiteAdminAccess,adminWrite});
-registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin,
- adminWrite,recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
+registerAutomations(app,{pool,access:access('automations','automationEmail'),adminWrite:permissionWrite('automations'),permissionWrite});
+registerMembershipIntake(app,{pool,key:SESSION_KEY,ensureDatabase,throttle,session,requireMember,requireAdmin:requirePermission('members'),
+ adminWrite:permissionWrite('members'),recordActivity,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
 app.get(['/roles','/roles/'],(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile('roles.html',{root:publicRoot});});
 app.get(portalPagePath,(req,res)=>{res.setHeader('Cache-Control','no-cache');res.sendFile('index.html',{root:publicRoot});});

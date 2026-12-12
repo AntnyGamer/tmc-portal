@@ -8,10 +8,16 @@ Approval creates a portal account and sends a 24-hour activation code; the membe
 
 - `TMC_PORTAL_APPLICATIONS_ENABLED=true` enables the production application. A disabled or unavailable portal returns HTTP 503.
 - `TMC_APPLICATION_TURNSTILE_SITE_KEY` and `TMC_APPLICATION_TURNSTILE_SECRET` configure the public-domain Turnstile widget; the secret remains server-side.
-- `WIX_CONTACT_SYNC_API_KEY` manages contacts and submits the backend-only Wix form **Member Submission** for an explicit newsletter opt-in. The form uses single confirmation and does not require a separate Wix account or popup. Contact creation and labels are independent of subscription status. Missing contact fields are filled without replacing populated contact information or writing system subscription fields. Terms and decision records remain in the portal. Unchecked boxes leave marketing preferences unchanged.
+- With `TMC_WEBSITE_CONTACTS_MODE=portal`, the portal records consent locally and skips Wix contact and newsletter jobs. Intake works without a Wix key. Switch only after reconciling consent and suppression records.
+- In the default Wix mode, `WIX_CONTACT_SYNC_API_KEY` manages contacts and submits the backend-only Wix form **Member Submission** for an explicit newsletter opt-in. The form uses single confirmation and does not require a separate Wix account or popup. Contact creation and labels are independent of subscription status. Missing contact fields are filled without replacing populated contact information or writing system subscription fields. Terms and decision records remain in the portal. Unchecked boxes leave marketing preferences unchanged.
 - Keep the existing Resend sender, `PUBLIC_BASE_URL` and `SESSION_KEY`. Preview and nonproduction environments cannot send real application deliveries or modify Wix records.
 
 ## Operations
+
+Administrator Diagnostics separates the application email queue from contact delivery. Paused automatic acknowledgments and onboarding messages are excluded. Manual onboarding resends remain monitored.
+
+- Portal mode shows **Newsletter confirmation queue**. When website signup is enabled and configured, it flags unexpired, unsent confirmations that have exhausted retries or waited over ten minutes. Completed requests, active sends, suppressed addresses and existing subscriptions are excluded. An operational queue does not guarantee inbox delivery.
+- Wix mode shows **Wix contact integration**. Configured means the key is present and there are no failed or overdue Wix jobs. The check makes no external request and cannot validate the key.
 
 The application worker delivers verification, acknowledgment, activation, onboarding, contact updates and explicit newsletter opt-ins. Administrators can review applicants awaiting email verification in Membership applications. For approved members, the member roster offers the application email types that are valid for that account, shows whether each was sent, and provides send/resend controls. Resends use a fresh delivery generation; verification and activation links/codes receive a refreshed 24-hour expiry. A five-minute per-message cooldown limits repeat sends, and in-flight automatic retries cannot be manually resent. Review delayed or failed deliveries in administrator Diagnostics. Investigate the current provider state before retrying: do not replay an uncertain newsletter submission or overwrite a newer unsubscribe.
 

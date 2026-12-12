@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('./builtin-automations');
 
 const {createHash,randomUUID}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
@@ -6,20 +7,12 @@ const {withTransaction}=require('../data/transaction');
 const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 
-const schema=`
- ALTER TABLE people ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
- DO $automation_notice$ BEGIN
-  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
-   AND pg_get_constraintdef(oid) ILIKE '%automation%') THEN
-   ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
-   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check
-    CHECK(kind IN ('event','opportunity','resource','integration','automation'));
-  END IF;
- END $automation_notice$;
+const {allowed,requirePermission}=require('./permissions');
+const schema=builtins.schema+`
  CREATE TABLE IF NOT EXISTS website_automation_rule (
   id UUID PRIMARY KEY, name TEXT NOT NULL, event TEXT NOT NULL, action TEXT NOT NULL,
   audience TEXT NOT NULL, content TEXT NOT NULL, delay_minutes INTEGER NOT NULL CHECK(delay_minutes BETWEEN 0 AND 43200),
-  enabled_at TIMESTAMPTZ, changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  enabled_at TIMESTAMPTZ, changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revision INTEGER NOT NULL DEFAULT 1
  );
  CREATE TABLE IF NOT EXISTS website_automation_job (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), rule UUID NOT NULL REFERENCES website_automation_rule(id),
@@ -28,12 +21,10 @@ const schema=`
   run_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), first_attempt TIMESTAMPTZ,
   claim_until TIMESTAMPTZ, claim UUID, attempts INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','complete','skipped','failed','attention')),
-  attempted_address TEXT, finished_at TIMESTAMPTZ, UNIQUE(rule,event_key,recipient)
+  attempted_address TEXT, attempted_payload TEXT, finished_at TIMESTAMPTZ,
+  rule_revision INTEGER NOT NULL DEFAULT 1, UNIQUE(rule,event_key,recipient)
  );
  CREATE INDEX IF NOT EXISTS website_automation_job_due ON website_automation_job(run_at) WHERE state='pending';
- ALTER TABLE website_automation_rule ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS rule_revision INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS attempted_payload TEXT;
 `;
 const events={
  application_submitted:`SELECT id::text AS id,verified_at AS occurred,NULL::bigint AS target FROM membership_applications WHERE verified_at IS NOT NULL`,
@@ -66,21 +57,24 @@ const stopPending=(db,id)=>db.query(`UPDATE website_automation_job
  SET state=CASE WHEN first_attempt IS NULL THEN 'skipped' ELSE 'attention' END,finished_at=NOW()
  WHERE rule=$1 AND state='pending' AND claim_until IS NULL`,[id]);
 
-function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
+function registerAutomations(app,{pool,access,adminWrite,permissionWrite,env=process.env}){
  const path='/api/website-management/automations';
- app.get(path,...access,async(_req,res)=>{
-  const [rules,jobs]=await Promise.all([
+ builtins.registerBuiltins(app,{path,access,permissionWrite,publicPortalOrigin});
+ app.get(path,...access,async(req,res)=>{
+  if(!allowed(req.user,'automations'))return res.json({builtin:await builtins.listBuiltins(pool),rules:[],jobs:[],events:{}});
+  const [builtin,rules,jobs]=await Promise.all([
+   builtins.listBuiltins(pool),
    pool.query('SELECT * FROM website_automation_rule ORDER BY changed_at DESC LIMIT 40'),
    pool.query(`SELECT name,event,action,state,run_at,finished_at,attempts FROM website_automation_job
     ORDER BY created_at DESC LIMIT 75`)
   ]);
-  res.json({rules:rules.rows,jobs:jobs.rows,events:labels,emailAvailable:emailAllowed(env),runner:productionMain(env)});
+  res.json({builtin,rules:rules.rows,jobs:jobs.rows,events:labels,emailAvailable:emailAllowed(env),runner:productionMain(env)});
  });
- app.post(path,...access,async(req,res)=>{
+ app.post(path,...access,requirePermission('automations'),async(req,res)=>{
   const input=req.body??{};
   const id=input.id;
   if(id!==undefined&&!validId.test(id))throw bad('Choose a valid automation.');
-  const result=await adminWrite(req.user,async db=>{
+  const result=await adminWrite(req.user,async(db,actor)=>{
    if(input.enabled===false&&id&&!Object.hasOwn(input,'name')){
     const row=await db.query('UPDATE website_automation_rule SET enabled_at=NULL,changed_at=NOW(),revision=revision+1 WHERE id=$1',[id]);
     if(!row.rowCount)throw bad('Automation not found.',404);
@@ -88,6 +82,11 @@ function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
     return {id};
    }
    const {name,event,action,audience,content,delayMinutes}=input;
+   if(!allowed(actor,'automationEmail')){
+    const previous=id&&(await db.query("SELECT name,content FROM website_automation_rule WHERE id=$1 AND action='email' FOR UPDATE",[id])).rows[0];
+    if((action==='email'||previous)&&(!previous||action!=='email'||previous.name!==name||previous.content!==content))
+     throw bad('Email editing permission required.',403);
+   }
    if(!bounded(name,1,100)||!bounded(content,1,1000)||!Object.hasOwn(labels,event)||
       !['portal','email'].includes(action)||!['admins','member'].includes(audience)||
       (audience==='member'&&(!memberEvents.includes(event)||action==='email'))||

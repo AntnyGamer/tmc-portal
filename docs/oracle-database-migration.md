@@ -143,6 +143,45 @@ not included in backups. Database schema changes must be backward-compatible.
 Cloudflare Worker and installed infrastructure-script changes still require
 operator review.
 
+## Node.js runtime upgrades
+
+The exact tested Node.js release is defined in `.node-version`. Both
+verification CI and preview builds read that file. The package engine range
+expresses the supported Node release line and minimum secure version; it
+does not need to change for every patch. All host templates use the stable
+root-managed path `/opt/tmc-node/current/bin`, not a versioned executable
+path. The production deployer checks that the actual runtime matches the
+approved commit's `.node-version` before installing its dependencies.
+
+For the initial migration, install the official Linux ARM64 distribution
+matching `.node-version` side by side with the old runtime. Verify its
+signed SHA-256 manifest and `node --version`. Keep the installation and
+`/opt/tmc-node` root-owned and non-writable by service accounts. Create the
+root-owned `/opt/tmc-node/current` symlink to the verified installation.
+Review and update the installed root-owned `/opt/tmc-deploy/deploy.sh`,
+production `tmc-portal.service` unit and drop-ins (including executable
+and PATH entries), preview controller and service units, and both backup
+service units and their installed scripts under `/opt/tmc-backup` to use the
+stable path. These installed files are not
+automatically replaced when a Git commit deploys. Never install scripts
+from an untrusted PR. Verify units with `systemd-analyze verify` and
+reload systemd.
+
+For future upgrades, change `.node-version` in the repository and install
+the matching verified runtime alongside the previous one. In a controlled
+maintenance window, stop the deployment and preview reconcile timers,
+wait for active deploy/backup jobs to finish, and coordinate service
+restarts. Atomically replace the root-owned symlink (create a new symlink
+in the same directory and rename it over `current` with `mv -T`).
+Confirm the new executable is available to the service accounts, restart
+production and preview services, check both health endpoints, and verify
+database/configuration backups. Verify the running processes use the
+expected executable. Re-enable timers only after checks pass. Roll back
+by restoring the previous symlink and restarting services if checks fail;
+retain the previous runtime and service configuration until recovery is
+verified. On a replacement host, recreate the symlink from the recorded
+release's `.node-version` before restoring services.
+
 Database and configuration archives use distinct private Drive backup tags,
 encrypted to the offline recovery key every three hours, with 15-day retention.
 Configuration backup includes the explicit service and credential allowlist,
@@ -152,7 +191,11 @@ the archived service pointer. Verify a scratch database and service
 configuration before starting production synchronization. Recreate deployment
 keys and database roles on a replacement host.
 
-For a database backup predating release `126df03152fb4006b1ccb71f3d1ae73e8351482c`,
-initialize the restored database with that release before upgrading. Its startup
-applies the older account, event, and membership schema changes. Perform this
-step with external integrations disabled before restoring production credentials.
+For a backup predating the completed schema cleanup, restore into an isolated
+database and initialize it using the migration-capable release
+`75a9f8dcd4a8d98cd6a055c85420050cff9b49b8` before upgrading to the current
+release. For backups predating `126df03152fb4006b1ccb71f3d1ae73e8351482c`,
+initialize with that earlier release first. This preserves the historical
+account, event, membership, and delivery-history upgrades. Keep external
+integrations disabled during recovery and verify the restored schema before
+restoring production credentials.

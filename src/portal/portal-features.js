@@ -1,4 +1,5 @@
 'use strict';
+const {allowed,permissionSql,requirePermission}=require('./permissions');
 
 // The database is authoritative: announcement visibility and acknowledgments
 // are never inferred from client-side controls, Drive links, or the sign-in directory.
@@ -65,8 +66,8 @@ function scopeFrom(request){
  if(scope==='admin'&&request.user?.level!=='admin')throw bad('Administrator access required.',403);
  return scope;
 }
-function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor}){
- const member=[session,requireMember],admin=[...member,requireAdmin];
+function registerPortalFeatures(app,{pool,session,requireMember,safeId,recordActivity,parseTimestampCursor,makeTimestampCursor}){
+ const member=[session,requireMember],admin=[...member,requirePermission('announcements')];
  async function changes(actor,action,subject,detail){
   try{await recordActivity(pool,actor,action,subject,detail);}
   catch(e){console.error('Portal audit write failed:',e.code||e.name);}
@@ -74,7 +75,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
  // Preserve both failure statuses when a previously authorized admin's
  // credentials were revoked between middleware and the database mutation.
  async function throwAnnouncementWriteFailure(user){
-  const allowed=await pool.query('SELECT 1 FROM people WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$2',
+  const allowed=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND ${permissionSql('announcements')} AND is_active=TRUE AND credential_version=$2`,
    [user.personId,user.version]);
   throw bad(allowed.rowCount?'Announcement not found.':'Administrator access required.',allowed.rowCount?404:403);
  }
@@ -98,15 +99,15 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    LEFT JOIN portal_acknowledgments k ON k.kind='announcement' AND k.item_id=a.id::text AND k.person_id=$1
    WHERE a.archived=FALSE AND ($2::boolean OR a.audience='all' OR a.audience=$3::text)
    ORDER BY ${order}a.pinned DESC,a.id DESC LIMIT 100`,
-   [req.user.personId,req.user.level==='admin',req.user.gateType,...(focus?[focus]:[])]);
-  res.json({items:rows,canManage:req.user.level==='admin'});
+   [req.user.personId,req.user.level==='admin'||allowed(req.user,'announcements'),req.user.gateType,...(focus?[focus]:[])]);
+  res.json({items:rows,canManage:allowed(req.user,'announcements')});
  });
  app.post('/api/announcements',...admin,async(req,res)=>{
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`WITH item AS (
    INSERT INTO portal_announcements(title,body,audience,requires_ack,pinned,creator_id,creator_name)
    SELECT $2,$3,$4,$5,$6,id,name FROM people
-   WHERE id=$1 AND is_admin=TRUE AND is_active=TRUE AND credential_version=$7
+   WHERE id=$1 AND ${permissionSql('announcements')} AND is_active=TRUE AND credential_version=$7
    RETURNING id,title,body,audience,requires_ack,pinned,revision,created_at
   ), queued AS (
    INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
@@ -126,7 +127,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   const a=validateAnnouncement(req.body);
   const {rows}=await pool.query(`UPDATE portal_announcements SET title=$2,body=$3,audience=$4,requires_ack=$5,pinned=$6,
    revision=revision+1,updated_at=NOW() WHERE id=$1 AND archived=FALSE
-   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$7 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$8)
+   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$7 AND ${permissionSql('announcements','p')} AND p.is_active=TRUE AND p.credential_version=$8)
    RETURNING id::text,title,body,audience,requires_ack,pinned,revision,updated_at`,
    [id,a.title,a.body,a.audience,a.requires_ack,a.pinned,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
@@ -136,7 +137,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
  app.delete('/api/announcements/:id',...admin,async(req,res)=>{
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`UPDATE portal_announcements SET archived=TRUE,updated_at=NOW() WHERE id=$1 AND archived=FALSE
-   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND p.is_admin=TRUE AND p.is_active=TRUE AND p.credential_version=$3)
+   AND EXISTS(SELECT 1 FROM people p WHERE p.id=$2 AND ${permissionSql('announcements','p')} AND p.is_active=TRUE AND p.credential_version=$3)
    RETURNING title`,[id,req.user.personId,req.user.version]);
   if(!rows.length)await throwAnnouncementWriteFailure(req.user);
   await changes(req.user,'announcement_archived',rows[0].title,'Kept in database for audit');
@@ -196,7 +197,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
   const people=personId===null?[]:rows.map(({title,requires_ack,...person})=>person);
   res.json({title,people,requiresAck});
  });
- registerMemberContent(app,{pool,member,admin,changes});
+ registerMemberContent(app,{pool,member,admin:[...member,requirePermission('content')],changes});
  function activityPage(resourcesOnly=false){
   const actions=resourcesOnly?"action IN ('resource_added','resource_renamed','resource_trashed') AND ":'';
   return async(req,res)=>{
@@ -210,7 +211,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,requireAdmin,saf
    res.json({items:page.map(({cursor_at,...item})=>item),nextCursor:rows.length>30?makeTimestampCursor(page.at(-1)):null});
   };
  }
- app.get('/api/activity',...admin,activityPage());
- app.get('/api/resources/activity',...admin,activityPage(true));
+ app.get('/api/activity',...member,requirePermission('reports'),activityPage());
+ app.get('/api/resources/activity',...member,requirePermission('resources'),activityPage(true));
 }
 module.exports={schema:schema+memberContentSchema,registerPortalFeatures,scopeFrom};

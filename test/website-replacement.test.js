@@ -24,12 +24,12 @@ const env={
 };
 const profiles=`CREATE TABLE people (
  id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,roles TEXT[] DEFAULT '{}',participation_mode TEXT,password_hash TEXT,
- is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ,
- portal_type TEXT DEFAULT 'other',credential_version INTEGER DEFAULT 1
+ is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,extra_permissions TEXT[],email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ,
+ portal_type TEXT DEFAULT 'other',credential_version INTEGER DEFAULT 1,activated_at TIMESTAMPTZ
  );
  CREATE TABLE membership_applications(id UUID PRIMARY KEY,verified_at TIMESTAMPTZ,status TEXT,decided_at TIMESTAMPTZ,person_id BIGINT);
  CREATE TABLE hub_activities(id BIGINT PRIMARY KEY,kind TEXT,published BOOLEAN,audience TEXT,review_status TEXT, archived_at TIMESTAMPTZ,
-  starts_at TIMESTAMPTZ,time_zone TEXT,capacity INTEGER,title TEXT,schedule_revision INTEGER DEFAULT 1,location TEXT,meeting_url TEXT,updated_at TIMESTAMPTZ DEFAULT NOW());
+  starts_at TIMESTAMPTZ,time_zone TEXT,capacity INTEGER,title TEXT,schedule_revision INTEGER DEFAULT 1,location TEXT,meeting_url TEXT,updated_at TIMESTAMPTZ DEFAULT NOW(), registration_enabled BOOLEAN NOT NULL DEFAULT FALSE,registration_required BOOLEAN NOT NULL DEFAULT FALSE,registration_deadline TIMESTAMPTZ);
  CREATE TABLE hub_participation(item_id BIGINT,person_id BIGINT,response TEXT,attended_at TIMESTAMPTZ);
  CREATE TABLE hub_notices(id BIGSERIAL PRIMARY KEY,person_id BIGINT,kind TEXT,target_id TEXT,reason TEXT,UNIQUE(person_id,kind,target_id,reason));
  `;
@@ -44,7 +44,7 @@ async function fixture(t){
 const path='/api/website-management/';
 const access=[(req,res,next)=>{
  if(req.get('x-fixture-role')!=='admin')return res.sendStatus(403);
- req.user={personId:'1'};
+ req.user={personId:'1',level:'admin'};
  next();
 }];
 const campaign={subject:'News from TMC',blocks:[{type:'text',text:'<script>stay text</script>'},{type:'button',text:'Read',url:'https://example.test/article'}],

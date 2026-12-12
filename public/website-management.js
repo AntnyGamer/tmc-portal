@@ -42,12 +42,6 @@ function emptyState(text){
  message.className='portal-empty-state';
  return message;
 }
-function emptyRow(target,text){
- const cell=target.insertRow().insertCell();
- cell.colSpan=target.closest('table').tHead.rows[0].cells.length;
- cell.className='muted';
- cell.textContent=text;
-}
 const jsonRequest=(url,body)=>api(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
 const request=(path,body)=>jsonRequest(base+path,body);
 const editor=(path,body)=>jsonRequest('/api/website/'+path,body);
@@ -213,8 +207,8 @@ async function campaigns(){
 }
 async function recipients(append){
  const generation=++audienceGeneration;
- const filters=JSON.stringify(audience(true));
- const result=await request('campaigns/audience',{audience:audience(true),after:append?audienceAfter:null});
+ const options=audience(true),filters=JSON.stringify(options);
+ const result=await request('campaigns/audience',{audience:options,after:append?audienceAfter:null});
  if(generation!==audienceGeneration||filters!==JSON.stringify(audience(true)))return;
  const list=$('audience-list');
  if(!append)list.replaceChildren();
@@ -244,7 +238,9 @@ function dialog(title,content){
  $('campaign-dialog').showModal();
 }
 async function preview(item){
- const result=await request('campaigns/preview',item);
+ showPreview(await request('campaigns/preview',item));
+}
+function showPreview(result){
  const frame=make('iframe');
  frame.title='Email preview';
  frame.className='website-email-preview';
@@ -324,6 +320,8 @@ function reportTable(title,columns,values,thresholded){
  const scroll=make('div');
  scroll.className='website-table-wrap';
  const table=make('table');
+ table.className='website-record-table';
+ table.setAttribute('role','table');
  table.setAttribute('aria-label',title);
  const head=table.createTHead().insertRow();
  for(const name of columns)head.append(make('th',name));
@@ -459,8 +457,8 @@ async function scanStatus(){
  clearTimeout(scanTimer);
  const generation=++scanGeneration;
  const scan=await editor('link-scan');
- if(generation!==scanGeneration||!authenticated()||!state.admin)return;
- if(scan.running)scanTimer=setTimeout(()=>{if(authenticated()&&state.admin&&!$('seo').hidden)void action('seo-status',scanStatus)();},3000);
+ if(generation!==scanGeneration||!authenticated()||!canDo('website'))return;
+ if(scan.running)scanTimer=setTimeout(()=>{if(authenticated()&&canDo('website')&&!$('seo').hidden)void action('seo-status',scanStatus)();},3000);
  const output=$('scan-output');
  output.replaceChildren(make('h3','Broken link scan'));
  if(scan.running)output.append(make('p','Scan running since '+date(scan.started)+'.'));
@@ -478,19 +476,22 @@ async function scanStatus(){
  ])));
 }
 
-let redirects=null;
+let redirects=null,redirectLimit=200;
 const redirectForm=$('redirect-form');
-function renderRedirects(){
- const query=$('redirect-query').value.trim().toLowerCase(), filter=$('redirect-filter').value;
+function renderRedirects(start=0){
+ const filter=$('redirect-filter').value;
  const list=$('redirect-list');
- list.replaceChildren();
+ if(!start)list.replaceChildren();
  if(!redirects)return;
- const matching=Object.entries({manual:redirects.manual,automatic:redirects.automatic})
-  .flatMap(([type,rows])=>filter&&filter!==type?[]:rows.filter(item=>[item.source,item.destination].some(value=>value.toLowerCase().includes(query)))
-   .map(item=>({type,...item})));
- for(const item of matching.slice(0,200)){
+ const manual=filter==='automatic'?[]:redirects.manual;
+ const automatic=filter==='manual'?[]:redirects.automatic;
+ const total=manual.length+automatic.length;
+ for(let i=start;i<Math.min(total,redirectLimit);i++){
+  const type=i<manual.length?'manual':'automatic';
+  const item=i<manual.length?manual[i]:automatic[i-manual.length];
   const actions=make('div');
-  if(item.type==='manual')actions.append(button('Edit',()=>{
+  actions.className='website-actions';
+  if(type==='manual')actions.append(button('Edit',()=>{
    $('redirect-editor').open=true;
    redirectForm.elements.source.value=item.source;
    redirectForm.elements.source.readOnly=true;
@@ -502,11 +503,22 @@ function renderRedirects(){
    await editor('redirects',{source:item.source,remove:true});
    await loadRedirects();
   })));
-  row(list,[item.source,item.destination||'Unavailable',item.status+' · '+item.type+(item.active===false?' · inactive':''),actions]);
+  row(list,[item.source,item.destination||'Unavailable',item.status+' · '+type+(item.active===false?' · inactive':''),actions]);
  }
- list.closest('.website-table-wrap').hidden=!matching.length;
- $('redirect-empty').hidden=Boolean(matching.length);
- if(matching.length>200)emptyRow(list,'Filter to narrow '+matching.length+' matching redirects.');
+ list.closest('.website-table-wrap').hidden=!total;
+ $('redirect-empty').hidden=Boolean(total);
+ if(total>redirectLimit){
+  const cell=list.insertRow().insertCell();
+  cell.colSpan=4;
+  cell.append(button('Show more redirects',()=>{
+   const index=redirectLimit;
+   redirectLimit+=200;
+   cell.parentElement.remove();
+   renderRedirects(index);
+   const next=list.rows[index];
+   if(next){next.tabIndex=-1;next.focus();}
+  }));
+ }
 }
 function resetRedirect(){
  $('redirect-editor').open=false;
@@ -539,6 +551,101 @@ async function loadRedirects(){
  renderRedirects();
 }
 
+const builtinForm=$('builtin-form');
+let selectedBuiltin=null;
+function closeBuiltin(){
+ builtinForm.hidden=true;
+ selectedBuiltin=null;
+ $('builtin-controls').replaceChildren();
+ $('builtin-status').textContent='';
+}
+function editBuiltin(item){
+ closeBuiltin();
+ selectedBuiltin=item;
+ const controls=$('builtin-controls');
+ $('builtin-title').textContent=item.name;
+ function field(name,title,type,value){
+  const label=make('label',title);
+  const input=make(type==='textarea'?'textarea':'input');
+  input.name=name;
+  if(type==='checkbox'){
+   input.type=type;input.checked=value;label.className='hub-check';label.replaceChildren(input,make('span',title));
+  }else{
+   if(type==='textarea')input.rows=name==='steps'?6:3;
+   else input.type=type;
+   input.value=value;
+   label.append(input);
+  }
+  controls.append(label);
+  return input;
+ }
+ if(canDo('automations')){
+  field('enabled','Enabled','checkbox',item.enabled);
+  if(item.max){
+   const timing=field('timing','Delivery time in '+item.trigger,'number',item.timing);
+   timing.min=1;timing.max=item.max;timing.required=true;
+  }
+ }
+ if(item.email&&canDo('automationEmail')){
+  const labels={subject:'Email subject',heading:'Heading',message:'Message',highlight:'Bold text',status:'Status',next:'Next steps',help:'Help',steps:'Steps (one per line)'};
+  for(const [key,value] of Object.entries(item.email)){
+   const input=field(key,labels[key],['subject','heading'].includes(key)?'text':'textarea',value);
+   input.maxLength=key==='subject'?180:2000;
+   input.required=key!=='message'||['acknowledge','onboarding','inactivity'].includes(item.kind);
+  }
+ }
+ $('builtin-preview').hidden=!item.email;
+ $('builtin-restore').textContent=!item.email||canDo('automations')&&canDo('automationEmail')?'Restore defaults':canDo('automations')?'Restore delivery defaults':'Restore email defaults';
+ builtinForm.hidden=false;
+ $('builtin-title').focus({preventScroll:true});
+ builtinForm.scrollIntoView({block:'start'});
+}
+function builtinValues(item){
+ const fields=builtinForm.elements,values={};
+ if(canDo('automations')){
+  values.enabled=fields.enabled.checked;
+  if(item.max)values.timing=fields.timing.valueAsNumber;
+ }
+ if(item.email&&canDo('automationEmail'))values.email=Object.fromEntries(Object.keys(item.email).map(key=>[key,fields.namedItem(key).value]));
+ return values;
+}
+function builtinAction(mode){
+ return action('builtin-status',async()=>{
+  const item=selectedBuiltin;
+  if(!item||builtinForm.dataset.saving)return;
+  if(mode==='restore'&&!confirm($('builtin-restore').textContent+' for '+item.name+'?'))return;
+  const values=mode==='restore'?{restore:true}:builtinValues(item);
+  builtinForm.dataset.saving='true';
+  try{
+   const result=await request('automations/builtin/'+item.kind,mode==='preview'?{preview:true,email:values.email??item.email}:values);
+   if(selectedBuiltin!==item)return;
+   if(mode==='preview'){showPreview(result);return;}
+   await loadAutomations();
+   $('automation-status').textContent=item.name+(mode==='restore'?' defaults restored.':' saved.');
+   $('builtin-list').querySelector('[data-kind="'+item.kind+'"]')?.focus();
+  }finally{delete builtinForm.dataset.saving;}
+ });
+}
+builtinForm.onsubmit=builtinAction('save');
+$('builtin-preview').onclick=builtinAction('preview');
+$('builtin-restore').onclick=builtinAction('restore');
+$('builtin-cancel').onclick=()=>{
+ const kind=selectedBuiltin?.kind;
+ closeBuiltin();
+ $('builtin-list').querySelector('[data-kind="'+kind+'"]')?.focus();
+};
+function renderBuiltins(items){
+ closeBuiltin();
+ const list=$('builtin-list');
+ list.replaceChildren();
+ for(const item of items){
+  const trigger=item.timing?item.timing+' '+(item.timing===1?item.trigger.replace(/^(day|hour)s/,'$1'):item.trigger):item.trigger;
+  const edit=button('Edit',()=>editBuiltin(item));
+  edit.dataset.kind=item.kind;
+  edit.setAttribute('aria-label','Edit '+item.name);
+  row(list,[item.name,trigger,item.action||'Email',pill(item.enabled?'enabled':'disabled'),canDo('automations')||item.email?edit:'—']);
+ }
+}
 const automationForm=$('automation-form');
 let automationId=null,automationEmail=false;
 function automationInputs(){
@@ -546,7 +653,11 @@ function automationInputs(){
  const member=['application_approved','account_activated','member_inactive'].includes(inputs.event.value)&&inputs.action.value==='portal';
  inputs.audience.options[1].disabled=!member;
  if(!member)inputs.audience.value='admins';
- inputs.enabled.disabled=!automationId||inputs.action.value==='email'&&!automationEmail;
+ const email=inputs.action.value==='email',canEdit=canDo('automationEmail');
+ inputs.action.querySelector('[value="email"]').disabled=!canEdit&&!email;
+ inputs.action.querySelector('[value="portal"]').disabled=!canEdit&&email;
+ inputs.name.readOnly=inputs.content.readOnly=email&&!canEdit;
+ inputs.enabled.disabled=!automationId||email&&!automationEmail;
  if(inputs.enabled.disabled)inputs.enabled.checked=false;
 }
 function editAutomation(item=null){
@@ -563,11 +674,14 @@ function editAutomation(item=null){
 }
 async function loadAutomations(){
  const data=await request('automations');
+ renderBuiltins(data.builtin);
+ $('custom-automations').hidden=!canDo('automations');
+ if(!canDo('automations'))return;
  automationEmail=data.emailAvailable;
  const list=$('automation-rules');
  list.replaceChildren();
  $('automation-status').textContent=data.runner?
-  (data.emailAvailable?'':'Automated emails are unavailable in this configuration.'):
+  (data.emailAvailable?'':'Email delivery for custom rules is unavailable in this configuration.'):
   'Rules can be prepared in preview. Executions are disabled here.';
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
@@ -657,8 +771,7 @@ $('analytics-range').onsubmit=action('analytics-status',analytics);
 $('seo-load').onclick=action('seo-status',seo);
 $('scan-start').onclick=action('seo-status',async()=>{await editor('link-scan',{});await scanStatus();});
 $('redirect-load').onclick=action('redirect-status',loadRedirects);
-$('redirect-query').oninput=renderRedirects;
-$('redirect-filter').onchange=renderRedirects;
+$('redirect-filter').onchange=()=>{redirectLimit=200;renderRedirects();};
 $('redirect-clear').onclick=()=>{resetRedirect();$('redirect-editor').querySelector('summary').focus();};
 redirectForm.onsubmit=action('redirect-status',async()=>{
  const {source,target,status}=Object.fromEntries(new FormData(redirectForm));
@@ -690,24 +803,26 @@ const initializers={
  campaigns:action('campaign-status',campaigns),
  analytics:action('analytics-status',analytics),
  automations:action('automation-status',loadAutomations),
- seo:action('seo-status',async()=>{await seo();await scanStatus();}),
+ seo:action('seo-status',()=>Promise.all([seo(),scanStatus()])),
  redirects:action('redirect-status',loadRedirects)
 };
 const loaded=new Set();
 $('subscribers').addEventListener('toggle',()=>{
- if(!$('subscribers').open||!authenticated()||!state.admin||loaded.has('subscribers'))return;
+ if(!$('subscribers').open||!authenticated()||!canDo('campaigns')||loaded.has('subscribers'))return;
  loaded.add('subscribers');
  void action('subscriber-status',subscribers)();
 });
 let preparedArticle=null;
 const tabs=[...panel.querySelectorAll('[data-website-tab]')];
 function open(hash='',focus=false){
- if(!authenticated()||!state.admin)return;
+ if(!authenticated()||!canOpenWebsite())return;
+ const visible=tab=>tab==='automations'?canDo('automations')||canDo('automationEmail'):canDo(tab==='campaigns'?'campaigns':'website');
  const requested=hash.slice(1);
- const subscriptionLink=requested==='subscribers';
- const section=subscriptionLink?'campaigns':Object.hasOwn(initializers,requested)?requested:'overview';
+ const subscriptionLink=requested==='subscribers'&&canDo('campaigns');
+ const section=subscriptionLink?'campaigns':Object.hasOwn(initializers,requested)&&visible(requested)?requested:Object.keys(initializers).find(visible);
  showPortalPage(panel,'website',section==='overview'?'':'#'+(subscriptionLink?requested:section));
  for(const tab of tabs){
+  tab.hidden=!visible(tab.dataset.websiteTab);
   if(tab.dataset.websiteTab===section)tab.setAttribute('aria-current','page');
   else tab.removeAttribute('aria-current');
  }
@@ -738,7 +853,8 @@ window.addEventListener('beforeunload',event=>{
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
  clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
- loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;deliveryEnabled=false;
+ closeBuiltin();$('builtin-list').replaceChildren();$('custom-automations').hidden=true;
+ loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;redirectLimit=200;deliveryEnabled=false;
  $('subscribers').open=false;
  $('campaign-dialog').close();
  edit();
@@ -751,7 +867,7 @@ window.TMCWebsite={open,clear(){
  $('automation-empty').hidden=true;
  $('automation-rules').closest('.website-table-wrap').hidden=false;
  for(const element of panel.querySelectorAll('[role=status]'))element.textContent='';
- for(const form of [redirectForm,automationForm,$('subscriber-filters')])form.reset();
+ $('subscriber-filters').reset();
  resetRedirect();
  $('automation-history').closest('details').open=false;
  editAutomation();

@@ -1,6 +1,6 @@
 'use strict';
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
-const {renderEmail}=require('./email-template');
+const builtins=require('../portal/builtin-automations');
 const peopleColumns=`
  email_inactivity_enabled BOOLEAN NOT NULL DEFAULT FALSE,
  email_pending_inactivity BOOLEAN NOT NULL DEFAULT FALSE,
@@ -23,15 +23,8 @@ async function recordPortalVisit(pool,personId){
    OR (email_inactivity_enabled AND (portal_last_visit_at IS NULL OR portal_last_visit_at<=NOW()-INTERVAL '1 minute')))`,[personId]);
 }
 async function sendReminderEmail(item,idempotencyKey){
- const message='It has been a while since your last visit to the TMC Portal. Check in whenever you have a chance to see new announcements, upcoming events, and ways to get involved with The Moral Coalition.\n\nYou can also review your assignments, explore available opportunities, and reconnect with other members through the Socials page.';
- const help='If you need help getting involved or accessing the portal, email themoralcoalition@gmail.com. You can turn off these reminders in Settings > Email alerts.';
-   const origin=publicPortalOrigin();
-   const portal=origin+'/';
-   const greeting='Hi '+item.name+',';
-    await sendEmail({to:item.email_address,subject:'A reminder from The Moral Coalition',
-     text:[greeting,message,'Open the TMC Portal: '+portal,help,'-The Moral Coalition'].join('\n\n'),
-     html:renderEmail({title:'A reminder from The Moral Coalition',paragraphs:[greeting,...message.split('\n\n')],action:{label:'Open TMC Portal',url:portal},footer:[help,'-The Moral Coalition']}),
-     idempotencyKey});
+ const message=builtins.email('inactivity',item.content,{origin:publicPortalOrigin(),name:item.name});
+ await sendEmail({to:item.email_address,...message,idempotencyKey});
 }
 let processing=false;
 async function sendInactivityReminders(pool){
@@ -42,7 +35,7 @@ async function sendInactivityReminders(pool){
    const {rows:[item]}=await pool.query(`WITH next AS (
     SELECT id FROM people WHERE is_active AND password_hash IS NOT NULL
      AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW())
-     AND portal_last_visit_at<=NOW()-INTERVAL '7 days' AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes')
+     AND ${builtins.enabled('inactivity')} AND portal_last_visit_at<=NOW()-${builtins.timing('inactivity')}*INTERVAL '1 day' AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes')
      AND (inactivity_reminder_for IS DISTINCT FROM portal_last_visit_at OR
       (inactivity_sent_at IS NULL AND inactivity_attempts<3
        AND inactivity_first_attempt_at>NOW()-INTERVAL '12 hours'
@@ -56,11 +49,11 @@ async function sendInactivityReminders(pool){
    RETURNING p.id::text,p.name,p.email_address,p.portal_last_visit_at::text AS visit`);
    if(!item)break;
    // Recheck preferences, address and activity immediately before delivery.
-   const current=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL
+   const current=await pool.query(`SELECT ${builtins.content('inactivity')} AS content FROM people WHERE id=$1 AND is_active AND ${builtins.enabled('inactivity')} AND password_hash IS NOT NULL
     AND email_inactivity_enabled AND email_address=$2 AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at=$3`,[item.id,item.email_address,item.visit]);
    if(!current.rows.length)continue;
    try{
-    await sendReminderEmail(item,'tmc-inactivity-'+item.id+'-'+tokenHash(item.visit));
+    await sendReminderEmail({...item,content:current.rows[0].content},'tmc-inactivity-'+item.id+'-'+tokenHash(item.visit));
     await pool.query('UPDATE people SET inactivity_sent_at=NOW() WHERE id=$1 AND inactivity_reminder_for=$2',[item.id,item.visit]);
    }catch(error){console.error('Portal inactivity reminder failed:',error.code||error.name||'Error');}
   }

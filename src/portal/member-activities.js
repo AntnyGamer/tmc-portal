@@ -1,4 +1,6 @@
 'use strict';
+const builtins=require('./builtin-automations');
+const {permissionSql}=require('./permissions');
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
  publicCalendarFeed, managerRoles} = require('./member-hub-common');
 const {schema:publicRegistrationSchema}=require('./public-event-registration');
@@ -33,20 +35,15 @@ const schema = `
   recap_description VARCHAR(120) NOT NULL DEFAULT '',
   recap_photo_data TEXT NOT NULL DEFAULT '',
   event_tag TEXT,
+  review_status TEXT NOT NULL DEFAULT 'approved' CHECK(review_status IN ('approved','pending','denied')),
+  registration_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_required BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_deadline TIMESTAMPTZ,
   CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
     OR kind='opportunity'),
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
- DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_activities'::regclass AND conname='hub_activities_check'
-   AND pg_get_constraintdef(oid) ILIKE '%deadline IS NOT NULL%') THEN
-   ALTER TABLE hub_activities DROP CONSTRAINT hub_activities_check;
-   ALTER TABLE hub_activities ADD CONSTRAINT hub_activities_check CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at)) OR kind='opportunity');
-  END IF;
- END $$;
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'approved'
-  CHECK(review_status IN ('approved','pending','denied'));
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -79,20 +76,13 @@ const schema = `
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration')),
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration','automation')),
   target_id VARCHAR(160) NOT NULL,
   reason VARCHAR(80) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   read_at TIMESTAMPTZ,
   UNIQUE(person_id,kind,target_id,reason)
  );
- DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
-   AND pg_get_constraintdef(oid) NOT LIKE '%integration%') THEN
-   ALTER TABLE hub_notices DROP CONSTRAINT hub_notices_kind_check;
-   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
-  END IF;
- END $$;
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
  ${publicRegistrationSchema}
@@ -270,7 +260,7 @@ async function queueEventReminders(db, personId) {
   JOIN people member ON member.id=p.person_id
   WHERE a.kind='event' AND a.archived_at IS NULL AND p.response='going' AND member.is_active
     AND (a.audience='all' OR a.audience=member.portal_type OR member.is_admin)
-    AND a.starts_at BETWEEN NOW() AND NOW()+INTERVAL '24 hours'
+    AND ${builtins.enabled('event')} AND a.starts_at BETWEEN NOW() AND NOW()+${builtins.timing('event')}*INTERVAL '1 hour'
     AND NOT EXISTS (SELECT 1 FROM hub_notices n WHERE n.person_id=p.person_id AND n.kind='event'
       AND n.target_id=a.id::text AND n.reason='reminder-'||a.schedule_revision)
     AND (p.person_id=$1 OR ($1::bigint IS NULL AND EXISTS (
@@ -365,7 +355,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if(reviewStatus==='pending'){
      await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
       SELECT id,'opportunity',$1,'submission_pending' FROM people
-      WHERE is_active AND password_hash IS NOT NULL AND (is_admin OR (portal_type='leadership' AND roles && $2::text[]))
+      WHERE is_active AND password_hash IS NOT NULL AND (${permissionSql('activities')} OR (extra_permissions IS NULL AND portal_type='leadership' AND roles && $2::text[]))
       ON CONFLICT DO NOTHING`,[created.id,managerRoles.opportunities]);
     }
     await recordActivity(db, actor, kind + '_added', values.title,reviewStatus==='pending'?'Submitted for approval':'');

@@ -45,6 +45,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await db.exec(`
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
+  ${require('../src/portal/builtin-automations').schema}
   ${intake.schema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
@@ -309,7 +310,7 @@ test('application review keeps its place when another reviewer clears earlier ap
  assert.equal(last.nextCursor,null);
 });
 
-test('delivery history backfills the latest sent message idempotently',async t=>{
+test('schema initialization preserves existing delivery history idempotently',async t=>{
  const db=new PGlite();
  t.after(()=>db.close());
  await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
@@ -317,15 +318,18 @@ test('delivery history backfills the latest sent message idempotently',async t=>
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
    VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
     '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours')`);
+ const generation=crypto.randomUUID();
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,sent_at)
-  VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',crypto.randomUUID()]);
+  VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',generation]);
+ await db.query(`INSERT INTO membership_delivery_history(application_id,kind,recipient,generation)
+  VALUES($1,'verify','applicant@example.invalid',$2)`,['11111111-1111-4111-8111-111111111111',generation]);
  await db.exec(intake.schema);
  const {rows:[history]}=await db.query("SELECT recipient,sent_at FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111']);
  assert.equal(history.recipient,'applicant@example.invalid');
  assert.ok(history.sent_at);
  await db.exec(intake.schema);
  assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_delivery_history WHERE application_id=$1",['11111111-1111-4111-8111-111111111111'])).rows[0].count,1,
-  'schema initialization does not duplicate the backfilled delivery');
+  'schema initialization does not duplicate the recorded delivery');
 });
 
 test('contact sync adopts the existing Wix ID and changes only membership labels',async()=>{
@@ -403,6 +407,7 @@ test('rejected applicants can reapply with fresh verification while blocked appl
  await db.exec(`
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
+  ${require('../src/portal/builtin-automations').schema}
   ${intake.schema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};

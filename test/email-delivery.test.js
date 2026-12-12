@@ -25,6 +25,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
   else process.env.EMAIL_FROM=priorSender;
  });
  await pg.exec(`
+  ${require('../src/portal/builtin-automations').schema}
   CREATE TABLE people(
    id BIGSERIAL PRIMARY KEY,portal_type TEXT NOT NULL,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
    email_enabled BOOLEAN NOT NULL DEFAULT FALSE,email_address TEXT,email_enabled_at TIMESTAMPTZ,

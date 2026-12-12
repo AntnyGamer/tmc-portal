@@ -1,4 +1,5 @@
 'use strict';
+process.env.TMC_OWNER_PERSON_ID='1';
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='database-integration-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
@@ -143,32 +144,95 @@ test('database initialization, session rotation, admin transactions and archive 
   const roleOwner=await database.query("SELECT person_id FROM person_role_assignments WHERE role='President'");
   assert.equal(String(roleOwner.rows[0].person_id),placeholder.body.id);
   await assert.rejects(database.query("UPDATE people SET roles=ARRAY['President'] WHERE id=1"),error=>error.code==='23505');
-  const demoted=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});assert.equal(demoted.status,200);
-  assert.equal((await request('/api/overview',{cookie:owner.cookie})).status,401);
-  assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,401,'a renewed cookie is revoked by permission changes');
-  let member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
+  const blockedOwner=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});
+  assert.equal(blockedOwner.status,400,'the owner retains access even with a second administrator');
+  const target=placeholder.body.id;
+  const signIn=()=>request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
+  const delegated=await signIn();
+  const editTarget=permissions=>request('/api/people/'+target,{method:'PATCH',cookie:owner.cookie,
+   body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:true,extra_permissions:permissions}});
+  const asDelegate=(path,method='GET',body)=>request(path,{method,body,cookie:delegated.cookie});
+  const automations='/api/website-management/automations';
+  assert.equal((await asDelegate(automations)).status,200,'existing administrators inherit access');
+  assert.equal((await asDelegate('/api/people','POST',{name:'Another admin',roles:[],is_admin:true})).status,403);
+  assert.equal((await asDelegate('/api/people/1','PATCH',{name:'Test Owner',roles:[],is_admin:false,password:'REPLACEMENT'})).status,403);
+  assert.equal((await asDelegate('/api/people/1/active','PATCH',{active:false})).status,403);
+  assert.equal((await asDelegate('/api/people/1','DELETE')).status,403);
+  assert.equal((await editTarget(['unknown'])).status,400);
+  assert.equal((await editTarget(['members','automations'])).status,200);
+  assert.equal((await asDelegate('/api/people/'+target,'PATCH',{name:'Pending Admin',roles:[],is_admin:true,extra_permissions:null})).status,403);
+  assert.equal((await asDelegate('/api/people','POST',{name:'Elevated',roles:['Events Director']})).status,403);
+  assert.equal((await asDelegate(automations+'/builtin/inactivity','POST',{email:{subject:'Not authorized'}})).status,403);
+  for(const path of ['/api/trash','/api/activity','/api/admin/export','/api/website/status','/api/website-management/campaigns','/api/hub/events/locations'])
+   assert.equal((await asDelegate(path)).status,403,path);
+  assert.equal((await editTarget([])).status,200);
+  assert.equal((await asDelegate(automations)).status,403,'revocation applies to the same admin cookie');
+  assert.equal((await asDelegate('/api/settings','PATCH',chosen)).status,200);
+  const demoted=await request('/api/people/'+target,{method:'PATCH',body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:false},cookie:owner.cookie});
+  assert.equal(demoted.status,200);
+  assert.equal((await request('/api/overview',{cookie:delegated.cookie})).status,401);
+  assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,200);
+  await database.query("INSERT INTO tasks(person_id,title,status) VALUES($1,'Keep this task','current')",[target]);
+  let member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,
    chosen,'preferences survive account permission changes');
+  const updatePermissions=extra_permissions=>request('/api/people/'+target,{method:'PATCH',cookie:owner.cookie,
+   body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:false,extra_permissions}});
+  assert.equal((await updatePermissions(['announcements','automationEmail'])).status,200);
+  const post=(path,body)=>request(path,{method:'POST',cookie:member.cookie,body});
+  assert.equal((await post('/api/announcements',{title:'Test',body:'Hello',requires_ack:false,pinned:false})).status,201);
+  assert.equal((await post('/api/tasks',{title:'Denied',person_id:'1',status:'current'})).status,403);
+  assert.equal((await post(automations+'/builtin/onboarding',{enabled:false})).status,403);
+  const path=automations+'/builtin/acknowledge';
+  const email={subject:'Application update',message:'Hello <team>'};
+  const preview=await post(path,{preview:true,email});
+  assert.equal(preview.status,200);
+  assert.match(preview.body.html,/Hello &lt;team&gt;/);
+  const settings=async()=> (await request(automations,{cookie:owner.cookie})).body.builtin.find(item=>item.kind==='acknowledge');
+  const original=await settings();
+  assert.notEqual(original.email.subject,email.subject);
+  assert.equal((await post(path,{email})).status,200);
+  assert.equal((await post(automations+'/builtin/verify',{enabled:false})).status,404);
+  const save=body=>request(path,{method:'POST',cookie:owner.cookie,body});
+  await database.exec(`WITH application AS (INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
+    VALUES(gen_random_uuid(),'application@example.invalid','{}','pending',NOW()) RETURNING id)
+   INSERT INTO membership_delivery(application_id,kind,generation) SELECT id,'acknowledge',gen_random_uuid() FROM application`);
+  const sent=[];
+  const run=()=>require('../src/portal/membership-delivery').processMembershipDelivery(database,{deliver:async message=>sent.push(message)});
+  await save({enabled:false});
+  await run();
+  assert.equal(sent.length,0);
+  await save({enabled:true});
+  await run();
+  assert.equal(sent[0].subject,email.subject);
+  assert.equal(sent[0].html,preview.body.html);
+  await save({enabled:false});
+  await save({restore:true});
+  await run();
+  assert.equal(sent.length,1);
+  assert.deepEqual(await settings(),original);
+  assert.equal((await updatePermissions(null)).status,200);
+  assert.equal((await post(path,{email})).status,403);
   const passwordRoute='/api/account/password',newPassword='INTEGRATION_NEW_PASSWORD';
-  assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OWNER',newPassword}})).status,401);
-  const secondDevice=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});
+  assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OTHER',newPassword}})).status,401);
+  const secondDevice=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
   assert.equal(secondDevice.status,200);
-  for(const body of [{currentPassword:'INTEGRATION_OWNER',newPassword:'short'},{currentPassword:'INTEGRATION_OWNER',newPassword:'INTEGRATION_OWNER'}]){
+  for(const body of [{currentPassword:'INTEGRATION_OTHER',newPassword:'short'},{currentPassword:'INTEGRATION_OTHER',newPassword:'INTEGRATION_OTHER'}]){
    assert.equal((await request(passwordRoute,{method:'POST',body,cookie:member.cookie})).status,400);
   }
   assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword},cookie:member.cookie})).status,403);
-  await database.query("UPDATE people SET email_address='member@example.test',email_enabled=TRUE WHERE id=1");
-  await database.query("INSERT INTO web_push_subscriptions(person_id,endpoint) VALUES(1,'https://push.example.test/one'),($1,'https://push.example.test/two')",[placeholder.body.id]);
-  const changed=await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OWNER',newPassword},cookie:member.cookie});
+  await database.query("UPDATE people SET email_address='member@example.test',email_enabled=TRUE WHERE id=$1",[target]);
+  await database.query("INSERT INTO web_push_subscriptions(person_id,endpoint) VALUES($1,'https://push.example.test/one'),(1,'https://push.example.test/two')",[placeholder.body.id]);
+  const changed=await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OTHER',newPassword},cookie:member.cookie});
   assert.equal(changed.status,200);assert.equal(changed.body.ok,true);assert.equal(changed.cookie,'tmc_session=');
   assert.deepEqual((await database.query('SELECT endpoint FROM web_push_subscriptions ORDER BY endpoint')).rows,[{endpoint:'https://push.example.test/two'}]);
-  assert.deepEqual((await database.query('SELECT email_address,email_enabled FROM people WHERE id=1')).rows,[{email_address:'member@example.test',email_enabled:true}]);
+  assert.deepEqual((await database.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[target])).rows,[{email_address:'member@example.test',email_enabled:true}]);
   for(const cookie of [member.cookie,secondDevice.cookie])assert.equal((await request('/api/overview',{cookie})).status,401);
-  assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}})).status,401);
-  member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:newPassword}});
+  assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}})).status,401);
+  member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:newPassword}});
   assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,chosen);
-  const audit=await database.query("SELECT detail FROM activity_log WHERE actor_id=1 AND action='person_edited' ORDER BY id DESC LIMIT 1");
+  const audit=await database.query("SELECT detail FROM activity_log WHERE actor_id=$1 AND action='person_edited' ORDER BY id DESC LIMIT 1",[target]);
   assert.equal(audit.rows[0].detail,'Personal password changed');
   for(let i=0;i<10;i++)assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword:'ANOTHER_PASSWORD'},cookie:member.cookie})).status,403);
   assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:newPassword,newPassword:'ANOTHER_PASSWORD'},cookie:member.cookie})).status,429);
@@ -176,12 +240,12 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(selfDeactivate.status,200);
   assert.equal(selfDeactivate.body.ok,true);
   assert.equal((await request('/api/overview',{cookie:member.cookie})).status,401);
-  const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=1');
+  const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=$1',[target]);
   assert.equal(disabled.rows[0].is_active,false);
   assert.deepEqual(disabled.rows[0].ui_preferences,chosen);
-  const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});
+  const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
   assert.equal(denied.status,403,'deactivated users cannot sign back in');
-  const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=1');
+  const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=$1',[target]);
   assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');
  }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
 });
