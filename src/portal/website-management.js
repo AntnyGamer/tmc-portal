@@ -77,6 +77,9 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
   const target=new URL('http://127.0.0.1:4174');
   target.pathname=asset&&!req.path.startsWith('/assets/uploads/')?req.path.slice('/assets'.length):'/_manage'+req.path;
   target.search=new URL(req.originalUrl,'http://localhost').search;
+  const disconnect=new AbortController();
+  const onClose=()=>{if(!res.writableFinished)disconnect.abort();};
+  res.once('close',onClose);
   try{
    const headers=authorization(req);
    if(asset&&/^bytes=(?:\d+-\d*|-\d+)$/.test(req.get('range')||''))headers.Range=req.get('range');
@@ -86,7 +89,7 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
     const name=req.get('x-tmc-media-name');
     if(name&&name.length<=600)headers['X-TMC-Media-Name']=name;
    }else if(change)headers['Content-Type']='application/json';
-   const upstream=await forward(target,{headers,method:req.method,redirect:'error',signal:AbortSignal.timeout(upload?60_000:20_000),
+   const upstream=await forward(target,{headers,method:req.method,redirect:'error',signal:AbortSignal.any([disconnect.signal,AbortSignal.timeout(upload?60_000:20_000)]),
     body:upload?req:change?JSON.stringify(req.body):undefined,...(upload?{duplex:'half'}:{})});
    res.status(upstream.status).set('Cache-Control','no-store');
    for(const header of copiedHeaders){
@@ -98,12 +101,22 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
     const styles=await upstream.text();
     return res.send(styles.replaceAll('"/fonts/','"'+base+'/assets/fonts/'));
    }
-   await pipeline(Readable.fromWeb(upstream.body),res);
+   if(!asset&&req.path!=='/export'&&req.path!=='/form-inbox-export'){
+    const content=Buffer.from(await upstream.arrayBuffer());
+    if(!res.destroyed)res.end(content);
+    return;
+   }
+   const stream=Readable.fromWeb(upstream.body);
+   // A late abort can emit after pipeline teardown. Keep an error listener for that lifetime.
+   stream.on('error',()=>{});
+   await pipeline(stream,res);
   }catch(error){
-   if(res.headersSent)return next(error);
+   if(disconnect.signal.aborted||res.destroyed)return;
    console.error('Website editor unavailable:',error.name);
-   res.status(503).json({error:'The website editor is unavailable. Try again in a moment.'});
-  }
+   if(res.headersSent){res.destroy();return;}
+   for(const header of copiedHeaders)res.removeHeader(header);
+   res.status(503).json({error:'The website editor is unavailable. Your changes may still be saved; retry from the editor.'});
+  }finally{res.removeListener('close',onClose);}
  });
 }
 module.exports={registerWebsiteManagement};
