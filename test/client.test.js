@@ -641,6 +641,7 @@ test('administrators can filter people by area and reset the filter on Lock',asy
 
 test('switching a person to Other and back does not silently erase selected leadership roles',async t=>{
  const p=await portal(t);p.activate();
+ Object.assign(p.client.state,{owner:true,permissionLabels:{assignments:'Manage assignments'}});
  p.client.openPerson();
  const president=p.$('personRoles').querySelector('input[value="President"]');
  assert.ok(president);president.checked=true;
@@ -713,6 +714,7 @@ test('Other account labels appear only in Other edit form and survive saving',as
 
 test('person editor keeps common fields visible and groups optional account controls',async t=>{
  const p=await portal(t);p.activate();
+ Object.assign(p.client.state,{owner:true,permissionLabels:{assignments:'Manage assignments'}});
  Object.assign(p.client.state.people[1],{
   portal_type:'other',other_label:'volunteer',participation_mode:'remote',
   has_password:true,is_active:true,roles:[]
@@ -4040,7 +4042,7 @@ test('members and volunteers share a private profile-only layout',async t=>{
   p.$('shortcutTasks').click();
   assert.equal(p.client.state.mineOnly,true);
   assert.doesNotMatch(p.$('leaders').textContent,/Private peer assignment|Overdue peer assignment/);
-  assert.equal(p.$('donationLog').hidden,true);
+  assert.equal(p.$('donationLog').hidden,false);
   p.$('profileEditSettings').click();await turn();
   assert.equal(p.$('settingsDialog').open,true);
  }
@@ -4208,13 +4210,13 @@ test('direct workspace links respect account permissions before requesting restr
  assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.pathname,'/');
  assert.equal(p.requests.some(r=>r.url==='/api/hub/card'),false);
  p.w.history.pushState(null,'','/donations');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
- assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.pathname,'/');
- assert.equal(p.requests.some(r=>r.url.startsWith('/api/donation-sheet')),false);
+ assert.equal(p.$('app').dataset.page,'donations');assert.equal(p.w.location.pathname,'/donations');
+ assert.equal(p.requests.some(r=>r.url.startsWith('/api/donation-sheet')),true);
  p.w.history.pushState(null,'','/account');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
  assert.equal(p.$('app').dataset.page,'account');
 });
 
-test('portal navigation exposes account overview but not donations to ordinary members',async t=>{
+test('portal navigation exposes account overview and donations to ordinary members',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
  },{withHub:true});
@@ -4224,7 +4226,7 @@ test('portal navigation exposes account overview but not donations to ordinary m
  const sidebar=p.w.document.querySelector('.portal-sidebar'),more=p.$('portalMore');
  for(const nav of [sidebar,more]){
   assert.equal(nav.querySelector('[data-page-link="account"]').hidden,false);
-  assert.equal(nav.querySelector('[data-page-link="donations"]').hidden,true);
+  assert.equal(nav.querySelector('[data-page-link="donations"]').hidden,false);
  }
  sidebar.querySelector('[data-page-link="tasks"]').click();
  assert.equal(p.$('app').dataset.page,'tasks');
@@ -5674,7 +5676,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.match(content.textContent,/abcdef123456/);assert.match(content.textContent,/not sent to or stored/);assert.match(content.textContent,/12.00 GiB/);assert.match(content.textContent,/21.5%/);assert.match(content.textContent,/25.0%/);assert.match(content.textContent,/1.23 Mbps/);for(const status of ['Operational','Configured','Unavailable','Not configured'])assert.ok([...content.querySelectorAll('dd')].some(el=>el.textContent===status));
  p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
- assert.equal(more.querySelector('[data-page-link=donations]').hidden,true);
+ assert.equal(more.querySelector('[data-page-link=donations]').hidden,false);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
  assert.deepEqual(desktopGroups.map(links),mobileGroups.map(links),'Role-specific visibility is consistent');
  more.querySelector('[data-page-link=diagnostics]').click();await turn();await turn();assert.match(content.textContent,/abcdef123456/);assert.doesNotMatch(content.textContent,/Owner controls|Database backups|Server resources/);

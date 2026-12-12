@@ -38,7 +38,7 @@ function requestOverSocket(target,{headers,method,signal,body}){
  });
 }
 
-function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, env=process.env, request }){
+function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, previewAccess=requireAdmin, campaignAccess=requireAdmin, env=process.env, request }){
  const key=env.TMC_WEBSITE_EDITOR_KEY||'';
  const preview=isPreview(env);
  const enabled=key.length>=32&&(preview?env.TMC_WEBSITE_EDITOR_SOCKET_PATH===previewSocket:
@@ -46,7 +46,7 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
  const forward=request??(preview?requestOverSocket:fetch);
  const authorization=req=>({'Authorization':'Bearer '+key,'X-TMC-Actor':String(req.user.personId)});
  const access=[session,requireMember,requireAdmin];
- app.get('/website-management/campaign-preview',...access,(_req,res)=>res.set({
+ app.get('/website-management/campaign-preview',session,requireMember,previewAccess,(_req,res)=>res.set({
   'Cache-Control':'no-store','X-Frame-Options':'SAMEORIGIN',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src https://www.themoralcoalition.org; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
  }).type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Email preview</title>'+
@@ -64,7 +64,8 @@ function registerWebsiteManagement(app,{ session, requireMember, requireAdmin, e
    return res.sendStatus(503);
   }
  });
- app.use(base,...access,async(req,res,next)=>{
+ app.use(base,session,requireMember,(req,res,next)=>
+  (req.method==='GET'&&req.path==='/article-campaign'?campaignAccess:requireAdmin)(req,res,next),async(req,res,next)=>{
   if(!enabled)return res.status(503).json({error:'Website Management is unavailable.'});
   const read=req.method==='GET'||req.method==='HEAD', change=req.method==='POST';
   const asset=read&&readAsset.test(req.path);

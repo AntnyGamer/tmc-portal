@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('../portal/builtin-automations');
 const crypto=require('node:crypto');
 const {discardResponseBody,retryAfterSeconds}=require('./provider-response');
 const {renderEmail}=require('./email-template');
@@ -59,7 +60,7 @@ async function sendPendingEmails(pool){
  processing=true;
  try{
   let origin;
-  const taskFooter='Open the portal to review the latest task details and take any necessary action. Manage or disable these emails in your portal account menu.';
+  const {taskFooter}=builtins;
   const announcementFooter='Open the portal to view this announcement and other updates from The Moral Coalition. Change announcement emails in Settings > Email alerts.';
   // Claim rows atomically. Multiple app instances cannot send the same job concurrently.
   for(let i=0;i<20;i++){
@@ -71,6 +72,7 @@ async function sendPendingEmails(pool){
     WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
       AND p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
+      AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})
       AND r.email_sent_at IS NULL AND r.email_attempts<10 AND (r.email_attempts=0 OR n.created_at>NOW()-INTERVAL '23 hours')
       AND (r.email_next_retry_at IS NULL OR r.email_next_retry_at<=NOW())
       AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
@@ -80,6 +82,7 @@ async function sendPendingEmails(pool){
     FROM next WHERE r.notification_id=next.notification_id AND r.person_id=next.person_id
     RETURNING r.notification_id,r.person_id,r.email_claimed_at::text AS claim
    ) SELECT c.notification_id::text AS notification_id,c.person_id::text AS person_id,c.claim,p.email_address,n.task_title,n.kind,
+      CASE WHEN n.kind='reminder' THEN ${builtins.content('deadline')} END AS content,
       CASE WHEN actor.portal_type=p.portal_type OR p.is_admin THEN n.actor_name ELSE 'Administrator' END AS actor_name
    FROM claimed c JOIN people p ON p.id=c.person_id
     JOIN task_notifications n ON n.id=c.notification_id JOIN people actor ON actor.id=n.actor_id`);
@@ -88,8 +91,11 @@ async function sendPendingEmails(pool){
     origin??=publicPortalOrigin();
     const verb=EMAIL_VERBS[item.kind]||'Task update';
     const link=origin+'/#notice-'+item.notification_id;
-    await sendEmail({to:item.email_address,subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${link}\n\n${taskFooter}`,
-     html:renderEmail({title:verb,details:[['Task',item.task_title],['From',item.actor_name]],action:{label:'View task',url:link},footer:[taskFooter]}),
+    const details=[['Task',item.task_title],['From',item.actor_name]];
+    const message=item.kind==='reminder'?builtins.email('deadline',item.content,{details,link}):{
+     subject:`TMC Portal: ${verb}`,text:`${verb}\nTask: ${item.task_title}\nFrom: ${item.actor_name}\n\nOpen your portal: ${link}\n\n${taskFooter}`,
+     html:renderEmail({title:verb,details,action:{label:'View task',url:link},footer:[taskFooter]})};
+    await sendEmail({to:item.email_address,...message,
      idempotencyKey:`tmc-notice-${item.notification_id}-${item.person_id}`});
     await pool.query('UPDATE notification_recipients SET email_sent_at=NOW(),email_claimed_at=NULL WHERE notification_id=$1 AND person_id=$2 AND email_claimed_at=$3::timestamptz',[item.notification_id,item.person_id,item.claim]);
    }catch(error){

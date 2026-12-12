@@ -1,4 +1,5 @@
 'use strict';
+process.env.TMC_OWNER_PERSON_ID='1';
 
 process.env.NODE_ENV = 'test';
 process.env.SESSION_KEY = 'synthetic-member-hub-testing-key';
@@ -197,7 +198,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
    const result=await hub('roster',account);
    assert.equal(result.status,200);
    assert.deepEqual(result.body.items.map(row=>row.name),['Administrator','Communications Organiser','Events Organiser','Member A','Membership Organiser','Volunteer Organiser']);
-   for(const row of result.body.items)assert.deepEqual(Object.keys(row).sort(),account==='admin'?['has_password','id','member_since','name','other_label','participation_mode','portal_type','roles']:['id','member_since','name','other_label','portal_type','roles']);
+   for(const row of result.body.items)assert.deepEqual(Object.keys(row).sort(),account==='admin'?['has_extra_permissions','has_password','id','is_admin','member_since','name','other_label','participation_mode','portal_type','roles']:['has_extra_permissions','id','is_admin','member_since','name','other_label','portal_type','roles']);
    if(account==='admin'){assert.deepEqual(result.body.otherAccounts.map(row=>row.name),['Member B']);assert.equal(result.body.otherAccounts[0].is_active,true);assert.equal(result.body.otherAccounts[0].has_password,true);}
    else assert.equal(result.body.otherAccounts,undefined);
   }

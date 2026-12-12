@@ -11,7 +11,7 @@ async function setup(t){
  await pg.exec(`
  CREATE TABLE people(
   id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,portal_type TEXT NOT NULL,
-  is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT,
+  extra_permissions TEXT[],is_admin BOOLEAN NOT NULL DEFAULT FALSE,password_hash TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,credential_version INTEGER NOT NULL DEFAULT 1,
   email_address TEXT,email_announcements_enabled BOOLEAN NOT NULL DEFAULT FALSE
  );

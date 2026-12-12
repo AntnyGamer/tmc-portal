@@ -1,4 +1,5 @@
 'use strict';
+const {allowed}=require('../portal/permissions');
 const {createWriteStream}=require('node:fs');
 const {mkdtemp,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
@@ -27,7 +28,7 @@ function reapAbandonedUploads({base=tmpdir(),isAlive=processAlive}={}){
 }
 
 function uploadPolicy(user){
- if(user.level==='admin')return {maxBytes:LEADERSHIP_UPLOAD_BYTES,videoOnly:false};
+ if(allowed(user,'resources'))return {maxBytes:LEADERSHIP_UPLOAD_BYTES,videoOnly:false};
  if(user.gateType==='leadership')return {maxBytes:LEADERSHIP_UPLOAD_BYTES,videoOnly:true};
  return user.otherLabel==='volunteer'?null:{maxBytes:MEMBER_UPLOAD_BYTES,videoOnly:true};
 }

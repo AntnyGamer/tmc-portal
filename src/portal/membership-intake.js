@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('./builtin-automations');
 const crypto=require('node:crypto');
 const {schema:NEWSLETTER_CONSENT_SCHEMA,independentContacts,recordApplicationConsent}=require('./newsletter-consent');
 const {productionMain,isPreview}=require('./deployment-env');
@@ -262,7 +263,8 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    [name,item.email,activationDigest(key,id)]);
    personId=person.id;
    await queue(db,id,'activate',0,23*3600);
-   await queue(db,id,'onboarding',3*24*3600,23*3600);
+   const {rows:[{days}]}=await db.query(`SELECT ${builtins.timing('onboarding')} AS days`);
+   await queue(db,id,'onboarding',days*24*3600,23*3600);
    if(!independentContacts())await queue(db,id,'contact');
   }
   if(!approved){

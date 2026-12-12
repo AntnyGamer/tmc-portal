@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('./builtin-automations');
 
 // Completion and delivery happen in the same database statement as the task write.
 const delivery=`
@@ -56,7 +57,7 @@ async function queueDeadlineReminders(database,personId=null){
   ) d
   WHERE ${audience} AND t.status='current' AND t.deleted_at IS NULL
    AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
-   AND d.deadline>NOW() AND d.deadline<=NOW()+INTERVAL '24 hours'
+   AND ${builtins.enabled('deadline')} AND d.deadline>NOW() AND d.deadline<=NOW()+${builtins.timing('deadline')}*INTERVAL '1 hour'
  ), added AS (
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)
   SELECT due.id,due.person_id,due.name,due.title,'reminder',due.deadline::text||':'||due.person_id::text

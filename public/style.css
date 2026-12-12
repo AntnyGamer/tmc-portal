@@ -696,7 +696,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #websiteManagementPanel .website-fields>label{display:grid;gap:7px;min-width:0;align-self:end}
 #websiteManagementPanel .website-fields>label :is(input,select){width:100%;min-width:0;box-sizing:border-box}
 #websiteManagementPanel .website-fields>:is(button,a.small-btn){justify-self:start;align-self:end;display:inline-flex;align-items:center;justify-content:center;width:max-content;max-width:100%;min-height:44px;text-align:center;text-decoration:none;box-sizing:border-box}
-#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:auto minmax(140px,1fr) minmax(110px,180px) auto;gap:10px}
+#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:auto minmax(110px,180px) auto;gap:10px}
 #websiteManagementPanel .website-fields>.icon-control{width:44px}
 #websiteManagementPanel #redirect-export{height:44px;min-height:44px;padding-block:0;align-self:end;white-space:nowrap}
 @media(max-width:640px){#websiteManagementPanel .website-redirect-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}

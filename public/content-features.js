@@ -129,7 +129,7 @@
     if(version!==sessionVersion||revision!==f.rulesRevision)return;
     f.rules=r;
     $('rulesStatus').textContent=r.acknowledged?'Acknowledged for current version':'Not yet acknowledged';
-    $('rulesReview').classList.toggle('hidden',!state.admin);
+    $('rulesReview').classList.toggle('hidden',!canDo('content'));
     recalc();
    }catch(error){
     if(version===sessionVersion&&revision===f.rulesRevision)
@@ -158,7 +158,7 @@
   renderDashboard();
   void updateNewResourceCount();
  }
- function announcementSignature(){return JSON.stringify([state.admin,f.items]);}
+ function announcementSignature(){return JSON.stringify([canDo('announcements'),f.items]);}
  function renderAnnouncements(force=false){
   const signature=announcementSignature();
   if(!force&&signature===f.renderedAnnouncements)return;
@@ -174,7 +174,7 @@
    const mark=a.is_read?'':`<button class="${needsAck?'text-btn':'small-btn'}" type="button" data-ann-action="read" data-id="${id}">Mark read</button>`;
    const ack=a.requires_ack?(a.is_acknowledged?'<span class="announcement-pill">Acknowledged</span>':
     `<button class="primary" type="button" data-ann-action="ack" data-id="${id}">Acknowledge</button>`):'';
-   const admin=state.admin?`<button class="inline-button icon-control" type="button" data-ann-action="edit" data-id="${id}" aria-label="Edit announcement" title="Edit announcement">${controlIcon('edit')}</button>
+   const admin=canDo('announcements')?`<button class="inline-button icon-control" type="button" data-ann-action="edit" data-id="${id}" aria-label="Edit announcement" title="Edit announcement">${controlIcon('edit')}</button>
     <button class="inline-button" type="button" data-ann-action="archive" data-id="${id}">Archive</button>
     ${a.requires_ack?`<button class="inline-button" type="button" data-ann-action="report" data-id="${id}">Responses</button>`:''}`:'';
    const badges=[a.pinned?'<span class="announcement-pill">Pinned</span>':'',
@@ -229,12 +229,12 @@
   if(!hash&&f.focusedAnnouncementId){clearAnnouncementFocus();force=true;}
   toggleAccountMenu(false);
   showPortalPage(alertDialog,'announcements',hash);
-  $('announcementsNew').classList.toggle('hidden',!state.admin);
-  $('rulesReview').classList.toggle('hidden',!state.admin);
+  $('announcementsNew').classList.toggle('hidden',!canDo('announcements'));
+  $('rulesReview').classList.toggle('hidden',!canDo('content'));
   refreshAnnouncementList(force);refreshRules();
  }
  async function openReport(kind,id){
-  if(!authenticated()||!state.admin)return;
+  if(!authenticated()||!canDo(kind==='rules'?'content':'announcements'))return;
   showPortalPage(alertDialog,'announcements');
   $('acknowledgmentsReport').classList.remove('hidden');
   $('acknowledgmentsReportContent').textContent='Loading responses…';
@@ -295,7 +295,7 @@
  window.addEventListener('hashchange',openLinkedAnnouncement);
  $('shortcutUpdates').addEventListener('click',()=>openAnnouncements());
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
- $('announcementsNew').addEventListener('click',()=>{if(state.admin)editAnnouncement(null);});
+ $('announcementsNew').addEventListener('click',()=>{if(canDo('announcements'))editAnnouncement(null);});
  $('announcementCancel').addEventListener('click',resetEditor);
  $('acknowledgmentsClose').addEventListener('click',closeReport);
  function clearAnnouncementFocus(){
@@ -320,9 +320,9 @@
   const id=button.dataset.id,action=button.dataset.annAction,decodedId=decodeURIComponent(id);
   const item=f.items.find(x=>x.id===decodedId);
   if(!item)return;
-  if(action==='edit'){if(state.admin)editAnnouncement(item);return;}
-  if(action==='report'){if(state.admin)openReport('announcement',item.id);return;}
-  if(action==='archive'&&(!state.admin||!window.confirm('Archive this announcement?')))return;
+  if(action==='edit'){if(canDo('announcements'))editAnnouncement(item);return;}
+  if(action==='report'){if(canDo('announcements'))openReport('announcement',item.id);return;}
+  if(action==='archive'&&(!canDo('announcements')||!window.confirm('Archive this announcement?')))return;
   const version=sessionVersion,navigation=portalNavigationRevision;button.disabled=true;
   try{
    if(action==='read'||action==='ack')await confirmAnnouncement(item,action==='ack'?'acknowledge':'read');
@@ -342,7 +342,7 @@
   finally{button.disabled=false;}
  });
  $('announcementsForm').addEventListener('submit',async event=>{
-  event.preventDefault();if(!state.admin||!authenticated())return;
+  event.preventDefault();if(!canDo('announcements')||!authenticated())return;
   const id=$('announcementId').value,button=$('announcementSave');
   if(button.disabled)return;
   const body={title:$('announcementTitle').value,body:$('announcementBody').value,

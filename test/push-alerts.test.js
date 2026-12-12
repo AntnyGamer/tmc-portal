@@ -177,6 +177,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
  const db=await PGlite.create();
  t.after(()=>db.close());
  await db.exec(`
+  ${require('../src/portal/builtin-automations').schema}
   CREATE TABLE people (id bigint PRIMARY KEY, is_active boolean, password_hash text, portal_type text, is_admin boolean);
   CREATE TABLE web_push_subscriptions (id bigint PRIMARY KEY, person_id bigint, endpoint text,
    tasks_enabled boolean DEFAULT false, announcements_enabled boolean DEFAULT false, hub_enabled boolean DEFAULT false,
@@ -186,7 +187,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
   CREATE TABLE task_notifications (id bigint, task_id bigint, kind text);
   CREATE TABLE tasks (id bigint, person_id bigint);
   CREATE TABLE portal_announcements (id bigint, archived boolean, audience text);
-  CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz, kind text DEFAULT 'resource');
+  CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz, kind text DEFAULT 'resource', reason text);
   INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);
   INSERT INTO portal_announcements VALUES (1,false,'other');
  `);

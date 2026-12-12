@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('./builtin-automations');
 
 const {createHash,randomUUID}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
@@ -6,7 +7,8 @@ const {withTransaction}=require('../data/transaction');
 const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 
-const schema=`
+const {allowed,requirePermission}=require('./permissions');
+const schema=builtins.schema+`
  ALTER TABLE people ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
  DO $automation_notice$ BEGIN
   IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
@@ -66,21 +68,24 @@ const stopPending=(db,id)=>db.query(`UPDATE website_automation_job
  SET state=CASE WHEN first_attempt IS NULL THEN 'skipped' ELSE 'attention' END,finished_at=NOW()
  WHERE rule=$1 AND state='pending' AND claim_until IS NULL`,[id]);
 
-function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
+function registerAutomations(app,{pool,access,adminWrite,permissionWrite,env=process.env}){
  const path='/api/website-management/automations';
- app.get(path,...access,async(_req,res)=>{
+ builtins.registerBuiltins(app,{path,access,permissionWrite,publicPortalOrigin});
+ app.get(path,...access,async(req,res)=>{
+  const builtin=await builtins.listBuiltins(pool);
+  if(!allowed(req.user,'automations'))return res.json({builtin,rules:[],jobs:[],events:{}});
   const [rules,jobs]=await Promise.all([
    pool.query('SELECT * FROM website_automation_rule ORDER BY changed_at DESC LIMIT 40'),
    pool.query(`SELECT name,event,action,state,run_at,finished_at,attempts FROM website_automation_job
     ORDER BY created_at DESC LIMIT 75`)
   ]);
-  res.json({rules:rules.rows,jobs:jobs.rows,events:labels,emailAvailable:emailAllowed(env),runner:productionMain(env)});
+  res.json({builtin,rules:rules.rows,jobs:jobs.rows,events:labels,emailAvailable:emailAllowed(env),runner:productionMain(env)});
  });
- app.post(path,...access,async(req,res)=>{
+ app.post(path,...access,requirePermission('automations'),async(req,res)=>{
   const input=req.body??{};
   const id=input.id;
   if(id!==undefined&&!validId.test(id))throw bad('Choose a valid automation.');
-  const result=await adminWrite(req.user,async db=>{
+  const result=await adminWrite(req.user,async(db,actor)=>{
    if(input.enabled===false&&id&&!Object.hasOwn(input,'name')){
     const row=await db.query('UPDATE website_automation_rule SET enabled_at=NULL,changed_at=NOW(),revision=revision+1 WHERE id=$1',[id]);
     if(!row.rowCount)throw bad('Automation not found.',404);
@@ -88,6 +93,10 @@ function registerAutomations(app,{pool,access,adminWrite,env=process.env}){
     return {id};
    }
    const {name,event,action,audience,content,delayMinutes}=input;
+   if(action==='email'&&!allowed(actor,'automationEmail')){
+    const previous=id&&(await db.query("SELECT name,content FROM website_automation_rule WHERE id=$1 AND action='email' FOR UPDATE",[id])).rows[0];
+    if(!previous||previous.name!==name||previous.content!==content)throw bad('Email editing permission required.',403);
+   }
    if(!bounded(name,1,100)||!bounded(content,1,1000)||!Object.hasOwn(labels,event)||
       !['portal','email'].includes(action)||!['admins','member'].includes(audience)||
       (audience==='member'&&(!memberEvents.includes(event)||action==='email'))||

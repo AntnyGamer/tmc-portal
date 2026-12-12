@@ -24,7 +24,7 @@ const env={
 };
 const profiles=`CREATE TABLE people (
  id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,roles TEXT[] DEFAULT '{}',participation_mode TEXT,password_hash TEXT,
- is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ,
+ is_active BOOLEAN DEFAULT TRUE,is_admin BOOLEAN DEFAULT FALSE,extra_permissions TEXT[],email_announcements_enabled BOOLEAN DEFAULT FALSE,portal_activity_at TIMESTAMPTZ,
  portal_type TEXT DEFAULT 'other',credential_version INTEGER DEFAULT 1
  );
  CREATE TABLE membership_applications(id UUID PRIMARY KEY,verified_at TIMESTAMPTZ,status TEXT,decided_at TIMESTAMPTZ,person_id BIGINT);
@@ -44,7 +44,7 @@ async function fixture(t){
 const path='/api/website-management/';
 const access=[(req,res,next)=>{
  if(req.get('x-fixture-role')!=='admin')return res.sendStatus(403);
- req.user={personId:'1'};
+ req.user={personId:'1',level:'admin'};
  next();
 }];
 const campaign={subject:'News from TMC',blocks:[{type:'text',text:'<script>stay text</script>'},{type:'button',text:'Read',url:'https://example.test/article'}],

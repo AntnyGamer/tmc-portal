@@ -1,4 +1,5 @@
 'use strict';
+const builtins=require('./builtin-automations');
 
 const {createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const express=require('express');
@@ -242,15 +243,15 @@ async function eventRegistrationDelivery(db,key,env,send){
     AND (g.claim_until IS NULL OR g.claim_until<=NOW()) AND (g.retry_at IS NULL OR g.retry_at<=NOW()) AND g.attempts<6
     AND ((g.status='pending' AND a.registration_enabled AND g.verification_sent_at IS NULL AND g.expires_at>NOW()
      AND COALESCE(a.registration_deadline,a.starts_at)>NOW())
-    OR (g.status='going' AND (g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours'
-     OR (g.reminded_revision IS DISTINCT FROM a.schedule_revision AND a.starts_at<=NOW()+INTERVAL '22 hours'
+    OR (g.status='going' AND (${builtins.enabled('confirmation')} AND g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours'
+     OR (${builtins.enabled('guest')} AND g.reminded_revision IS DISTINCT FROM a.schedule_revision AND a.starts_at<=NOW()+${builtins.timing('guest')}*INTERVAL '1 hour'
          AND g.confirmed_at<=NOW()-INTERVAL '2 hours'))))
    ORDER BY g.requested_at LIMIT 1 FOR UPDATE OF g SKIP LOCKED
   ), claimed AS (
    UPDATE hub_event_guest g SET claim=$1,claim_until=NOW()+INTERVAL '45 seconds',attempts=attempts+1
    FROM next WHERE g.id=next.id RETURNING g.*
   ) SELECT g.*,a.title,a.starts_at,a.time_zone,a.schedule_revision,a.location,a.meeting_url,
-   (g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours') AS needs_confirmation
+   (${builtins.enabled('confirmation')} AND g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours') AS needs_confirmation
    FROM claimed g JOIN hub_activities a ON a.id=g.item_id`,[claim]);
  if(!item)return;
  const pending=item.status==='pending';
@@ -258,21 +259,23 @@ async function eventRegistrationDelivery(db,key,env,send){
  const kind=pending?'confirm':'cancel';
  const link=publicPortalOrigin()+path+'/'+item.item_id+'/'+kind+'#'+makeToken(key,kind,item.id,item.item_id);
  const event='https://www.themoralcoalition.org/events/'+item.item_id;
- const title=pending?'Confirm your event registration':confirmed?'Your TMC registration is confirmed':'Your TMC event is coming up';
+ const title='Confirm your event registration';
  const details=pending?[]:[['Event',item.title],['Starts',date(item.starts_at,item.time_zone)],...(item.location?[['Location',item.location]]:[])];
  try{
-  const valid=await db.query(`SELECT 1 FROM hub_event_guest g JOIN hub_activities a ON a.id=g.item_id
-   WHERE g.id=$1 AND g.claim=$2 AND g.status=$3 AND a.published AND a.audience='all' AND a.archived_at IS NULL
+  const setting=pending?null:confirmed?'confirmation':'guest';
+  const valid=await db.query(`SELECT config.content FROM hub_event_guest g JOIN hub_activities a ON a.id=g.item_id
+   LEFT JOIN portal_builtin_automation config ON config.kind=$5
+   WHERE g.id=$1 AND g.claim=$2 AND g.status=$3 AND COALESCE(config.enabled,TRUE) AND a.published AND a.audience='all' AND a.archived_at IS NULL
     AND a.schedule_revision=$4 AND a.starts_at>NOW() AND ($3<>'pending' OR (a.registration_enabled AND COALESCE(a.registration_deadline,a.starts_at)>NOW()))`,
-   [item.id,claim,item.status,item.schedule_revision]);
+   [item.id,claim,item.status,item.schedule_revision,setting]);
   if(!valid.rowCount)return;
   const meeting=URL.parse(item.meeting_url??'');
   const join=pending||meeting?.protocol!=='https:'||meeting.username||meeting.password?null:meeting.href;
-  const links=pending?[]:[...(join?[{label:'Join online',url:join}]:[]),{label:'Cancel registration',url:link}];
   const deliveryType=pending?'verify':confirmed?'confirmation':'reminder-'+item.schedule_revision;
-  await send({to:item.email,subject:title,text:[title,...details.map(([,value])=>value),event,...(join?[join]:[]),link].join('\n\n'),
-   html:renderEmail({title,details,action:{label:pending?'Confirm registration':'View event',url:pending?link:event},links}),
-   idempotencyKey:'tmc-event-guest-'+item.id+'-'+deliveryType},env);
+  const message=pending?{subject:title,text:[title,event,link].join('\n\n'),
+   html:renderEmail({title,action:{label:'Confirm registration',url:link}})}:
+   builtins.email(setting,valid.rows[0].content,{details,event,join,link});
+  await send({to:item.email,...message,idempotencyKey:'tmc-event-guest-'+item.id+'-'+deliveryType},env);
   await db.query(`UPDATE hub_event_guest SET verification_sent_at=CASE WHEN $3 THEN NOW() ELSE verification_sent_at END,
    confirmation_sent_at=CASE WHEN $5 THEN NOW() ELSE confirmation_sent_at END,
    reminded_revision=CASE WHEN $3 OR $5 THEN reminded_revision ELSE $4 END,attempts=0,claim=NULL,claim_until=NULL WHERE id=$1 AND claim=$2`,

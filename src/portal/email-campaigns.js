@@ -1,4 +1,5 @@
 'use strict';
+const {permissionSql}=require('./permissions');
 
 const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
@@ -289,7 +290,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   const {subject,blocks}=campaignContent(req.body);
   const key=req.body.key;
   if(!UUID.test(key??''))throw bad('Invalid test request.');
-  const {rows:[person]}=await pool.query('SELECT email_address FROM people WHERE id=$1 AND is_active AND is_admin',[req.user.personId]);
+  const {rows:[person]}=await pool.query(`SELECT email_address FROM people WHERE id=$1 AND is_active AND ${permissionSql('campaigns')} AND credential_version=$2`,[req.user.personId,req.user.version]);
   const to=emailAddress(person?.email_address);
   if(!to)throw bad('Verify your own portal email address before sending a test.');
   await sendEmail({...message({subject:'[Test] '+subject,content:blocks,audience:audience(req.body.audience)},null,env),to,idempotencyKey:'tmc-campaign-test-'+req.user.personId+'-'+key},env);

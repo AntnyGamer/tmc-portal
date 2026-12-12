@@ -1,4 +1,6 @@
 'use strict';
+const builtins=require('./builtin-automations');
+const {permissionSql}=require('./permissions');
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
  publicCalendarFeed, managerRoles} = require('./member-hub-common');
 const {schema:publicRegistrationSchema}=require('./public-event-registration');
@@ -270,7 +272,7 @@ async function queueEventReminders(db, personId) {
   JOIN people member ON member.id=p.person_id
   WHERE a.kind='event' AND a.archived_at IS NULL AND p.response='going' AND member.is_active
     AND (a.audience='all' OR a.audience=member.portal_type OR member.is_admin)
-    AND a.starts_at BETWEEN NOW() AND NOW()+INTERVAL '24 hours'
+    AND ${builtins.enabled('event')} AND a.starts_at BETWEEN NOW() AND NOW()+${builtins.timing('event')}*INTERVAL '1 hour'
     AND NOT EXISTS (SELECT 1 FROM hub_notices n WHERE n.person_id=p.person_id AND n.kind='event'
       AND n.target_id=a.id::text AND n.reason='reminder-'||a.schedule_revision)
     AND (p.person_id=$1 OR ($1::bigint IS NULL AND EXISTS (
@@ -365,7 +367,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if(reviewStatus==='pending'){
      await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
       SELECT id,'opportunity',$1,'submission_pending' FROM people
-      WHERE is_active AND password_hash IS NOT NULL AND (is_admin OR (portal_type='leadership' AND roles && $2::text[]))
+      WHERE is_active AND password_hash IS NOT NULL AND (${permissionSql('activities')} OR (extra_permissions IS NULL AND portal_type='leadership' AND roles && $2::text[]))
       ON CONFLICT DO NOTHING`,[created.id,managerRoles.opportunities]);
     }
     await recordActivity(db, actor, kind + '_added', values.title,reviewStatus==='pending'?'Submitted for approval':'');

@@ -1,4 +1,5 @@
 'use strict';
+const {allowed}=require('./permissions');
 const {schema:activitiesSchema, registerActivities, listActivities, queueEventReminders,pendingEventRecap} = require('./member-activities');
 const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('./member-profile');
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
@@ -45,7 +46,7 @@ function registerMemberHub(app, dependencies) {
     COALESCE(cardinality(h.onboarding_steps),0) AS completed
     FROM people p LEFT JOIN hub_profiles h ON h.person_id=p.id WHERE p.id=$1`,[user.personId,onboardingSteps.length]),
    pendingEventRecap(pool,user),
-   user.level==='admin'&&membershipIntakeSettings().review
+   allowed(user,'members')&&membershipIntakeSettings().review
     ? pool.query("SELECT count(*)::int AS count FROM membership_applications WHERE status='pending'").then(({rows:[row]})=>row.count)
     : null
   ]);

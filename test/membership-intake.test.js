@@ -45,6 +45,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  await db.exec(`
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
+  ${require('../src/portal/builtin-automations').schema}
   ${intake.schema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
@@ -403,6 +404,7 @@ test('rejected applicants can reapply with fresh verification while blocked appl
  await db.exec(`
   CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,
    email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
+  ${require('../src/portal/builtin-automations').schema}
   ${intake.schema}
  `);
  const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};

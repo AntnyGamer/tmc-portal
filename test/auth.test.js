@@ -34,7 +34,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  if(q.startsWith('CREATE TABLE IF NOT EXISTS people'))return {rowCount:0,rows:[]};
  if(q.startsWith('WITH due AS MATERIALIZED'))return {rowCount:0,rows:[]};
  if(['BEGIN','COMMIT','ROLLBACK','SELECT pg_advisory_xact_lock(214,1)'].includes(q))return {rowCount:0,rows:[]};
- if(q==='SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version FROM people WHERE id=$1'){
+ if(q==='SELECT is_admin,is_active,(password_hash IS NOT NULL) AS has_password,credential_version,extra_permissions FROM people WHERE id=$1 FOR SHARE'){
   const p=people.find(x=>x.id===String(params[0]));return {rowCount:p?1:0,rows:p?[{is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash,credential_version:p.credential_version}]:[]};
  }
  if(q==='SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1'){
@@ -95,7 +95,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  }
  if(q.startsWith('INSERT INTO activity_log('))return {rowCount:1,rows:[]};
  if(q.startsWith('WITH event AS ( INSERT INTO task_notifications('))return {rowCount:1,rows:[]};
- if(q.includes('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
+ if(q.includes('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,extra_permissions,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE')){
   const p=people.find(x=>x.id===String(params[0]));
   return {rowCount:p?1:0,rows:p?[{name:p.name,roles:p.roles,is_admin:p.is_admin,is_active:p.is_active!==false,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null,has_password:!!p.password_hash}]:[]};
  }
@@ -136,7 +136,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   if(changed)p.credential_version++;
   return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }
- if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,member_since)')){
+ if(q.includes('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,extra_permissions,member_since)')){
   const [name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode]=params;
   const p={id:String(people.length+1),name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,credential_version:1};people.push(p);return {rows:[{...p,has_password:!!p.password_hash}],rowCount:1};
  }

@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const {sendEmail,publicPortalOrigin,emailAvailable,emailAddress}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
-const socialLinks=require('./social-links');
+const builtins=require('./builtin-automations');
 const {discardResponseBody}=require('../notifications/provider-response');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
@@ -136,14 +136,8 @@ function applicationEmail(item,key,origin){
    return {subject:'Verify your TMC membership application',text:[intro,expiry,link,note].join('\n\n'),
     html:renderEmail({title:'Verify your membership application',paragraphs:[...intro.split('\n\n'),{bold:expiry}],action:{label:'Confirm my email',url:link},footer:[note]})};
   }
-  case 'acknowledge': {
-   const greeting='Thank you for applying to The Moral Coalition!';
-   const status={bold:'Your email is verified',rest:' and your application is ready for leadership review. No further action is needed right now.'};
-   const next='If approved, we’ll email your activation instructions. Please check your inbox and spam folder.';
-   const help='Questions? Contact themoralcoalition@gmail.com.';
-   return {subject:'TMC membership application received',text:[greeting,status.bold+status.rest,next,help].join('\n\n'),
-    html:renderEmail({title:'Application received',paragraphs:[greeting,status,next,help]})};
-  }
+  case 'acknowledge':
+  case 'onboarding': return builtins.email(item.kind,item.content,{origin});
   case 'activate': {
    const code=item.manualCode??activationCode(key,item.id);
    const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
@@ -158,14 +152,6 @@ function applicationEmail(item,key,origin){
     html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
      action:{label:'Activate your account',url:origin+'/'},footer:[{bold:expiry},security,help]})};
   }
-  case 'onboarding': {
-   const paragraphs=['Welcome to The Moral Coalition! We promote Christian values, faith, fidelity and moral renewal.','Here are a few ways to get involved:'];
-   const steps=['Complete your onboarding checklist and review the member rules.','Explore events, volunteer opportunities, member offers and announcements.','Add the portal to your Home Screen for quick access.','Connect with other members on Discord or WhatsApp.'];
-   const links=socialLinks.filter(([name])=>name==='Discord'||name==='WhatsApp').map(([name,url])=>({label:'Join '+name,url}));
-   const link=origin+'/getting-started',help='Need help accessing your account? Contact themoralcoalition@gmail.com.';
-   return {subject:'Getting started with The Moral Coalition',text:[...paragraphs,...steps.map(step=>'• '+step),'Get started: '+link,...links.map(({label,url})=>label+': '+url),help].join('\n\n'),
-    html:renderEmail({title:'Getting started',paragraphs:[paragraphs[0],{bold:paragraphs[1]}],steps,action:{label:'Get started',url:link},links,footer:[help]})};
-  }
  }
 }
 
@@ -178,6 +164,8 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
  for(let i=0;i<15;i++){
   const {rows:[item]}=await pool.query(`WITH next AS (
    SELECT application_id,kind FROM membership_delivery WHERE sent_at IS NULL AND failed_at IS NULL AND run_at<=NOW()
+    AND (kind<>'acknowledge' OR ${builtins.enabled('acknowledge')})
+    AND (kind<>'onboarding' OR admin_resend_at IS NOT NULL OR ${builtins.enabled('onboarding')})
     AND (expires_at IS NULL OR expires_at>NOW()) AND (claimed_until IS NULL OR claimed_until<=NOW())
     AND (CASE WHEN kind IN ('contact','newsletter') THEN $1::boolean ELSE $2::boolean END)
    ORDER BY run_at,application_id,(kind='contact'),kind LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -186,7 +174,8 @@ async function processMembershipDelivery(pool,{key,wixKey,request=fetch,deliver=
    FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind
    RETURNING j.application_id,j.kind,j.generation,j.attempts
   ) SELECT a.id,a.email,a.details,a.status,a.submitted_at,a.verify_expires_at,a.verified_at,a.person_id,a.wix_contact_id,
-    c.kind,c.generation,c.attempts,p.activation_expires_at,p.is_active AS person_active,
+    c.kind,c.generation,c.attempts,(SELECT content FROM portal_builtin_automation WHERE kind=c.kind) AS content,
+    p.activation_expires_at,p.is_active AS person_active,
     p.email_address AS person_email,p.password_hash IS NOT NULL AS activated,p.activation_hash
    FROM claimed c JOIN membership_applications a ON a.id=c.application_id LEFT JOIN people p ON p.id=a.person_id`,
   [Boolean(wixKey),Boolean(deliver)]);
