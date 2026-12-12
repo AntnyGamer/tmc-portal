@@ -278,13 +278,13 @@ async function initializeDatabase(){await pool.query(`
   ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   activation_hash VARCHAR(64),
   activation_expires_at TIMESTAMPTZ,
+  activated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT people_other_label_check CHECK(
    (portal_type='leadership' AND other_label IS NULL) OR
    (portal_type='other' AND (other_label IS NULL OR other_label IN ('member','volunteer')))
   )
  );
- ALTER TABLE people ADD COLUMN IF NOT EXISTS inactivity_manual_attempted_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS people_sign_in_name_idx ON people(portal_type,lower(name),id) WHERE is_active;
  -- Keep each leadership title exclusive to one person, including for direct SQL writes.
  -- A primary key on the individual role prevents concurrent assignments to two people.
@@ -372,7 +372,6 @@ async function initializeDatabase(){await pool.query(`
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
  CREATE INDEX IF NOT EXISTS activity_log_chronological ON activity_log(created_at DESC,id DESC);
- DROP INDEX IF EXISTS activity_log_manual_membership;
  CREATE TABLE IF NOT EXISTS manual_membership_deliveries (
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK(kind IN ('activate','onboarding')),
@@ -386,13 +385,6 @@ async function initializeDatabase(){await pool.query(`
   last_error TEXT,
   PRIMARY KEY(person_id,kind)
  );
- INSERT INTO manual_membership_deliveries(person_id,kind,generation,recipient,sent_at)
- SELECT p.id,CASE l.action WHEN 'manual_membership_activate' THEN 'activate' ELSE 'onboarding' END,
-  gen_random_uuid(),COALESCE(p.email_address,''),MAX(l.created_at)
- FROM activity_log l JOIN people p ON l.detail=p.id::text
- WHERE l.action IN ('manual_membership_activate','manual_membership_onboarding')
- GROUP BY p.id,l.action,p.email_address
- ON CONFLICT(person_id,kind) DO NOTHING;
  CREATE TABLE IF NOT EXISTS notification_recipients (
   notification_id BIGINT NOT NULL REFERENCES task_notifications(id) ON DELETE CASCADE,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,

@@ -152,7 +152,11 @@ the archived service pointer. Verify a scratch database and service
 configuration before starting production synchronization. Recreate deployment
 keys and database roles on a replacement host.
 
-For a database backup predating release `126df03152fb4006b1ccb71f3d1ae73e8351482c`,
-initialize the restored database with that release before upgrading. Its startup
-applies the older account, event, and membership schema changes. Perform this
-step with external integrations disabled before restoring production credentials.
+For a backup predating the completed schema cleanup, restore into an isolated
+database and initialize it using the migration-capable release
+`75a9f8dcd4a8d98cd6a055c85420050cff9b49b8` before upgrading to the current
+release. For backups predating `126df03152fb4006b1ccb71f3d1ae73e8351482c`,
+initialize with that earlier release first. This preserves the historical
+account, event, membership, and delivery-history upgrades. Keep external
+integrations disabled during recovery and verify the restored schema before
+restoring production credentials.

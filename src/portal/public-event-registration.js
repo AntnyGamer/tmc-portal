@@ -10,19 +10,15 @@ const {escapeHtml:e,renderEmail}=require('../notifications/email-template');
 const {csvField}=require('./subscriber-management');
 
 const schema=`
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS registration_enabled BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS registration_required BOOLEAN NOT NULL DEFAULT FALSE;
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS registration_deadline TIMESTAMPTZ;
  CREATE TABLE IF NOT EXISTS hub_event_guest (
   id UUID PRIMARY KEY, item_id BIGINT NOT NULL REFERENCES hub_activities(id) ON DELETE CASCADE,
   email VARCHAR(254) NOT NULL, name VARCHAR(100) NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('pending','going','cancelled','merged')),
   requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '1 hour',
-  confirmed_at TIMESTAMPTZ, attended_at TIMESTAMPTZ, verification_sent_at TIMESTAMPTZ, reminded_revision INTEGER,
+  confirmed_at TIMESTAMPTZ, attended_at TIMESTAMPTZ, verification_sent_at TIMESTAMPTZ, confirmation_sent_at TIMESTAMPTZ, reminded_revision INTEGER,
   claim UUID, claim_until TIMESTAMPTZ, retry_at TIMESTAMPTZ, attempts INTEGER NOT NULL DEFAULT 0,
   UNIQUE(item_id,email)
  );
- ALTER TABLE hub_event_guest ADD COLUMN IF NOT EXISTS confirmation_sent_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS hub_event_guests_active ON hub_event_guest(item_id,status) WHERE status IN ('pending','going');
 `;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;

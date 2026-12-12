@@ -7,19 +7,10 @@ const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 
 const schema=`
- ALTER TABLE people ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
- DO $automation_notice$ BEGIN
-  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
-   AND pg_get_constraintdef(oid) ILIKE '%automation%') THEN
-   ALTER TABLE hub_notices DROP CONSTRAINT IF EXISTS hub_notices_kind_check;
-   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check
-    CHECK(kind IN ('event','opportunity','resource','integration','automation'));
-  END IF;
- END $automation_notice$;
  CREATE TABLE IF NOT EXISTS website_automation_rule (
   id UUID PRIMARY KEY, name TEXT NOT NULL, event TEXT NOT NULL, action TEXT NOT NULL,
   audience TEXT NOT NULL, content TEXT NOT NULL, delay_minutes INTEGER NOT NULL CHECK(delay_minutes BETWEEN 0 AND 43200),
-  enabled_at TIMESTAMPTZ, changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  enabled_at TIMESTAMPTZ, changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revision INTEGER NOT NULL DEFAULT 1
  );
  CREATE TABLE IF NOT EXISTS website_automation_job (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), rule UUID NOT NULL REFERENCES website_automation_rule(id),
@@ -28,12 +19,10 @@ const schema=`
   run_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), first_attempt TIMESTAMPTZ,
   claim_until TIMESTAMPTZ, claim UUID, attempts INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','complete','skipped','failed','attention')),
-  attempted_address TEXT, finished_at TIMESTAMPTZ, UNIQUE(rule,event_key,recipient)
+  attempted_address TEXT, attempted_payload TEXT, finished_at TIMESTAMPTZ,
+  rule_revision INTEGER NOT NULL DEFAULT 1, UNIQUE(rule,event_key,recipient)
  );
  CREATE INDEX IF NOT EXISTS website_automation_job_due ON website_automation_job(run_at) WHERE state='pending';
- ALTER TABLE website_automation_rule ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS rule_revision INTEGER NOT NULL DEFAULT 1;
- ALTER TABLE website_automation_job ADD COLUMN IF NOT EXISTS attempted_payload TEXT;
 `;
 const events={
  application_submitted:`SELECT id::text AS id,verified_at AS occurred,NULL::bigint AS target FROM membership_applications WHERE verified_at IS NOT NULL`,

@@ -33,20 +33,15 @@ const schema = `
   recap_description VARCHAR(120) NOT NULL DEFAULT '',
   recap_photo_data TEXT NOT NULL DEFAULT '',
   event_tag TEXT,
+  review_status TEXT NOT NULL DEFAULT 'approved' CHECK(review_status IN ('approved','pending','denied')),
+  registration_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_required BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_deadline TIMESTAMPTZ,
   CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at))
     OR kind='opportunity'),
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
- DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_activities'::regclass AND conname='hub_activities_check'
-   AND pg_get_constraintdef(oid) ILIKE '%deadline IS NOT NULL%') THEN
-   ALTER TABLE hub_activities DROP CONSTRAINT hub_activities_check;
-   ALTER TABLE hub_activities ADD CONSTRAINT hub_activities_check CHECK ((kind='event' AND starts_at IS NOT NULL AND (ends_at IS NULL OR ends_at>starts_at)) OR kind='opportunity');
-  END IF;
- END $$;
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'approved'
-  CHECK(review_status IN ('approved','pending','denied'));
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -79,20 +74,13 @@ const schema = `
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
   person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration')),
+  kind TEXT NOT NULL CHECK(kind IN ('event','opportunity','resource','integration','automation')),
   target_id VARCHAR(160) NOT NULL,
   reason VARCHAR(80) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   read_at TIMESTAMPTZ,
   UNIQUE(person_id,kind,target_id,reason)
  );
- DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='hub_notices'::regclass AND conname='hub_notices_kind_check'
-   AND pg_get_constraintdef(oid) NOT LIKE '%integration%') THEN
-   ALTER TABLE hub_notices DROP CONSTRAINT hub_notices_kind_check;
-   ALTER TABLE hub_notices ADD CONSTRAINT hub_notices_kind_check CHECK(kind IN ('event','opportunity','resource','integration'));
-  END IF;
- END $$;
  CREATE INDEX IF NOT EXISTS hub_notices_person ON hub_notices(person_id,id DESC);
  CREATE INDEX IF NOT EXISTS hub_notices_unread ON hub_notices(person_id) WHERE read_at IS NULL;
  ${publicRegistrationSchema}
