@@ -145,32 +145,41 @@ operator review.
 
 ## Node.js runtime upgrades
 
-The CI and preview build target Node.js 26.15.0 (LTS, December 9 security
-release). The application and lockfile require the 26.x line starting at
-26.15.0. The checked-in infrastructure templates use the corresponding
-`/opt/tmc-node/node-v26.15.0-linux-arm64/bin` runtime.
+The exact tested Node.js release is defined in `.node-version`. Both
+verification CI and preview builds read that file. The package engine range
+expresses the supported Node release line and minimum secure version; it
+does not need to change for every patch. All host templates use the stable
+root-managed path `/opt/tmc-node/current/bin`, not a versioned executable
+path. The production deployer checks that the actual runtime matches the
+approved commit's `.node-version` before installing its dependencies.
 
-Before merging a runtime upgrade, an operator must install the official
-Linux ARM64 distribution side by side with the currently installed version,
-verify its signed SHA-256 manifest and `node --version`, and confirm the new
-`node` and `npm` are executable by the service accounts. Keep the previous
-runtime and copies of the installed service configuration for rollback.
+For the initial migration, install the official Linux ARM64 distribution
+matching `.node-version` side by side with the old runtime. Verify its
+signed SHA-256 manifest and `node --version`. Keep the installation and
+`/opt/tmc-node` root-owned and non-writable by service accounts. Create the
+root-owned `/opt/tmc-node/current` symlink to the verified installation.
+Review and update the installed root-owned `/opt/tmc-deploy/deploy.sh`,
+production `tmc-portal.service` unit and drop-ins (including executable
+and PATH entries), preview controller and service units, and both backup
+service units to use the stable path. These installed files are not
+automatically replaced when a Git commit deploys. Never install scripts
+from an untrusted PR. Verify units with `systemd-analyze verify` and
+reload systemd.
 
-Review and update the root-owned deployed script at
-`/opt/tmc-deploy/deploy.sh`, the production `tmc-portal.service` unit and
-drop-ins (including any Node executable or PATH entries), the installed
-preview controller and service units, and both backup service units using
-the reviewed repository templates. These installed files are not changed
-automatically by deploying a Git commit. Do not execute infrastructure scripts
-from an untrusted PR. Verify units with `systemd-analyze verify`, reload
-systemd and restart affected services in a controlled maintenance window.
-Check the production and preview health endpoints, confirm a successful
-database and configuration backup, and verify the actual service processes
-are using the new Node executable. Restore the previous configuration and
-runtime if any check fails. Do not remove the old runtime until recovery and
-deployment checks pass.
-
-Release: https://nodejs.org/en/blog/release/v26.15.0/
+For future upgrades, change `.node-version` in the repository and install
+the matching verified runtime alongside the previous one. In a controlled
+maintenance window, stop the deployment and preview reconcile timers,
+wait for active deploy/backup jobs to finish, and coordinate service
+restarts. Atomically replace the root-owned symlink (create a new symlink
+in the same directory and rename it over `current` with `mv -T`).
+Confirm the new executable is available to the service accounts, restart
+production and preview services, check both health endpoints, and verify
+database/configuration backups. Verify the running processes use the
+expected executable. Re-enable timers only after checks pass. Roll back
+by restoring the previous symlink and restarting services if checks fail;
+retain the previous runtime and service configuration until recovery is
+verified. On a replacement host, recreate the symlink from the recorded
+release's `.node-version` before restoring services.
 
 Database and configuration archives use distinct private Drive backup tags,
 encrypted to the offline recovery key every three hours, with 15-day retention.

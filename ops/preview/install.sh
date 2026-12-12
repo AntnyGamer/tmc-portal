@@ -7,7 +7,7 @@ source_dir="${1:-}"
   exit 2
 }
 
-node=/opt/tmc-node/node-v26.15.0-linux-arm64/bin/node
+node=/opt/tmc-node/current/bin/node
 [[ -x "$node" ]] || { echo "Expected production Node runtime was not found." >&2; exit 1; }
 command -v caddy >/dev/null
 command -v systemctl >/dev/null
