@@ -12,7 +12,7 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.3316b646544e.css">
+ <link rel="stylesheet" href="/assets/style.3a692af93fe0.css">
  <script defer src="/assets/app.6bdf2ffb21a8.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=f632f6db018a"></script>
@@ -47,7 +47,7 @@
    </div>
    <div class="login-row">
     <div class="login-field">
-     <label for="signInFullName">Full name</label>
+     <label for="signInFullName">Full name <span class="required-marker" aria-hidden="true">*</span></label>
      <div class="sign-in-name-field">
       <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" aria-describedby="signInNameHelp" required>
       <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
@@ -63,7 +63,7 @@
    <p id="memberError" class="error" role="alert"></p>
    <div class="login-row login-submit-row">
     <div class="login-field">
-     <label for="memberPassword">Personal password</label>
+     <label for="memberPassword">Personal password <span class="required-marker" aria-hidden="true">*</span></label>
      <input id="memberPassword" type="password" autocomplete="current-password" required>
     </div>
     <button class="primary full" type="submit">Sign in</button>
@@ -780,9 +780,11 @@
    </details>
    </fieldset>
    <div id="personEmailControls" class="hidden"><label for="personEmailKind">Send an email</label><div class="hub-roster-email"><select id="personEmailKind"></select><button id="personEmailSend" type="button" class="small-btn" disabled>Send</button></div><p id="personEmailStatus" role="status" class="muted"></p></div>
-   <p id="personVisitStats" class="muted hidden"></p>
    <p id="personError" class="error" role="alert"></p>
-   <div class="form-actions"><button type="submit" class="primary">Save</button></div>
+   <div class="form-actions person-form-actions">
+    <p id="personVisitStats" class="muted hidden"></p>
+    <button type="submit" class="primary">Save</button>
+   </div>
   </form>
  </div></dialog>
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>Deadline, goal, repeat &amp; notes</summary><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
