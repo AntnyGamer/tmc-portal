@@ -2643,7 +2643,7 @@ async function loadPhoneNotifications(){
   else if(needsRepair)pushStatus('Notifications need to be repaired on this device.');
   else if(!status.subscribed)pushStatus('Notifications are off on this device.');
   else if(!enabled)pushStatus(NO_PUSH_CATEGORIES);
-  else if(status.deliveryFailed)pushStatus('A recent push delivery failed. The server will retry automatically.');
+  else if(status.deliveryFailed)pushStatus('A recent push delivery failed. Pending alerts are retried automatically.');
   else pushStatus('Notifications are enabled on this device.');
  }catch(error){if(current())pushStatus(error.message);}
 }

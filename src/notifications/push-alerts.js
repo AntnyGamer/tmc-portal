@@ -24,9 +24,10 @@ const HUB_NOTICES=`FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cur
  AND (kind<>'event' OR reason NOT LIKE 'reminder-%' OR ${builtins.enabled('event')})
  AND (p.is_admin OR kind<>'integration')`;
 // Use the same eligibility rules for delivery and stalled-queue diagnostics.
-const pendingNotices=(age='')=>`((s.tasks_enabled AND EXISTS (SELECT 1 ${TASK_NOTICES}${age?' AND n.created_at'+age:''}))
- OR (s.announcements_enabled AND EXISTS (SELECT 1 ${ANNOUNCEMENT_NOTICES}${age?' AND created_at'+age:''}))
- OR (s.hub_enabled AND EXISTS (SELECT 1 ${HUB_NOTICES}${age?' AND created_at'+age:''})))`;
+const overdueNotice=(column,overdue)=>overdue?` AND ${column}<NOW()-INTERVAL '10 minutes'`:'';
+const pendingNotices=(overdue=false)=>`((s.tasks_enabled AND EXISTS (SELECT 1 ${TASK_NOTICES}${overdueNotice('n.created_at',overdue)}))
+ OR (s.announcements_enabled AND EXISTS (SELECT 1 ${ANNOUNCEMENT_NOTICES}${overdueNotice('created_at',overdue)}))
+ OR (s.hub_enabled AND EXISTS (SELECT 1 ${HUB_NOTICES}${overdueNotice('created_at',overdue)})))`;
 let processing=false;
 let cachedVapid=null;
 
@@ -194,9 +195,9 @@ async function sendDevice(pool,id){
 }
 async function checkPushQueue(pool){
  const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-  WHERE ${ELIGIBLE_DEVICE} AND (s.failure_count>=3 OR (
+  WHERE ${ELIGIBLE_DEVICE} AND ((s.failure_count>=3 AND ${pendingNotices()}) OR (
    COALESCE(s.last_checked_at,s.created_at)<NOW()-INTERVAL '10 minutes'
-   AND ${CLAIMABLE_DEVICE} AND ${pendingNotices("<NOW()-INTERVAL '10 minutes'")})) LIMIT 1`);
+   AND ${CLAIMABLE_DEVICE} AND ${pendingNotices(true)})) LIMIT 1`);
  if(rowCount)throw Error('Push delivery needs attention.');
 }
 module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes,checkPushQueue};

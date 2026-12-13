@@ -603,7 +603,7 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
    const sync=await calendarSyncStatus(pool);
-   if(sync.failed>0)throw Error('Calendar synchronization needs attention.');
+   if(!sync.configured||sync.failed>0||sync.overdue>0)throw Error('Calendar synchronization needs attention.');
    return 'Access verified';
   }],
   ['Membership applications',Boolean(live&&env.TMC_PORTAL_APPLICATIONS_ENABLED==='true'),async()=>{
@@ -637,8 +637,8 @@ const integrationHealth=createIntegrationHealth(()=>{
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
     JOIN people p ON p.id=r.person_id
     WHERE r.email_sent_at IS NULL
-    AND (r.email_attempts=0 AND n.created_at<NOW()-INTERVAL '10 minutes'
-      OR r.email_attempts>=3 AND n.created_at>NOW()-INTERVAL '23 hours')
+    AND ((r.email_attempts=0 OR n.created_at>NOW()-INTERVAL '23 hours')
+      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,n.created_at)<NOW()-INTERVAL '10 minutes'))
     AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
     AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})
     AND p.is_active AND p.password_hash IS NOT NULL AND p.email_enabled AND p.email_address IS NOT NULL
@@ -646,8 +646,8 @@ const integrationHealth=createIntegrationHealth(()=>{
     UNION ALL SELECT 1 FROM portal_announcement_email_recipients r
     JOIN portal_announcements a ON a.id=r.announcement_id JOIN people p ON p.id=r.person_id
     WHERE r.email_sent_at IS NULL
-    AND (r.email_attempts=0 AND a.updated_at<NOW()-INTERVAL '10 minutes'
-      OR r.email_attempts>=3 AND a.created_at>NOW()-INTERVAL '23 hours')
+    AND ((r.email_attempts=0 OR a.created_at>NOW()-INTERVAL '23 hours')
+      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,a.updated_at)<NOW()-INTERVAL '10 minutes'))
     AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
     AND NOT a.archived AND p.is_active AND p.password_hash IS NOT NULL AND p.email_announcements_enabled
     AND p.email_address IS NOT NULL AND a.created_at>=p.email_announcements_enabled_at
