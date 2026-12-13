@@ -167,7 +167,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .activation-prompt p{margin:0;font-size:12px;line-height:1.5;color:#67576e}
 .activation-cta{min-height:42px;padding:9px 12px;border:1px solid #563164;border-radius:7px;background:#563164;color:white;font-weight:700}
 .activation-cta:where(:not(:disabled)):hover{background:#43254e}
-.activation-person{font-size:14px;font-weight:650;color:#51315b}
 .activation-issued{display:flex;flex-direction:column;align-items:flex-start;gap:9px;background:#f7f2fa;border:1px solid #e2d4e9;border-radius:8px;padding:12px;margin:8px 0}
 .activation-issued p{margin:0;line-height:1.5;font-size:12px}
 .activation-issued code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;font-size:12px;color:#442e50}

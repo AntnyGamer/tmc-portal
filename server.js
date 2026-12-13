@@ -696,14 +696,8 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
   AND ($2::text IS NULL OR lower(name)=lower($2))`,[id,name]):{rows:[]};
  const p=rows[0];
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
- if(name){
-  const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
-  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password. If another account has the same name, enter your account number. If this is your first time, use Activate your account.'});
- }else if(!eligible){
-  return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
- }else if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
-  return res.status(401).json({error:'Incorrect personal password. If this is your first time signing in, use Activate your account.'});
- }
+ const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
+ if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password. If another account has the same name, enter your account number. If this is your first time, use Activate your account.'});
  await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 });

@@ -113,7 +113,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
   assert.equal((await request('/api/people/1/active','PATCH',{active:false},admin.cookie)).status,400);
   assert.deepEqual((await request('/api/people-options?entry_type=other')).body.people,[]);
-  assert.equal((await volunteerSignIn()).status,403);
+  assert.equal((await volunteerSignIn()).status,401);
   const overview=await request('/api/overview','GET',undefined,admin.cookie);
   assert.equal(overview.status,200);
   assert.equal(overview.body.people.find(p=>p.id==='2').is_active,false);

@@ -84,7 +84,7 @@ test('Leadership and member sign-in, current schema and server isolation',async 
     assert.equal(options.status,200);assert.equal(options.cookie,undefined);
     assert.deepEqual(options.body.people,[]);
     const password=area==='leadership'?'OTHER_PERSONAL':'PERSONAL_TEST_PASSWORD';
-    assert.equal((await request('/api/member','POST',{entry_type:area,person_id:denied,password})).status,403);
+    assert.equal((await request('/api/member','POST',{entry_type:area,person_id:denied,password})).status,401);
    }
    assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,400);
    assert.equal((await request('/api/overview')).status,401);
