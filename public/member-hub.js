@@ -1350,7 +1350,7 @@
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
-  const host=data.serverMetrics;
+  const host=data.serverMetrics,reservation=data.memoryReservation;
   const gb=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':null;
   const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':null;
   const hostRows=host?[
@@ -1359,6 +1359,8 @@
    ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
    ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
    ['Estimated system RAM used',host.memoryTotalBytes>0&&Number.isFinite(host.memoryAvailableBytes)?percent(100*(1-host.memoryAvailableBytes/host.memoryTotalBytes)):null],
+   ['RAM utilization (min / avg / max, up to 7 days)',host.memorySampleCount>0?[host.memoryMin,host.memoryAverage,host.memoryMax].map(percent).join(' / '):null],
+   ['RAM samples',host.memorySampleCount],
    ['Network receive (last sample)',Number.isFinite(host.network?.receiveMbps)?host.network.receiveMbps+' Mbps':null],
    ['Network send (last sample)',Number.isFinite(host.network?.sendMbps)?host.network.sendMbps+' Mbps':null],
    ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
@@ -1366,16 +1368,22 @@
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
    ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
   ]:[];
-  const backup=data.databaseBackup,reservation=data.memoryReservation;
+  const backup=data.databaseBackup;
   const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'<p class="muted">Access verified means the provider accepted a read-only access check; Reachable confirms service availability only. No queue issues means no delivery problems were detected by the queue check, not that a live message was delivered. Simulated integrations do not contact live providers. Results are cached for up to five minutes.</p>',integrationBadge):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
   const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
-   '<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>'):'';
+   '<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU and RAM history is held in memory and resets when the portal process restarts. RAM readings include artificial reservations and are not Oracle Cloud metrics.</p>'):'';
+  const used=host&&host.memoryTotalBytes-host.memoryAvailableBytes;
+  const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
-   ['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],
-   ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']
+   ['Artificial RAM reservation',reservation.state],
+   ...(reservation.reason?[['Reason',reservation.reason]]:[]),
+   ...(reservation.retryInSeconds>0?[['Cooldown remaining',Math.ceil(reservation.retryInSeconds/60)+' min or less']]:[]),
+   ['Allocated buffers (last report)',gb(reservation.reservedBytes)],['Allocation limit',gb(reservation.maxBytes)],
+   ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],
+   ['Estimated RAM used excluding worker anonymous RAM',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
   const local=diagnosticPanel('This device',device,

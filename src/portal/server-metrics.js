@@ -64,13 +64,13 @@ function createServerMetrics(){
    const now=Date.now(),current=cpuTimes();
    const value=cpuPercent(previous,current);
    previous=current;
-   if(value!==null){
-    lastSample=value;
-    samples.push({at:now,value});
-   }
+   if(value!==null)lastSample=value;
+   const [available,currentNetwork]=await Promise.all([memoryAvailable(),networkBytes()]);
+   const total=os.totalmem();
+   const memory=total>0&&available>=0&&available<=total?100*(1-available/total):null;
+   samples.push({at:now,value,memory});
    samples=samples.filter(item=>item.at>now-WEEK*MINUTE);
    if(samples.length>WEEK)samples.splice(0,samples.length-WEEK);
-   const currentNetwork=await networkBytes();
    network=networkRate(networkPrevious,currentNetwork);
    networkPrevious=currentNetwork;
   }finally{sampling=false;}
@@ -94,13 +94,19 @@ function createServerMetrics(){
    const info=await statfs(os.tmpdir());
    disk={totalBytes:info.blocks*info.bsize,availableBytes:info.bavail*info.bsize};
   }catch{}
-  const now=Date.now(),cutoff=now-WEEK*MINUTE,recent=[];
-  for(const item of samples)if(item.at>cutoff)recent.push(item.value);
+  const now=Date.now(),cutoff=now-WEEK*MINUTE,recent=[],memory=[];
+  for(const item of samples)if(item.at>cutoff){
+   if(item.value!==null)recent.push(item.value);
+   if(item.memory!==null)memory.push(item.memory);
+  }
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
    processRssBytes:process.memoryUsage.rss(),disk,network,
    cpuPercent:lastSample,cpuP95:percentile(recent,0.95),
    cpuSampleCount:recent.length,observedMinutes:Math.min(WEEK,Math.floor((now-started)/MINUTE)),
+   memorySampleCount:memory.length,memoryMin:memory.length?Math.min(...memory):null,
+   memoryAverage:memory.length?memory.reduce((sum,value)=>sum+value,0)/memory.length:null,
+   memoryMax:memory.length?Math.max(...memory):null,
    eventLoopP95Ms:delay&&delay.count?Math.round(delay.percentile(95)/1e5)/10:null,
    uptimeSeconds:Math.floor(process.uptime())
   };
