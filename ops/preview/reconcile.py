@@ -289,19 +289,15 @@ def activate_bundle(manifest, bundle_path):
         probe_preview()
     except Exception:
         try:
-            if app_moved or app_installed:
+            app_changed = app_moved or app_installed
+            if app_changed:
                 service('stop', 'preview-app.service')
                 service('stop', 'preview-db.service')
                 if app_installed and APP.exists():
                     shutil.rmtree(APP)
                 if backup.exists():
                     os.replace(backup, APP)
-                if env_snapshot is None:
-                    ENV_FILE.unlink(missing_ok=True)
-                else:
-                    ENV_FILE.write_bytes(env_snapshot)
-                    os.chmod(ENV_FILE, 0o600)
-            elif env_snapshot != (ENV_FILE.read_bytes() if ENV_FILE.exists() else None):
+            if app_changed or env_snapshot != (ENV_FILE.read_bytes() if ENV_FILE.exists() else None):
                 if env_snapshot is None:
                     ENV_FILE.unlink(missing_ok=True)
                 else:
@@ -357,6 +353,15 @@ def sorted_ready_paths(directory):
     return [path for _, path in paths]
 
 
+def record_failed_job(path):
+    try:
+        manifest = valid_manifest(path)
+        write_status(manifest, 'failed', 'Preview deployment failed; inspect the preview-reconcile service logs.')
+        discard_job(path, manifest)
+    except Exception:
+        pass
+
+
 def process_pending():
     for path in sorted_ready_paths(PENDING):
         try:
@@ -371,12 +376,7 @@ def process_pending():
                 write_status(manifest, status)
                 discard_job(path, manifest)
         except Exception as error:
-            try:
-                manifest = valid_manifest(path)
-                write_status(manifest, 'failed', 'Preview deployment failed; inspect the preview-reconcile service logs.')
-                discard_job(path, manifest)
-            except Exception:
-                pass
+            record_failed_job(path)
             print(f'Pending preview deployment failed: {type(error).__name__}', flush=True)
 
 
@@ -388,12 +388,7 @@ def main():
             process_manifest(path)
         except Exception as error:
             print(f'Preview reconciliation failed for {path.name}: {type(error).__name__}', flush=True)
-            try:
-                manifest = valid_manifest(path)
-                write_status(manifest, 'failed', 'Preview deployment failed; inspect the preview-reconcile service logs.')
-                discard_job(path, manifest)
-            except Exception:
-                pass
+            record_failed_job(path)
     process_pending()
 
 

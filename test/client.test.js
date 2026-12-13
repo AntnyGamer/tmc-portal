@@ -5388,7 +5388,6 @@ test('roster applicant dropdown exposes verification but not acknowledgement ema
  assert.match(content.textContent,/Applicants \(2\)/);
  assert.match(content.textContent,/Waiting Applicant/);
  assert.match(content.textContent,/Verified Applicant/);
- const verifiedRow=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Verified Applicant"]');
  const row=content.querySelector('[data-roster-applicant][data-roster-applicant-name="Waiting Applicant"]');
  const select=row.querySelector('[data-roster-email-kind]');select.value='verify';select.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  row.querySelector('button[data-hub="roster-email"]').click();await turn();await turn();await turn();

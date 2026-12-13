@@ -564,13 +564,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 @media(pointer:coarse){#resourcePreviewDownload{min-height:44px}}
 .hub-referral-qr {display:block;width:192px;max-width:100%;height:auto;background:#fff;border-radius:6px}
 .hub-card-dialog {width:min(530px,calc(100% - 24px))}
-.hub-digital-card {width:100%;max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
+.hub-digital-card {max-width:480px;border-radius:17px;padding:24px;background:#452451;color:#fff;overflow-wrap:anywhere}
 .hub-card-brand {display:flex;align-items:center;gap:12px}
 .hub-card-brand img {border-radius:6px;flex:none}
 .hub-card-brand strong{min-width:0}
 .hub-digital-card h3 {font-size:clamp(22px,4vw,29px);line-height:1.2;margin:20px 0 6px}
 .hub-digital-card p {margin:0 0 18px;color:#f0e4f4}
-.hub-digital-card .hub-card-account-number,.portal-member-summary .portal-member-account {display:inline-block;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:baseline}
+.hub-digital-card .hub-card-account-number,.portal-member-summary .portal-member-account {display:inline-block;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hub-digital-card .hub-card-account-number {line-height:1.4;color:#eadbef}
 .hub-digital-card dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;margin:0 0 16px}
 .hub-digital-card dt {font-size:12px;color:#f0e4f4}
@@ -1033,7 +1033,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #portalNotificationsHost .notifications-footer{padding:16px 20px}
 #portalNotificationsHost .notifications-footer .small-btn{width:auto;align-self:flex-start}
 
-.portal-member-summary{width:100%;max-width:500px;background:linear-gradient(135deg,#42294f,#6a427b);color:white;border-radius:17px;padding:24px 26px;box-shadow:0 8px 22px #42294f18}
+.portal-member-summary{max-width:500px;background:linear-gradient(135deg,#42294f,#6a427b);color:white;border-radius:17px;padding:24px 26px;box-shadow:0 8px 22px #42294f18}
 .portal-member-summary-brand{display:flex;align-items:center;gap:10px;margin-bottom:23px;font-size:12px;font-weight:700;letter-spacing:.045em;text-transform:uppercase}
 .portal-member-summary-brand img{background:transparent;object-fit:contain;flex:none}
 .portal-member-active{margin-left:auto;border:1px solid #ffffff65;background:#ffffff16;border-radius:999px;padding:5px 9px;font-size:10px;letter-spacing:0;text-transform:none}
