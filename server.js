@@ -219,16 +219,41 @@ function throttle(scope){return(req,res,next)=>{
  const accountAction=scope==='password-change'||scope==='deactivate';
  const personId=accountAction?req.user?.personId:safeId(req.body?.person_id);
  if((scope==='member'||scope==='activation'||accountAction)&&personId)keys.push(`${scope}:person:${personId}`);
- if(limitAttempts(scope,keys,res)){req.loginAttempt=keys;next();}
+ if(limitAttempts(scope,keys,res)){
+  req.loginAttempt=keys;
+  if(scope==='member'){
+   req.memberIpBucket=attempts.get(keys[0]);
+   if(personId)recordMemberAttempt(req,personId);
+  }
+  next();
+ }
 };}
+function recordMemberAttempt(req,id){
+ const bucket=req.memberIpBucket;
+ if(!bucket)return;
+ const accounts=bucket.accounts??=new Map();
+ accounts.set(id,(accounts.get(id)||0)+1);
+ req.memberAttemptId=id;
+}
 function throttleTypedAccount(scope,req,res,id){
  if(!id)return true;
  const key=`${scope}:person:${id}`;
+ if(scope==='member')recordMemberAttempt(req,id);
  if(!limitAttempts(scope,[key],res))return false;
  req.loginAttempt.push(key);
  return true;
 }
-function correctLogin(req){for(const key of req.loginAttempt||[])attempts.delete(key);}
+function correctLogin(req){
+ // Successful password authentication resets failures for that account only, not unrelated IP failures.
+ for(const key of req.loginAttempt||[]){
+  if(!key.startsWith('member:ip:')){attempts.delete(key);continue;}
+  const bucket=req.memberIpBucket;
+  if(!bucket||attempts.get(key)!==bucket)continue;
+  bucket.count-=bucket.accounts?.get(req.memberAttemptId)||0;
+  bucket.accounts?.delete(req.memberAttemptId);
+  if(bucket.count<=0)attempts.delete(key);
+ }
+}
 function restrictOrigin(req,res,next){
  if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
   const origin=req.headers.origin;
@@ -1781,16 +1806,17 @@ app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,r
  if(assets.playback)return issueVideoLinks(req,res,scope,source,viewId,assets);
  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
+ const controller=new AbortController();
  const state=requestVideoPreparation(key,String(req.user.personId),
   async()=>{
    if(!videoViews.hasViewers(key))return;
    const storage=await localVideos.reserve(source.size);
    if(!videoViews.hasViewers(key))return;
    await drive.prepareVideoCopy(source,{
-    ...storage,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
+    ...storage,signal:controller.signal,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
    });
-  },()=>videoViews.finishWork(key));
- if(state==='queued')videoViews.startWork(key);
+  },()=>videoViews.finishWork(key),controller.signal);
+ if(state==='queued')videoViews.startWork(key,controller);
  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
   .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
@@ -1987,7 +2013,7 @@ if(require.main===module&&PREVIEW_SOCKET&&process.env.TMC_DEPLOYMENT_PREVIEW!=='
 if(require.main===module)initDb().then(()=>{
  const server=PREVIEW_SOCKET
   ?app.listen(PREVIEW_SOCKET,()=>console.log('TMC Portal listening on a Unix socket'))
-  :app.listen(PORT,'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
+  :app.listen(PORT,process.env.NODE_ENV==='production'?'127.0.0.1':'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
  serverMetrics.start();
  const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;

@@ -1025,7 +1025,7 @@
     const label=guest?({going:'Confirmed',cancelled:'Cancelled',pending:'Awaiting verification'})[item.status]:labels[item.status];
     return '<li class="hub-roster-row"><div class="hub-roster-identity">'+avatarBadge(item.name)+
      '<div class="hub-roster-applicant-copy"><strong>'+esc(item.name)+'</strong><span class="hub-roster-applicant-email">'+
-     (guest?'Guest'+(item.email?' · '+esc(item.email):''):'Member')+'</span></div></div><div class="hub-roster-meta">'+
+     (guest?'Guest'+(item.email?': '+esc(item.email):''):'Member')+'</span></div></div><div class="hub-roster-meta">'+
      '<span class="hub-event-badge">'+esc(label||item.status)+'</span>'+(attendance?'<span class="muted">'+attendance+'</span>':'')+
      (canMark?'<button type="button" class="small-btn" data-attendee="'+esc(person)+'" data-guest="'+guest+'" aria-pressed="'+Boolean(item.attended_at)+
       '" aria-label="Attendance for '+esc(item.name)+'">'+(item.attended_at?'Remove attendance':'Mark attended')+'</button>':'')+'</div></li>';
@@ -1133,7 +1133,7 @@
    `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with The Moral Coalition.</p>`:'';
   return `<div class="portal-member-summary">
    <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
-   <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since '+esc(dateString(p.member_since)):''}</p>
+   <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since: '+esc(dateString(p.member_since)):''}</p>
    ${p.category!=='volunteer'&&p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
    ${p.category!=='volunteer'?'<button type="button" class="small-btn" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">View membership card</button>':''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
@@ -1263,9 +1263,9 @@
      select('campaign_id','Campaign',{'':'Select campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Assign',item.referred_id)):'')+
     (!item.rewarded_at&&item.reward_ready?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     (data.canDisqualify?button('referral-review','Disqualify',item.referred_id,'rejected'):''):'';
-   const label=item.referred_name?item.referred_name+' · Referred by '+item.referrer_name:item.campaign||'Membership referral';
+   const label=item.referred_name?item.referred_name+' · Referred by: '+item.referrer_name:item.campaign||'Membership referral';
    return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='rejected'?'Disqualified':'Approved')} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
-    ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
+    ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than: ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     ${actions?'<div class="hub-tools">'+actions+'</div>':''}</article>`;
   }).join('');
   return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
@@ -1294,7 +1294,7 @@
    const actions=(data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):'')+
     (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
-    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
+    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends: '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${options}${vote}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};

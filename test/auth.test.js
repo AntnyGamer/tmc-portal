@@ -537,6 +537,14 @@ test('admin deactivation clears stale task and announcement opt-in dates',()=>wi
  }finally{Object.assign(p,before);}
 }));
 
+test('a successful sign-in does not erase unrelated failures from the same IP',()=>withServer(async base=>{
+ const ip={'X-Forwarded-For':'198.51.100.198'};
+ for(let i=0;i<9;i++)assert.equal((await login(base,String(9876543100+i),'incorrect',ip)).status,403);
+ assert.equal((await login(base,'1','USER_ONE_PASSWORD',ip)).status,200);
+ assert.equal((await login(base,'9876543190','incorrect',ip)).status,403);
+ assert.equal((await login(base,'9876543191','incorrect',ip)).status,429);
+}));
+
 test('browsing the name lists cannot reset personal-password rate limits',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.42'};
  for(let i=0;i<10;i++)assert.equal((await login(base,'2','incorrect',ip)).status,401);

@@ -44,6 +44,10 @@ test('cell edits preserve the original file, reject stale data and touch only on
  const result=await sheet.update({sheetId:0,address:'A2',value:'Corrected donor',revision:cell.revision});assert.equal(result.ok,true);assert.equal(result.cell.value,'Corrected donor');
  const writes=calls.filter(c=>c.method==='PUT');
  assert.equal(writes.length,1);
+ for(const formula of ['=1+1','  =SUM(B2:B3)','\t=1+1']){
+  await assert.rejects(sheet.update({sheetId:0,address:'A2',value:formula,revision:result.cell.revision}),e=>e.status===400);
+ }
+ assert.equal(calls.filter(c=>c.method==='PUT').length,1);
  assert.deepEqual(writes[0].data.values,[['Corrected donor']]);
  assert.equal(writes[0].params.valueInputOption,'USER_ENTERED');
  const expectedRange="'Donor''s tab'!A2";

@@ -89,6 +89,8 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(!addressMatch||typeof value!=='string'||value.length>5000||
    typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))
    throw failure('Select a cell and enter up to 5,000 characters.',400);
+  // USER_ENTERED preserves number/date parsing but must not execute member-supplied formulas.
+  if(/^\s*=/u.test(value))throw failure('Enter a donation value rather than a spreadsheet formula.',400);
   const {sheet}=await tab(sheetId);
   const [,letters,row]=addressMatch;
   const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);

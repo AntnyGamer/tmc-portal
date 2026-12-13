@@ -167,13 +167,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
+   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail,parents,trashed)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
   validateResourceListing(data);
   const files=[];
   for(const file of data.files){
-   if(reservedName(file?.name))continue;
+   // Do not trust an opaque pagination token or provider listing to enforce the folder boundary.
+   if(file?.trashed||!Array.isArray(file?.parents)||file.parents.length!==1||file.parents[0]!==parent||reservedName(file.name))continue;
    const safe=visibleFile(file);
    if(safe)files.push(safe);
   }
@@ -334,7 +335,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    offset=next;
   }
  }
- async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes}){
+ async function prepareVideoCopy(original,{publish,workspace,maxOutputBytes,signal:viewerSignal}){
   async function currentSource(){
    const source=await checkedMetadata(original.id,',md5Checksum');
    if(!isVideo(source)||source.md5Checksum!==original.md5Checksum||source.parents[0]!==original.parents[0])
@@ -342,8 +343,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    return source;
   }
   const source=await currentSource();
-  await prepareVideo(source,{
-   workspace,maxOutputBytes,
+  await prepareVideo({...source,videoMediaMetadata:original.videoMediaMetadata},{
+   workspace,maxOutputBytes,signal:viewerSignal,
    download:async signal=>{
     const response=await serveVideo(new Request('https://portal.invalid/',{signal}),source.id,'watch',
      {...source,accessToken:await accessToken()});
