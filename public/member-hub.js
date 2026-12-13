@@ -1392,24 +1392,24 @@
    return integrationBadge(status)+(counts?'<div class="muted">'+esc(counts)+'</div>':'');
   };
   const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',integrationRows,
-   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Access verified means the provider passed an access check without changing data. It does not verify every operation. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',formatIntegration):'';
+   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Results are cached for five minutes.</p>',formatIntegration):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
   const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
-   '<p class="muted">Readings are approximate. Network rates exclude loopback. CPU and RAM history resets on portal restart. These RAM readings include reservations and are not Oracle Cloud metrics. Database round-trip includes connection acquisition; pool counts are current.</p>'):'';
+   '<p class="muted">CPU and RAM history resets on restart. RAM includes reservations. These are local readings, not Oracle Cloud metrics.</p>'):'';
   const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
    ['Artificial RAM reservation',reservation.state],
    ...(reservation.reason?[['Reason',reservation.reason]]:[]),
    ...(reservation.retryInSeconds>0?[['Cooldown remaining',Math.ceil(reservation.retryInSeconds/60)+' min or less']]:[]),
    ['Allocated buffers / limit (last report)',ratio(reservation.reservedBytes,reservation.maxBytes,'allocated','limit')],
-   ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],
-   ['Estimated RAM used excluding worker anonymous RAM',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
+   ['Worker resident RAM (anonymous)',gb(reservation.residentBytes)],
+   ['RAM excluding worker anonymous memory (est.)',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
   const local=diagnosticPanel('This device',device,
-   '<p class="muted">Device readings are for troubleshooting and are not sent to or stored by The Moral Coalition. Some may be approximate or unavailable. Notification permission and worker control do not confirm delivery.</p>');
+   '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
  }
@@ -1610,7 +1610,7 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration check recovered: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration check passed: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
    ...announcementNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>b.at-a.at);
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">

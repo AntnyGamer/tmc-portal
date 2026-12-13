@@ -12,7 +12,6 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
    })]);
    const statuses=['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'];
    if(statuses.includes(result?.status))return {status:result.status,detail:result.detail};
-   // A completed probe is not evidence of health unless it reports a recognized status.
    return {status:statuses.includes(result)?result:'Unavailable'};
   }catch{return {status:'Unavailable'};}
   finally{clearTimeout(timer);}

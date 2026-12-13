@@ -11,17 +11,14 @@ delivery by the provider or by a device's operating system.
 
 Integration checks run every five minutes and share the Diagnostics cache.
 Two consecutive unavailable checks, at least four minutes apart, create an
-administrator notification per sustained incident. A successful, explicitly verified check
-resolves the incident, marks its outage notice read, and creates one recovery
-notice for the original recipients who are still active administrators. A
-merely configured or unprobed integration cannot confirm recovery. Clicking
-either notice opens Diagnostics.
-Google integrations report Access verified after a non-mutating provider access
-check; the video worker reports Reachable after a successful health request.
-Delivery checks report No queue issues when no monitored problems are detected,
-without sending test messages or guaranteeing delivery. Simulated and Configured
-are not verified success states. Probes must return an explicit recognized status;
-missing or unexpected results are Unavailable.
+administrator notification per sustained incident. A passing check resolves the
+incident, marks its outage notice read and notifies the original recipients who
+are still active administrators. Clicking either notice opens Diagnostics.
+Google checks report Access verified after checking access without writing data;
+the video worker reports Reachable after its health check. No queue issues means
+no monitored delivery problems were found, not that delivery was verified.
+Configured and Simulated do not confirm recovery. Missing or invalid probe
+results report Unavailable.
 
 The resource preview cache is process-local, with a 96 MiB total retained-byte
 limit, 256 entries, 30-minute expiration and at most two simultaneous cache
