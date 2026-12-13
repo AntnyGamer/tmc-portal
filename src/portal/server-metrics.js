@@ -1,7 +1,8 @@
 'use strict';
 const os=require('node:os');
 const {statfs,readFile}=require('node:fs/promises');
-const {monitorEventLoopDelay}=require('node:perf_hooks');
+const {monitorEventLoopDelay,performance}=require('node:perf_hooks');
+const {swapCounters}=require('./memory-reservation');
 const MINUTE=60_000;
 const WEEK=7*24*60;
 
@@ -22,14 +23,35 @@ function percentile(samples,p){
  const sorted=[...samples].sort((a,b)=>a-b);
  return sorted[Math.ceil(sorted.length*p)-1];
 }
-async function memoryAvailable(){
+async function hostMemory(){
+ let available=os.freemem(),swap=null;
  if(process.platform==='linux'){
   try{
-   const match=/^MemAvailable:\s+(\d+)\s+kB$/m.exec(await readFile('/proc/meminfo','utf8'));
-   if(match)return Number(match[1])*1024;
+   const data=await readFile('/proc/meminfo','utf8');
+   const field=name=>{
+    const value=new RegExp('^'+name+':\\s+(\\d+)\\s+kB$','m').exec(data)?.[1];
+    return value===undefined?null:Number(value)*1024;
+   };
+   const measured=field('MemAvailable'),total=field('SwapTotal'),free=field('SwapFree');
+   if(Number.isSafeInteger(measured)&&measured>=0&&measured<=os.totalmem())available=measured;
+   if(Number.isSafeInteger(total)&&Number.isSafeInteger(free)&&free>=0&&free<=total)swap={totalBytes:total,usedBytes:total-free};
   }catch{}
  }
- return os.freemem();
+ return {available,swap};
+}
+async function readSwapCounters(){
+ if(process.platform!=='linux')return null;
+ try{const counters=swapCounters(await readFile('/proc/vmstat','utf8'));return counters?{...counters,at:Date.now()}:null;}
+ catch{return null;}
+}
+function swapInterval(before,after){
+ if(!before||!after||after.at<=before.at||after.input<before.input||after.output<before.output)return null;
+ return {input:after.input>before.input,output:after.output>before.output,seconds:Math.round((after.at-before.at)/1000),at:after.at};
+}
+function poolCounts(pool){
+ if(!pool)return null;
+ const {totalCount:total,idleCount:idle,waitingCount:waiting}=pool,max=pool.options?.max;
+ return [total,idle,waiting,max].every(Number.isSafeInteger)&&idle>=0&&total>=idle&&waiting>=0&&max>0?{inUse:total-idle,idle,waiting,max}:null;
 }
 async function networkBytes(){
  if(process.platform!=='linux')return null;
@@ -54,8 +76,23 @@ function networkRate(before,after){
  return {receiveMbps:Math.round((after.received-before.received)*8/seconds/1000)/1000,
   sendMbps:Math.round((after.sent-before.sent)*8/seconds/1000)/1000};
 }
-function createServerMetrics(){
- let previous,lastSample=null,samples=[],timer,delay,networkPrevious,network=null,sampling=false;
+function createServerMetrics(pool){
+ let previous,lastSample=null,samples=[],timer,delay,networkPrevious,network=null,swapPrevious,swapRecent=null,sampling=false;
+ let database=null,databasePending=false;
+ async function sampleDatabase(){
+  if(!pool||databasePending)return;
+  const counts=poolCounts(pool);
+  if(counts&&(counts.waiting>0||counts.idle===0&&counts.inUse>=counts.max)){
+   database={status:'Pool busy; check skipped',roundTripMs:null,checkedAt:new Date().toISOString()};return;
+  }
+  databasePending=true;
+  const started=performance.now();
+  try{
+   await pool.query({text:'SELECT 1',query_timeout:2000});
+   database={status:'Measured',roundTripMs:Math.round((performance.now()-started)*10)/10,checkedAt:new Date().toISOString()};
+  }catch{database={status:'Unavailable',roundTripMs:null,checkedAt:new Date().toISOString()};}
+  finally{databasePending=false;}
+ }
  const started=Date.now();
  async function sample(){
   if(sampling)return;
@@ -65,7 +102,10 @@ function createServerMetrics(){
    const value=cpuPercent(previous,current);
    previous=current;
    if(value!==null)lastSample=value;
-   const [available,currentNetwork]=await Promise.all([memoryAvailable(),networkBytes()]);
+   void sampleDatabase();
+   const [{available},currentNetwork,currentSwap]=await Promise.all([hostMemory(),networkBytes(),readSwapCounters()]);
+   swapRecent=swapInterval(swapPrevious,currentSwap);
+   swapPrevious=currentSwap;
    const total=os.totalmem();
    const memory=total>0&&available>=0&&available<=total?100*(1-available/total):null;
    samples.push({at:now,value,memory});
@@ -81,6 +121,8 @@ function createServerMetrics(){
   delay.enable();
   previous=cpuTimes();
   void networkBytes().then(value=>{if(!networkPrevious)networkPrevious=value;});
+  void readSwapCounters().then(value=>{if(!swapPrevious)swapPrevious=value;});
+  void sampleDatabase();
   timer=setInterval(()=>{void sample();},MINUTE);timer.unref();
  }
  function stop(){
@@ -88,7 +130,7 @@ function createServerMetrics(){
   delay?.disable();
  }
  async function snapshot(){
-  const total=os.totalmem(),available=await memoryAvailable();
+  const total=os.totalmem(),{available,swap}=await hostMemory();
   let disk=null;
   try{
    const info=await statfs(os.tmpdir());
@@ -102,6 +144,9 @@ function createServerMetrics(){
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
    processRssBytes:process.memoryUsage.rss(),disk,network,
+   swap:swap?{...swap,recent:swapRecent&&now-swapRecent.at<=2*MINUTE?swapRecent:null}:null,
+   database:{probe:database,pool:poolCounts(pool)},
+   hostUptimeSeconds:Math.floor(os.uptime()),
    cpuPercent:lastSample,cpuP95:percentile(recent,0.95),
    cpuSampleCount:recent.length,observedMinutes:Math.min(WEEK,Math.floor((now-started)/MINUTE)),
    memorySampleCount:memory.length,memoryMin:memory.length?Math.min(...memory):null,

@@ -570,7 +570,7 @@ const releaseInfo=(()=>{
 app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=require('./src/portal/social-links');
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
-const serverMetrics=createServerMetrics();
+const serverMetrics=createServerMetrics(pool);
 const memoryReservation=createMemoryReservation();
 let reservationSync=Promise.resolve();
 function syncMemoryReservation(){
@@ -603,7 +603,8 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
    const sync=await calendarSyncStatus(pool);
-   if(!sync.configured||sync.failed>0||sync.overdue>0)throw Error('Calendar synchronization needs attention.');
+   if(!sync.configured)throw Error('Calendar synchronization configuration unavailable.');
+   if(sync.failed>0||sync.overdue>0)return {status:'Unavailable',detail:{failed:sync.failed,overdue:sync.overdue}};
    return 'Access verified';
   }],
   ['Membership applications',Boolean(live&&env.TMC_PORTAL_APPLICATIONS_ENABLED==='true'),async()=>{
@@ -666,7 +667,12 @@ const integrationHealth=createIntegrationHealth(()=>{
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
-  [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
+  const [integrations,metrics,backup]=await Promise.all([integrationHealth.snapshot(),serverMetrics.snapshot(),backupStatus()]);
+  body.integrationHealth=integrations.data;
+  body.integrationCheckedAt=integrations.checkedAt;
+  body.integrationDetails=integrations.details;
+  body.serverMetrics=metrics;
+  body.databaseBackup=backup;
   if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
  }
  res.json(body);

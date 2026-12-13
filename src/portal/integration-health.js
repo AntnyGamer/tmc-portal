@@ -1,30 +1,41 @@
 'use strict';
 
 function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Date.now}={}){
- let cache,pending;
+ let cache,pending,pendingData;
  async function status(configured,probe){
-  if(!configured)return 'Not configured';
-  if(!probe)return 'Configured';
+  if(!configured)return {status:'Not configured'};
+  if(!probe)return {status:'Configured'};
   let timer;
   try{
    const result=await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
     timer=setTimeout(()=>reject(Error('Integration check timed out')),timeoutMs);
    })]);
-   return ['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'].includes(result)?result:'Operational';
-  }catch{return 'Unavailable';}
+   const statuses=['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'];
+   if(statuses.includes(result?.status))return {status:result.status,detail:result.detail};
+   return {status:statuses.includes(result)?result:'Operational'};
+  }catch{return {status:'Unavailable'};}
   finally{clearTimeout(timer);}
  }
- return function integrationHealth(){
-  if(cache&&cache.expires>now())return cache.data;
+ function batch(){
+  if(cache&&cache.expires>now())return cache;
   if(pending)return pending;
   pending=Promise.all(getChecks().map(async ([name,configured,probe])=>
    [name,await status(configured,probe)])).then(entries=>{
-   const data=Object.fromEntries(entries);
-   cache={data,expires:now()+ttlMs};
-   return data;
-  }).finally(()=>{pending=null;});
+   const checkedAt=now();
+   cache={data:Object.fromEntries(entries.map(([name,result])=>[name,result.status])),
+    details:Object.fromEntries(entries.filter(([,result])=>result.detail!=null).map(([name,result])=>[name,result.detail])),
+    checkedAt,expires:checkedAt+ttlMs};
+   return cache;
+  }).finally(()=>{pending=null;pendingData=null;});
   return pending;
- };
+ }
+ function integrationHealth(){
+  const result=batch();
+  if(result===cache)return result.data;
+  return pendingData??=result.then(value=>value.data);
+ }
+ integrationHealth.snapshot=async()=>{const {data,details,checkedAt}=await batch();return {data,details,checkedAt:new Date(checkedAt).toISOString()};};
+ return integrationHealth;
 }
 
 // Two consecutive unavailable checks are required to avoid transient alerts.

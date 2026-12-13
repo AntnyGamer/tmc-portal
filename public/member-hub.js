@@ -1337,12 +1337,16 @@
  }
  function diagnostics(){
   const n=navigator,ua=n.userAgentData;
+  const notification=typeof window.Notification==='undefined'?'Unsupported':({granted:'Allowed',denied:'Blocked',default:'Not requested'})[window.Notification.permission]||'Unknown';
+  let worker='Unsupported';
+  try{if(n.serviceWorker)worker=n.serviceWorker.controller?'Controlling page':'Not controlling page';}catch{worker='Unavailable';}
   const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
   const device=[
    ['Platform',ua?.platform||n.platform||null],
    ['Browser',ua?.brands?.map(b=>b.brand+' '+b.version).join(', ')||n.userAgent||null],
    ['Viewport',viewport],['Pixel ratio',window.devicePixelRatio||null],
    ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
+   ['Notifications',notification+' \u00b7 Service worker: '+worker],
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
   const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded']];
@@ -1359,25 +1363,41 @@
    const a=gb(value),b=gb(total);
    return a!==null&&b!==null?labeled(a+' / '+b,label):readings(labeled(a,label),labeled(b,totalLabel));
   };
+  const duration=seconds=>{
+   if(!Number.isFinite(seconds)||seconds<0)return null;
+   const minutes=Math.floor(seconds/60),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
+   return [days?days+' d':null,hours?hours+' h':null,minutes%60+' min'].filter(Boolean).join(' ');
+  };
+  const pool=host?.database?.pool,probe=host?.database?.probe,swap=host?.swap;
+  const swapActivity=swap?.recent?readings(swap.recent.input||swap.recent.output?'Activity: '+[swap.recent.input?'in':null,swap.recent.output?'out':null].filter(Boolean).join(' / '):'No activity',Number.isFinite(swap.recent.seconds)?'last '+swap.recent.seconds+' s':null):'Activity not sampled';
   const hostRows=host?[
    ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
    ['CPU 95th percentile (up to 7 days)',readings(percent(host.cpuP95),sampleCount(host.cpuSampleCount))],
    ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
    ['System RAM',readings(ratio(used,host.memoryTotalBytes,'used'),memoryUsed,labeled(gb(host.memoryAvailableBytes),'available'))],
+   ['Swap',swap?readings(ratio(swap.usedBytes,swap.totalBytes,'used'),swapActivity):null],
    ['RAM utilization (min / avg / max, up to 7 days)',readings(host.memorySampleCount>0?[host.memoryMin,host.memoryAverage,host.memoryMax].map(value=>percent(value)??'Not reported').join(' / '):null,sampleCount(host.memorySampleCount))],
    ['Network (last sample)',readings(rate(host.network?.receiveMbps,'receive'),rate(host.network?.sendMbps,'send'))],
    ['Portal process RAM',gb(host.processRssBytes)],
    ['Temporary volume',ratio(host.disk?.availableBytes,host.disk?.totalBytes,'available')],
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
-   ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
+   ['Uptime',readings(labeled(duration(host.hostUptimeSeconds),'host'),labeled(duration(host.uptimeSeconds),'portal'))],
+   ['Database round-trip',probe?readings(Number.isFinite(probe.roundTripMs)?probe.roundTripMs+' ms':probe.status,probe.checkedAt?'Last checked '+dateTimeString(probe.checkedAt):null):'Not sampled'],
+   ['Database pool',pool?readings(pool.inUse+' in use',pool.idle+' idle',pool.waiting+' waiting',pool.max+' max'):null]
   ]:[];
   const backup=data.databaseBackup;
-  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'<p class="muted">Access verified confirms read-only access. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',integrationBadge):'';
+  const integrationRows=Object.entries(data.integrationHealth||{}).map(([name,status])=>[name,{status,detail:data.integrationDetails?.[name]}]);
+  const formatIntegration=({status,detail})=>{
+   const counts=detail?readings(Number.isInteger(detail.failed)&&detail.failed>0?detail.failed+' failed':null,Number.isInteger(detail.overdue)&&detail.overdue>0?detail.overdue+' overdue':null):null;
+   return integrationBadge(status)+(counts?'<div class="muted">'+esc(counts)+'</div>':'');
+  };
+  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',integrationRows,
+   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Access verified confirms read-only access. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',formatIntegration):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
   const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
-   '<p class="muted">Readings are approximate. Network rates exclude loopback. CPU and RAM history resets on portal restart. These RAM readings include reservations and are not Oracle Cloud metrics.</p>'):'';
+   '<p class="muted">Readings are approximate. Network rates exclude loopback. CPU and RAM history resets on portal restart. These RAM readings include reservations and are not Oracle Cloud metrics. Database round-trip includes connection acquisition; pool counts are current.</p>'):'';
   const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
    ['Artificial RAM reservation',reservation.state],
