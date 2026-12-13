@@ -1029,10 +1029,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-member-summary button{margin-top:13px;color:#482b56;background:#fff;border:0;min-height:40px}
 .portal-member-summary button:where(:not(:disabled)):hover{background:#f2e9f6}
 #login.center-screen,#identity.center-screen,#activation.center-screen{background:radial-gradient(ellipse at 20% 10%,#efe5f6 0,transparent 55%),#f7f6fa;padding:28px 16px}
-#login .login-card,#identity .login-card,#activation .login-card{width:min(100%,640px);padding:30px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
+#login .login-card,#identity .login-card,#activation .login-card{width:min(100%,680px);padding:30px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
+#login .login-card{width:min(100%,460px)}
 .login-heading{display:flex;align-items:center;gap:16px}
+.login-heading h2{min-width:0;flex:1}
+.login-back{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:44px;white-space:nowrap}
 .login-heading .login-logo{width:62px;height:62px;flex:none;margin:0}
-.login-heading p.muted{margin:4px 0 0}
 .login-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .login-field{display:grid;align-content:start;gap:6px;min-width:0}
 .login-submit-row{align-items:end;grid-template-columns:minmax(0,1fr) auto}
@@ -1040,13 +1042,16 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #activationBack{align-self:center}
 .login-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
 .login-links .public-roles-link{margin:0}
-.login-links #identityBack{margin-inline-start:auto}
 #identity .activation-prompt{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
 #identity .activation-prompt p{margin-top:4px}
 @media(max-width:580px){
  .login-row,.login-submit-row,#identity .activation-prompt{grid-template-columns:minmax(0,1fr)}
  .login-heading{gap:12px}
  .login-heading .login-logo{width:52px;height:52px}
+}
+@media(max-width:480px){
+ .login-heading{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px}
+ .login-heading .login-back{grid-column:1/-1;grid-row:1;justify-self:end}
 }
 #login .login-card :is(h1,h2),#identity .login-card :is(h1,h2),#activation .login-card :is(h1,h2){font-size:28px;letter-spacing:-.9px;color:#42294f}
 #login .login-card .primary,#identity .login-card .primary,#activation .login-card .primary{min-height:46px;border-radius:10px}

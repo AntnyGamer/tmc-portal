@@ -12,7 +12,7 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.a7a8f4c93cd7.css">
+ <link rel="stylesheet" href="/assets/style.9eabc60f2716.css">
  <script defer src="/assets/app.65f33bf7393c.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=3fb7880b40e0"></script>
@@ -22,26 +22,20 @@
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
  <main id="login" class="center-screen hidden">
   <div class="login-card">
-   <div class="login-heading">
-    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
-    <div><h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p></div>
-   </div>
+   <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
    <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
     <p>Use this referral link to apply to The Moral Coalition. You can also enter the code when you activate your portal account.</p>
     <output id="hubReferralCode" class="hub-code"></output>
     <p><a id="hubReferralApply" href="https://www.themoralcoalition.org/apply" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
-   <div class="login-row">
-    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
-    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
-   </div>
+   <h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p>
+   <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
+   <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
    <p id="loginError" class="error" role="alert"></p>
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
    <p class="muted name-help">Can't find your account? <a href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20account%20help">Email The Moral Coalition for help.</a></p>
-   <div class="login-links">
-    <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
-    <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
-   </div>
+   <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+   <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
   </div>
  </main>
  <main id="identity" class="center-screen hidden">
@@ -49,6 +43,7 @@
    <div class="login-heading">
     <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
     <h2 id="identityHeading">Personal sign-in</h2>
+    <button class="text-btn login-back" type="button" id="identityBack"><svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg> Back</button>
    </div>
    <div class="login-row">
     <div class="login-field">
@@ -76,7 +71,6 @@
    <div class="login-links">
     <a class="public-roles-link" href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20password%20help">Need help with your password?</a>
     <a id="signInServiceStatus" class="public-roles-link sign-in-service-status hidden" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a>
-    <button class="text-btn" type="button" id="identityBack">Back</button>
    </div>
    <div class="activation-prompt">
     <div>
