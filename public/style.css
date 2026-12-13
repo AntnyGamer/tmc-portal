@@ -173,6 +173,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .activation-issued code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;font-size:12px;color:#442e50}
 .account-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-top:1px solid #ece7ee;padding-top:13px;margin-top:9px}
 .account-controls p{flex-basis:100%;margin:0;font-size:12px}
+.person-delete-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #ece7ee;padding-top:13px}
+.person-delete-controls>div{flex:1 1 200px;min-width:0}
+.person-delete-controls strong,.person-delete-controls small{display:block}
+.person-delete-controls strong{font-size:13px}
+.person-delete-controls small{font-size:12px;line-height:1.45;margin-top:3px}
+.person-delete-controls button{flex:none}
 .inactive-badge{display:inline-block;background:#eee;color:#65606b;border-radius:8px;padding:3px 6px;font-size:10px;margin-left:6px}
 .response-note{font-size:12px;color:#694a76;border-left:2px solid #ab8abb;margin-top:7px;padding-left:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:520px){
@@ -211,7 +217,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme="dark"] .task-scope .small-btn[aria-pressed="true"]{background:#493351;border-color:#a57cb4;color:#fff}
 :root[data-theme="dark"] :is(.primary){background:#7c4a8e;border-color:#9562a6;color:#fff}
 :root[data-theme="dark"] :is(.primary):where(:not(:disabled)):hover{background:#945caa}
-:root[data-theme="dark"] :is(.header,.person,.archived,.task-extras,.resource-row,.resources-list,.resources-admin,.announcement-row,.dashboard-metric,.resources-history,.resources-history-item,.archive-toggle,.cycle-record,.acknowledgment-row,.notification-item,.rules-acknowledgment,.announcements-editor,.acknowledgments-report,.roles-checkboxes,.account-controls){border-color:#3f3548}
+:root[data-theme="dark"] :is(.header,.person,.archived,.task-extras,.resource-row,.resources-list,.resources-admin,.announcement-row,.dashboard-metric,.resources-history,.resources-history-item,.archive-toggle,.cycle-record,.acknowledgment-row,.notification-item,.rules-acknowledgment,.announcements-editor,.acknowledgments-report,.roles-checkboxes,.account-controls,.person-delete-controls){border-color:#3f3548}
 :root[data-theme="dark"] :is(.header,.dashboard-metric,.account-menu-area){color:#eee8f1}
 :root[data-theme="dark"] :is(.modal,.content-modal,.donation-modal){box-shadow:0 22px 65px #08060b99}
 :root[data-theme="dark"] :is(.account-menu-item,.account-menu-button,.inline-button,.text-btn,.settings-link,.rules-acknowledgment>a,.public-roles-link,.notification-button,.dashboard-heading h2,.dashboard-metric strong,.tab.selected,.cycle-history summary,.resources-history summary){color:#d5addf}

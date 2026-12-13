@@ -1333,7 +1333,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
- personAreaFields();$('deletePerson').classList.toggle('hidden',!p||same(p.id,state.personId));$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
+ personAreaFields();$('personDeleteControls').classList.toggle('hidden',!p||same(p.id,state.personId)||account.disabled);$('deletePerson').dataset.personName=personName;$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
 }
 function personAreaFields(){
  const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
@@ -2930,8 +2930,12 @@ $('personForm').addEventListener('submit',async e=>{
 });
 $('deletePerson').addEventListener('click',async()=>{
  const id=$('personId').value,button=$('deletePerson');
- if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
- if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;
+ if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||same(id,state.personId)||button.disabled||$('personAccessFields').disabled||$('personDeleteControls').classList.contains('hidden'))return;
+ const name=button.dataset.personName;
+ if(!name)return;
+ const confirmation=window.prompt('Permanently remove this person and ALL of their tasks?\nThese tasks cannot be recovered from the 30-day trash.\n\nType the full name exactly as shown to confirm: '+name);
+ if(confirmation===null)return;
+ if(confirmation.trim()!==name){showError('personError','Name does not match. No person was deleted.');return;}
  const version=sessionVersion,revision=personEditorRevision;
  const current=()=>version===sessionVersion&&revision===personEditorRevision&&canDo('members')&&$('personDialog').open&&$('personId').value===id;
  button.disabled=true;
