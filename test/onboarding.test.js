@@ -38,7 +38,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const admin=await request('/api/member','POST',{entry_type:'leadership',person_id:'1',password:'ADMIN_PASSWORD'});
   assert.equal(admin.status,200);
   const initial=await request('/api/people-options?entry_type=other');
-  assert.deepEqual(initial.body.people,[{id:'2',name:'New Volunteer'}]);
+  assert.deepEqual(initial.body.people,[]);
   const noCode=await activate('notvalid');
   assert.equal(noCode.status,400);
   assert.equal((await request('/api/people/2/activation','POST',{})).status,401);
@@ -68,8 +68,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
    VALUES($1,$2,'{}','approved',$3,NOW()),($4,$5,'{}','approved',$6,NOW())`,
   [crypto.randomUUID(),'member-intake@example.invalid',first.id,crypto.randomUUID(),'another-intake@example.invalid',second.id]);
   const publicNames=await request('/api/people-options?entry_type=other');
-  assert.deepEqual(publicNames.body.people.filter(person=>person.name==='Shared Name'),
-   [{id:first.id,name:'Shared Name'},{id:second.id,name:'Shared Name'}]);
+  assert.deepEqual(publicNames.body.people,[]);
   const intakeActivation={entry_type:'other',code:'654321',password:'TMC_INTAKE_PASSWORD'};
   const activateIntake=identity=>request('/api/activate','POST',{...intakeActivation,...identity},undefined,'192.0.2.31');
   assert.equal((await activateIntake({email:'member-intake@example.invalid'})).status,400);
@@ -100,7 +99,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal(settings.portalTour,'complete');assert.equal(settings.preferences.appearance,'dark');
   assert.equal((await request('/api/settings','GET',undefined,admin.cookie)).body.portalTour,undefined);
   assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=2')).rows[0].activation_hash,null);
-  assert.ok((await request('/api/people-options?entry_type=other')).body.people.some(person=>person.id==='2'));
+  assert.deepEqual((await request('/api/people-options?entry_type=other')).body.people,[]);
   const listing=await request('/api/overview','GET',undefined,activated.cookie);
   assert.equal(listing.status,200);
   assert.equal((await request('/api/people/2/activation','POST',{},admin.cookie)).status,409);
@@ -113,8 +112,8 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/overview','GET',undefined,activated.cookie)).status,401);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
   assert.equal((await request('/api/people/1/active','PATCH',{active:false},admin.cookie)).status,400);
-  assert.ok((await request('/api/people-options?entry_type=other')).body.people.every(person=>person.id!=='2'));
-  assert.equal((await volunteerSignIn()).status,403);
+  assert.deepEqual((await request('/api/people-options?entry_type=other')).body.people,[]);
+  assert.equal((await volunteerSignIn()).status,401);
   const overview=await request('/api/overview','GET',undefined,admin.cookie);
   assert.equal(overview.status,200);
   assert.equal(overview.body.people.find(p=>p.id==='2').is_active,false);

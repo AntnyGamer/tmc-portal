@@ -142,7 +142,7 @@ function applicationEmail(item,key,origin){
    const activationExpiry=item.activation_expires_at&&new Date(item.activation_expires_at).toISOString().replace('T',' ').slice(0,16)+' UTC';
    const message=item.manualCode?'Your TMC Portal account is ready to activate.':'Your membership application has been approved.';
    const security='Keep your activation code and password private. Once activated, sign in to explore the portal and complete your onboarding checklist.';
-   const steps=[item.portal_type==='leadership'?'Choose Leadership.':'Choose Members & volunteers.','Type your name, then choose your account (#'+item.person_id+') from the matching names.',
+   const steps=[item.portal_type==='leadership'?'Choose Leadership.':'Choose Members & volunteers.','Type your full registered name. Your account number is #'+item.person_id+'; enter it if another member has the same name.',
     'Choose “Activate your account”, then enter the six-digit code and create your membership password.'];
    const expiry='The code expires on '+activationExpiry+'.';
    const help=(item.manualCode?'':'An eligible referral from your application will be applied when you activate. ')+'For help, contact themoralcoalition@gmail.com.';

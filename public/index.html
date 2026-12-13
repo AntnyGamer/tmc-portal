@@ -12,8 +12,8 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.0cd3fcdb4ebf.css">
- <script defer src="/assets/app.55909af2a8a9.js"></script>
+ <link rel="stylesheet" href="/assets/style.71bdd8b8b287.css">
+ <script defer src="/assets/app.65f33bf7393c.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=3fb7880b40e0"></script>
  <script defer src="/website-management.js?v=1f880683b142"></script>
@@ -44,13 +44,14 @@
    <h2 id="identityHeading">Personal sign-in</h2>
    <label for="signInFullName">Full name</label>
    <div class="sign-in-name-field">
-    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signInSuggestions" aria-describedby="signInNameHelp" required>
+    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" aria-describedby="signInNameHelp" required>
     <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
-    <div id="signInSuggestions" class="sign-in-suggestions hidden" role="listbox" aria-label="Matching names"></div>
    </div>
-   <p id="signInNameHelp" class="muted name-help">If your name appears in the suggestions, choose your account.</p>
+   <p id="signInNameHelp" class="muted name-help">Enter your full name as registered with The Moral Coalition.</p>
    <p id="memberError" class="error" role="alert"></p>
-   <button id="retryNames" class="text-btn hidden" type="button">Retry loading names</button>
+   <label for="signInAccountNumber">Account number (if names match)</label>
+   <input id="signInAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" aria-describedby="signInAccountHelp">
+   <p id="signInAccountHelp" class="muted name-help">Only needed if another member has the same name. Contact The Moral Coalition if you do not know your number.</p>
    <label for="memberPassword">Personal password</label>
    <input id="memberPassword" type="password" autocomplete="current-password" required>
    <button class="primary full" type="submit">Sign in</button>
@@ -68,12 +69,11 @@
   <form id="activationForm" class="login-card">
    <h2>Activate your account</h2>
    <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
-   <p id="activationName" class="activation-person"></p>
-   <div id="activationTypedFields" class="login-typed-fields hidden">
+   <div class="login-typed-fields">
     <label for="activationFullName">Full name</label>
-    <input id="activationFullName" autocomplete="username" maxlength="100" disabled required>
+    <input id="activationFullName" autocomplete="username" maxlength="100" required>
     <label for="activationAccountNumber">Account number (if names match)</label>
-    <input id="activationAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" disabled>
+    <input id="activationAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19">
    </div>
    <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
    <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>

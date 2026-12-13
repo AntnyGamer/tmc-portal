@@ -671,8 +671,8 @@ app.get('/api/session',session,async(req,res)=>{
 app.get('/api/people-options',ensureDatabase,async(req,res)=>{
  const area=req.query.entry_type;
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- const {rows}=await pool.query('SELECT id::text,name FROM people WHERE portal_type=$1 AND is_active=TRUE ORDER BY name,id',[area]);
- res.json({people:rows});
+ // Older clients may still request this endpoint. Never disclose account identities before sign-in.
+ res.set('Cache-Control','no-store').json({people:[]});
 });
 function signInIdentity(body){
  const id=safeId(body?.person_id),name=typedSignInName(body?.name);
@@ -696,14 +696,8 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
   AND ($2::text IS NULL OR lower(name)=lower($2))`,[id,name]):{rows:[]};
  const p=rows[0];
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
- if(name){
-  const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
-  if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password, or choose your account from the matching names. If this is your first time, use Activate your account.'});
- }else if(!eligible){
-  return res.status(403).json({error:'This account is unavailable. Contact an administrator.'});
- }else if(!p.password_hash||!await verifyPassword(password,p.password_hash)){
-  return res.status(401).json({error:'Incorrect personal password. If this is your first time signing in, use Activate your account.'});
- }
+ const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
+ if(!eligible||!p.password_hash||!match)return res.status(401).json({error:'Could not sign in. Check your name and password. If another account has the same name, enter your account number. If this is your first time, use Activate your account.'});
  await setSession(req,res,p);
  correctLogin(req);res.json({ok:true,admin:p.is_admin,personId:p.id,personName:p.name,gateType:p.portal_type});
 });
@@ -1178,7 +1172,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   return rows[0];
  };
  const person=await withTransaction(pool,activate);
- if(!person)return res.status(401).json({error:name?'Check your name and activation code. If names match, go back and choose your account from the suggestions or enter your account number here. If the code expired, contact The Moral Coalition.':'This activation code is invalid or expired. Check your most recent activation message or contact The Moral Coalition for a new code.'});
+ if(!person)return res.status(401).json({error:name?'Check your name and activation code. If another account has the same name, enter your account number. If the code expired, contact The Moral Coalition.':'This activation code is invalid or expired. Check your most recent activation message or contact The Moral Coalition for a new code.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({...sessionAccess({...person,personId:person.id}),ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});

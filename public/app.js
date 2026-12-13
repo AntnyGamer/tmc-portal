@@ -212,10 +212,10 @@ function handleDocumentClick(event){
 document.addEventListener('click',handleDocumentClick);
 
 const entryButtons=document.querySelectorAll('#login [data-entry-type]');
-let signInPeople=[],signInMatches=[],signInSelected=null,signInActive=-1,failedSignIns=0;
+let failedSignIns=0;
 function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.add('hidden');}
 function signInControls(){
- return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','retryNames','signInFullName','clearSignInSearch'].map($)];
+ return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','signInAccountNumber','signInFullName','clearSignInSearch'].map($)];
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
@@ -532,7 +532,7 @@ function clearPrivateData(){
  Object.assign(notifications,emptyNotifications());
  notifications.revision++;notifications.moreRevision++;
  $('notificationsButton').setAttribute('aria-label','Notifications');toggleNotifications(false);
- signInPeople=[];signInSelected=null;closeSignInSuggestions();resetSignInStatus();
+ resetSignInStatus();
  for(const control of signInControls())control.disabled=false;
  $('app').classList.remove('personal-profile-mode');
  navigatePortal('home');
@@ -550,7 +550,7 @@ function clearPrivateData(){
  for(const id of ['pushDialog','notificationSetupDialog','installHomeDialog','resourcePreviewDialog','resourcesDialog','donationDialog','personDialog','taskDialog','progressDialog','emailDialog','settingsDialog','deactivateDialog','changePasswordDialog'])$(id).close();
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm','emailForm','settingsForm','deactivateForm','changePasswordForm'])$(id).reset();
  for(const id of ['resourcesPath','donationGrid','donationTab','notificationsList','leaders','archivedTasks','activityEntries','trashEntries','taskPerson','personRoles'])$(id).replaceChildren();
- for(const id of ['resourcesScope','donationEdit','overviewError','clearPeopleSearch','notificationsFooter','loadNotificationsMore','notificationBadge','retryNames','personalProfile','loadArchiveMore','loadActivityMore','activityToggle','overdueFilter','trashToggle','loadTrashMore','adminTools','downloadBackup','notice','emailPendingNotice'])$(id).classList.add('hidden');
+ for(const id of ['resourcesScope','donationEdit','overviewError','clearPeopleSearch','notificationsFooter','loadNotificationsMore','notificationBadge','personalProfile','loadArchiveMore','loadActivityMore','activityToggle','overdueFilter','trashToggle','loadTrashMore','adminTools','downloadBackup','notice','emailPendingNotice'])$(id).classList.add('hidden');
  for(const id of ['pushMessage','installHomeInstructions','resourcePreviewMessage','resourcesMessage','donationMessage','notificationsHistoryError','notificationBadge','portalPersonName','portalPersonRole','portalAvatar','signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice','emailMessage','changePasswordMessage','settingsMessage','deactivateMessage','emailPendingMessage'])$(id).textContent='';
 }
 function setChangePasswordDisabled(disabled){
@@ -685,20 +685,8 @@ async function refreshSession(){
  if(redraw)screen(r.stage);
  return r;
 }
-function closeSignInSuggestions(){
- signInMatches=[];signInActive=-1;
- const input=$('signInFullName');
- input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
- const list=$('signInSuggestions');list.classList.add('hidden');list.replaceChildren();
-}
-function selectedSignInPerson(){
- if(signInSelected&&$('signInFullName').value!==signInSelected.name)signInSelected=null;
- return signInSelected;
-}
 function signInIdentity(nameField,numberField){
- const selected=selectedSignInPerson();
- if(selected)return {person_id:selected.id};
- const accountNumber=numberField?$(numberField).value.trim().replace(/^#/,''):'';
+ const accountNumber=$(numberField).value.trim().replace(/^#/,'');
  return {name:$(nameField).value.trim(),...(accountNumber?{account_number:accountNumber}:{})};
 }
 // Only prefixes within the edit limit can lead to a match. Preserve adjacent
@@ -727,54 +715,6 @@ function nameMatchScore(query,name,tokens=query.split(' ')){
  const distance=Math.min(nameDistance(query,name,limit),nameDistance(query,name.slice(0,query.length),limit),
   ...(tokens.length===1?name.split(' ').map(word=>Math.min(nameDistance(query,word,limit),nameDistance(query,word.slice(0,query.length),limit))):[]));
  return Number.isFinite(distance)?4+distance:Infinity;
-}
-function renderSignInSuggestions(){
- closeSignInSuggestions();
- const input=$('signInFullName'),query=personSearchText(input.value);
- if(!query||input.disabled||state.stage!=='identity'||document.activeElement!==input)return;
- const tokens=query.split(' ');
- signInMatches=signInPeople.map(person=>({person,score:nameMatchScore(query,searchablePersonName(person),tokens)}))
-  .filter(match=>Number.isFinite(match.score)).sort((a,b)=>a.score-b.score)
-  .filter((match,i)=>i<8||match.score===0).map(match=>match.person);
- if(!signInMatches.length)return;
- const list=$('signInSuggestions');
- for(const [i,person] of signInMatches.entries()){
-  const option=document.createElement('div');
-  option.id='sign-in-option-'+i;option.dataset.nameOption=String(i);option.setAttribute('role','option');option.setAttribute('aria-selected','false');
-  option.textContent=person.name+' · #'+person.id;list.append(option);
- }
- list.classList.remove('hidden');input.setAttribute('aria-expanded','true');
-}
-function highlightSignInSuggestion(index){
- const list=$('signInSuggestions'),input=$('signInFullName');
- list.children[signInActive]?.setAttribute('aria-selected','false');
- signInActive=index;
- const option=list.children[index];
- if(option){option.setAttribute('aria-selected','true');input.setAttribute('aria-activedescendant',option.id);option.scrollIntoView?.({block:'nearest'});}
-}
-function chooseSignInSuggestion(index){
- const person=signInMatches[index];
- if(!person||$('signInFullName').disabled)return;
- if(signInSelected&&signInSelected.id!==person.id)resetSignInPassword();
- signInSelected=person;$('signInFullName').value=person.name;
- closeSignInSuggestions();$('memberPassword').focus();
-}
-function resetSignInPassword(){
- $('memberPassword').value='';setPasswordVisible($('memberPassword'),false);$('memberError').textContent='';
-}
-async function loadNames(){
- const version=sessionVersion,retry=$('retryNames');
- retry.classList.add('hidden');$('memberError').textContent='';
- signInPeople=[];closeSignInSuggestions();
- try{
-  const {people}=await api('/api/people-options?entry_type='+encodeURIComponent(state.gateType));
-  if(!Array.isArray(people)||people.some(person=>typeof person?.id!=='string'||typeof person?.name!=='string'))throw Error('Couldn’t load names.');
-  if(version!==sessionVersion)return;
-  signInPeople=people;renderSignInSuggestions();
- }catch(error){
-  if(version!==sessionVersion)return;
-  showError('memberError',error);retry.classList.remove('hidden');
- }
 }
 function refreshDeadlines(){
  if(!authenticated())return;
@@ -1500,48 +1440,19 @@ for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
  $('identityHeading').textContent=button.textContent.trim()+' sign-in';
- screen('identity');$('signInFullName').focus();void loadNames();
+ screen('identity');$('signInFullName').focus();
 });
-$('signInFullName').addEventListener('input',()=>{
- if(signInSelected)resetSignInPassword();
- signInSelected=null;$('memberError').textContent='';renderSignInSuggestions();
-});
-$('signInFullName').addEventListener('focus',renderSignInSuggestions);
-$('signInFullName').addEventListener('blur',closeSignInSuggestions);
-$('signInFullName').addEventListener('keydown',event=>{
- if(event.key==='Escape'){closeSignInSuggestions();return;}
- if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-  if(!signInMatches.length)renderSignInSuggestions();
-  if(!signInMatches.length)return;
-  event.preventDefault();
-  highlightSignInSuggestion(signInActive<0?(event.key==='ArrowDown'?0:signInMatches.length-1):
-   (signInActive+(event.key==='ArrowDown'?1:-1)+signInMatches.length)%signInMatches.length);
- }else if(event.key==='Enter'&&signInActive>=0){
-  event.preventDefault();chooseSignInSuggestion(signInActive);
- }
-});
-$('signInSuggestions').addEventListener('pointerdown',event=>{event.preventDefault();});
-$('signInSuggestions').addEventListener('click',event=>{
- const option=event.target.closest('[data-name-option]');
- if(option)chooseSignInSuggestion(Number(option.dataset.nameOption));
-});
-$('retryNames').addEventListener('click',loadNames);
+for(const id of ['signInFullName','signInAccountNumber'])$(id).addEventListener('input',()=>{$('memberError').textContent='';});
 $('identityBack').addEventListener('click',()=>{
  const area=state.gateType;
  screen('locked');
  for(const button of entryButtons)if(button.dataset.entryType===area)button.focus();
 });
 $('showActivation').addEventListener('click',()=>{
- const typed=!selectedSignInPerson();
  if(!$('signInFullName').value.trim()){showError('memberError','Enter your name first.');return;}
- closeSignInSuggestions();
- $('activationName').textContent=typed?'':signInSelected.name+' · #'+signInSelected.id;
  $('activationError').textContent='';$('activationForm').reset();
- $('activationTypedFields').classList.toggle('hidden',!typed);
- $('activationFullName').disabled=!typed;
- $('activationAccountNumber').disabled=!typed;
- $('activationFullName').value=typed?$('signInFullName').value:'';
- $('activationAccountNumber').value='';
+ $('activationFullName').value=$('signInFullName').value;
+ $('activationAccountNumber').value=$('signInAccountNumber').value;
  const referral=new URLSearchParams(location.search).get('ref')||'';
  if(/^[2-9A-HJ-NP-Z]{8}$/i.test(referral))$('activationReferral').value=referral.toUpperCase();
  screen('activation');$('activationCode').focus();
@@ -1580,9 +1491,8 @@ $('activationForm').addEventListener('submit',async event=>{
 $('memberForm').addEventListener('submit',async event=>{
  event.preventDefault();
  const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');
- const identity=signInIdentity('signInFullName');
- if(button.disabled||state.stage!=='identity'||!(identity.name||identity.person_id))return;
- closeSignInSuggestions();
+ const identity=signInIdentity('signInFullName','signInAccountNumber');
+ if(button.disabled||state.stage!=='identity'||!identity.name)return;
  const version=sessionVersion,controls=signInControls(),disabled=controls.map(control=>control.disabled);
  let rejected=false;
  for(const control of controls)control.disabled=true;

@@ -329,14 +329,14 @@ test('signed sessions expire and cannot be modified',()=>{
  assert.equal(unsign(sign({...payload,level:'gate'})),null,'retired entry cookies cannot authenticate');
 });
 
-test('typing a name signs in to the same account as the public picker without using email',()=>withServer(async base=>{
+test('typing a name signs in without exposing the member directory',()=>withServer(async base=>{
  const person={id:'920',name:'Application Member',portal_type:'other',is_admin:false,email_address:'new@example.invalid',
   password_hash:pass('PORTAL_INTAKE_PASSWORD'),credential_version:1};
  people.push(person);
  try{
   const list=await request(base,'/api/people-options?entry_type=other');
   assert.equal(list.status,200);
-  assert.ok(list.json.people.some(option=>option.id===person.id&&option.name===person.name));
+  assert.deepEqual(list.json.people,[]);
   assert.ok(!JSON.stringify(list.json).includes(person.email_address));
   const body={entry_type:'other',password:'PORTAL_INTAKE_PASSWORD'};
   const picked=await request(base,'/api/member','POST',{...body,person_id:person.id});
@@ -346,6 +346,10 @@ test('typing a name signs in to the same account as the public picker without us
   const wrong=await request(base,'/api/member','POST',{...body,name:person.name,password:'incorrect'});
   assert.equal(unknown.status,401);
   assert.deepEqual(wrong.json,unknown.json);
+  const wrongId=await request(base,'/api/member','POST',{...body,person_id:person.id,password:'incorrect'});
+  const missingId=await request(base,'/api/member','POST',{...body,person_id:'9876543219'});
+  assert.equal(wrongId.status,401);assert.equal(missingId.status,401);
+  assert.deepEqual(wrongId.json,unknown.json);assert.deepEqual(missingId.json,unknown.json);
   const valid=await request(base,'/api/member','POST',{...body,name:' application MEMBER '});
   assert.equal(valid.status,200);
   assert.equal(valid.json.personId,person.id);
@@ -358,14 +362,14 @@ test('the role descriptions page is public without unlocking private API data',(
  for(const rank of RANKS)assert.ok(html.includes(rank),rank+' is published');
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
-test('the sign-in list establishes no session and completion is owner-only',async()=>{
+test('the public sign-in options expose no accounts and completion is owner-only',async()=>{
  const server=app.listen(0);
  try{
   const base='http://127.0.0.1:'+server.address().port;
   assert.equal((await request(base,'/api/overview')).status,401);
   const options=await request(base,'/api/people-options?entry_type=leadership');
   assert.equal(options.status,200);assert.equal(options.cookie,'');
-  assert.deepEqual(options.json.people,[{id:'1',name:'Person One'},{id:'2',name:'Person Two'}]);
+  assert.deepEqual(options.json.people,[]);
   const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
   const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
@@ -539,9 +543,9 @@ test('admin deactivation clears stale task and announcement opt-in dates',()=>wi
 
 test('a successful sign-in does not erase unrelated failures from the same IP',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.198'};
- for(let i=0;i<9;i++)assert.equal((await login(base,String(9876543100+i),'incorrect',ip)).status,403);
+ for(let i=0;i<9;i++)assert.equal((await login(base,String(9876543100+i),'incorrect',ip)).status,401);
  assert.equal((await login(base,'1','USER_ONE_PASSWORD',ip)).status,200);
- assert.equal((await login(base,'9876543190','incorrect',ip)).status,403);
+ assert.equal((await login(base,'9876543190','incorrect',ip)).status,401);
  assert.equal((await login(base,'9876543191','incorrect',ip)).status,429);
 }));
 
@@ -560,7 +564,7 @@ test('alternate spellings of an account ID share one sign-in attempt limit',()=>
 test('expired login counters are reusable without waiting for a full map sweep',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.253'};
  const attempt=()=>login(base,'9876543210','incorrect',ip);
- for(let i=0;i<10;i++)assert.equal((await attempt()).status,403);
+ for(let i=0;i<10;i++)assert.equal((await attempt()).status,401);
  assert.equal((await attempt()).status,429);
  const clock=Date.now;
  let now=clock();
@@ -569,9 +573,9 @@ test('expired login counters are reusable without waiting for a full map sweep',
   // At 14:59 the counter is still live. Sweep it then, so the next scheduled
   // full sweep is at 15:59, after this counter's 15:00 expiry.
   now+=14*60_000+59_000;
-  assert.equal((await login(base,'9876543211','wrong',{'X-Forwarded-For':'198.51.100.252'})).status,403);
+  assert.equal((await login(base,'9876543211','wrong',{'X-Forwarded-For':'198.51.100.252'})).status,401);
   now+=2_000;
-  assert.equal((await attempt()).status,403,
+  assert.equal((await attempt()).status,401,
    'Expired IP and account counters should reset before the next map-wide sweep');
  }finally{Date.now=clock;}
 }));
