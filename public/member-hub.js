@@ -1115,11 +1115,10 @@
  function memberCard(data) {
   return `<div class="hub-digital-card"><div class="hub-card-brand">
    <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
-   </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category==='member'?'Member':data.category)}</p>
+   </div><h3>${esc(data.name)} <span class="hub-card-account-number">#${esc(state.personId)}</span></h3><p>Active · ${esc(data.category==='member'?'Member':data.category)}</p>
    <dl>${data.member_since?`<div><dt>Member since</dt><dd>${esc(dateString(data.member_since))}</dd></div>`:''}
     <div><dt>Valid through</dt><dd>${esc(dateString(new Date(Date.parse(data.expires_on+'T00:00Z')-86400000).toISOString().slice(0,10)))}</dd></div>
-    <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div>
-    <div class="hub-card-account"><dt>Account number</dt><dd>#${esc(state.personId)}</dd></div></dl>
+    <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div></dl>
    <a href="${esc(data.verification)}">Verify active membership</a></div>
    <div class="hub-tools hub-print-actions">${button('print','Print or save as PDF','','','primary')}</div>`;
  }
@@ -1134,7 +1133,7 @@
    `<p class="hub-state">Thank you for ${anniversaries} ${anniversaries===1?'year':'years'} with The Moral Coalition.</p>`:'';
   return `<div class="portal-member-summary">
    <div class="portal-member-summary-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="36" height="36"><span>The Moral Coalition</span><span class="portal-member-active">Active</span></div>
-   <h3>${esc(p.name)}</h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since: '+esc(dateString(p.member_since)):''}</p>
+   <h3>${esc(p.name)} <span class="portal-member-account">#${esc(state.personId)}</span></h3><p>${esc(p.category||'Member')}${p.member_since?' · Member since: '+esc(dateString(p.member_since)):''}</p>
    ${p.category!=='volunteer'&&p.membership_id?'<p class="portal-member-id">Membership ID <strong>'+esc(p.membership_id)+'</strong></p>':''}
    ${p.category!=='volunteer'?'<button type="button" class="small-btn" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">View membership card</button>':''}</div>
    ${recognition}${settings.recognition_note?'<p class="hub-copy">'+esc(settings.recognition_note)+'</p>':''}
