@@ -110,7 +110,7 @@ async function prepareVideo(source,{download,publish,workspace=os.tmpdir(),maxOu
      await ffmpeg(['-protocol_whitelist','file,pipe',...inputFormat,'-i',input,'-map','0:v:0','-map','0:a:0?',
       '-c:v','copy','-c:a','aac','-b:a','128k','-movflags','+faststart',video],encodeSignal);
      copied=true;
-    }catch(error){encodeSignal.throwIfAborted();await rm(video,{force:true});}
+    }catch{encodeSignal.throwIfAborted();await rm(video,{force:true});}
    }
    if(!copied)await ffmpeg(['-protocol_whitelist','file,pipe','-filter_threads','1',...inputFormat,'-threads','1','-i',input,
    '-map','0:v:0','-map','0:a:0?',
