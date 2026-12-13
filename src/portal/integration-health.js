@@ -12,7 +12,8 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
    })]);
    const statuses=['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'];
    if(statuses.includes(result?.status))return {status:result.status,detail:result.detail};
-   return {status:statuses.includes(result)?result:'Operational'};
+   // A completed probe is not evidence of health unless it reports a recognized status.
+   return {status:statuses.includes(result)?result:'Unavailable'};
   }catch{return {status:'Unavailable'};}
   finally{clearTimeout(timer);}
  }
@@ -59,7 +60,7 @@ async function recordIntegrationHealth(pool,health){
     failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2)
      WHEN $2 IN ('Configured','Simulated') AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
     incident=portal_integration_incidents.incident+CASE WHEN $2='Unavailable' AND portal_integration_incidents.failures=1 THEN 1 ELSE 0 END,
-    recovered=($2 IN ('Operational','Access verified','Reachable','No queue issues') AND portal_integration_incidents.failures=2),
+    recovered=($2 IN ('Access verified','Reachable','No queue issues') AND portal_integration_incidents.failures=2),
     checked_at=NOW()
    WHERE portal_integration_incidents.checked_at<=NOW()-INTERVAL '4 minutes'
    RETURNING failures,incident,recovered

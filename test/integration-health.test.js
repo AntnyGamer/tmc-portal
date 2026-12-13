@@ -7,7 +7,7 @@ test('integration checks run only when requested, in parallel, and share a five-
  let calls=0,now=100,release;
  const gate=new Promise(resolve=>{release=resolve;});
  const health=createIntegrationHealth(()=>[
-  ['ok',true,async()=>{calls++;await gate;}],
+  ['ok',true,async()=>{calls++;await gate;return 'Access verified';}],
   ['metadata',true,async()=>{calls++;await gate;return {title:'Resource metadata'};}],
   ['configured',true],
   ['missing',false,()=>{throw Error('must not run');}],
@@ -19,7 +19,7 @@ test('integration checks run only when requested, in parallel, and share a five-
  await Promise.resolve();
  assert.equal(calls,3);
  release();
- const expected={ok:'Operational',metadata:'Operational',configured:'Configured',missing:'Not configured',failure:'Unavailable'};
+ const expected={ok:'Access verified',metadata:'Unavailable',configured:'Configured',missing:'Not configured',failure:'Unavailable'};
  assert.deepEqual(await first,expected);
  assert.deepEqual(await second,expected);
  now+=299999;assert.deepEqual(await health(),expected);assert.equal(calls,3);
@@ -29,9 +29,9 @@ test('integration checks run only when requested, in parallel, and share a five-
 test('slow integration does not block other checks or expose errors',async()=>{
  const health=createIntegrationHealth(()=>[
   ['slow',true,()=>new Promise(()=>{})],
-  ['fast',true,()=>Promise.resolve()]
+  ['fast',true,()=>Promise.resolve('Reachable')]
  ],{timeoutMs:10});
- assert.deepEqual(await health(),{slow:'Unavailable',fast:'Operational'});
+ assert.deepEqual(await health(),{slow:'Unavailable',fast:'Reachable'});
 });
 
 test('background integration incidents alert only active administrators once per sustained outage',async t=>{
@@ -57,18 +57,18 @@ test('background integration incidents alert only active administrators once per
  await age();await recordIntegrationHealth(pg,{'Member resources':'Unavailable'});
  assert.equal((await notices()).length,1,'the same unresolved outage cannot notify twice');
  await age();await recordIntegrationHealth(pg,{'Member resources':'Configured'});
- await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Access verified'});
  assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration_cleared-1']);
  assert.ok((await pg.query("SELECT read_at FROM hub_notices WHERE reason='integration-1'")).rows[0].read_at);
- await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Access verified'});
  assert.equal((await notices()).length,2,'recovery notices are deduplicated');
  await age();await fail();assert.equal((await notices()).length,2);
  await age();await fail();assert.deepEqual((await notices()).map(n=>n.reason),['integration-1','integration-2','integration_cleared-1']);
  await age();await recordIntegrationHealth(pg,{'Member resources':'Not configured'});
- await age();await recordIntegrationHealth(pg,{'Member resources':'Operational'});
+ await age();await recordIntegrationHealth(pg,{'Member resources':'Access verified'});
  assert.equal((await notices()).length,3,'disabling is not a confirmed recovery');
  await pg.exec("INSERT INTO portal_integration_incidents(name,failures,incident,checked_at) VALUES('Old incident',0,5,NOW()-INTERVAL '5 minutes'); INSERT INTO hub_notices(person_id,kind,target_id,reason) VALUES(1,'integration','Old incident','integration-5')");
- await recordIntegrationHealth(pg,{'Old incident':'Operational'});
+ await recordIntegrationHealth(pg,{'Old incident':'Access verified'});
  assert.equal((await notices()).length,4,'historical healthy incidents do not produce recovery notices');
 
 });

@@ -1328,7 +1328,7 @@
   return '<div class="hub-tools">'+control+'<a class="small-btn" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a></div>';
  }
  function integrationBadge(value){
-  const tone=['Operational','Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
+  const tone=['Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
  function diagnosticPanel(title,values,footer='',format=esc){
@@ -1392,7 +1392,7 @@
    return integrationBadge(status)+(counts?'<div class="muted">'+esc(counts)+'</div>':'');
   };
   const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',integrationRows,
-   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Access verified confirms read-only access. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',formatIntegration):'';
+   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Access verified means the provider passed an access check without changing data. It does not verify every operation. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',formatIntegration):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
