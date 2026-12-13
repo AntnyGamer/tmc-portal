@@ -2,6 +2,7 @@
 const {fork}=require('node:child_process');
 const {join}=require('node:path');
 const {readFileSync}=require('node:fs');
+const {performance}=require('node:perf_hooks');
 const GiB=1024**3, CHUNK=64*1024**2, MAX=3*GiB, TARGET=0.30;
 const MEM_TOTAL_RE=/^MemTotal:\s+(\d+)\s+kB$/m;
 const MEM_AVAILABLE_RE=/^MemAvailable:\s+(\d+)\s+kB$/m;
@@ -48,72 +49,108 @@ function underPressure(){
  try{return memoryPressure(readFileSync('/proc/pressure/memory','utf8'));}
  catch{return true;}
 }
+// Cumulative kernel counters distinguish active swapping from old swap usage.
+function swapCounters(data){
+ const input=/^pswpin[ \t]+(\d+)\r?$/m.exec(data)?.[1];
+ const output=/^pswpout[ \t]+(\d+)\r?$/m.exec(data)?.[1];
+ return input===undefined||output===undefined?null:{input:BigInt(input),output:BigInt(output)};
+}
+function hostSwapCounters(){
+ try{return swapCounters(readFileSync('/proc/vmstat','utf8'));}
+ catch{return null;}
+}
+function swapActivity(before,after){
+ return !before||!after||before.input!==after.input||before.output!==after.output;
+}
 function residentAnonymousBytes(){
  try{
   const match=/^RssAnon:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/self/status','utf8'));
   return match?Number(match[1])*1024:null;
  }catch{return null;}
 }
-function nextStep(memory,reserved,pressure=false){
- if(pressure||!memory||memory.total<10*GiB||memory.total>16*GiB||memory.available<Math.max(4*GiB,memory.total*0.5))return 'release';
+function reservationDecision(memory,reserved,pressure=false){
+ if(!memory||memory.total<10*GiB||memory.total>16*GiB)return ['release','Unsupported or unavailable host memory'];
+ if(pressure)return ['release','Memory pressure or unavailable pressure readings'];
+ if(memory.available<Math.max(4*GiB,memory.total*0.5))return ['release','Insufficient available RAM'];
  const used=memory.total-memory.available;
  // Return excess reservation when genuine workloads grow.
- if(reserved>0&&used>memory.total*0.35)return 'release';
- if(used>=memory.total*TARGET||reserved+CHUNK>MAX||memory.available-CHUNK<memory.total*0.6)return 'hold';
- return 'allocate';
+ if(reserved>0&&used>memory.total*0.35)return ['release','System RAM usage exceeded the release threshold'];
+ if(reserved+CHUNK>MAX)return ['hold','Allocation limit reached'];
+ if(used>=memory.total*TARGET)return ['hold','Target system RAM usage reached'];
+ if(memory.available-CHUNK<memory.total*0.6)return ['hold','Preserving available RAM'];
+ return ['allocate','Allocating memory'];
 }
+function nextStep(memory,reserved,pressure=false){return reservationDecision(memory,reserved,pressure)[0];}
 // Separate child: physical pages are touched once, not spun on. Terminating it
 // releases all reserved memory independently of the portal's V8 garbage collector.
 function worker(){
  if(!process.send||!supportedHost())return process.exit(1);
  const buffers=[];
- let reserved=0;
+ let reserved=0,previousSwap=hostSwapCounters();
  process.on('disconnect',()=>process.exit(0));
  process.on('SIGTERM',()=>process.exit(0));
  const tick=()=>{
   const memory=hostMemory();
-  const action=nextStep(memory,reserved,underPressure());
-  if(action==='release'||!supportedHost(memory))return process.exit(0);
+  const currentSwap=hostSwapCounters();
+  let [action,reason]=reservationDecision(memory,reserved,underPressure());
+  if(!supportedHost(memory)){action='release';reason='Unsupported host or memory limits';}
+  else if(!previousSwap||!currentSwap){action='release';reason='Swap activity readings unavailable';}
+  else if(swapActivity(previousSwap,currentSwap)){action='release';reason='Active swap activity detected';}
+  previousSwap=currentSwap;
   if(action==='allocate'){
    try{buffers.push(Buffer.alloc(CHUNK,1));reserved+=CHUNK;}
-   catch{return process.exit(1);}
+   catch{action='release';reason='Memory allocation failed';}
   }
   const residentBytes=residentAnonymousBytes();
-  process.send({reserved,residentBytes},error=>{if(error)process.exit(1);});
+  if(action==='release'){
+   clearInterval(timer);
+   // Never retain reserved pages indefinitely while waiting for IPC to flush.
+   setTimeout(()=>process.exit(0),1000);
+  }
+  process.send({reserved,residentBytes,action,reason},error=>{if(error||action==='release')process.exit(error?1:0);});
  };
- tick();
- setInterval(tick,1000);
+ // Observe a full interval of swap counters before allocating any pages.
+ const timer=setInterval(tick,1000);
 }
 function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(__filename,['--worker'],{
  execArgv:['--max-old-space-size=64'],env:{PATH:process.env.PATH||'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']
- }),now=Date.now}={}){
- let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,watchdog=null,lastReport=0;
+ }),now=()=>performance.now()}={}){
+ let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,watchdog=null,lastReport=0,action=null,reason=null;
  function tick(){
-  if(child){if(!enabled||stopped||now()-lastReport>15_000)release();return;}
+  if(child){
+   if(!enabled||stopped)release();
+   else if(!releaseTimer&&now()-lastReport>15_000){reason='Worker stopped reporting';release();}
+   return;
+  }
   if(!enabled||stopped||now()<retryAt||!supported())return;
   try{
    const worker=spawnWorker();
-   child=worker;reserved=0;residentBytes=null;lastReport=now();
+   child=worker;reserved=0;residentBytes=null;lastReport=now();action=null;reason=null;
    worker.on('message',message=>{
-    if(child!==worker||!Number.isSafeInteger(message?.reserved)||message.reserved<0||message.reserved>MAX)return;
+    if(child!==worker||releaseTimer||!Number.isSafeInteger(message?.reserved)||message.reserved<0||message.reserved>MAX)return;
     reserved=message.reserved;
     residentBytes=Number.isSafeInteger(message.residentBytes)&&message.residentBytes>=0?message.residentBytes:null;
+    if(['allocate','hold','release'].includes(message.action)){
+     action=message.action;reason=typeof message.reason==='string'?message.reason:null;
+    }
     lastReport=now();
+    if(action==='release')release();
    });
    const reset=()=>{
     if(child!==worker)return;
+    if(enabled&&action!=='release'&&!releaseTimer)reason='Worker exited unexpectedly';
     clearTimeout(releaseTimer);releaseTimer=null;
     clearInterval(watchdog);watchdog=null;
-    child=null;reserved=0;residentBytes=null;retryAt=now()+5*60_000;
+    child=null;reserved=0;residentBytes=null;retryAt=now()+5*60_000;action=null;
    };
    worker.once('exit',reset);
    worker.once('close',reset);
-   worker.once('error',()=>{if(child===worker)release();});
+   worker.once('error',()=>{if(child===worker&&!releaseTimer){reason='Worker process error';release();}});
    // Do not depend on the once-per-minute database preference refresh to
    // enforce the worker's 15-second report deadline.
    watchdog=setInterval(()=>{if(child===worker)tick();},5000);
    watchdog.unref();
-  }catch{retryAt=now()+5*60_000;}
+  }catch{reason='Worker could not start';retryAt=now()+5*60_000;}
  }
  function release(){
   if(!child||releaseTimer)return;
@@ -129,14 +166,17 @@ function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(_
   if(stopped)return;
   if(value===enabled){if(value)tick();return;}
   enabled=value;
-  if(value){retryAt=0;tick();}else release();
+  if(value){retryAt=0;reason=null;tick();}else {reason=null;release();}
  }
  function snapshot(){
   const available=supported();
-  return {supported:available,enabled,reservedBytes:reserved,residentBytes,targetPercent:30,maxBytes:MAX,
-   state:releaseTimer?'Releasing memory':!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(reserved?'Reserving memory':'Starting'):'Paused / waiting for safe memory'};
+  const fresh=child&&now()-lastReport<=15_000;
+  return {supported:available,enabled,reservedBytes:reserved,residentBytes:fresh?residentBytes:null,targetPercent:TARGET*100,maxBytes:MAX,
+   reason:enabled?(available?reason:'Unsupported host or memory limits'):null,
+   retryInSeconds:enabled&&available&&!child?Math.max(0,Math.ceil((retryAt-now())/1000)):null,
+   state:releaseTimer||action==='release'?'Releasing memory':!enabled?(child?'Releasing memory':'Off'):!available?'Unsupported host':child?(action==='hold'?(reserved>=MAX?'At allocation limit':'Holding'):(reserved?'Reserving memory':'Starting')):'Paused / waiting for safe memory'};
  }
  return {setEnabled,tick,snapshot,stop(){stopped=true;enabled=false;release();}};
 }
 if(require.main===module&&process.argv[2]==='--worker')worker();
-module.exports={createMemoryReservation,nextStep,memoryPressure,CHUNK,MAX};
+module.exports={createMemoryReservation,nextStep,memoryPressure,swapCounters,swapActivity,CHUNK,MAX};

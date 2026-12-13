@@ -161,7 +161,8 @@ async function checkMembershipDelivery(pool,{wix=false}={}){
  // The two queues have separate diagnostics. Old Wix jobs stay dormant in portal mode.
  const {rowCount}=await pool.query(`SELECT 1 FROM membership_delivery WHERE sent_at IS NULL
   AND (kind IN ('contact','newsletter'))=$1 AND ${enabledDelivery}
-  AND (failed_at IS NOT NULL OR run_at<NOW()-INTERVAL '10 minutes') LIMIT 1`,[wix]);
+  AND (failed_at IS NOT NULL OR (run_at<NOW()-INTERVAL '10 minutes'
+   AND (claimed_until IS NULL OR claimed_until<=NOW()))) LIMIT 1`,[wix]);
  if(rowCount)throw Error('Membership delivery needs attention.');
 }
 

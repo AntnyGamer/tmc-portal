@@ -23,6 +23,11 @@ const ANNOUNCEMENT_NOTICES=`FROM portal_announcements WHERE id>s.announcement_cu
 const HUB_NOTICES=`FROM hub_notices WHERE person_id=s.person_id AND id>s.hub_cursor AND read_at IS NULL
  AND (kind<>'event' OR reason NOT LIKE 'reminder-%' OR ${builtins.enabled('event')})
  AND (p.is_admin OR kind<>'integration')`;
+// Use the same eligibility rules for delivery and stalled-queue diagnostics.
+const overdueNotice=(column,overdue)=>overdue?` AND ${column}<NOW()-INTERVAL '10 minutes'`:'';
+const pendingNotices=(overdue=false)=>`((s.tasks_enabled AND EXISTS (SELECT 1 ${TASK_NOTICES}${overdueNotice('n.created_at',overdue)}))
+ OR (s.announcements_enabled AND EXISTS (SELECT 1 ${ANNOUNCEMENT_NOTICES}${overdueNotice('created_at',overdue)}))
+ OR (s.hub_enabled AND EXISTS (SELECT 1 ${HUB_NOTICES}${overdueNotice('created_at',overdue)})))`;
 let processing=false;
 let cachedVapid=null;
 
@@ -97,7 +102,8 @@ async function sendPush(endpoint,link,keys){
  const payload=Buffer.from(JSON.stringify({aud:url.origin,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
  const token=VAPID_HEADER+'.'+payload;
  const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
- const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400'};
+ // Explicitly request prompt delivery for opted-in, user-visible alerts even when the app is idle.
+ const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400',Urgency:'high'};
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
@@ -116,9 +122,7 @@ async function sendPendingPushes(pool){
   const {rows}=await pool.query(`SELECT s.id::text
    FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
    WHERE ${ELIGIBLE_DEVICE} AND ${CLAIMABLE_DEVICE}
-   AND ((s.tasks_enabled AND EXISTS (SELECT 1 ${TASK_NOTICES}))
-    OR (s.announcements_enabled AND EXISTS (SELECT 1 ${ANNOUNCEMENT_NOTICES}))
-    OR (s.hub_enabled AND EXISTS (SELECT 1 ${HUB_NOTICES})))
+   AND ${pendingNotices()}
    ORDER BY s.last_checked_at NULLS FIRST,s.id LIMIT 100`);
   let index=0;
   async function worker(){
@@ -189,4 +193,11 @@ async function sendDevice(pool,id){
   await pool.query('UPDATE web_push_subscriptions SET claimed_at=NULL,last_checked_at=NOW() WHERE id=$1 AND claimed_at=$2::timestamptz',claim);
  }
 }
-module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes};
+async function checkPushQueue(pool){
+ const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
+  WHERE ${ELIGIBLE_DEVICE} AND ((s.failure_count>=3 AND ${pendingNotices()}) OR (
+   COALESCE(s.last_checked_at,s.created_at)<NOW()-INTERVAL '10 minutes'
+   AND ${CLAIMABLE_DEVICE} AND ${pendingNotices(true)})) LIMIT 1`);
+ if(rowCount)throw Error('Push delivery needs attention.');
+}
+module.exports={generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPendingPushes,checkPushQueue};

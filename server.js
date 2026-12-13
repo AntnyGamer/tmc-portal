@@ -31,13 +31,13 @@ const {recordActivationReferral,membershipChanges,saveMembershipDetails}=require
 const {APPLY,schema:MEMBERSHIP_INTAKE_SCHEMA,settings:membershipIntakeSettings,registerMembershipIntake,activationCode}=require('./src/portal/membership-intake');
 const builtins=require('./src/portal/builtin-automations');
 const {applicationEmail,checkMembershipDelivery,startMembershipDelivery}=require('./src/portal/membership-delivery');
-const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess}=require('./src/portal/google-calendar-sync');
+const {startGoogleCalendarSync,config:calendarConfig,calendarClient,verifyCalendarAccess,calendarSyncStatus}=require('./src/portal/google-calendar-sync');
 const {createIntegrationHealth,schema:INTEGRATION_HEALTH_SCHEMA,startIntegrationMonitor}=require('./src/portal/integration-health');
 const {createPreviewCache}=require('./src/data/resource-preview-cache');
 const {available:videoPosterAvailable,renderVideoPoster}=require('./src/video/video-poster');
 const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
-const {releaseCommit,isPreview}=require('./src/portal/deployment-env');
+const {releaseCommit,isPreview,productionMain}=require('./src/portal/deployment-env');
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
 const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
@@ -45,7 +45,7 @@ const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/port
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
 const {renderEmail}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('./src/notifications/inactivity-reminders');
-const {vapidKey,available:pushAvailable,generateKeys:generatePushKeys,validEndpoint,validEncryptionKeys,sendPendingPushes}=require('./src/notifications/push-alerts');
+const {vapidKey,available:pushAvailable,generateKeys:generatePushKeys,validEndpoint,validEncryptionKeys,sendPendingPushes,checkPushQueue}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
  previewAssetSource}=require('./src/video/video-tickets');
 const {MAX_SOURCE_BYTES,createVideoPreparationQueue}=require('./src/video/video-preparation');
@@ -570,7 +570,7 @@ const releaseInfo=(()=>{
 app.get('/health',(req,res)=>res.json({ok:true}));
 const socialLinks=require('./src/portal/social-links');
 app.get('/api/hub/socials',session,requireMember,(req,res)=>res.json({items:socialLinks}));
-const serverMetrics=createServerMetrics();
+const serverMetrics=createServerMetrics(pool);
 const memoryReservation=createMemoryReservation();
 let reservationSync=Promise.resolve();
 function syncMemoryReservation(){
@@ -593,55 +593,86 @@ const integrationHealth=createIntegrationHealth(()=>{
  const env=process.env;
  const calendarConfigured=Boolean(env.GOOGLE_CALENDAR_ID||env.GOOGLE_CALENDAR_CREDENTIALS);
  const intake=membershipIntakeSettings();
+ const live=env.NODE_ENV==='production'&&productionMain(env);
+ const previewResources=isPreview()&&!driveCredentials;
+ const checked=async(probe,result)=>{await probe();return result;};
  return [
-  ['Member resources',resourceDrives.member.enabled(),resourceDrives.member.checkAccess],
-  ['Administrator resources',resourceDrives.admin.enabled(),resourceDrives.admin.checkAccess],
-  ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),donationSheet.checkAccess],
-  ['Google Calendar',calendarConfigured,()=>verifyCalendarAccess(calendarClient(calendarConfig()))],
-  ['Membership applications',intake.enabled,()=>checkMembershipDelivery(pool)],
-  ['Video worker',Boolean(VIDEO_WORKER_AUTH_KEY),async()=>{
+  ...Object.entries(resourceDrives).map(([scope,drive])=>[scope==='member'?'Member resources':'Administrator resources',Boolean(previewResources||driveCredentials),
+   ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
+  ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
+  ['Google Calendar',calendarConfigured,async()=>{
+   await verifyCalendarAccess(calendarClient(calendarConfig()));
+   const sync=await calendarSyncStatus(pool);
+   if(!sync.configured)throw Error('Calendar synchronization configuration unavailable.');
+   if(sync.failed>0||sync.overdue>0)return {status:'Unavailable',detail:{failed:sync.failed,overdue:sync.overdue}};
+   return 'Access verified';
+  }],
+  ['Membership applications',Boolean(live&&env.TMC_PORTAL_APPLICATIONS_ENABLED==='true'),async()=>{
+   if(!intake.enabled)throw Error('Membership application configuration is incomplete.');
+   return checked(()=>checkMembershipDelivery(pool),'No queue issues');
+  }],
+  ['Video worker',Boolean(env.VIDEO_WORKER_ORIGIN||workerSecret),async()=>{
+   if(!VIDEO_WORKER_AUTH_KEY)throw Error('Video worker configuration is incomplete.');
    const response=await fetch(VIDEO_WORKER_ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(4500)});
-   if(response.status!==200||(await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
+   if(response.status!==200){await response.body?.cancel();throw Error('Video worker did not respond as expected');}
+   if((await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
+   return 'Reachable';
   }],
   independentContacts(env)
-   ?['Newsletter confirmation queue',newsletterSignupEnabled(env),()=>checkNewsletterQueue(pool)]
+   ?['Newsletter confirmation queue',Boolean(live&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'),async()=>{
+     if(!newsletterSignupEnabled(env))throw Error('Newsletter configuration is incomplete.');
+     return checked(()=>checkNewsletterQueue(pool),'No queue issues');
+    }]
    :['Wix contact integration',Boolean(intake.wixKey),async()=>{
      await checkMembershipDelivery(pool,{wix:true});
-     return 'Configured';
+     return 'No queue issues';
     }],
   // These providers may not grant read-only health-check scopes. Inspect
   // persistent delivery failures without sending test messages or declaring
   // a configured credential operational merely because no jobs are pending.
-  ['Email alerts',emailAvailable(),async()=>{
+  ['Email alerts',Boolean(env.RESEND_API_KEY||env.EMAIL_FROM||previewEmailSimulated()),async()=>{
+   if(previewEmailSimulated())return 'Simulated';
+   if(!emailAvailable())throw Error('Email configuration is incomplete.');
    const {rowCount}=await pool.query(`SELECT 1 FROM notification_recipients r
     JOIN task_notifications n ON n.id=r.notification_id
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
     JOIN people p ON p.id=r.person_id
-    WHERE r.email_sent_at IS NULL AND r.email_attempts>=3 AND n.created_at>NOW()-INTERVAL '23 hours'
+    WHERE r.email_sent_at IS NULL
+    AND ((r.email_attempts=0 OR n.created_at>NOW()-INTERVAL '23 hours')
+      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,n.created_at)<NOW()-INTERVAL '10 minutes'))
+    AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
+    AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})
     AND p.is_active AND p.password_hash IS NOT NULL AND p.email_enabled AND p.email_address IS NOT NULL
     AND n.created_at>=p.email_enabled_at AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
     UNION ALL SELECT 1 FROM portal_announcement_email_recipients r
     JOIN portal_announcements a ON a.id=r.announcement_id JOIN people p ON p.id=r.person_id
-    WHERE r.email_sent_at IS NULL AND r.email_attempts>=3 AND a.created_at>NOW()-INTERVAL '23 hours'
+    WHERE r.email_sent_at IS NULL
+    AND ((r.email_attempts=0 OR a.created_at>NOW()-INTERVAL '23 hours')
+      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,a.updated_at)<NOW()-INTERVAL '10 minutes'))
+    AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
     AND NOT a.archived AND p.is_active AND p.password_hash IS NOT NULL AND p.email_announcements_enabled
     AND p.email_address IS NOT NULL AND a.created_at>=p.email_announcements_enabled_at
     AND (p.is_admin OR a.audience='all' OR a.audience=p.portal_type) LIMIT 1`);
    if(rowCount)throw Error('Email delivery needs attention.');
-   return 'Configured';
+   return 'No queue issues';
   }],
-  ['Push alerts',pushAvailable(),async()=>{
-   const {rowCount}=await pool.query(`SELECT 1 FROM web_push_subscriptions s JOIN people p ON p.id=s.person_id
-    WHERE s.failure_count>=3 AND p.is_active AND p.password_hash IS NOT NULL
-    AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled) LIMIT 1`);
-   if(rowCount)throw Error('Push delivery needs attention.');
-   return 'Configured';
+  ['Push alerts',Boolean(env.VAPID_PUBLIC_KEY||env.VAPID_PRIVATE_KEY||previewPushSimulated()),async()=>{
+   if(previewPushSimulated())return 'Simulated';
+   if(!pushAvailable())throw Error('Push configuration is invalid.');
+   await checkPushQueue(pool);
+   return 'No queue issues';
   }]
  ];
 });
 app.get('/api/hub/diagnostics',session,requireMember,async(req,res)=>{
  const body={...releaseInfo};
  if(req.user.level==='admin'){
-  [body.integrationHealth,body.serverMetrics,body.databaseBackup]=await Promise.all([integrationHealth(),serverMetrics.snapshot(),backupStatus()]);
+  const [integrations,metrics,backup]=await Promise.all([integrationHealth.snapshot(),serverMetrics.snapshot(),backupStatus()]);
+  body.integrationHealth=integrations.data;
+  body.integrationCheckedAt=integrations.checkedAt;
+  body.integrationDetails=integrations.details;
+  body.serverMetrics=metrics;
+  body.databaseBackup=backup;
   if(isHostOwner(req.user))body.memoryReservation=memoryReservation.snapshot();
  }
  res.json(body);
@@ -1502,11 +1533,11 @@ app.post('/api/push/status',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
- const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled FROM web_push_subscriptions
+ const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled,failure_count>0 AS delivery_failed FROM web_push_subscriptions
   WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
-  hubEnabled:rows[0]?.hub_enabled??false,...(previewPushSimulated()?{simulated:true}:{})});
+  hubEnabled:rows[0]?.hub_enabled??false,deliveryFailed:rows[0]?.delivery_failed??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.status(503).json({error:'Push notifications are not configured yet.'});

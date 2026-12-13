@@ -1,30 +1,41 @@
 'use strict';
 
 function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Date.now}={}){
- let cache,pending;
+ let cache,pending,pendingData;
  async function status(configured,probe){
-  if(!configured)return 'Not configured';
-  if(!probe)return 'Configured';
+  if(!configured)return {status:'Not configured'};
+  if(!probe)return {status:'Configured'};
   let timer;
   try{
    const result=await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
     timer=setTimeout(()=>reject(Error('Integration check timed out')),timeoutMs);
    })]);
-   return result==='Configured'?'Configured':'Operational';
-  }catch{return 'Unavailable';}
+   const statuses=['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'];
+   if(statuses.includes(result?.status))return {status:result.status,detail:result.detail};
+   return {status:statuses.includes(result)?result:'Unavailable'};
+  }catch{return {status:'Unavailable'};}
   finally{clearTimeout(timer);}
  }
- return function integrationHealth(){
-  if(cache&&cache.expires>now())return cache.data;
+ function batch(){
+  if(cache&&cache.expires>now())return cache;
   if(pending)return pending;
   pending=Promise.all(getChecks().map(async ([name,configured,probe])=>
    [name,await status(configured,probe)])).then(entries=>{
-   const data=Object.fromEntries(entries);
-   cache={data,expires:now()+ttlMs};
-   return data;
-  }).finally(()=>{pending=null;});
+   const checkedAt=now();
+   cache={data:Object.fromEntries(entries.map(([name,result])=>[name,result.status])),
+    details:Object.fromEntries(entries.filter(([,result])=>result.detail!=null).map(([name,result])=>[name,result.detail])),
+    checkedAt,expires:checkedAt+ttlMs};
+   return cache;
+  }).finally(()=>{pending=null;pendingData=null;});
   return pending;
- };
+ }
+ function integrationHealth(){
+  const result=batch();
+  if(result===cache)return result.data;
+  return pendingData??=result.then(value=>value.data);
+ }
+ integrationHealth.snapshot=async()=>{const {data,details,checkedAt}=await batch();return {data,details,checkedAt:new Date(checkedAt).toISOString()};};
+ return integrationHealth;
 }
 
 // Two consecutive unavailable checks are required to avoid transient alerts.
@@ -46,9 +57,9 @@ async function recordIntegrationHealth(pool,health){
    VALUES($1,CASE WHEN $2='Unavailable' THEN 1 ELSE 0 END)
    ON CONFLICT(name) DO UPDATE SET
     failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2)
-     WHEN $2='Configured' AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
+     WHEN $2 IN ('Configured','Simulated') AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
     incident=portal_integration_incidents.incident+CASE WHEN $2='Unavailable' AND portal_integration_incidents.failures=1 THEN 1 ELSE 0 END,
-    recovered=($2='Operational' AND portal_integration_incidents.failures=2),
+    recovered=($2 IN ('Access verified','Reachable','No queue issues') AND portal_integration_incidents.failures=2),
     checked_at=NOW()
    WHERE portal_integration_incidents.checked_at<=NOW()-INTERVAL '4 minutes'
    RETURNING failures,incident,recovered

@@ -1328,7 +1328,7 @@
   return '<div class="hub-tools">'+control+'<a class="small-btn" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a></div>';
  }
  function integrationBadge(value){
-  const tone=value==='Operational'?'is-sent':value==='Unavailable'?'is-failed':value==='Configured'?'is-neutral':'';
+  const tone=['Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
  function diagnosticPanel(title,values,footer='',format=esc){
@@ -1336,50 +1336,80 @@
   return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3><dl class="hub-diagnostics-list">${rows.join('')}</dl>${footer}</section>`;
  }
  function diagnostics(){
-  const n=navigator,screenSize=window.screen,ua=n.userAgentData;
+  const n=navigator,ua=n.userAgentData;
+  const notification=typeof window.Notification==='undefined'?'Unsupported':({granted:'Allowed',denied:'Blocked',default:'Not granted'})[window.Notification.permission]||'Unknown';
+  let worker='Unsupported';
+  try{if(n.serviceWorker)worker=n.serviceWorker.controller?'Controlling page':'Not controlling page';}catch{worker='Unavailable';}
   const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
   const device=[
    ['Platform',ua?.platform||n.platform||null],
    ['Browser',ua?.brands?.map(b=>b.brand+' '+b.version).join(', ')||n.userAgent||null],
-   ['Screen',screenSize?.width&&screenSize?.height?screenSize.width+' × '+screenSize.height+' CSS px':null],
    ['Viewport',viewport],['Pixel ratio',window.devicePixelRatio||null],
-   ['Logical CPU cores',n.hardwareConcurrency||null],['Approximate RAM',n.deviceMemory?n.deviceMemory+' GB':null],
-   ['Touch points',n.maxTouchPoints??null],['Language',n.language||null],
    ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
-   ['Network',n.onLine?'Online':'Offline'],
+   ['Notifications',notification+' \u00b7 Service worker: '+worker],
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
-  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
-  const host=data.serverMetrics;
+  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded']];
+  const host=data.serverMetrics,reservation=data.memoryReservation;
   const gb=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':null;
   const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':null;
+  const used=host&&Number.isFinite(host.memoryTotalBytes)&&Number.isFinite(host.memoryAvailableBytes)&&host.memoryAvailableBytes>=0&&host.memoryAvailableBytes<=host.memoryTotalBytes?host.memoryTotalBytes-host.memoryAvailableBytes:null;
+  const memoryUsed=used!==null&&host.memoryTotalBytes>0?percent(100*used/host.memoryTotalBytes):null;
+  const readings=(...values)=>values.filter(value=>value!==null&&value!==undefined).join(' \u00b7 ')||null;
+  const sampleCount=count=>Number.isInteger(count)?count+(count===1?' sample':' samples'):null;
+  const rate=(value,label)=>Number.isFinite(value)?value+' Mbps '+label:null;
+  const labeled=(value,label)=>value===null?null:value+' '+label;
+  const ratio=(value,total,label,totalLabel='total')=>{
+   const a=gb(value),b=gb(total);
+   return a!==null&&b!==null?labeled(a+' / '+b,label):readings(labeled(a,label),labeled(b,totalLabel));
+  };
+  const duration=seconds=>{
+   if(!Number.isFinite(seconds)||seconds<0)return null;
+   const minutes=Math.floor(seconds/60),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
+   return [days?days+' d':null,hours?hours+' h':null,minutes%60+' min'].filter(Boolean).join(' ');
+  };
+  const pool=host?.database?.pool,probe=host?.database?.probe,swap=host?.swap;
+  const swapActivity=swap?.recent?readings(swap.recent.input||swap.recent.output?'Activity: '+[swap.recent.input?'in':null,swap.recent.output?'out':null].filter(Boolean).join(' / '):'No activity',Number.isFinite(swap.recent.seconds)?swap.recent.seconds+' s interval':null,Number.isFinite(swap.recent.at)?'ending '+dateTimeString(new Date(swap.recent.at).toISOString()):null):'Activity not sampled';
   const hostRows=host?[
    ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
-   ['CPU 95th percentile (up to 7 days)',percent(host.cpuP95)],['CPU samples',host.cpuSampleCount],
+   ['CPU 95th percentile (up to 7 days)',readings(percent(host.cpuP95),sampleCount(host.cpuSampleCount))],
    ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
-   ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
-   ['Estimated system RAM used',host.memoryTotalBytes>0&&Number.isFinite(host.memoryAvailableBytes)?percent(100*(1-host.memoryAvailableBytes/host.memoryTotalBytes)):null],
-   ['Network receive (last sample)',Number.isFinite(host.network?.receiveMbps)?host.network.receiveMbps+' Mbps':null],
-   ['Network send (last sample)',Number.isFinite(host.network?.sendMbps)?host.network.sendMbps+' Mbps':null],
-   ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
-   ['Temporary volume capacity',gb(host.disk?.totalBytes)],
+   ['System RAM',readings(ratio(used,host.memoryTotalBytes,'used'),memoryUsed,labeled(gb(host.memoryAvailableBytes),'available'))],
+   ['Swap',swap?readings(ratio(swap.usedBytes,swap.totalBytes,'used'),swapActivity):null],
+   ['RAM utilization (min / avg / max, up to 7 days)',readings(host.memorySampleCount>0?[host.memoryMin,host.memoryAverage,host.memoryMax].map(value=>percent(value)??'Not reported').join(' / '):null,sampleCount(host.memorySampleCount))],
+   ['Network (last sample)',readings(rate(host.network?.receiveMbps,'receive'),rate(host.network?.sendMbps,'send'))],
+   ['Portal process RAM',gb(host.processRssBytes)],
+   ['Temporary volume',ratio(host.disk?.availableBytes,host.disk?.totalBytes,'available')],
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
-   ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
+   ['Uptime',readings(labeled(duration(host.hostUptimeSeconds),'host'),labeled(duration(host.uptimeSeconds),'portal'))],
+   ['Database round-trip',probe?readings(Number.isFinite(probe.roundTripMs)?probe.roundTripMs+' ms':probe.status,probe.checkedAt?'Sampled '+dateTimeString(probe.checkedAt):null):'Not sampled'],
+   ['Database pool',pool?readings(pool.inUse+' in use',pool.idle+' idle',pool.waiting+' waiting',pool.max+' max'):null]
   ]:[];
-  const backup=data.databaseBackup,reservation=data.memoryReservation;
-  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'',integrationBadge):'';
+  const backup=data.databaseBackup;
+  const integrationRows=Object.entries(data.integrationHealth||{}).map(([name,status])=>[name,{status,detail:data.integrationDetails?.[name]}]);
+  const formatIntegration=({status,detail})=>{
+   const counts=detail?readings(Number.isInteger(detail.failed)&&detail.failed>0?detail.failed+' failed':null,Number.isInteger(detail.overdue)&&detail.overdue>0?detail.overdue+' overdue':null):null;
+   return integrationBadge(status)+(counts?'<div class="muted">'+esc(counts)+'</div>':'');
+  };
+  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',integrationRows,
+   '<p class="muted">Last checked: '+esc(data.integrationCheckedAt?dateTimeString(data.integrationCheckedAt):'Not reported')+'. Results are cached for five minutes.</p>',formatIntegration):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
   const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
-   '<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU history is held in memory and resets when the portal process restarts.</p>'):'';
+   '<p class="muted">CPU and RAM history resets on restart. RAM includes reservations. These are local readings, not Oracle Cloud metrics.</p>'):'';
+  const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
-   ['Artificial RAM reservation',reservation.state],['Allocated buffers',gb(reservation.reservedBytes)],
-   ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],['Target system RAM usage',reservation.targetPercent+'%']
+   ['Artificial RAM reservation',reservation.state],
+   ...(reservation.reason?[['Reason',reservation.reason]]:[]),
+   ...(reservation.retryInSeconds>0?[['Cooldown remaining',Math.ceil(reservation.retryInSeconds/60)+' min or less']]:[]),
+   ['Allocated buffers / limit (last report)',ratio(reservation.reservedBytes,reservation.maxBytes,'allocated','limit')],
+   ['Worker resident RAM (anonymous)',gb(reservation.residentBytes)],
+   ['RAM excluding worker anonymous memory (est.)',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
   const local=diagnosticPanel('This device',device,
-   '<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>');
+   '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
  }
@@ -1580,7 +1610,7 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration check passed: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
    ...announcementNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>b.at-a.at);
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
