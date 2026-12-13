@@ -8,7 +8,8 @@ const origin='https://portal.example';
 const source=readFileSync(join(__dirname,'../public/sw.js'),'utf8');
 function worker(clients=[]){
  const handlers=new Map(),opened=[];
- let releaseSkip;const skip=new Promise(resolve=>{releaseSkip=resolve;});
+ let releaseSkip;
+ const skip=new Promise(resolve=>{releaseSkip=resolve;});
  runInNewContext(source,{URL,self:{location:{origin},addEventListener:(name,fn)=>handlers.set(name,fn),skipWaiting:()=>skip,clients:{matchAll:async()=>clients,openWindow:async url=>{opened.push(url);}}}});
  return {handlers,opened,releaseSkip};
 }
@@ -20,8 +21,12 @@ function click(w,destination){
 test('worker installation tracks skipWaiting through waitUntil',async()=>{
  const w=worker();let pending,settled=false;
  w.handlers.get('install')({waitUntil:p=>{pending=p;}});
- pending.then(()=>{settled=true;});await Promise.resolve();assert.equal(settled,false);
- w.releaseSkip();await pending;assert.equal(settled,true);
+ pending.then(()=>{settled=true;});
+ await Promise.resolve();
+ assert.equal(settled,false);
+ w.releaseSkip();
+ await pending;
+ assert.equal(settled,true);
 });
 test('notification click focuses the client returned by navigation',async()=>{
  let focused=0;
