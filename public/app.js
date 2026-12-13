@@ -2626,7 +2626,7 @@ async function loadPhoneNotifications(){
   const {subscription}=await currentPushSubscription();
   if(!current())return;
   if(Notification.permission==='denied'){pushStatus('Notifications are blocked. Allow them in your phone or browser settings.');return;}
-  if(!subscription){pushStatus('Notifications are off on this device.');$('pushEnable').disabled=false;return;}
+  if(!subscription){pushStatus(config.simulated?'Preview only: notification setup can be tested, but real push alerts are not sent.':'Notifications are off on this device.');$('pushEnable').disabled=false;return;}
   const status=await api('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:subscription.endpoint})});
   if(!current())return;
   $('pushTasks').checked=status.tasksEnabled??true;
@@ -2636,7 +2636,7 @@ async function loadPhoneNotifications(){
   $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
-  pushStatus(needsRepair?'Notifications need to be repaired on this device.':status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
+  pushStatus(config.simulated?'Preview only: push alerts are not delivered.':needsRepair?'Notifications need to be repaired on this device.':status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
  }catch(error){if(current())pushStatus(error.message);}
 }
 let pushWriting=false;
@@ -2663,11 +2663,13 @@ $('pushEnable').addEventListener('click',async()=>{
   if(version!==sessionVersion)return;
   if(permission!=='granted')throw Error('Allow notifications in your browser settings to enable alerts.');
   pushStatus('Saving notification choices…');
-  if(!await savePushSubscription(publicKey,choices,version))return;
+  const result=await savePushSubscription(publicKey,choices,version);
+  if(!result)return;
   $('pushEnable').textContent='Save preferences';
   $('pushDisable').classList.remove('hidden');
-  pushStatus('Push notifications are enabled.');
+  pushStatus(result.simulated?'Preview only: push settings saved, but no real alerts will be sent.':'Push notifications are enabled.');
   $('pushDialog').close();
+  if(result.simulated)notice('Preview only: push settings saved, but no real alerts will be sent.');
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)setPushWriting(false);}
@@ -2695,11 +2697,11 @@ async function savePushSubscription(publicKey,choices,version){
  if(version!==sessionVersion)return false;
  const subscription=await preparePushSubscription(registration,existing,publicKey,version);
  if(version!==sessionVersion)return false;
- await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
+ const result=await api('/api/push/subscription',{method:'POST',body:JSON.stringify({
   endpoint:subscription.endpoint,...choices,
   keys:subscription.toJSON?.().keys
  })});
- return version===sessionVersion;
+ return version===sessionVersion?result:false;
 }
 function resetSetupEmail(email=''){
  const existing=Boolean(email);
@@ -2763,7 +2765,8 @@ async function loadNotificationSetupOptions(){
  }
  const warnings=[];
  if(!setupEmailOptions.available)warnings.push('Email delivery is unavailable. You can enable email alerts later in Settings.');
- if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
+ if(push?.simulated)warnings.push('Push delivery is simulated in preview. Enable real push alerts on the live portal.');
+ else if(!setupPushPublicKey)warnings.push('Push alerts have not been configured yet.');
  else if(!pushSupported())warnings.push('To enable push alerts on an iPhone, first install the Home Screen app. Other unsupported browsers can use email.');
  $('notificationSetupMessage').textContent=warnings.join(' ');
 }
@@ -2829,8 +2832,10 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
     const permission=await permissionPromise;
     if(version!==sessionVersion)return;
     if(permission!=='granted')warnings.push('Push permission was not granted. Enable it in your browser settings.');
-    else if(await savePushSubscription(setupPushPublicKey,{tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements},version)){
-     pushSaved=true;
+    else{
+     const result=await savePushSubscription(setupPushPublicKey,{tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements},version);
+     pushSaved=Boolean(result);
+     if(result?.simulated)warnings.push('Preview only: push settings saved, but no real alerts will be sent.');
     }
    }catch(error){warnings.push('Push settings: '+error.message);}
   }

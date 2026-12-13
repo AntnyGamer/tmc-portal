@@ -97,7 +97,8 @@ async function sendPush(endpoint,link,keys){
  const payload=Buffer.from(JSON.stringify({aud:url.origin,exp:Math.floor(Date.now()/1000)+43200,sub:CONTACT})).toString('base64url');
  const token=VAPID_HEADER+'.'+payload;
  const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
- const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400'};
+ // Explicitly request prompt delivery for opted-in, user-visible alerts even when the app is idle.
+ const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400',Urgency:'high'};
  const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
  if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
