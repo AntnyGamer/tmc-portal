@@ -968,7 +968,7 @@ function taskRow(t,p,isOverdue){
  const taskId=escapeHtml(t.id),taskTitle=escapeHtml(t.title);
  const disabled=taskActions.has(String(t.id))?' disabled':'';
  const owns=same(p.id,state.personId),repeating=!!t.repeat_days;
- const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
+ const repeat=repeating?`<span class="due">Every ${t.repeat_days} ${t.repeat_days===1?'day':'days'}${t.repeat_at?' · Resets: '+dateTimeString(t.repeat_at):' · Starts when current'}</span>`:'';
  const progressAction=owns&&!t.blocked_at&&t.goal_count&&(!repeating||t.status==='current')?`<button class="primary" type="button" data-action="progress" data-id="${taskId}">Update progress</button>`:'';
  const doneAction=owns&&!t.blocked_at&&!t.goal_count?`<button class="primary" type="button" data-action="complete" data-id="${taskId}" data-task-write${disabled}>Done</button>`:'';
  const blockAction=owns&&!t.blocked_at?`<button class="inline-button" type="button" data-action="block" data-id="${taskId}" data-task-write${disabled}>Report an issue</button>`:'';
@@ -1234,7 +1234,7 @@ async function undoCompletion(id,fromToast=false){
 }
 function renderTrash(){
  if(!canDo('assignments')||!authenticated())return;
- $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty portal-empty-state">No deleted tasks.</p>';
+ $('trashEntries').innerHTML=trash.items.length?trash.items.map(t=>`<article class="trash-entry"><strong>${escapeHtml(t.title)}</strong><p>${escapeHtml(t.person_name)} · Deleted: ${dateString(t.deleted_at)}</p><button class="inline-button" type="button" data-recover-id="${escapeHtml(t.id)}">Recover</button></article>`).join(''):'<p class="archive-empty portal-empty-state">No deleted tasks.</p>';
  const more=$('loadTrashMore');more.textContent='Show more deleted assignments';more.classList.toggle('hidden',!trash.nextCursor);
 }
 function loadTrash(){
@@ -2135,7 +2135,7 @@ async function loadResourceActivity(more=false,refresh=false){
   for(const item of result.items||[]){
    const entry=document.createElement('div');entry.className='resources-history-item';
    const text=document.createElement('span');
-   text.textContent=item.actor_name+' · '+item.action.replaceAll('_',' ')+' · '+item.subject;
+   text.textContent=item.actor_name+': '+item.action.replaceAll('_',' ')+' · '+item.subject;
    const date=document.createElement('time');date.dateTime=item.created_at;date.textContent=dateTimeString(item.created_at);
    entry.append(text,date);fragment.append(entry);
   }
@@ -3219,7 +3219,7 @@ function loadActivity(){
      return part.startsWith(prefix)?escaped.replaceAll(' → ',' <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="to" focusable="false"><path d="M5 12h14 M12 5l7 7-7 7"/></svg> '):escaped;
     }).join('; ');
    };
-   const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong> · ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${detailMarkup(item)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
+   const itemMarkup=item=>`<article class="activity-entry"><strong>${escapeHtml(item.actor_name)}</strong>: ${escapeHtml(item.action.replaceAll('_',' '))} <span>${escapeHtml(item.subject)}</span>${item.detail?`<p>${detailMarkup(item)}</p>`:''}<time datetime="${escapeHtml(item.created_at)}">${dateTimeString(item.created_at)}</time></article>`;
    const append=activity.renderedCount>0&&activity.renderedCount===activity.items.length-added.length&&
     activity.renderDateFormat===displaySettings.dateFormat&&activity.renderTimeFormat===displaySettings.timeFormat;
    if(append){

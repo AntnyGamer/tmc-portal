@@ -18,6 +18,8 @@ const ENCODER_THREADS=String(Math.max(1,Math.min(2,os.availableParallelism())));
 function ffmpeg(args,signal){
  return new Promise((resolve,reject)=>{
   const child=spawn('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-n',...args],{
+   // Do not pass portal credentials or signing keys into the untrusted media decoder.
+   env:{PATH:process.env.PATH,LANG:'C',...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{})},
    signal,killSignal:'SIGKILL',windowsHide:true,stdio:'ignore'
   });
   let failure;

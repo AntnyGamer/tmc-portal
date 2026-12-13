@@ -228,7 +228,7 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
    [item.person_id,activationDigest(key,id)]);
   await queue(db,id,kind,0,23*3600);
   await db.query('UPDATE membership_delivery SET admin_resend_at=NOW() WHERE application_id=$1 AND kind=$2',[id,kind]);
-  await recordActivity(db,user,'membership_email_resent',kind+' email · '+item.email);
+  await recordActivity(db,user,'membership_email_resent',kind+' email: '+item.email);
   return {status:200,body:{ok:true,...(isPreview()&&!emailAvailable()?{simulated:true}:{})}};
  });
 }
