@@ -12,7 +12,7 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.71bdd8b8b287.css">
+ <link rel="stylesheet" href="/assets/style.a7a8f4c93cd7.css">
  <script defer src="/assets/app.65f33bf7393c.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=3fb7880b40e0"></script>
@@ -22,65 +22,105 @@
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
  <main id="login" class="center-screen hidden">
   <div class="login-card">
-   <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
+   <div class="login-heading">
+    <img class="login-logo" fetchpriority="high" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="74" height="74">
+    <div><h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p></div>
+   </div>
    <aside id="hubReferralEntry" class="hub-entry hidden" aria-label="Membership referral">
     <p>Use this referral link to apply to The Moral Coalition. You can also enter the code when you activate your portal account.</p>
     <output id="hubReferralCode" class="hub-code"></output>
     <p><a id="hubReferralApply" href="https://www.themoralcoalition.org/apply" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
-   <h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p>
-   <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
-   <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
+   <div class="login-row">
+    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
+    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
+   </div>
    <p id="loginError" class="error" role="alert"></p>
    <button id="retryLock" class="text-btn hidden" type="button">Retry sign out</button>
    <p class="muted name-help">Can't find your account? <a href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20account%20help">Email The Moral Coalition for help.</a></p>
-   <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
-   <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+   <div class="login-links">
+    <a class="public-roles-link" href="/roles">Leadership Roles &amp; Responsibilities <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+    <a class="public-roles-link" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7 M7 7h10v10"/></svg></a>
+   </div>
   </div>
  </main>
  <main id="identity" class="center-screen hidden">
   <form id="memberForm" class="login-card">
-   <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
-   <h2 id="identityHeading">Personal sign-in</h2>
-   <label for="signInFullName">Full name</label>
-   <div class="sign-in-name-field">
-    <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" aria-describedby="signInNameHelp" required>
-    <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
+   <div class="login-heading">
+    <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
+    <h2 id="identityHeading">Personal sign-in</h2>
    </div>
-   <p id="signInNameHelp" class="muted name-help">Enter your full name as registered with The Moral Coalition.</p>
+   <div class="login-row">
+    <div class="login-field">
+     <label for="signInFullName">Full name</label>
+     <div class="sign-in-name-field">
+      <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" aria-describedby="signInNameHelp" required>
+      <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
+     </div>
+     <p id="signInNameHelp" class="muted name-help">Enter your full name as registered with The Moral Coalition.</p>
+    </div>
+    <div class="login-field">
+     <label for="signInAccountNumber">Account number (if names match)</label>
+     <input id="signInAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" aria-describedby="signInAccountHelp">
+     <p id="signInAccountHelp" class="muted name-help">Only needed if another member has the same name. Contact The Moral Coalition if you do not know your number.</p>
+    </div>
+   </div>
    <p id="memberError" class="error" role="alert"></p>
-   <label for="signInAccountNumber">Account number (if names match)</label>
-   <input id="signInAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19" aria-describedby="signInAccountHelp">
-   <p id="signInAccountHelp" class="muted name-help">Only needed if another member has the same name. Contact The Moral Coalition if you do not know your number.</p>
-   <label for="memberPassword">Personal password</label>
-   <input id="memberPassword" type="password" autocomplete="current-password" required>
-   <button class="primary full" type="submit">Sign in</button>
-   <a class="public-roles-link" href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20password%20help">Need help with your password?</a>
-   <a id="signInServiceStatus" class="public-roles-link sign-in-service-status hidden" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a>
+   <div class="login-row login-submit-row">
+    <div class="login-field">
+     <label for="memberPassword">Personal password</label>
+     <input id="memberPassword" type="password" autocomplete="current-password" required>
+    </div>
+    <button class="primary full" type="submit">Sign in</button>
+   </div>
+   <div class="login-links">
+    <a class="public-roles-link" href="mailto:themoralcoalition@gmail.com?subject=TMC%20Portal%20password%20help">Need help with your password?</a>
+    <a id="signInServiceStatus" class="public-roles-link sign-in-service-status hidden" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a>
+    <button class="text-btn" type="button" id="identityBack">Back</button>
+   </div>
    <div class="activation-prompt">
-    <strong>First time signing in?</strong>
-    <p>Use the six-digit activation code from The Moral Coalition to create your password.</p>
+    <div>
+     <strong>First time signing in?</strong>
+     <p>Use the six-digit activation code from The Moral Coalition to create your password.</p>
+    </div>
     <button id="showActivation" class="activation-cta" type="button">Activate your account</button>
    </div>
-   <button class="text-btn" type="button" id="identityBack">Back</button>
   </form>
  </main>
  <main id="activation" class="center-screen hidden">
   <form id="activationForm" class="login-card">
    <h2>Activate your account</h2>
    <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
-   <div class="login-typed-fields">
-    <label for="activationFullName">Full name</label>
-    <input id="activationFullName" autocomplete="username" maxlength="100" required>
-    <label for="activationAccountNumber">Account number (if names match)</label>
-    <input id="activationAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19">
+   <div class="login-row">
+    <div class="login-field">
+     <label for="activationFullName">Full name</label>
+     <input id="activationFullName" autocomplete="username" maxlength="100" required>
+    </div>
+    <div class="login-field">
+     <label for="activationAccountNumber">Account number (if names match)</label>
+     <input id="activationAccountNumber" type="text" inputmode="numeric" pattern="#?[0-9]{1,18}" maxlength="19">
+    </div>
    </div>
-   <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
-   <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-   <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-   <label for="activationReferral">Referral code (optional)</label><input id="activationReferral" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
-   <button class="primary full" type="submit">Activate and sign in</button>
-   <button id="activationBack" class="text-btn" type="button">Back to sign in</button>
+   <div class="login-row">
+    <div class="login-field">
+     <label for="activationCode">Six-digit activation code</label><input id="activationCode" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
+    </div>
+    <div class="login-field">
+     <label for="activationReferral">Referral code (optional)</label><input id="activationReferral" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
+    </div>
+   </div>
+   <div class="login-row">
+    <div class="login-field">
+     <label for="activationPassword">New personal password</label><input id="activationPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+    </div>
+    <div class="login-field">
+     <label for="activationConfirm">Confirm password</label><input id="activationConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+    </div>
+   </div>
+   <div class="login-row login-submit-row">
+    <button class="primary full" type="submit">Activate and sign in</button>
+    <button id="activationBack" class="text-btn" type="button">Back to sign in</button>
+   </div>
    <p id="activationError" class="error" role="alert"></p>
   </form>
  </main>
