@@ -1336,58 +1336,60 @@
   return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3><dl class="hub-diagnostics-list">${rows.join('')}</dl>${footer}</section>`;
  }
  function diagnostics(){
-  const n=navigator,screenSize=window.screen,ua=n.userAgentData;
+  const n=navigator,ua=n.userAgentData;
   const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
   const device=[
    ['Platform',ua?.platform||n.platform||null],
    ['Browser',ua?.brands?.map(b=>b.brand+' '+b.version).join(', ')||n.userAgent||null],
-   ['Screen',screenSize?.width&&screenSize?.height?screenSize.width+' × '+screenSize.height+' CSS px':null],
    ['Viewport',viewport],['Pixel ratio',window.devicePixelRatio||null],
-   ['Logical CPU cores',n.hardwareConcurrency||null],['Approximate RAM',n.deviceMemory?n.deviceMemory+' GB':null],
-   ['Touch points',n.maxTouchPoints??null],['Language',n.language||null],
    ['Device time zone',Intl.DateTimeFormat().resolvedOptions().timeZone||null],
-   ['Network',n.onLine?'Online':'Offline'],
    ['Display mode',window.matchMedia?.('(display-mode: standalone)')?.matches||n.standalone===true?'Installed app':'Browser']
   ];
-  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded'],['Server','Responding']];
+  const release=[['Portal version',data.version||'Local / unknown'],['Deployment build time',data.builtAt?dateTimeString(data.builtAt):'Not recorded']];
   const host=data.serverMetrics,reservation=data.memoryReservation;
   const gb=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':null;
   const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':null;
+  const used=host&&Number.isFinite(host.memoryTotalBytes)&&Number.isFinite(host.memoryAvailableBytes)&&host.memoryAvailableBytes>=0&&host.memoryAvailableBytes<=host.memoryTotalBytes?host.memoryTotalBytes-host.memoryAvailableBytes:null;
+  const memoryUsed=used!==null&&host.memoryTotalBytes>0?percent(100*used/host.memoryTotalBytes):null;
+  const readings=(...values)=>values.filter(value=>value!==null&&value!==undefined).join(' \u00b7 ')||null;
+  const sampleCount=count=>Number.isInteger(count)?count+(count===1?' sample':' samples'):null;
+  const rate=(value,label)=>Number.isFinite(value)?value+' Mbps '+label:null;
+  const labeled=(value,label)=>value===null?null:value+' '+label;
+  const ratio=(value,total,label,totalLabel='total')=>{
+   const a=gb(value),b=gb(total);
+   return a!==null&&b!==null?labeled(a+' / '+b,label):readings(labeled(a,label),labeled(b,totalLabel));
+  };
   const hostRows=host?[
    ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
-   ['CPU 95th percentile (up to 7 days)',percent(host.cpuP95)],['CPU samples',host.cpuSampleCount],
+   ['CPU 95th percentile (up to 7 days)',readings(percent(host.cpuP95),sampleCount(host.cpuSampleCount))],
    ['Observation window',Number.isFinite(host.observedMinutes)?Math.floor(host.observedMinutes/60)+' h '+host.observedMinutes%60+' min':null],
-   ['Total system RAM',gb(host.memoryTotalBytes)],['Available system RAM',gb(host.memoryAvailableBytes)],
-   ['Estimated system RAM used',host.memoryTotalBytes>0&&Number.isFinite(host.memoryAvailableBytes)?percent(100*(1-host.memoryAvailableBytes/host.memoryTotalBytes)):null],
-   ['RAM utilization (min / avg / max, up to 7 days)',host.memorySampleCount>0?[host.memoryMin,host.memoryAverage,host.memoryMax].map(percent).join(' / '):null],
-   ['RAM samples',host.memorySampleCount],
-   ['Network receive (last sample)',Number.isFinite(host.network?.receiveMbps)?host.network.receiveMbps+' Mbps':null],
-   ['Network send (last sample)',Number.isFinite(host.network?.sendMbps)?host.network.sendMbps+' Mbps':null],
-   ['Portal process RAM',gb(host.processRssBytes)],['Temporary volume available',gb(host.disk?.availableBytes)],
-   ['Temporary volume capacity',gb(host.disk?.totalBytes)],
+   ['System RAM',readings(ratio(used,host.memoryTotalBytes,'used'),memoryUsed,labeled(gb(host.memoryAvailableBytes),'available'))],
+   ['RAM utilization (min / avg / max, up to 7 days)',readings(host.memorySampleCount>0?[host.memoryMin,host.memoryAverage,host.memoryMax].map(value=>percent(value)??'Not reported').join(' / '):null,sampleCount(host.memorySampleCount))],
+   ['Network (last sample)',readings(rate(host.network?.receiveMbps,'receive'),rate(host.network?.sendMbps,'send'))],
+   ['Portal process RAM',gb(host.processRssBytes)],
+   ['Temporary volume',ratio(host.disk?.availableBytes,host.disk?.totalBytes,'available')],
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
    ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
   ]:[];
   const backup=data.databaseBackup;
-  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'<p class="muted">Access verified means the provider accepted a read-only access check; Reachable confirms service availability only. No queue issues means no delivery problems were detected by the queue check, not that a live message was delivered. Simulated integrations do not contact live providers. Results are cached for up to five minutes.</p>',integrationBadge):'';
+  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'<p class="muted">Access verified confirms read-only access. Reachable confirms service availability only. No queue issues means no monitored delivery problems were detected, not confirmed delivery. Simulated checks use no live providers. Results are cached for up to five minutes.</p>',integrationBadge):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
   const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
-   '<p class="muted">Server readings are approximate. Network throughput combines all non-loopback interfaces. CPU and RAM history is held in memory and resets when the portal process restarts. RAM readings include artificial reservations and are not Oracle Cloud metrics.</p>'):'';
-  const used=host&&host.memoryTotalBytes-host.memoryAvailableBytes;
+   '<p class="muted">Readings are approximate. Network rates exclude loopback. CPU and RAM history resets on portal restart. These RAM readings include reservations and are not Oracle Cloud metrics.</p>'):'';
   const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
    ['Artificial RAM reservation',reservation.state],
    ...(reservation.reason?[['Reason',reservation.reason]]:[]),
    ...(reservation.retryInSeconds>0?[['Cooldown remaining',Math.ceil(reservation.retryInSeconds/60)+' min or less']]:[]),
-   ['Allocated buffers (last report)',gb(reservation.reservedBytes)],['Allocation limit',gb(reservation.maxBytes)],
+   ['Allocated buffers / limit (last report)',ratio(reservation.reservedBytes,reservation.maxBytes,'allocated','limit')],
    ['Worker anonymous resident RAM (kernel)',gb(reservation.residentBytes)],
    ['Estimated RAM used excluding worker anonymous RAM',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
   const local=diagnosticPanel('This device',device,
-   '<p class="muted">Device statistics are for troubleshooting only and are not sent to or stored by The Moral Coalition. Your browser may report approximate or unavailable readings.</p>');
+   '<p class="muted">Device readings are for troubleshooting and are not sent to or stored by The Moral Coalition. Some may be approximate or unavailable.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
  }
