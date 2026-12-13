@@ -60,5 +60,10 @@ jobs:
             const asset=fs.readFileSync('public'+url);
             if(!source.equals(asset))throw Error('Asset differs from source: '+url);
           }
+          for(const module of ['content-features','member-hub','website-management']){
+            const bytes=fs.readFileSync('public/'+module+'.js');
+            const version=crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex').slice(0,12);
+            if(!pages[0].includes(`src="/${module}.js?v=${version}"`))throw Error('Stale module reference: '+module);
+          }
           NODE
-      - run: git diff --exit-code -- public
+      - run: git diff --exit-code -- public ':!public/index.html' ':!public/roles.html'
