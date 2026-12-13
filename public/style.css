@@ -611,14 +611,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  body:has(.hub-card-dialog[open]) > .hub-card-dialog {position:static;inset:auto;width:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;overflow:visible;background:white}
  .hub-card-dialog::backdrop {display:none}
  .hub-card-dialog[open] :is(.dialog-heading,.hub-print-actions) {display:none}
- .hub-card-dialog .hub-digital-card {box-sizing:border-box;width:85.6mm;max-width:none;height:53.98mm;aspect-ratio:85.6 / 53.98;border-radius:3.18mm;padding:3.5mm;font-size:10pt;line-height:1.2;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .hub-card-dialog .hub-digital-card {width:85.6mm;height:53.98mm;border-radius:3.18mm;padding:3.5mm;font-size:10pt;line-height:1.2;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
  .hub-digital-card .hub-card-brand {gap:2.5mm}
  .hub-digital-card .hub-card-brand img {width:9mm;height:9mm}
  .hub-digital-card h3 {font-size:13pt;margin:2mm 0 0.8mm}
- .hub-digital-card .hub-card-account-number {font-size:8pt}
+ .hub-digital-card :is(.hub-card-account-number,dt) {font-size:8pt}
  .hub-digital-card p {margin:0 0 2.5mm}
  .hub-digital-card dl {gap:1.5mm 3mm;margin:0}
- .hub-digital-card dt {font-size:8pt}
  .hub-digital-card dd {margin:0.5mm 0 0}
  .hub-digital-card a {display:none}
 }
