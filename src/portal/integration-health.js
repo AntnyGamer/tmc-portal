@@ -10,7 +10,7 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
    const result=await Promise.race([Promise.resolve().then(probe),new Promise((_,reject)=>{
     timer=setTimeout(()=>reject(Error('Integration check timed out')),timeoutMs);
    })]);
-   return result==='Configured'?'Configured':'Operational';
+   return ['Configured','Simulated','Access verified','Reachable','No queue issues','Unavailable','Not configured'].includes(result)?result:'Operational';
   }catch{return 'Unavailable';}
   finally{clearTimeout(timer);}
  }
@@ -46,9 +46,9 @@ async function recordIntegrationHealth(pool,health){
    VALUES($1,CASE WHEN $2='Unavailable' THEN 1 ELSE 0 END)
    ON CONFLICT(name) DO UPDATE SET
     failures=CASE WHEN $2='Unavailable' THEN LEAST(portal_integration_incidents.failures+1,2)
-     WHEN $2='Configured' AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
+     WHEN $2 IN ('Configured','Simulated') AND portal_integration_incidents.failures=2 THEN 2 ELSE 0 END,
     incident=portal_integration_incidents.incident+CASE WHEN $2='Unavailable' AND portal_integration_incidents.failures=1 THEN 1 ELSE 0 END,
-    recovered=($2='Operational' AND portal_integration_incidents.failures=2),
+    recovered=($2 IN ('Operational','Access verified','Reachable','No queue issues') AND portal_integration_incidents.failures=2),
     checked_at=NOW()
    WHERE portal_integration_incidents.checked_at<=NOW()-INTERVAL '4 minutes'
    RETURNING failures,incident,recovered

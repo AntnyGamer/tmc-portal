@@ -5941,7 +5941,7 @@ test('integration outage notifications identify the integration and open Diagnos
  const notice=p.w.document.querySelector('.hub-extra-notices [data-item="99"]');
  assert.match(notice.textContent,/Integration issue: Member resources/);
  restored=true;await p.client.refreshNotifications({force:true});await turn();await turn();
- assert.match(p.w.document.querySelector('.hub-extra-notices [data-item="100"]').textContent,/Integration restored: Member resources/);
+ assert.match(p.w.document.querySelector('.hub-extra-notices [data-item="100"]').textContent,/Integration check recovered: Member resources/);
  assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="99"]').classList.contains('unread'),false);
  p.w.document.querySelector('.hub-extra-notices [data-item="99"]').click();await turn();await turn();
  assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));

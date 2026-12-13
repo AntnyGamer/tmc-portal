@@ -1328,7 +1328,7 @@
   return '<div class="hub-tools">'+control+'<a class="small-btn" href="https://status.themoralcoalition.org/" target="_blank" rel="noopener noreferrer" aria-label="Service status (opens in a new tab)">Service status</a></div>';
  }
  function integrationBadge(value){
-  const tone=value==='Operational'?'is-sent':value==='Unavailable'?'is-failed':value==='Configured'?'is-neutral':'';
+  const tone=['Operational','Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
  function diagnosticPanel(title,values,footer='',format=esc){
@@ -1367,7 +1367,7 @@
    ['Portal uptime',Number.isFinite(host.uptimeSeconds)?Math.floor(host.uptimeSeconds/60)+' min':null]
   ]:[];
   const backup=data.databaseBackup,reservation=data.memoryReservation;
-  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'',integrationBadge):'';
+  const integrations=state.admin&&data.integrationHealth?diagnosticPanel('Integrations',Object.entries(data.integrationHealth),'<p class="muted">Access verified means the provider accepted a read-only access check; Reachable confirms service availability only. No queue issues means no delivery problems were detected by the queue check, not that a live message was delivered. Simulated integrations do not contact live providers. Results are cached for up to five minutes.</p>',integrationBadge):'';
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
@@ -1580,7 +1580,7 @@
  function renderNotices() {
   if (!authenticated()) return;
   const items=[
-   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration restored: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
+   ...hubNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'hub-notice',message:item.kind==='integration'?(item.reason.startsWith('integration_cleared-')?'Integration check recovered: ':'Integration issue: ')+(item.integration_name||'Portal integration'):item.automation_message||noticeText[item.kind==='resource'?'resource':item.reason.split('-')[0]] || 'You have a membership update.'})),
    ...announcementNotices.map(item=>({...item,at:Date.parse(item.created_at),action:'announcement',message:'Announcement: '+item.title}))
   ].sort((a,b)=>b.at-a.at);
   const html=items.map(item=>`<button type="button" class="notification-item hub-notice${item.read_at?'':' unread'}" data-hub="${item.action}" data-item="${esc(item.id)}">
