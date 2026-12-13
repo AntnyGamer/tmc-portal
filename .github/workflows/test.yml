@@ -50,13 +50,15 @@ jobs:
           node - <<'NODE'
           const fs=require('node:fs');
           const crypto=require('node:crypto');
+          const {execFileSync}=require('node:child_process');
           const pages=['index.html','roles.html'].map(f=>fs.readFileSync('public/'+f,'utf8'));
           for(const [name,ext] of [['app','js'],['style','css']]){
             const source=fs.readFileSync('public/'+name+'.'+ext);
             const hash=crypto.createHash('sha256').update(source).digest('hex').slice(0,12);
             const url='/assets/'+name+'.'+hash+'.'+ext;
             const expectedPages=name==='app'?[pages[0]]:pages;
-            if(!expectedPages.every(page=>page.includes(url)))throw Error('Page missing '+url);
+            const attribute=name==='app'?'src':'href';
+            if(!expectedPages.every(page=>page.includes(attribute+'="'+url+'"')))throw Error('Page missing '+url);
             const asset=fs.readFileSync('public'+url);
             if(!source.equals(asset))throw Error('Asset differs from source: '+url);
           }
@@ -64,6 +66,15 @@ jobs:
             const bytes=fs.readFileSync('public/'+module+'.js');
             const version=crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex').slice(0,12);
             if(!pages[0].includes(`src="/${module}.js?v=${version}"`))throw Error('Stale module reference: '+module);
+          }
+          // Generated hashes may change; the rest of the committed HTML must match the build.
+          const normalize=html=>html
+            .replace(/(href="\/assets\/style\.)[a-f0-9]{12}(\.css")/g,'$1HASH$2')
+            .replace(/(src="\/assets\/app\.)[a-f0-9]{12}(\.js")/g,'$1HASH$2')
+            .replace(/(src="\/(?:content-features|member-hub|website-management)\.js\?v=)[a-f0-9]{12}(")/g,'$1HASH$2');
+          for(const [i,file] of ['index.html','roles.html'].entries()){
+            const committed=execFileSync('git',['show','HEAD:public/'+file],{encoding:'utf8'});
+            if(normalize(committed)!==normalize(pages[i]))throw Error('Generated HTML differs beyond asset versions: '+file);
           }
           NODE
       - run: git diff --exit-code -- public ':!public/index.html' ':!public/roles.html'
