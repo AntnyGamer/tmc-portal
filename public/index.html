@@ -12,10 +12,10 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.6d17b1505f30.css">
- <script defer src="/assets/app.1d7329579e64.js"></script>
+ <link rel="stylesheet" href="/assets/style.e6b30becaa3c.css">
+ <script defer src="/assets/app.8f7f4fdbd7d8.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
- <script defer src="/member-hub.js?v=f632f6db018a"></script>
+ <script defer src="/member-hub.js?v=a353b8ddcc66"></script>
  <script defer src="/website-management.js?v=1f880683b142"></script>
 </head>
 <body>
@@ -28,7 +28,7 @@
     <output id="hubReferralCode" class="hub-code"></output>
     <p><a id="hubReferralApply" href="https://www.themoralcoalition.org/apply" rel="noreferrer">Apply to join The Moral Coalition</a></p>
    </aside>
-   <h2>TMC Portal</h2><p class="muted">Leadership, members, and volunteers</p>
+   <h1>TMC Portal</h1><p class="muted">Leadership, members, and volunteers</p>
    <button class="primary full" type="button" data-entry-type="leadership">Leadership</button>
    <button class="primary full" type="button" data-entry-type="other">Members &amp; volunteers</button>
    <p id="loginError" class="error" role="alert"></p>
@@ -42,7 +42,7 @@
   <form id="memberForm" class="login-card">
    <div class="login-heading">
     <img class="login-logo" src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="62" height="62">
-    <h2 id="identityHeading">Personal sign-in</h2>
+    <h1 id="identityHeading">Personal sign-in</h1>
     <button class="text-btn login-back" type="button" id="identityBack"><svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg> Back</button>
    </div>
    <div class="login-row">
@@ -83,7 +83,7 @@
  </main>
  <main id="activation" class="center-screen hidden">
   <form id="activationForm" class="login-card">
-   <h2>Activate your account</h2>
+   <h1>Activate your account</h1>
    <p class="muted">Use the six-digit code from The Moral Coalition and choose a password of 8–128 characters.</p>
    <div class="login-row">
     <div class="login-field">
@@ -115,6 +115,7 @@
   </form>
  </main>
  <div id="app" class="hidden" data-page="home">
+  <nav aria-label="Skip navigation"><a id="portalSkipLink" class="skip-link" href="#portalWorkspace">Skip to main content</a></nav>
   <aside class="portal-sidebar" aria-label="Main navigation">
  <div class="portal-sidebar-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="42" height="42" alt=""><div><strong>The Moral Coalition</strong><span>Member portal</span></div></div>
  <nav class="portal-nav" aria-label="Portal navigation">
@@ -165,7 +166,7 @@
     </div>
     <div class="account-menu-area">
      <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="2.5"/><path d="M6.5 18a5.7 5.7 0 0 1 11 0"/></svg></button>
-     <div id="accountMenu" class="account-menu hidden" aria-label="Account options">
+     <div id="accountMenu" class="account-menu hidden" role="group" aria-label="Account options">
       <a class="account-menu-item" href="/account" data-page-link="account" data-portal-action="account" data-personal-only hidden>Account overview</a>
       <a class="account-menu-item" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules</a>
       <button id="openSettings" class="account-menu-item" type="button">Settings</button>
@@ -174,7 +175,7 @@
     </div>
    </nav>
   </header>
-  <main class="content" id="portalWorkspace">
+  <main class="content" id="portalWorkspace" tabindex="-1">
    <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
     <div class="hub-hero">
      <h2 id="hubWelcome" tabindex="-1">My dashboard</h2>
@@ -312,7 +313,7 @@
    <section id="portalMore" class="portal-more" aria-labelledby="portalMoreTitle">
     <h2 id="portalMoreTitle" tabindex="-1">More</h2>
     <section class="portal-more-group">
-     <h2>Activities</h2>
+     <h3>Activities</h3>
      <div class="portal-more-grid">
       <a href="/assignments" class="portal-nav-item" data-page-link="tasks" data-hub="tasks"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M7.5 12l1.5 1.5 3-3 M14 12h3 M7.5 17l1.5 1.5 3-3 M14 17h3"/></svg><span>Assignments</span></a>
       <a href="/events" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></a>
@@ -320,7 +321,7 @@
      </div>
     </section>
     <section class="portal-more-group">
-     <h2>Community</h2>
+     <h3>Community</h3>
      <div class="portal-more-grid">
       <a href="/announcements" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></a>
       <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
@@ -330,7 +331,7 @@
      </div>
     </section>
     <section class="portal-more-group" data-membership-group>
-     <h2>Membership</h2>
+     <h3>Membership</h3>
      <div class="portal-more-grid">
       <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
       <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 13-8.4 8.4a2.12 2.12 0 0 1-3-3L11 10 M16 16l6-6 M8 8l6-6 M9 7l8 8 M21 11l-8-8"/></svg><span>Member rules</span></a>
@@ -339,7 +340,7 @@
      </div>
     </section>
     <section class="portal-more-group" data-management-group>
-     <h2>Management</h2>
+     <h3>Management</h3>
      <div class="portal-more-grid">
       <a href="/applications" class="portal-nav-item" data-page-link="applications" data-hub="applications" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Membership applications</span></a>
       <a href="/website-management" class="portal-nav-item" data-page-link="website" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11"/></svg><span>Website management</span></a>
@@ -348,7 +349,7 @@
      </div>
     </section>
     <section class="portal-more-group">
-     <h2>Account &amp; support</h2>
+     <h3>Account &amp; support</h3>
      <div class="portal-more-grid">
       <a href="/account" class="portal-nav-item" data-page-link="account" data-portal-action="account" data-personal-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Account overview</span></a>
       <a href="/notifications" class="portal-nav-item" data-page-link="notifications" data-portal-action="notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/></svg><span>Notifications</span></a>
@@ -766,7 +767,7 @@
     <div class="person-details-content">
      <div id="passwordGroup">
       <label for="personPassword">Personal password <span id="passwordOptional" class="muted"></span></label>
-      <input id="personPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password">
+      <input id="personPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="personPasswordHelp">
       <small id="personPasswordHelp" class="muted"></small>
      </div>
      <div id="personAccountControls" class="account-controls hidden">
@@ -775,10 +776,10 @@
       <button id="personActiveToggle" type="button" class="small-btn hidden">Deactivate account</button>
       <div id="activationIssued" class="activation-issued hidden"><p class="muted">Share privately with the intended person. Shown once; expires in 24 hours and replaces any previous code.</p><code id="activationIssuedCode"></code><button id="copyActivation" type="button" class="text-btn icon-control" aria-label="Copy code" title="Copy code"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 8h10v12H9z M15 8V4H5v12h4"/></svg></button></div>
      </div>
-     <div id="personDeleteControls" class="person-delete-controls hidden">
-      <div><strong>Permanent deletion</strong><small class="muted">Permanently remove this person and all of their tasks.</small></div>
-      <button id="deletePerson" type="button" class="danger">Delete person</button>
-     </div>
+     <section id="personDeleteControls" class="person-delete-controls hidden" aria-labelledby="personDeleteHeading">
+      <div><h3 id="personDeleteHeading">Permanent deletion</h3><small id="personDeleteDescription" class="muted">Permanently remove this person and all of their tasks.</small></div>
+      <button id="deletePerson" type="button" class="danger" aria-describedby="personDeleteDescription">Delete person</button>
+     </section>
     </div>
    </details>
    </fieldset>

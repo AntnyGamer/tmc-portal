@@ -158,6 +158,7 @@ function restorePortalRoute(){
  if(link.dataset.pageLink==='website'){window.TMCWebsite?.open(location.hash);return;}
  link.click();
 }
+$('portalSkipLink').addEventListener('click',event=>{event.preventDefault();$('portalWorkspace').focus();});
 window.addEventListener('popstate',restorePortalRoute);
 window.addEventListener('hashchange',()=>{
  if($('portalTourDialog').open&&window.TMCHub?.hasEntryLink())closePortalTour(false,false);
