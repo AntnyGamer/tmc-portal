@@ -2636,7 +2636,13 @@ async function loadPhoneNotifications(){
   $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
-  pushStatus(config.simulated?'Preview only: push alerts are not delivered.':needsRepair?'Notifications need to be repaired on this device.':status.subscribed?'Notifications are enabled on this device.':'Notifications are off on this device.');
+  const enabled=$('pushTasks').checked||$('pushAnnouncements').checked||$('pushHub').checked;
+  if(config.simulated)pushStatus('Preview only: push alerts are not delivered.');
+  else if(needsRepair)pushStatus('Notifications need to be repaired on this device.');
+  else if(!status.subscribed)pushStatus('Notifications are off on this device.');
+  else if(!enabled)pushStatus('No push notification categories are enabled on this device.');
+  else if(status.deliveryFailed)pushStatus('A recent push delivery failed. The server will retry automatically.');
+  else pushStatus('Notifications are enabled on this device.');
  }catch(error){if(current())pushStatus(error.message);}
 }
 let pushWriting=false;
@@ -2667,7 +2673,7 @@ $('pushEnable').addEventListener('click',async()=>{
   if(!result)return;
   $('pushEnable').textContent='Save preferences';
   $('pushDisable').classList.remove('hidden');
-  pushStatus(result.simulated?'Preview only: push settings saved, but no real alerts will be sent.':'Push notifications are enabled.');
+  pushStatus(result.simulated?'Preview only: push settings saved, but no real alerts will be sent.':(choices.tasksEnabled||choices.announcementsEnabled||choices.hubEnabled)?'Push notifications are enabled.':'No push notification categories are enabled on this device.');
   $('pushDialog').close();
   if(result.simulated)notice('Preview only: push settings saved, but no real alerts will be sent.');
   void recordNotificationsSetup();

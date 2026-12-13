@@ -1502,11 +1502,11 @@ app.post('/api/push/status',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
- const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled FROM web_push_subscriptions
+ const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled,failure_count>0 AS delivery_failed FROM web_push_subscriptions
   WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
-  hubEnabled:rows[0]?.hub_enabled??false,...(previewPushSimulated()?{simulated:true}:{})});
+  hubEnabled:rows[0]?.hub_enabled??false,deliveryFailed:rows[0]?.delivery_failed??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.status(503).json({error:'Push notifications are not configured yet.'});
