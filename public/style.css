@@ -37,15 +37,14 @@ input,select,textarea{border:1px solid #d9d6dd;border-radius:8px;min-height:40px
 #personEmailControls .hub-roster-email select{max-width:none;flex:1 1 auto}
 #personEmailStatus{margin:0;font-size:12px}
 #personEmailStatus:empty{display:none}
-.person-form-actions{flex-wrap:wrap}
-.person-form-actions:has(#personVisitStats:not(.hidden)){margin-top:0}
+.person-form-actions{flex-wrap:wrap;margin-top:14px}
 #personVisitStats{margin:0;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .person-form-actions>.primary{flex:none}
 .person-editor-fields,.person-name-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .person-editor-fields>div,.person-name-fields>div{min-width:0}
 .person-name-fields>div{display:flex;flex-direction:column;gap:6px}
 .person-name-fields input{min-width:0;width:100%;box-sizing:border-box}
-@media(max-width:520px){#personDialog .person-dialog-scroll{padding:19px}.person-editor-fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){#personDialog .person-dialog-scroll{padding:19px}.person-form-actions{margin-top:11px}.person-editor-fields{grid-template-columns:minmax(0,1fr)}}
 .push-actions{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-end;gap:8px}
 .push-actions>button{flex:0 1 auto;min-width:0;margin:0;padding:8px 11px;white-space:normal;line-height:1.25;text-align:center}
 .form-actions.push-actions .primary{margin-left:0}
