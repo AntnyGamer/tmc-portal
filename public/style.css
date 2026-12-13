@@ -1029,8 +1029,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-member-summary button{margin-top:13px;color:#482b56;background:#fff;border:0;min-height:40px}
 .portal-member-summary button:where(:not(:disabled)):hover{background:#f2e9f6}
 #login.center-screen,#identity.center-screen,#activation.center-screen{background:radial-gradient(ellipse at 20% 10%,#efe5f6 0,transparent 55%),#f7f6fa;padding:28px 16px}
-#login .login-card,#identity .login-card,#activation .login-card{width:min(100%,680px);padding:30px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
-#login .login-card{width:min(100%,460px)}
+#login .login-card,#identity .login-card,#activation .login-card{width:min(100%,740px);padding:34px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
+#login .login-card{width:min(100%,500px)}
 .login-heading{display:flex;align-items:center;gap:16px}
 .login-heading h2{min-width:0;flex:1}
 .login-back{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:44px;white-space:nowrap}
