@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import socket
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -193,7 +192,7 @@ def secure_bundle(app_dir):
         os.chmod(current, 0o750)
         for name in dirs + files:
             item = Path(current) / name
-            info = item.lstat()
+            item.lstat()
             if item.is_symlink() or not (item.is_dir() or item.is_file()):
                 raise ValueError('unsafe_extracted_entry')
             os.chown(item, 0, gid, follow_symlinks=False)
