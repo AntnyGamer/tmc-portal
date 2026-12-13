@@ -538,7 +538,7 @@ function clearPrivateData(){
  $('app').classList.remove('personal-profile-mode');
  navigatePortal('home');
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
- clearPersonMembership();clearActivationCode();resetPersonEmailControls();
+ clearPersonMembership();clearActivationCode();resetPersonEmailControls();delete $('deletePerson').dataset.personName;
  for(const id of ['issueActivation','personActiveToggle','deletePerson','emailPendingResend'])$(id).disabled=false;
  setTaskEditorBusy(false);$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
@@ -1436,7 +1436,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
  const bounds=d.getBoundingClientRect();
  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
- $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();resetPersonEmailControls();$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();resetPersonEmailControls();delete $('deletePerson').dataset.personName;$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;

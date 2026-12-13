@@ -572,6 +572,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-digital-card dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;margin:0 0 16px;padding-top:16px;border-top:1px solid #ad84ba}
 .hub-digital-card dt {font-size:12px;color:#f0e4f4}
 .hub-digital-card dd {margin:3px 0 0;font-weight:600}
+.hub-card-id {grid-column:1}
+.hub-card-account {grid-column:2}
 .hub-card-account dd {font-size:12px;font-weight:400}
 .hub-card-id dd,.hub-card-account dd {font-variant-numeric:tabular-nums}
 .hub-digital-card a {display:inline-block;color:#fff;font-size:13px;text-decoration:underline;text-underline-offset:3px}
