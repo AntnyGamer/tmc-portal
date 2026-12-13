@@ -5648,7 +5648,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  const desktopGroups=[...sidebar.querySelectorAll('.portal-nav-group')];
  const mobileGroups=[...more.querySelectorAll('.portal-more-group')];
  const links=group=>[...group.querySelectorAll('[data-page-link]')].map(link=>[link.dataset.pageLink,link.textContent,link.getAttribute('href'),link.hidden]);
- assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.map(group=>[group.querySelector('h2').textContent,links(group)]));
+ assert.deepEqual(desktopGroups.map(group=>[group.querySelector('summary').textContent.trim(),links(group)]),mobileGroups.map(group=>[group.querySelector('h1,h2,h3,h4,h5,h6').textContent,links(group)]));
  assert.ok(desktopGroups.every(group=>group.open));
  assert.equal(sidebar.querySelectorAll('[data-page-link=signout]').length,1);
  const community=desktopGroups.find(group=>group.querySelector('[data-page-link=socials]')),summary=community.querySelector('summary');

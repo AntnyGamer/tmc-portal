@@ -158,6 +158,7 @@ function restorePortalRoute(){
  if(link.dataset.pageLink==='website'){window.TMCWebsite?.open(location.hash);return;}
  link.click();
 }
+$('portalSkipLink').addEventListener('click',event=>{event.preventDefault();$('portalWorkspace').focus();});
 window.addEventListener('popstate',restorePortalRoute);
 window.addEventListener('hashchange',()=>{
  if($('portalTourDialog').open&&window.TMCHub?.hasEntryLink())closePortalTour(false,false);
@@ -537,7 +538,7 @@ function clearPrivateData(){
  $('app').classList.remove('personal-profile-mode');
  navigatePortal('home');
  document.querySelectorAll('[data-password-input],input[type="hidden"]').forEach(input=>{input.value='';});
- clearPersonMembership();clearActivationCode();resetPersonEmailControls();
+ clearPersonMembership();clearActivationCode();resetPersonEmailControls();delete $('deletePerson').dataset.personName;
  for(const id of ['issueActivation','personActiveToggle','deletePerson','emailPendingResend'])$(id).disabled=false;
  setTaskEditorBusy(false);$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
@@ -1333,7 +1334,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
- personAreaFields();$('deletePerson').classList.toggle('hidden',!p||same(p.id,state.personId));$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
+ personAreaFields();$('personDeleteControls').classList.toggle('hidden',!p||same(p.id,state.personId)||account.disabled);$('deletePerson').dataset.personName=personName;$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
 }
 function personAreaFields(){
  const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
@@ -1435,7 +1436,7 @@ document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{
  const bounds=d.getBoundingClientRect();
  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)dismissDialog(d);
 }));
- $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();resetPersonEmailControls();$('personPassword').value='';});
+ $('personDialog').addEventListener('close',()=>{if($('personDialog').open)return;personEditorRevision++;clearPersonMembership();clearActivationCode();resetPersonEmailControls();delete $('deletePerson').dataset.personName;$('personPassword').value='';});
 for(const button of entryButtons)button.addEventListener('click',()=>{
  if(lockPending||state.stage!=='locked')return;
  state.gateType=button.dataset.entryType;
@@ -2930,8 +2931,12 @@ $('personForm').addEventListener('submit',async e=>{
 });
 $('deletePerson').addEventListener('click',async()=>{
  const id=$('personId').value,button=$('deletePerson');
- if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
- if(!confirm('Permanently remove this person and ALL their tasks? These tasks cannot be recovered from the 30-day trash.'))return;
+ if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||same(id,state.personId)||button.disabled||$('personAccessFields').disabled||$('personDeleteControls').classList.contains('hidden'))return;
+ const name=button.dataset.personName;
+ if(!name)return;
+ const confirmation=window.prompt('Permanently remove this person and ALL of their tasks?\nThese tasks cannot be recovered from the 30-day trash.\n\nType the full name exactly as shown to confirm: '+name);
+ if(confirmation===null)return;
+ if(confirmation.trim()!==name){showError('personError','Name does not match. No person was deleted.');return;}
  const version=sessionVersion,revision=personEditorRevision;
  const current=()=>version===sessionVersion&&revision===personEditorRevision&&canDo('members')&&$('personDialog').open&&$('personId').value===id;
  button.disabled=true;

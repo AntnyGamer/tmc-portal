@@ -1115,10 +1115,11 @@
  function memberCard(data) {
   return `<div class="hub-digital-card"><div class="hub-card-brand">
    <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
-   </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category)}</p>
+   </div><h3>${esc(data.name)}</h3><p>Active · ${esc(data.category==='member'?'Member':data.category)}</p>
    <dl>${data.member_since?`<div><dt>Member since</dt><dd>${esc(dateString(data.member_since))}</dd></div>`:''}
     <div><dt>Valid through</dt><dd>${esc(dateString(new Date(Date.parse(data.expires_on+'T00:00Z')-86400000).toISOString().slice(0,10)))}</dd></div>
-    <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div></dl>
+    <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div>
+    <div class="hub-card-account"><dt>Account number</dt><dd>#${esc(state.personId)}</dd></div></dl>
    <a href="${esc(data.verification)}">Verify active membership</a></div>
    <div class="hub-tools hub-print-actions">${button('print','Print or save as PDF','','','primary')}</div>`;
  }
@@ -1253,7 +1254,7 @@
  }
 
  function recruitment() {
-  const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
+  const campaignList=data.campaigns.map(item=>`<article class="hub-entry"><h4 class="hub-item-heading">${esc(item.title)}</h4><p class="muted">
    ${esc(dateString(item.starts_on))} to ${esc(dateString(item.ends_on))}${item.archived?' · Archived':''}</p>
    <p class="hub-copy">${esc(item.reward)}</p>${item.minimum_days||item.minimum_visits?`<p class="muted">Minimum: ${item.minimum_days||0} days after activation · ${item.minimum_visits||0} visit days</p>`:''}${data.canManage?details('Edit campaign',campaignForm(item)):''}</article>`).join('');
   const referrals=data.referrals.map(item=>{
@@ -1293,12 +1294,12 @@
    const vote=poll.option_index===null?'':`<p class="muted">Your vote: ${esc(poll.options[poll.option_index])}</p>`;
    const actions=(data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):'')+
     (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
-   return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
+   return `<article class="hub-entry"><h4 class="hub-item-heading">${esc(poll.question)}</h4><p class="muted">
     ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends: '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${options}${vote}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};
-  const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h3>${esc(item.title)}</h3><p class="muted">
+  const suggestions=data.suggestions.map(item=>`<article class="hub-entry"><h4 class="hub-item-heading">${esc(item.title)}</h4><p class="muted">
    ${kinds[item.kind]} · ${labels[item.status]}${item.name?' · '+esc(item.name):''}</p><p class="hub-copy">${esc(item.body)}</p>
    ${data.canManage?details('Review submission',form('moderate',select('status','Review status',{submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'},item.status),'Update status',item.id)):''}</article>`).join('');
   const editor=data.canManage?details('Create a poll',form('poll',input('question','Question','','maxlength="180" required')+
