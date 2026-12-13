@@ -47,7 +47,7 @@
    </div>
    <div class="login-row">
     <div class="login-field">
-     <label for="signInFullName">Full name</label>
+     <label for="signInFullName">Full name <span class="required-marker" aria-hidden="true">*</span></label>
      <div class="sign-in-name-field">
       <input id="signInFullName" type="search" autocomplete="username" maxlength="100" placeholder="Type your name" aria-describedby="signInNameHelp" required>
       <button id="clearSignInSearch" class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
@@ -63,7 +63,7 @@
    <p id="memberError" class="error" role="alert"></p>
    <div class="login-row login-submit-row">
     <div class="login-field">
-     <label for="memberPassword">Personal password</label>
+     <label for="memberPassword">Personal password <span class="required-marker" aria-hidden="true">*</span></label>
      <input id="memberPassword" type="password" autocomplete="current-password" required>
     </div>
     <button class="primary full" type="submit">Sign in</button>
