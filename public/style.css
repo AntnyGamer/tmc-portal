@@ -1045,7 +1045,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #identity .activation-prompt{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
 #identity .activation-prompt p{margin-top:4px}
 @media(max-width:580px){
- .login-row,.login-submit-row,#identity .activation-prompt{grid-template-columns:minmax(0,1fr)}
+ .login-row,#identity .activation-prompt{grid-template-columns:minmax(0,1fr)}
  .login-heading{gap:12px}
  .login-heading .login-logo{width:52px;height:52px}
 }

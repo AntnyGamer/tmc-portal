@@ -2573,6 +2573,8 @@ function pushSupported(){
  return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&
   window.location.protocol==='https:';
 }
+const PREVIEW_PUSH_SAVED='Preview only: push settings saved, but no real alerts will be sent.';
+const NO_PUSH_CATEGORIES='No push notification categories are enabled on this device.';
 function pushStatus(text){$('pushMessage').textContent=text;}
 function pushSubscriptionKey(value){
  const padded=value.replace(/-/g,'+').replace(/_/g,'/');
@@ -2640,7 +2642,7 @@ async function loadPhoneNotifications(){
   if(config.simulated)pushStatus('Preview only: push alerts are not delivered.');
   else if(needsRepair)pushStatus('Notifications need to be repaired on this device.');
   else if(!status.subscribed)pushStatus('Notifications are off on this device.');
-  else if(!enabled)pushStatus('No push notification categories are enabled on this device.');
+  else if(!enabled)pushStatus(NO_PUSH_CATEGORIES);
   else if(status.deliveryFailed)pushStatus('A recent push delivery failed. The server will retry automatically.');
   else pushStatus('Notifications are enabled on this device.');
  }catch(error){if(current())pushStatus(error.message);}
@@ -2673,9 +2675,10 @@ $('pushEnable').addEventListener('click',async()=>{
   if(!result)return;
   $('pushEnable').textContent='Save preferences';
   $('pushDisable').classList.remove('hidden');
-  pushStatus(result.simulated?'Preview only: push settings saved, but no real alerts will be sent.':(choices.tasksEnabled||choices.announcementsEnabled||choices.hubEnabled)?'Push notifications are enabled.':'No push notification categories are enabled on this device.');
+  const enabled=choices.tasksEnabled||choices.announcementsEnabled||choices.hubEnabled;
+  pushStatus(result.simulated?PREVIEW_PUSH_SAVED:enabled?'Push notifications are enabled.':NO_PUSH_CATEGORIES);
   $('pushDialog').close();
-  if(result.simulated)notice('Preview only: push settings saved, but no real alerts will be sent.');
+  if(result.simulated||!enabled)notice(result.simulated?PREVIEW_PUSH_SAVED:NO_PUSH_CATEGORIES);
   void recordNotificationsSetup();
  }catch(error){if(version===sessionVersion)pushStatus(error.message);}
  finally{if(version===sessionVersion)setPushWriting(false);}
@@ -2841,7 +2844,7 @@ $('notificationSetupForm').addEventListener('submit',async event=>{
     else{
      const result=await savePushSubscription(setupPushPublicKey,{tasksEnabled:pushTasks,announcementsEnabled:pushAnnouncements},version);
      pushSaved=Boolean(result);
-     if(result?.simulated)warnings.push('Preview only: push settings saved, but no real alerts will be sent.');
+     if(result?.simulated)warnings.push(PREVIEW_PUSH_SAVED);
     }
    }catch(error){warnings.push('Push settings: '+error.message);}
   }
