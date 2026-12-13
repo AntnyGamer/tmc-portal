@@ -6,21 +6,22 @@ const {runInNewContext}=require('node:vm');
 const {join}=require('node:path');
 const origin='https://portal.example';
 const source=readFileSync(join(__dirname,'../public/sw.js'),'utf8');
-function worker(clients=[]){
+function worker(clients=[],skip=Promise.resolve()){
  const handlers=new Map(),opened=[];
- const skip=Promise.resolve();
  runInNewContext(source,{URL,self:{location:{origin},addEventListener:(name,fn)=>handlers.set(name,fn),skipWaiting:()=>skip,clients:{matchAll:async()=>clients,openWindow:async url=>{opened.push(url);}}}});
- return {handlers,opened,skip};
+ return {handlers,opened};
 }
 function click(w,destination){
  let pending,closed=false;
  w.handlers.get('notificationclick')({notification:{close:()=>{closed=true;},data:{url:destination}},waitUntil:p=>{pending=p;}});
  assert.ok(closed);return pending;
 }
-test('worker installation tracks skipWaiting through waitUntil',()=>{
- const w=worker();let pending;
+test('worker installation tracks skipWaiting through waitUntil',async()=>{
+ const failure=Error('skipWaiting failed');
+ const w=worker([],Promise.reject(failure));
+ let pending;
  w.handlers.get('install')({waitUntil:p=>{pending=p;}});
- assert.equal(pending,w.skip);
+ await assert.rejects(pending,failure);
 });
 test('notification click focuses the client returned by navigation',async()=>{
  let focused=0;
