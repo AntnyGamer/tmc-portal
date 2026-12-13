@@ -2,6 +2,7 @@
 const {fork}=require('node:child_process');
 const {join}=require('node:path');
 const {readFileSync}=require('node:fs');
+const {performance}=require('node:perf_hooks');
 const GiB=1024**3, CHUNK=64*1024**2, MAX=3*GiB, TARGET=0.30;
 const MEM_TOTAL_RE=/^MemTotal:\s+(\d+)\s+kB$/m;
 const MEM_AVAILABLE_RE=/^MemAvailable:\s+(\d+)\s+kB$/m;
@@ -101,7 +102,11 @@ function worker(){
    catch{action='release';reason='Memory allocation failed';}
   }
   const residentBytes=residentAnonymousBytes();
-  if(action==='release')clearInterval(timer);
+  if(action==='release'){
+   clearInterval(timer);
+   // Never retain reserved pages indefinitely while waiting for IPC to flush.
+   setTimeout(()=>process.exit(0),1000);
+  }
   process.send({reserved,residentBytes,action,reason},error=>{if(error||action==='release')process.exit(error?1:0);});
  };
  // Observe a full interval of swap counters before allocating any pages.
@@ -109,7 +114,7 @@ function worker(){
 }
 function createMemoryReservation({supported=supportedHost,spawnWorker=()=>fork(__filename,['--worker'],{
  execArgv:['--max-old-space-size=64'],env:{PATH:process.env.PATH||'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']
- }),now=Date.now}={}){
+ }),now=()=>performance.now()}={}){
  let enabled=false,child=null,reserved=0,residentBytes=null,retryAt=0,stopped=false,releaseTimer=null,watchdog=null,lastReport=0,action=null,reason=null;
  function tick(){
   if(child){
