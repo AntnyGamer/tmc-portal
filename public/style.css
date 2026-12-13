@@ -173,6 +173,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .activation-issued code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;font-size:12px;color:#442e50}
 .account-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-top:1px solid #ece7ee;padding-top:13px;margin-top:9px}
 .account-controls p{flex-basis:100%;margin:0;font-size:12px}
+.account-controls p:empty{display:none}
 .person-delete-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #ece7ee;padding-top:13px}
 .person-delete-controls>div{flex:1 1 200px;min-width:0}
 .person-delete-controls h3,.person-delete-controls small{display:block}
