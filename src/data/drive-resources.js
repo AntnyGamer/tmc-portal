@@ -167,13 +167,14 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
   const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail)',
+   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail,parents,trashed)',
    pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
   }});
   validateResourceListing(data);
   const files=[];
   for(const file of data.files){
-   if(reservedName(file?.name))continue;
+   // Do not trust an opaque pagination token or provider listing to enforce the folder boundary.
+   if(file?.trashed||!Array.isArray(file?.parents)||file.parents.length!==1||file.parents[0]!==parent||reservedName(file.name))continue;
    const safe=visibleFile(file);
    if(safe)files.push(safe);
   }

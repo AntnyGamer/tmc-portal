@@ -1294,7 +1294,7 @@
    const actions=(data.canManage&&!poll.closed?button('poll-close','End poll',poll.id):'')+
     (data.canManage&&!poll.anonymous?button('poll-responses','View responses',poll.id):'');
    return `<article class="hub-entry"><h3>${esc(poll.question)}</h3><p class="muted">
-    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
+    ${poll.anonymous?'Anonymous':'Named'} · ${poll.closed?'Closed':poll.closes_at?'Ends: '+esc(dateTimeString(poll.closes_at)):'Open'}</p>
     ${options}${vote}${actions?details('Manage poll','<div class="hub-tools">'+actions+'</div><div id="hub-poll-'+esc(poll.id)+'"></div>'):''}</article>`;
   }).join('');
   const kinds={suggestion:'Suggestion',feedback:'Feedback',event:'Event proposal'};

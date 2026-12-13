@@ -26,12 +26,16 @@ test('resources are unavailable without authorized Google credentials',async()=>
 });
 
 test('large folders expose bounded pages without an item limit, including empty continuation pages',async()=>{
- const calls=[],entries=Array.from({length:103},(_,i)=>({id:'resource_file_'+String(i).padStart(5,'0'),name:'File '+i,mimeType:'video/mp4',size:'1073741824'}));
+ const calls=[],entries=Array.from({length:103},(_,i)=>({id:'resource_file_'+String(i).padStart(5,'0'),name:'File '+i,mimeType:'video/mp4',size:'1073741824',parents:[FOLDER]}));
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   if(!opts.params.pageToken)return {data:{files:entries.slice(0,100),nextPageToken:'next-page'}};
   if(opts.params.pageToken==='next-page')return {data:{files:[],nextPageToken:'last-page'}};
-  assert.equal(opts.params.pageToken,'last-page');return {data:{files:entries.slice(100)}};
+  assert.equal(opts.params.pageToken,'last-page');return {data:{files:[...entries.slice(100),
+   {id:'private_file_001',name:'Outside folder',mimeType:'application/pdf',parents:[OTHER]},
+   {id:'private_file_002',name:'Missing parents',mimeType:'application/pdf'},
+   {id:'private_file_003',name:'Trashed file',mimeType:'application/pdf',parents:[FOLDER],trashed:true}
+  ]}};
  }});
  const first=await drive.browse(),empty=await drive.browse(undefined,{pageToken:first.nextPageToken});
  const last=await drive.browse(undefined,{pageToken:empty.nextPageToken});
@@ -65,9 +69,9 @@ test('the reader lists direct files and folders, but never Drive shortcuts',asyn
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   sent=opts;
   return {data:{files:[
-   {id:FILE,name:'Membership guide.pdf',mimeType:'application/pdf',size:'1802'},
-   {id:OTHER,name:'Secret folder',mimeType:'application/vnd.google-apps.folder'},
-   {id:'18cf67M28ph2QdkJ99L',name:'Shortcut',mimeType:'application/vnd.google-apps.shortcut'}
+   {id:FILE,name:'Membership guide.pdf',mimeType:'application/pdf',size:'1802',parents:[FOLDER]},
+   {id:OTHER,name:'Secret folder',mimeType:'application/vnd.google-apps.folder',parents:[FOLDER]},
+   {id:'18cf67M28ph2QdkJ99L',name:'Shortcut',mimeType:'application/vnd.google-apps.shortcut',parents:[FOLDER]}
   ]}};
  }});
  const {files}=await drive.browse();
@@ -87,7 +91,7 @@ test('nested folders can be browsed and their files can be downloaded and upload
   if(opts.method==='GET'&&opts.url.endsWith('/'+FILE)&&!opts.params?.alt)
    return {data:{id:FILE,name:'Flyer.pdf',mimeType:'application/pdf',parents:[nested],size:'12'}};
   if(opts.method==='GET'&&opts.params?.q)
-   return {data:{files:[{id:FILE,name:'Flyer.pdf',mimeType:'application/pdf'}]}};
+   return {data:{files:[{id:FILE,name:'Flyer.pdf',mimeType:'application/pdf',parents:[nested]}]}};
   if(opts.method==='GET'&&opts.params?.alt==='media')return {data:Readable.from(['private file'])};
   if(opts.method==='POST')return {data:{id:FILE,name:'New.pdf',mimeType:'application/pdf'}};
   throw Error('Unexpected Drive operation: '+opts.method+' '+opts.url);
@@ -219,7 +223,7 @@ test('native Docs can be downloaded as PDF but cannot access files outside the f
 test('Drive lists thumbnails without revealing their private short-lived URLs',async()=>{
  const drive=createResourceDrive({request:async opts=>{
   assert.ok(opts.params.fields.includes('hasThumbnail'));
-  return {data:{files:[{id:FILE,name:'Flyer.png',mimeType:'image/png',
+  return {data:{files:[{id:FILE,name:'Flyer.png',mimeType:'image/png',parents:[FOLDER],
    hasThumbnail:true,thumbnailLink:'https://lh3.googleusercontent.com/private-thumbnail'}]}};
  }});
  const {files}=await drive.browse();
