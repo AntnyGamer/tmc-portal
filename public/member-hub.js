@@ -1115,7 +1115,7 @@
  function memberCard(data) {
   return `<div class="hub-digital-card"><div class="hub-card-brand">
    <img src="/assets/tmc-logo-74.3e213b97ea2f.webp" alt="" width="48" height="48"><strong>The Moral Coalition</strong>
-   </div><h3>${esc(data.name)} <span class="hub-card-account-number"><span class="sr-only">Account number </span><span aria-hidden="true">#</span>${esc(state.personId)}</span></h3><p>Active · ${esc(data.category==='member'?'Member':data.category)}</p>
+   </div><h3 style="--card-print-name-size:${String(data.name).length>45?9:String(data.name).length>30?11:13}pt">${esc(data.name)} <span class="hub-card-account-number"><span class="sr-only">Account number </span><span aria-hidden="true">#</span>${esc(state.personId)}</span></h3><p>Active · ${esc(data.category==='member'?'Member':data.category)}</p>
    <dl>${data.member_since?`<div><dt>Member since</dt><dd>${esc(dateString(data.member_since))}</dd></div>`:''}
     <div><dt>Valid through</dt><dd>${esc(dateString(new Date(Date.parse(data.expires_on+'T00:00Z')-86400000).toISOString().slice(0,10)))}</dd></div>
     <div class="hub-card-id"><dt>Membership ID</dt><dd>${esc(data.membership_id)}</dd></div></dl>
