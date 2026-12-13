@@ -144,7 +144,7 @@ function createServerMetrics(pool){
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
    processRssBytes:process.memoryUsage.rss(),disk,network,
-   swap:swap?{...swap,recent:swapRecent&&now-swapRecent.at<=2*MINUTE?swapRecent:null}:null,
+   swap:swap?{...swap,recent:swapRecent&&now>=swapRecent.at&&now-swapRecent.at<=2*MINUTE?swapRecent:null}:null,
    database:{probe:database,pool:poolCounts(pool)},
    hostUptimeSeconds:Math.floor(os.uptime()),
    cpuPercent:lastSample,cpuP95:percentile(recent,0.95),

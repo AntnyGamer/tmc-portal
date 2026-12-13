@@ -1337,7 +1337,7 @@
  }
  function diagnostics(){
   const n=navigator,ua=n.userAgentData;
-  const notification=typeof window.Notification==='undefined'?'Unsupported':({granted:'Allowed',denied:'Blocked',default:'Not requested'})[window.Notification.permission]||'Unknown';
+  const notification=typeof window.Notification==='undefined'?'Unsupported':({granted:'Allowed',denied:'Blocked',default:'Not granted'})[window.Notification.permission]||'Unknown';
   let worker='Unsupported';
   try{if(n.serviceWorker)worker=n.serviceWorker.controller?'Controlling page':'Not controlling page';}catch{worker='Unavailable';}
   const viewport=window.innerWidth+' × '+window.innerHeight+' CSS px';
@@ -1369,7 +1369,7 @@
    return [days?days+' d':null,hours?hours+' h':null,minutes%60+' min'].filter(Boolean).join(' ');
   };
   const pool=host?.database?.pool,probe=host?.database?.probe,swap=host?.swap;
-  const swapActivity=swap?.recent?readings(swap.recent.input||swap.recent.output?'Activity: '+[swap.recent.input?'in':null,swap.recent.output?'out':null].filter(Boolean).join(' / '):'No activity',Number.isFinite(swap.recent.seconds)?'last '+swap.recent.seconds+' s':null):'Activity not sampled';
+  const swapActivity=swap?.recent?readings(swap.recent.input||swap.recent.output?'Activity: '+[swap.recent.input?'in':null,swap.recent.output?'out':null].filter(Boolean).join(' / '):'No activity',Number.isFinite(swap.recent.seconds)?swap.recent.seconds+' s interval':null,Number.isFinite(swap.recent.at)?'ending '+dateTimeString(new Date(swap.recent.at).toISOString()):null):'Activity not sampled';
   const hostRows=host?[
    ['Available CPU cores',host.cores],['CPU utilization (last sample)',percent(host.cpuPercent)],
    ['CPU 95th percentile (up to 7 days)',readings(percent(host.cpuP95),sampleCount(host.cpuSampleCount))],
@@ -1382,7 +1382,7 @@
    ['Temporary volume',ratio(host.disk?.availableBytes,host.disk?.totalBytes,'available')],
    ['Event loop delay (95th percentile)',Number.isFinite(host.eventLoopP95Ms)?host.eventLoopP95Ms+' ms':null],
    ['Uptime',readings(labeled(duration(host.hostUptimeSeconds),'host'),labeled(duration(host.uptimeSeconds),'portal'))],
-   ['Database round-trip',probe?readings(Number.isFinite(probe.roundTripMs)?probe.roundTripMs+' ms':probe.status,probe.checkedAt?'Last checked '+dateTimeString(probe.checkedAt):null):'Not sampled'],
+   ['Database round-trip',probe?readings(Number.isFinite(probe.roundTripMs)?probe.roundTripMs+' ms':probe.status,probe.checkedAt?'Sampled '+dateTimeString(probe.checkedAt):null):'Not sampled'],
    ['Database pool',pool?readings(pool.inUse+' in use',pool.idle+' idle',pool.waiting+' waiting',pool.max+' max'):null]
   ]:[];
   const backup=data.databaseBackup;
@@ -1409,7 +1409,7 @@
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
   const local=diagnosticPanel('This device',device,
-   '<p class="muted">Device readings are for troubleshooting and are not sent to or stored by The Moral Coalition. Some may be approximate or unavailable.</p>');
+   '<p class="muted">Device readings are for troubleshooting and are not sent to or stored by The Moral Coalition. Some may be approximate or unavailable. Notification permission and worker control do not confirm delivery.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
  }
