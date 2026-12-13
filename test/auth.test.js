@@ -329,14 +329,14 @@ test('signed sessions expire and cannot be modified',()=>{
  assert.equal(unsign(sign({...payload,level:'gate'})),null,'retired entry cookies cannot authenticate');
 });
 
-test('typing a name signs in to the same account as the public picker without using email',()=>withServer(async base=>{
+test('typing a name signs in without exposing the member directory',()=>withServer(async base=>{
  const person={id:'920',name:'Application Member',portal_type:'other',is_admin:false,email_address:'new@example.invalid',
   password_hash:pass('PORTAL_INTAKE_PASSWORD'),credential_version:1};
  people.push(person);
  try{
   const list=await request(base,'/api/people-options?entry_type=other');
   assert.equal(list.status,200);
-  assert.ok(list.json.people.some(option=>option.id===person.id&&option.name===person.name));
+  assert.deepEqual(list.json.people,[]);
   assert.ok(!JSON.stringify(list.json).includes(person.email_address));
   const body={entry_type:'other',password:'PORTAL_INTAKE_PASSWORD'};
   const picked=await request(base,'/api/member','POST',{...body,person_id:person.id});
@@ -358,14 +358,14 @@ test('the role descriptions page is public without unlocking private API data',(
  for(const rank of RANKS)assert.ok(html.includes(rank),rank+' is published');
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
-test('the sign-in list establishes no session and completion is owner-only',async()=>{
+test('the public sign-in options expose no accounts and completion is owner-only',async()=>{
  const server=app.listen(0);
  try{
   const base='http://127.0.0.1:'+server.address().port;
   assert.equal((await request(base,'/api/overview')).status,401);
   const options=await request(base,'/api/people-options?entry_type=leadership');
   assert.equal(options.status,200);assert.equal(options.cookie,'');
-  assert.deepEqual(options.json.people,[{id:'1',name:'Person One'},{id:'2',name:'Person Two'}]);
+  assert.deepEqual(options.json.people,[]);
   const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
   const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);

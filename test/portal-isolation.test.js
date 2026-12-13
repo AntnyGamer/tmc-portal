@@ -78,13 +78,11 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    const r=await request('/api/tasks','POST',{...taskBody('2','Leadership cycle'),goal_count:4,repeat_days:7},admin);assert.equal(r.status,201);repeatTask=r.body.id;
    await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '8 days',repeat_at=NOW()-INTERVAL '1 day',progress_count=3 WHERE id=$1",[repeatTask]);
   });
-  await t.test('name lists and personal sign-ins are scoped to the selected area',async()=>{
-   for(const [area,allowed,denied] of [['leadership',['1','2'],otherId],['other',[otherId,otherTwoId],'1']]){
+  await t.test('public sign-in options disclose no identities and personal sign-ins are scoped to the selected area',async()=>{
+   for(const [area,denied] of [['leadership',otherId],['other','1']]){
     const options=await request('/api/people-options?entry_type='+area);
     assert.equal(options.status,200);assert.equal(options.cookie,undefined);
-    assert.deepEqual(options.body.people.map(p=>p.id).sort(),allowed.sort());
-    assert.ok(options.body.people.every(person=>
-      Object.keys(person).sort().join(',')==='id,name'));
+    assert.deepEqual(options.body.people,[]);
     const password=area==='leadership'?'OTHER_PERSONAL':'PERSONAL_TEST_PASSWORD';
     assert.equal((await request('/api/member','POST',{entry_type:area,person_id:denied,password})).status,403);
    }

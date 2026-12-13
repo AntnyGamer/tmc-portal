@@ -1,3 +1,5 @@
+/* Keep the anti-spam honeypot hidden even when the form label layout is styled. */
+[hidden]{display:none!important}
 main:has(h2){width:min(100%,52rem)}
 form{display:grid;gap:.75rem;margin:0 0 1.25rem}
 form label{display:block}
