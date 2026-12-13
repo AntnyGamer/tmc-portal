@@ -570,7 +570,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-card-brand strong{min-width:0}
 .hub-digital-card h3 {font-size:clamp(22px,4vw,29px);line-height:1.2;margin:20px 0 6px}
 .hub-digital-card p {margin:0 0 18px;color:#f0e4f4}
-.hub-digital-card .hub-card-account-number {display:inline-block;font-size:12px;font-weight:500;line-height:1.4;color:#eadbef;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:baseline}
+.hub-digital-card .hub-card-account-number,.portal-member-summary .portal-member-account {display:inline-block;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:baseline}
+.hub-digital-card .hub-card-account-number {line-height:1.4;color:#eadbef}
 .hub-digital-card dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;margin:0 0 16px}
 .hub-digital-card dt {font-size:12px;color:#f0e4f4}
 .hub-digital-card dd {margin:3px 0 0;font-weight:600}
@@ -1038,7 +1039,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-member-active{margin-left:auto;border:1px solid #ffffff65;background:#ffffff16;border-radius:999px;padding:5px 9px;font-size:10px;letter-spacing:0;text-transform:none}
 .portal-member-summary h3{font-size:clamp(22px,4vw,29px);margin:0 0 5px;line-height:1.2;overflow-wrap:anywhere}
 .portal-member-summary p{margin:6px 0;color:#ecdfef;font-size:13px;line-height:1.5}
-.portal-member-summary .portal-member-account {display:inline-block;font-size:12px;font-weight:500;color:#e7d7ed;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:baseline}
+.portal-member-summary .portal-member-account {color:#e7d7ed}
 .portal-member-summary .portal-member-id{font-size:11px;letter-spacing:.035em;margin-top:18px}
 .portal-member-id strong{display:block;color:white;font-family:monospace;font-size:19px;letter-spacing:.1em}
 .portal-member-summary button{margin-top:13px;color:#482b56;background:#fff;border:0;min-height:40px}
