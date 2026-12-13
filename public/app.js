@@ -1905,10 +1905,12 @@ async function openResourcePreview(file){
      const deadline=Date.now()+22*60_000;
      const compatibleOptions={method:'POST',body:JSON.stringify({view_id:viewId})};
      let next=useCompatible?await api(preparationPath,compatibleOptions):await api(ticketPath);
+     let pollDelay=1000;
      while(next.preparing&&current()){
       preparationLabel.textContent='Preparing a playable version…';
       if(Date.now()>=deadline)throw Error('This video is still being prepared. Open it again shortly.');
-      await new Promise(resolve=>setTimeout(resolve,3000));
+      await new Promise(resolve=>setTimeout(resolve,pollDelay));
+      pollDelay=3000;
       if(!current())return;
       next=await api(preparationPath,compatibleOptions);
      }

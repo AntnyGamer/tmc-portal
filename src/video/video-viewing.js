@@ -37,7 +37,8 @@ function createVideoViewRegistry(){
   return true;
  }
  function cleanup(slot){
-  if(slot.viewers.size||slot.jobs||slot.deleting)return slot.deleting;
+  if(slot.viewers.size||slot.deleting)return slot.deleting;
+  if(slot.jobs){slot.controller?.abort();return;}
   // Publish the pending promise before invoking cleanup, even if the drive throws synchronously.
   slot.deleting=Promise.resolve().then(async()=>{
    let cleaned=false;
@@ -55,11 +56,12 @@ function createVideoViewRegistry(){
   const slot=entries.get(idKey);
   if(!slot)return;
   slot.jobs=Math.max(0,slot.jobs-1);
+  if(!slot.jobs)slot.controller=null;
   void cleanup(slot);
  }
- function startWork(idKey){
+ function startWork(idKey,controller){
   const slot=entries.get(idKey);
-  if(slot)slot.jobs++;
+  if(slot){slot.jobs++;slot.controller=controller;}
  }
  function keepAlive(scope,sourceId,sid,viewId){
   const id=validViewId(viewId);
