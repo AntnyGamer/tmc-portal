@@ -893,28 +893,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
 
  await t.test('resource shortcuts are personal and recheck scope and Drive location',async()=>{
   const file='shared-file-123';
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes',viewed:true})).status,400);
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:'yes'})).status,400);
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:true})).status,200);
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes'})).status,400);
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true})).status,200);
   resourceLookups.length=0;
   const saved=await hub('resources','member');
-  assert.deepEqual(resourceLookups,[file],'a favorite that is also recent is checked once per request');
+  assert.deepEqual(resourceLookups,[file]);
   assert.equal(saved.body.favorites[0].id,file);
-  assert.equal(saved.body.recent[0].id,file);
-  assert.deepEqual((await hub('resources','peer')).body,{favorites:[],recent:[]});
+  assert.deepEqual((await hub('resources','peer')).body,{favorites:[]});
   assert.equal((await hub('resources/secret-file-123/location?scope=admin','member')).status,403);
   assert.equal((await hub('resources/secret-file-123/location','member')).status,404);
   assert.equal((await hub('resources/'+file+'/location','member')).body.path[1].name,'Guides');
   assert.equal((await hub('resources?offset=400','member')).status,400);
   files.delete(file);
-  assert.deepEqual((await hub('resources','member')).body,{favorites:[],recent:[]});
+  assert.deepEqual((await hub('resources','member')).body,{favorites:[]});
   assert.equal((await hub('resources/'+file,'member','PATCH',{favorite:false})).status,200);
-  await database.query(`INSERT INTO hub_resource_shortcuts(person_id,scope,file_id,viewed_at,favorited_at)
-   SELECT 4,'member','test-resource-'||i,NOW()-i*INTERVAL '1 minute',CASE WHEN i=31 THEN NOW() END
-   FROM generate_series(1,31) i`);
-  assert.equal((await hub('resources/test-resource-31','member','PATCH',{favorite:false})).status,200);
-  const {rows:[recent]}=await database.query("SELECT count(*)::int AS count FROM hub_resource_shortcuts WHERE person_id=4 AND scope='member' AND favorited_at IS NULL");
-  assert.equal(recent.count,30);
  });
 
  await t.test('onboarding honors member preferences and cards revoke on deactivation',async()=>{

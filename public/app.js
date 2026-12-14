@@ -1748,7 +1748,6 @@ function sortResourceCards(){
 }
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
- window.TMCHub?.viewedResource(file.id);
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
  const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
@@ -3321,7 +3320,7 @@ const tourSteps=[
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part. You can also submit your own.'},
  {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and confirm you’ve read them when requested.'},
- {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find favorites and recently viewed files.'},
+ {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find your favorites.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'View portal updates. Choose which email and device alerts you receive in Settings.'},
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},

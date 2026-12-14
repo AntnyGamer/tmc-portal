@@ -4864,7 +4864,7 @@ test('Resources preserves Browse folder, search and scope when switching to Save
   if(url==='/api/resources?scope=member')return json({configured:true,files:[]});
   if(url==='/api/resources?scope=admin')return json({configured:true,files:[folder]});
   if(url==='/api/resources?scope=admin&folder='+folder.id)return json({configured:true,path:[{id:'root'},folder],files:[file]});
-  if(url==='/api/hub/resources?scope=admin')return json({favorites:[file],recent:[]});
+  if(url==='/api/hub/resources?scope=admin')return json({favorites:[file]});
  },{withHub:true});
  const button=p.$('resourceViewLinks').querySelector('[data-hub="resources"]');
  assert.ok(button);
@@ -4877,7 +4877,7 @@ test('Resources preserves Browse folder, search and scope when switching to Save
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.$('resourcesDialog').open,false);
  assert.match(p.$('hubDialogContent').textContent,/Admin-only resources/);
- assert.match(p.$('hubDialogContent').textContent,/Recently viewed/);
+ assert.match(p.$('hubDialogContent').textContent,/Favorites/);
  assert.equal(p.w.location.pathname,'/saved-files');
  assert.equal(button.getAttribute('aria-current'),'page');
  assert.equal(p.w.document.querySelector('.portal-sidebar [data-page-link="library"]').getAttribute('aria-current'),'location');
