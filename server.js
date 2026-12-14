@@ -20,7 +20,6 @@ const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
 const {registerSubscribers}=require('./src/portal/subscriber-management');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
-const {independentContacts}=require('./src/portal/newsletter-consent');
 const {schema:NEWSLETTER_SIGNUP_SCHEMA,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
 const {schema:AUTOMATION_SCHEMA,registerAutomations,startAutomations}=require('./src/portal/website-automations');
@@ -216,15 +215,10 @@ function limitAttempts(scope,keys,res){
 }
 function throttle(scope){return(req,res,next)=>{
  const keys=[`${scope}:ip:${req.ip||'unknown'}`];
- const accountAction=scope==='password-change'||scope==='deactivate';
- const personId=accountAction?req.user?.personId:safeId(req.body?.person_id);
- if((scope==='member'||scope==='activation'||accountAction)&&personId)keys.push(`${scope}:person:${personId}`);
+ if((scope==='password-change'||scope==='deactivate')&&req.user?.personId)keys.push(`${scope}:person:${req.user.personId}`);
  if(limitAttempts(scope,keys,res)){
   req.loginAttempt=keys;
-  if(scope==='member'){
-   req.memberIpBucket=attempts.get(keys[0]);
-   if(personId)recordMemberAttempt(req,personId);
-  }
+  if(scope==='member')req.memberIpBucket=attempts.get(keys[0]);
   next();
  }
 };}
@@ -285,6 +279,7 @@ async function initializeDatabase(){await pool.query(`
   password_hash TEXT,
   credential_version INTEGER NOT NULL DEFAULT 1,
   is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  extra_permissions TEXT[],
   portal_type VARCHAR(12) NOT NULL DEFAULT 'leadership' CHECK(portal_type IN ('leadership','other')),
   other_label VARCHAR(9),
   participation_mode VARCHAR(9) CHECK(participation_mode IN ('in_person','remote')),
@@ -436,8 +431,8 @@ async function initializeDatabase(){await pool.query(`
   announcement_cursor BIGINT NOT NULL DEFAULT 0,
   hub_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   hub_cursor BIGINT NOT NULL DEFAULT 0,
-  push_p256dh VARCHAR(87),
-  push_auth VARCHAR(22),
+  push_p256dh VARCHAR(87) NOT NULL,
+  push_auth VARCHAR(22) NOT NULL,
   claimed_at TIMESTAMPTZ,
   retry_after TIMESTAMPTZ,
   failure_count INTEGER NOT NULL DEFAULT 0,
@@ -446,7 +441,6 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
- ALTER TABLE people ADD COLUMN IF NOT EXISTS extra_permissions TEXT[];
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
@@ -618,15 +612,10 @@ const integrationHealth=createIntegrationHealth(()=>{
    if((await response.json())?.ok!==true)throw Error('Video worker did not respond as expected');
    return 'Reachable';
   }],
-  independentContacts(env)
-   ?['Newsletter confirmation queue',Boolean(live&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'),async()=>{
-     if(!newsletterSignupEnabled(env))throw Error('Newsletter configuration is incomplete.');
-     return checked(()=>checkNewsletterQueue(pool),'No queue issues');
-    }]
-   :['Wix contact integration',Boolean(intake.wixKey),async()=>{
-     await checkMembershipDelivery(pool,{wix:true});
-     return 'No queue issues';
-    }],
+  ['Newsletter confirmation queue',Boolean(live&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'),async()=>{
+   if(!newsletterSignupEnabled(env))throw Error('Newsletter configuration is incomplete.');
+   return checked(()=>checkNewsletterQueue(pool),'No queue issues');
+  }],
   // These providers may not grant read-only health-check scopes. Inspect
   // persistent delivery failures without sending test messages or declaring
   // a configured credential operational merely because no jobs are pending.
@@ -699,17 +688,11 @@ app.get('/api/session',session,async(req,res)=>{
  }
  res.json({...sessionAccess(req.user),canAccessRoster:Boolean(req.user&&canManage(req.user,'membership')),stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
-app.get('/api/people-options',ensureDatabase,async(req,res)=>{
- const area=req.query.entry_type;
- if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
- // Older clients may still request this endpoint. Never disclose account identities before sign-in.
- res.set('Cache-Control','no-store').json({people:[]});
-});
 function signInIdentity(body){
- const id=safeId(body?.person_id),name=typedSignInName(body?.name);
+ const name=typedSignInName(body?.name);
  const number=body?.account_number==null?null:safeId(body.account_number);
- if(Boolean(id)===Boolean(name)||(body?.account_number!=null&&(!number||!name)))return null;
- return {id,name,number};
+ if(!name||(body?.account_number!=null&&!number))return null;
+ return {name,number};
 }
 async function findTypedAccount(area,{name,number}){
  const {rows}=await pool.query(`SELECT id::text FROM people WHERE portal_type=$1 AND is_active
@@ -721,10 +704,10 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const identity=signInIdentity(req.body),password=req.body?.password;
  if(!identity||typeof password!=='string')return res.status(400).json({error:'Enter your name and personal password.'});
- const {name}=identity,id=name?await findTypedAccount(area,identity):identity.id;
- if(name&&!throttleTypedAccount('member',req,res,id))return;
+ const {name}=identity,id=await findTypedAccount(area,identity);
+ if(!throttleTypedAccount('member',req,res,id))return;
  const {rows}=id?await pool.query(`SELECT id::text,name,password_hash,credential_version,is_admin,portal_type,is_active FROM people WHERE id=$1
-  AND ($2::text IS NULL OR lower(name)=lower($2))`,[id,name]):{rows:[]};
+  AND lower(name)=lower($2)`,[id,name]):{rows:[]};
  const p=rows[0];
  const eligible=p&&p.portal_type===area&&p.is_active!==false;
  const match=await verifyPassword(password,eligible&&p.password_hash||unknownPasswordHash);
@@ -749,7 +732,7 @@ function normalizedPreferences(value){
 }
 function validPreferencePatch(value){
  return value&&typeof value==='object'&&!Array.isArray(value)&&
-  ['appearance','timeFormat','dateFormat'].every(key=>Object.hasOwn(value,key))&&
+  Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.hasOwn(value,key))&&
   Object.keys(value).every(key=>Object.hasOwn(DEFAULT_UI_PREFERENCES,key)&&validUiPreference(key,value[key]));
 }
 app.get('/api/settings',session,requireMember,async(req,res)=>{
@@ -1179,8 +1162,8 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
  if(!validPortalType(area))return res.status(400).json({error:'Choose Leadership or Members & volunteers.'});
  const identity=signInIdentity(req.body),code=req.body?.code,password=req.body?.password;
  if(!identity||typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!validNewPassword(password))return res.status(400).json({error:'Enter your name, the activation code, and a new password of 8–128 characters.'});
- const {name}=identity,id=name?await findTypedAccount(area,identity):identity.id;
- if(name&&!throttleTypedAccount('activation',req,res,id))return;
+ const {name}=identity,id=await findTypedAccount(area,identity);
+ if(!throttleTypedAccount('activation',req,res,id))return;
  const digest=activationDigest(code);
  const hash=await encodePassword(password);
  const referral=req.body?.referral_code;
@@ -1188,7 +1171,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
  const activate=async db=>{
   const {rows}=await db.query(`UPDATE people SET password_hash=$3,credential_version=credential_version+1,
    activation_hash=NULL,activation_expires_at=NULL,member_since=COALESCE(member_since,CURRENT_DATE),activated_at=NOW() WHERE id=$1 AND portal_type=$2
-   AND ($5::text IS NULL OR lower(name)=lower($5))
+   AND lower(name)=lower($5)
    AND is_active=TRUE AND password_hash IS NULL
    AND ((activation_hash=$4 AND activation_expires_at>NOW()) OR EXISTS(SELECT 1 FROM manual_membership_deliveries m WHERE m.person_id=people.id AND m.kind='activate' AND m.activation_hash=$4 AND m.activation_expires_at>NOW()))
    RETURNING id::text,name,credential_version,is_admin,portal_type,other_label,extra_permissions`,[id,area,hash,digest,name]);
@@ -1203,7 +1186,7 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
   return rows[0];
  };
  const person=await withTransaction(pool,activate);
- if(!person)return res.status(401).json({error:name?'Check your name and activation code. If another account has the same name, enter your account number. If the code expired, contact The Moral Coalition.':'This activation code is invalid or expired. Check your most recent activation message or contact The Moral Coalition for a new code.'});
+ if(!person)return res.status(401).json({error:'Check your name and activation code. If another account has the same name, enter your account number. If the code expired, contact The Moral Coalition.'});
  await setSession(req,res,person);
  correctLogin(req);
  res.json({...sessionAccess({...person,personId:person.id}),ok:true,admin:person.is_admin,personId:person.id,personName:person.name,gateType:person.portal_type,otherLabel:person.other_label});
@@ -1534,16 +1517,16 @@ app.post('/api/push/status',session,requireMember,async(req,res)=>{
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
  const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled,failure_count>0 AS delivery_failed FROM web_push_subscriptions
-  WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
+  WHERE person_id=$1 AND endpoint=$2 AND push_p256dh IS NOT NULL AND push_auth IS NOT NULL`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
   hubEnabled:rows[0]?.hub_enabled??false,deliveryFailed:rows[0]?.delivery_failed??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.status(503).json({error:'Push notifications are not configured yet.'});
- const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled=null,keys}=req.body||{};
+ const {endpoint,tasksEnabled,announcementsEnabled,hubEnabled,keys}=req.body||{};
  if(!validEndpoint(endpoint)||typeof tasksEnabled!=='boolean'||typeof announcementsEnabled!=='boolean'||
-  (hubEnabled!==null&&typeof hubEnabled!=='boolean')||(keys!==undefined&&!validEncryptionKeys(keys)))
+  typeof hubEnabled!=='boolean'||!validEncryptionKeys(keys))
   return res.status(400).json({error:'Choose valid device notification settings.'});
  await transaction(pool,req.user,async(db,{personId})=>{
   // Serialize each account's device count and upsert. Recheck the session
@@ -1562,7 +1545,7 @@ app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
    COALESCE((SELECT MAX(id) FROM hub_notices WHERE person_id=$1),0)::text AS hub_id`,[personId]);
   await db.query(`INSERT INTO web_push_subscriptions
   (person_id,endpoint,tasks_enabled,announcements_enabled,task_cursor,announcement_cursor,hub_enabled,hub_cursor,push_p256dh,push_auth)
-  VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,FALSE),$8,$9,$10)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
   ON CONFLICT(endpoint) DO UPDATE SET
    person_id=EXCLUDED.person_id,
    tasks_enabled=EXCLUDED.tasks_enabled,announcements_enabled=EXCLUDED.announcements_enabled,
@@ -1570,14 +1553,14 @@ app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
      THEN web_push_subscriptions.task_cursor ELSE EXCLUDED.task_cursor END,
    announcement_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.announcements_enabled
      THEN web_push_subscriptions.announcement_cursor ELSE EXCLUDED.announcement_cursor END,
-   hub_enabled=COALESCE($7,CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id THEN web_push_subscriptions.hub_enabled ELSE FALSE END),
+   hub_enabled=EXCLUDED.hub_enabled,
    hub_cursor=CASE WHEN web_push_subscriptions.person_id=EXCLUDED.person_id AND web_push_subscriptions.hub_enabled
      THEN web_push_subscriptions.hub_cursor ELSE EXCLUDED.hub_cursor END,
-   push_p256dh=COALESCE(EXCLUDED.push_p256dh,web_push_subscriptions.push_p256dh),
-   push_auth=COALESCE(EXCLUDED.push_auth,web_push_subscriptions.push_auth),
+   push_p256dh=EXCLUDED.push_p256dh,
+   push_auth=EXCLUDED.push_auth,
    retry_after=NULL,failure_count=0,claimed_at=NULL`,
   [personId,endpoint,tasksEnabled,announcementsEnabled,latest.task_id,latest.announcement_id,
-   hubEnabled,latest.hub_id,keys?.p256dh??null,keys?.auth??null]);
+   hubEnabled,latest.hub_id,keys.p256dh,keys.auth]);
  });
  res.json({subscribed:true,tasksEnabled,announcementsEnabled,...(previewPushSimulated()?{simulated:true}:{})});
 });
@@ -1732,7 +1715,7 @@ app.get('/api/resources',session,requireMember,async(req,res)=>{
  res.json({configured:true,files,path,nextPageToken,canManage,scope,upload:uploadPolicy(req.user),favoriteIds:favorites.map(row=>row.file_id)});
 });
 // Count resources first made available in the shared portal library within
-// seven days. Historical Drive creation timestamps are only used for migration.
+// seven days. The first scan establishes the existing resource baseline.
 app.get('/api/resources/recent-count',session,requireMember,async(req,res)=>{
  const {scope,drive}=resourceContext(req);
  if(!drive.enabled())return res.json({configured:false,count:null});

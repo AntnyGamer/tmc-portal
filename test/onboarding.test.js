@@ -27,18 +27,16 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   let result={};try{result=await r.json();}catch{}
   return {status:r.status,body:result,cookie:r.headers.get('set-cookie')?.split(';')[0]};
  };
- const volunteerSignIn=()=>request('/api/member','POST',{entry_type:'other',person_id:'2',password:'NEW_MEMBER_PASSWORD'});
- const activate=(code,area='other')=>request('/api/activate','POST',{entry_type:area,person_id:'2',code,password:'NEW_MEMBER_PASSWORD'});
+ const volunteerSignIn=()=>request('/api/member','POST',{entry_type:'other',name:'New Volunteer',password:'NEW_MEMBER_PASSWORD'});
+ const activate=(code,area='other')=>request('/api/activate','POST',{entry_type:area,name:'New Volunteer',code,password:'NEW_MEMBER_PASSWORD'});
  try{
   await initializeDatabase();
   const adminHash=hashPassword('ADMIN_PASSWORD');
   await database.query(`INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash)
    VALUES('Test Admin','President',ARRAY['President'],TRUE,'leadership',$1),
    ('New Volunteer','Volunteer','{}',FALSE,'other',NULL)`,[adminHash]);
-  const admin=await request('/api/member','POST',{entry_type:'leadership',person_id:'1',password:'ADMIN_PASSWORD'});
+  const admin=await request('/api/member','POST',{entry_type:'leadership',name:'Test Admin',password:'ADMIN_PASSWORD'});
   assert.equal(admin.status,200);
-  const initial=await request('/api/people-options?entry_type=other');
-  assert.deepEqual(initial.body.people,[]);
   const noCode=await activate('notvalid');
   assert.equal(noCode.status,400);
   assert.equal((await request('/api/people/2/activation','POST',{})).status,401);
@@ -67,8 +65,6 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   await database.query(`INSERT INTO membership_applications(id,email,details,status,person_id,verify_expires_at)
    VALUES($1,$2,'{}','approved',$3,NOW()),($4,$5,'{}','approved',$6,NOW())`,
   [crypto.randomUUID(),'member-intake@example.invalid',first.id,crypto.randomUUID(),'another-intake@example.invalid',second.id]);
-  const publicNames=await request('/api/people-options?entry_type=other');
-  assert.deepEqual(publicNames.body.people,[]);
   const intakeActivation={entry_type:'other',code:'654321',password:'TMC_INTAKE_PASSWORD'};
   const activateIntake=identity=>request('/api/activate','POST',{...intakeActivation,...identity},undefined,'192.0.2.31');
   assert.equal((await activateIntake({email:'member-intake@example.invalid'})).status,400);
@@ -77,10 +73,10 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   const intakeMember=await activateIntake({name:' shared NAME ',account_number:first.id});
   assert.equal(intakeMember.status,200);
   assert.equal(intakeMember.body.personId,first.id);
-  assert.equal((await activateIntake({person_id:first.id})).status,401);
+  assert.equal((await activateIntake({person_id:first.id})).status,400);
   const intakeSignIn=await request('/api/member','POST',{entry_type:'other',name:'Shared Name',account_number:first.id,password:intakeActivation.password});
   assert.equal(intakeSignIn.status,200);
-  const otherIntake=await activateIntake({person_id:second.id,code:'456789',password:'OTHER_INTAKE_PASSWORD'});
+  const otherIntake=await activateIntake({name:'Shared Name',account_number:second.id,code:'456789',password:'OTHER_INTAKE_PASSWORD'});
   assert.equal(otherIntake.status,200);
   assert.equal(otherIntake.body.personId,second.id);
   assert.equal(activated.status,200);
@@ -92,14 +88,13 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/settings','GET',undefined,secondDevice.cookie)).body.portalTour,'events');
   assert.equal((await request('/api/settings/tour','PATCH',{step:'install'},activated.cookie)).body.step,'install');
   assert.equal((await request('/api/settings','GET',undefined,secondDevice.cookie)).body.portalTour,'install');
-  assert.equal((await request('/api/settings','PATCH',{appearance:'dark',timeFormat:'24h',dateFormat:'short'},secondDevice.cookie)).status,200);
+  assert.equal((await request('/api/settings','PATCH',{appearance:'dark',timeFormat:'24h',dateFormat:'short',timeZone:'auto'},secondDevice.cookie)).status,200);
   assert.equal((await request('/api/settings/tour','PATCH',{step:'complete'},activated.cookie)).body.step,'complete');
   assert.equal((await request('/api/settings/tour','PATCH',{step:'tasks'},secondDevice.cookie)).body.step,'complete');
   const settings=(await request('/api/settings','GET',undefined,secondDevice.cookie)).body;
   assert.equal(settings.portalTour,'complete');assert.equal(settings.preferences.appearance,'dark');
   assert.equal((await request('/api/settings','GET',undefined,admin.cookie)).body.portalTour,undefined);
   assert.equal((await database.query('SELECT activation_hash FROM people WHERE id=2')).rows[0].activation_hash,null);
-  assert.deepEqual((await request('/api/people-options?entry_type=other')).body.people,[]);
   const listing=await request('/api/overview','GET',undefined,activated.cookie);
   assert.equal(listing.status,200);
   assert.equal((await request('/api/people/2/activation','POST',{},admin.cookie)).status,409);
@@ -112,7 +107,6 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   assert.equal((await request('/api/overview','GET',undefined,activated.cookie)).status,401);
   assert.equal((await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=2')).rows[0].count,1);
   assert.equal((await request('/api/people/1/active','PATCH',{active:false},admin.cookie)).status,400);
-  assert.deepEqual((await request('/api/people-options?entry_type=other')).body.people,[]);
   assert.equal((await volunteerSignIn()).status,401);
   const overview=await request('/api/overview','GET',undefined,admin.cookie);
   assert.equal(overview.status,200);
@@ -152,11 +146,12 @@ test('push enrollment keeps the five-device limit and rechecks revoked sessions'
   [hashPassword('DEVICE_MEMBER_PASSWORD')]);
  const base='http://127.0.0.1:'+server.address().port;
  const request=(url,body,cookie)=>fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
- const login=await request('/api/member',{entry_type:'leadership',person_id:'1',password:'DEVICE_MEMBER_PASSWORD'});
+ const login=await request('/api/member',{entry_type:'leadership',name:'Device Member',password:'DEVICE_MEMBER_PASSWORD'});
  assert.equal(login.status,200);
  const cookie=login.headers.get('set-cookie').split(';')[0];
  const endpoint=id=>'https://fcm.googleapis.com/fcm/send/test-device-'+id;
- const enroll=id=>request('/api/push/subscription',{endpoint:endpoint(id),tasksEnabled:true,announcementsEnabled:false},cookie);
+ const subscriptionKeys={p256dh:generateKeys().publicKey,auth:crypto.randomBytes(16).toString('base64url')};
+ const enroll=id=>request('/api/push/subscription',{endpoint:endpoint(id),tasksEnabled:true,announcementsEnabled:false,hubEnabled:false,keys:subscriptionKeys},cookie);
  for(let i=1;i<=4;i++)assert.equal((await enroll(i)).status,200);
 
  // A read on the pool outside a transaction can observe the same count twice.

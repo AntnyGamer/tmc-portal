@@ -5,7 +5,6 @@ const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
-const {independentContacts}=require('./newsletter-consent');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {escapeHtml,lines,renderEmail}=require('../notifications/email-template');
 
@@ -34,7 +33,7 @@ const schema=`
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_RECIPIENTS=1000;
 const bad=(message,status=400)=>Object.assign(Error(message),{status});
-const campaignEnabled=env=>productionMain(env)&&independentContacts(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
+const campaignEnabled=env=>productionMain(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_CAMPAIGN_POSTAL_ADDRESS&&/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(env.TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET??''));
 const address=(value,type)=>{
  const url=typeof value==='string'&&value.length<=1000?URL.parse(value):null;
@@ -363,7 +362,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
 }
 
 function registerCampaignUnsubscribe(app,{pool,env=process.env}){
- if(!productionMain(env)||!independentContacts(env))return;
+ if(!productionMain(env))return;
  const path='/newsletter/unsubscribe/:id';
  const headers=res=>res.set('Cache-Control','no-store').set('X-Robots-Tag','noindex, nofollow');
  app.get(path,(req,res)=>{

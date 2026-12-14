@@ -25,12 +25,12 @@ test('Leadership and member sign-in, current schema and server isolation',async 
  const before=(await database.query('SELECT * FROM people ORDER BY id')).rows;
  const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
- async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const r=await request('/api/member','POST',{entry_type:area,person_id:id,password});assert.equal(r.status,200);return r.cookie;}
+ async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const {rows:[{name}]}=await database.query('SELECT name FROM people WHERE id=$1',[id]);const r=await request('/api/member','POST',{entry_type:area,name,account_number:id,password});assert.equal(r.status,200);return r.cookie;}
  let admin,leader,other,otherTwo,otherId,otherTwoId,ownTask,leadTask,repeatTask;
  const taskBody=(person_id,title)=>({person_id,title,status:'current',notes:'Private '+title});
  try{
   await t.test('current accounts and role assignments survive repeat initialization',async()=>{
-   assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
+   await initializeDatabase();
    const after=(await database.query('SELECT * FROM people ORDER BY id')).rows;
    assert.deepEqual(after,before);
    assert.ok(after.every(p=>p.portal_type==='leadership'&&p.other_label===null));
@@ -38,9 +38,9 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM person_role_assignments')).rows[0].n,3);
    admin=await login('leadership','1');leader=await login('leadership','2');
   });
-  await t.test('the sign-in list requires a valid area and provides no private access',async()=>{
+  await t.test('sign-in requires a valid area and provides no private access',async()=>{
    for(const area of ['', 'member','volunteer','invalid','leadership&entry_type=other']){
-    assert.equal((await request('/api/people-options?entry_type='+area)).status,400);
+    assert.equal((await request('/api/member','POST',{entry_type:area,name:'Test account',password:'PERSONAL_TEST_PASSWORD'})).status,400);
    }
    assert.equal((await request('/api/session')).body.stage,'locked');
    assert.equal((await request('/api/donation-log')).status,401);
@@ -78,13 +78,11 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    const r=await request('/api/tasks','POST',{...taskBody('2','Leadership cycle'),goal_count:4,repeat_days:7},admin);assert.equal(r.status,201);repeatTask=r.body.id;
    await database.query("UPDATE tasks SET cycle_started_at=NOW()-INTERVAL '8 days',repeat_at=NOW()-INTERVAL '1 day',progress_count=3 WHERE id=$1",[repeatTask]);
   });
-  await t.test('public sign-in options disclose no identities and personal sign-ins are scoped to the selected area',async()=>{
+  await t.test('personal sign-ins are scoped to the selected area',async()=>{
    for(const [area,denied] of [['leadership',otherId],['other','1']]){
-    const options=await request('/api/people-options?entry_type='+area);
-    assert.equal(options.status,200);assert.equal(options.cookie,undefined);
-    assert.deepEqual(options.body.people,[]);
     const password=area==='leadership'?'OTHER_PERSONAL':'PERSONAL_TEST_PASSWORD';
-    assert.equal((await request('/api/member','POST',{entry_type:area,person_id:denied,password})).status,401);
+    const {rows:[{name}]}=await database.query('SELECT name FROM people WHERE id=$1',[denied]);
+    assert.equal((await request('/api/member','POST',{entry_type:area,name,account_number:denied,password})).status,401);
    }
    assert.equal((await request('/api/member','POST',{person_id:'1',password:'PERSONAL_TEST_PASSWORD'},other)).status,400);
    assert.equal((await request('/api/overview')).status,401);

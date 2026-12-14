@@ -31,7 +31,7 @@ Accounts can share a referral code, link or locally generated QR code. Referrals
 
 ### Membership onboarding
 
-New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal manages its own accounts and referrals independently of Wix Contacts.
+New applicants verify their email through the public website and receive a portal activation code after administrative approval. The portal manages its own accounts and referrals directly.
 
 ## Calendars
 
@@ -55,7 +55,7 @@ The worker checks every 30 seconds while awake, retries failures and synchronize
 
 Opening a notification marks it read and navigates to the relevant item. Mark all read covers assignments, announcements and membership updates. Editing an announcement preserves read status; a new acknowledgment is required if the announcement calls for one. Rescheduling and cancellation notify relevant respondents. Going RSVPs receive reminders within 24 hours while the portal runs; ICS exports also contain a 24-hour reminder.
 
-Email and encrypted push notifications support direct links. Older endpoint-only push subscriptions receive generic alerts; members can resave their push settings to enable supported features. Event and membership updates have a separate push opt-in.
+Email and encrypted push notifications support direct links. Push subscriptions require encryption keys; members can enable notifications from their device settings. Event and membership updates have a separate push opt-in.
 
 ## Custom domain
 

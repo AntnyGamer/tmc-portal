@@ -16,7 +16,7 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  return {...result,rowCount:result.affectedRows||result.rows.length};
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app,encodePassword,sign,unsign}=require('../server');
+const {app,encodePassword,sign,unsign,initializeDatabase}=require('../server');
 const {withTransaction}=require('../src/data/transaction');
 
 test('a failed rollback discards the client and preserves the original error',async()=>{
@@ -39,11 +39,11 @@ test('database initialization, session rotation, admin transactions and archive 
   return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
  }
  try{
-  assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
+  await initializeDatabase();
 
   const ownerHash=await encodePassword('INTEGRATION_OWNER');
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Test Owner','President',ARRAY['President'],$1,TRUE)",[ownerHash]);
-  const owner=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:'1',password:'INTEGRATION_OWNER'}});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
+  const owner=await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Test Owner',password:'INTEGRATION_OWNER'}});assert.equal(owner.status,200);assert.equal(owner.body.admin,true);
   assert.equal((await request('/api/session')).body.stage,'locked');
   assert.equal((await request('/api/settings')).status,401);
   const ownerSession=unsign(owner.cookie.slice('tmc_session='.length));
@@ -70,8 +70,7 @@ test('database initialization, session rotation, admin transactions and archive 
   const chosen={appearance:'dark',timeFormat:'24h',dateFormat:'dmy',timeZone:'America/New_York'};
   const system=await request('/api/settings',{method:'PATCH',body:{...chosen,appearance:'system'},cookie:owner.cookie});
   assert.equal(system.status,200);assert.equal(system.body.preferences.appearance,'system');
-  const legacy=await request('/api/settings',{method:'PATCH',body:{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},cookie:owner.cookie});
-  assert.deepEqual(legacy.body.preferences,chosen);
+  assert.equal((await request('/api/settings',{method:'PATCH',body:{appearance:'dark',timeFormat:'24h',dateFormat:'dmy'},cookie:owner.cookie})).status,400);
   for(const malformed of ['null','[]','42','"legacy"']){
    await database.query('UPDATE people SET ui_preferences=$2::jsonb WHERE id=$1',[1,malformed]);
    assert.deepEqual((await request('/api/settings',{cookie:owner.cookie})).body.preferences,firstSettings.body.preferences);
@@ -128,7 +127,7 @@ test('database initialization, session rotation, admin transactions and archive 
   },cookie:owner.cookie});
   assert.equal(selfRemoval.status,201);
   const departingLogin=await request('/api/member',{method:'POST',body:{
-   entry_type:'leadership',person_id:selfRemoval.body.id,password:'DEPARTING_ADMIN_PASSWORD'
+   entry_type:'leadership',name:'Departing Admin',password:'DEPARTING_ADMIN_PASSWORD'
   }});
   assert.equal(departingLogin.status,200);
   assert.equal(departingLogin.body.admin,true);
@@ -147,7 +146,7 @@ test('database initialization, session rotation, admin transactions and archive 
   const blockedOwner=await request('/api/people/1',{method:'PATCH',body:{name:'Test Owner',roles:['Treasurer'],is_admin:false},cookie:owner.cookie});
   assert.equal(blockedOwner.status,400,'the owner retains access even with a second administrator');
   const target=placeholder.body.id;
-  const signIn=()=>request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
+  const signIn=()=>request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:'INTEGRATION_OTHER'}});
   const delegated=await signIn();
   const editTarget=permissions=>request('/api/people/'+target,{method:'PATCH',cookie:owner.cookie,
    body:{name:'Pending Admin',roles:['President','Secretary'],is_admin:true,extra_permissions:permissions}});
@@ -173,7 +172,7 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal((await request('/api/overview',{cookie:delegated.cookie})).status,401);
   assert.equal((await request('/api/overview',{cookie:renewed.cookie})).status,200);
   await database.query("INSERT INTO tasks(person_id,title,status) VALUES($1,'Keep this task','current')",[target]);
-  let member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
+  let member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:'INTEGRATION_OTHER'}});assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,
    chosen,'preferences survive account permission changes');
   const updatePermissions=extra_permissions=>request('/api/people/'+target,{method:'PATCH',cookie:owner.cookie,
@@ -215,21 +214,21 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal((await post(path,{email})).status,403);
   const passwordRoute='/api/account/password',newPassword='INTEGRATION_NEW_PASSWORD';
   assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OTHER',newPassword}})).status,401);
-  const secondDevice=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
+  const secondDevice=await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:'INTEGRATION_OTHER'}});
   assert.equal(secondDevice.status,200);
   for(const body of [{currentPassword:'INTEGRATION_OTHER',newPassword:'short'},{currentPassword:'INTEGRATION_OTHER',newPassword:'INTEGRATION_OTHER'}]){
    assert.equal((await request(passwordRoute,{method:'POST',body,cookie:member.cookie})).status,400);
   }
   assert.equal((await request(passwordRoute,{method:'POST',body:{currentPassword:'WRONG_PASSWORD',newPassword},cookie:member.cookie})).status,403);
   await database.query("UPDATE people SET email_address='member@example.test',email_enabled=TRUE WHERE id=$1",[target]);
-  await database.query("INSERT INTO web_push_subscriptions(person_id,endpoint) VALUES($1,'https://push.example.test/one'),(1,'https://push.example.test/two')",[placeholder.body.id]);
+  await database.query("INSERT INTO web_push_subscriptions(person_id,endpoint,push_p256dh,push_auth) VALUES($1,'https://push.example.test/one',$2,$3),(1,'https://push.example.test/two',$2,$3)",[placeholder.body.id,require('../src/notifications/push-alerts').generateKeys().publicKey,require('node:crypto').randomBytes(16).toString('base64url')]);
   const changed=await request(passwordRoute,{method:'POST',body:{currentPassword:'INTEGRATION_OTHER',newPassword},cookie:member.cookie});
   assert.equal(changed.status,200);assert.equal(changed.body.ok,true);assert.equal(changed.cookie,'tmc_session=');
   assert.deepEqual((await database.query('SELECT endpoint FROM web_push_subscriptions ORDER BY endpoint')).rows,[{endpoint:'https://push.example.test/two'}]);
   assert.deepEqual((await database.query('SELECT email_address,email_enabled FROM people WHERE id=$1',[target])).rows,[{email_address:'member@example.test',email_enabled:true}]);
   for(const cookie of [member.cookie,secondDevice.cookie])assert.equal((await request('/api/overview',{cookie})).status,401);
-  assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}})).status,401);
-  member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:newPassword}});
+  assert.equal((await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:'INTEGRATION_OTHER'}})).status,401);
+  member=await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:newPassword}});
   assert.equal(member.status,200);assert.equal(member.body.admin,false);
   assert.deepEqual((await request('/api/settings',{cookie:member.cookie})).body.preferences,chosen);
   const audit=await database.query("SELECT detail FROM activity_log WHERE actor_id=$1 AND action='person_edited' ORDER BY id DESC LIMIT 1",[target]);
@@ -243,7 +242,7 @@ test('database initialization, session rotation, admin transactions and archive 
   const disabled=await database.query('SELECT is_active,is_admin,ui_preferences FROM people WHERE id=$1',[target]);
   assert.equal(disabled.rows[0].is_active,false);
   assert.deepEqual(disabled.rows[0].ui_preferences,chosen);
-  const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',person_id:target,password:'INTEGRATION_OTHER'}});
+  const denied=await request('/api/member',{method:'POST',body:{entry_type:'leadership',name:'Pending Admin',account_number:target,password:'INTEGRATION_OTHER'}});
   assert.equal(denied.status,401,'deactivated users cannot sign back in');
   const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=$1',[target]);
   assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');

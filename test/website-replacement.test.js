@@ -18,7 +18,7 @@ const {buildReport,reportDates,registerWebsiteAnalytics}=require('../src/portal/
 
 const webhookKey=Buffer.alloc(32,7);
 const env={
- TMC_DEPLOYMENT_BRANCH:'main',TMC_WEBSITE_CONTACTS_MODE:'portal',TMC_EMAIL_CAMPAIGNS_ENABLED:'true',
+ TMC_DEPLOYMENT_BRANCH:'main',TMC_EMAIL_CAMPAIGNS_ENABLED:'true',
  TMC_CAMPAIGN_POSTAL_ADDRESS:'Synthetic address',RESEND_API_KEY:'fixture',EMAIL_FROM:'TMC <sender@example.test>',
  TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET:'whsec_'+webhookKey.toString('base64')
 };

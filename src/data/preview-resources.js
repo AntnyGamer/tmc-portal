@@ -70,7 +70,7 @@ function createPreviewResourceDrive({scope='member'}={}){
   },
   scanResourceFiles:async()=>[...entries.values()]
    .filter(x=>x.mimeType!==FOLDER_MIME)
-   .map(x=>({id:x.id,createdTime:x.createdTime})),
+   .map(x=>({id:x.id})),
   download:async id=>{
    const item=entries.get(id);
    if(!item||item.mimeType===FOLDER_MIME)throw fail('Resource not found.',404);

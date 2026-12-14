@@ -1,7 +1,7 @@
 'use strict';
 const builtins=require('./builtin-automations');
 const crypto=require('node:crypto');
-const {schema:NEWSLETTER_CONSENT_SCHEMA,independentContacts,recordApplicationConsent}=require('./newsletter-consent');
+const {schema:NEWSLETTER_CONSENT_SCHEMA,recordApplicationConsent}=require('./newsletter-consent');
 const {productionMain,isPreview}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {problem,field,isoDate}=require('./member-hub-common');
@@ -27,14 +27,13 @@ const schema=`
   decided_at TIMESTAMPTZ,
   decided_by BIGINT REFERENCES people(id) ON DELETE SET NULL,
   parental_permission_confirmed_at TIMESTAMPTZ,
-  wix_contact_id UUID,
   dismissed_at TIMESTAMPTZ
  );
  CREATE INDEX IF NOT EXISTS membership_pending_review ON membership_applications(verified_at,id) WHERE status='pending';
  CREATE INDEX IF NOT EXISTS membership_unverified_review ON membership_applications(submitted_at DESC,id) WHERE status='unverified';
  CREATE TABLE IF NOT EXISTS membership_delivery (
   application_id UUID NOT NULL REFERENCES membership_applications(id),
-  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding','contact','newsletter')),
+  kind TEXT NOT NULL CHECK(kind IN ('verify','acknowledge','activate','onboarding')),
   generation UUID NOT NULL,
   run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   expires_at TIMESTAMPTZ,
@@ -46,7 +45,7 @@ const schema=`
   admin_resend_at TIMESTAMPTZ,
   PRIMARY KEY(application_id,kind)
  );
- CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,(kind='contact'),kind)
+ CREATE INDEX IF NOT EXISTS membership_delivery_due ON membership_delivery(run_at,application_id,kind)
   WHERE sent_at IS NULL AND failed_at IS NULL;
  CREATE TABLE IF NOT EXISTS membership_delivery_history (
   id BIGSERIAL PRIMARY KEY,
@@ -65,10 +64,9 @@ function settings(){
  const live=process.env.NODE_ENV==='production'&&productionMain();
  const secret=live&&process.env.TMC_APPLICATION_TURNSTILE_SECRET;
  const siteKey=live&&process.env.TMC_APPLICATION_TURNSTILE_SITE_KEY;
- const wixKey=live&&process.env.WIX_CONTACT_SYNC_API_KEY;
  const requested=live&&process.env.TMC_PORTAL_APPLICATIONS_ENABLED==='true';
- const enabled=Boolean(requested&&secret&&siteKey&&(wixKey||independentContacts())&&emailAvailable());
- return {secret,siteKey,wixKey,review:live||isPreview(),enabled};
+ const enabled=Boolean(requested&&secret&&siteKey&&emailAvailable());
+ return {secret,siteKey,review:live||isPreview(),enabled};
 }
 
 function parseApplication(body,now=new Date()){
@@ -154,11 +152,7 @@ async function verifyApplication(pool,key,token,{includeOutcome=false}={}){
   if(completed){
    await db.query("UPDATE membership_applications SET status='pending',verified_at=NOW() WHERE id=$1",[item.id]);
    await queue(db,item.id,'acknowledge',0,23*3600);
-   if(independentContacts())subscribed=await recordApplicationConsent(db,item);
-   else{
-    await queue(db,item.id,'contact');
-    if(item.details.newsletter===true)await queue(db,item.id,'newsletter',0,3600);
-   }
+   subscribed=await recordApplicationConsent(db,item);
   }
   return includeOutcome?{completed,subscribed}:true;
  });
@@ -258,7 +252,6 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
    await queue(db,id,'activate',0,23*3600);
    const {rows:[{days}]}=await db.query(`SELECT ${builtins.timing('onboarding')} AS days`);
    await queue(db,id,'onboarding',days*24*3600,23*3600);
-   if(!independentContacts())await queue(db,id,'contact');
   }
   if(!approved){
    await db.query('DELETE FROM membership_delivery WHERE application_id=$1 AND sent_at IS NULL',[id]);

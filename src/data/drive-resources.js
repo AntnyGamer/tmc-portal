@@ -183,7 +183,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // Take a complete, validated snapshot of all file IDs below the resource
  // root. PostgreSQL tracks first availability, so moving existing files
  // between these folders does not turn them into new resources.
- async function scanResourceFiles({includeCreatedTime=true}={}){
+ async function scanResourceFiles(){
   const files=new Map(),visited=new Set([folderId]);
   const queue=[{id:folderId,depth:0}];
   let pages=0;
@@ -194,8 +194,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
     const {data}=await request({method:'GET',url:API,params:{
      q:`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,
-     fields:includeCreatedTime?'nextPageToken,incompleteSearch,files(id,name,mimeType,createdTime,parents)':
-      'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)',
+     fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)',
      pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
     }});
     // A malformed successful response is not an empty folder: applying an
@@ -210,7 +209,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
       if(visited.has(file.id))continue;
       if(depth>=39||visited.size>=500)throw failure('Resource count exceeds the safe folder limit.');
       visited.add(file.id);queue.push({id:file.id,depth:depth+1});
-     }else if(!files.has(file.id))files.set(file.id,{id:file.id,createdTime:file.createdTime||null});
+     }else if(!files.has(file.id))files.set(file.id,{id:file.id});
     }
     pageToken=data.nextPageToken||null;
     if(pageToken){

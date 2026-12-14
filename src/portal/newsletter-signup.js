@@ -2,7 +2,6 @@
 
 const {createHash,createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
-const {independentContacts}=require('./newsletter-consent');
 const {withTransaction}=require('../data/transaction');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
@@ -12,7 +11,7 @@ const api='/api/newsletter/website-signup';
 const confirm='/newsletter/verify';
 const tokenPattern=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([a-f0-9]{64})$/;
 const hash=value=>createHash('sha256').update(value).digest();
-const newsletterSignupEnabled=env=>Boolean(productionMain(env)&&independentContacts(env)&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'&&
+const newsletterSignupEnabled=env=>Boolean(productionMain(env)&&env.TMC_NEWSLETTER_SIGNUP_ENABLED==='true'&&
  env.TMC_WEBSITE_EDITOR_KEY?.length>=32&&env.RESEND_API_KEY&&env.EMAIL_FROM);
 const schema=`
  CREATE TABLE IF NOT EXISTS newsletter_verification (

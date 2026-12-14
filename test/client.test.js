@@ -49,8 +49,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 
 
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
-  json({people:[{id:'2',name:'New Member'},{id:'3',name:'Existing Member'}]}):undefined);
+ const p=await portal(t);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const button=p.$('showActivation');
  button.click();
@@ -70,7 +69,7 @@ test('first-time sign-in prominently offers activation and opens the code form',
 
 test('service status appears only after three rejected password attempts and clears on leaving sign-in',async t=>{
  let responseStatus=401;
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
+ const p=await portal(t,url=>url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const field=p.$('memberPassword'),link=p.$('signInServiceStatus');
  field.value='old password';typeSignInName(p,'One');assert.equal(field.value,'old password');
@@ -86,7 +85,7 @@ test('service status appears only after three rejected password attempts and cle
 
 test('pending sign-in prevents account switching and restores controls after rejection',async t=>{
  let finish;
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
+ const p=await portal(t,url=>url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  typeSignInName(p,'One');p.$('memberPassword').value='wrong password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
