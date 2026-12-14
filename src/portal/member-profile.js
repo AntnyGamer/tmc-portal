@@ -357,12 +357,13 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
   const ends = isoDate(body.ends_on,'end date');
   const days=amount(body.minimum_days,3650,'minimum membership days',0);
   const visits=amount(body.minimum_visits,3650,'minimum visit days',0);
+  if(days===null||visits===null)throw problem('Enter both campaign minimums. Use zero for no minimum.');
   if (ends < starts) throw problem('The campaign must end on or after its start date.');
   await transaction(pool,req.user,async (db,actor) => {
    const values = [title,reward,starts,ends,body.archived === true,days,visits];
    const result = id ? await db.query(`UPDATE hub_recruitment_campaigns SET title=$1,reward=$2,
-    starts_on=$3,ends_on=$4,archived=$5,minimum_days=COALESCE($6,minimum_days),minimum_visits=COALESCE($7,minimum_visits) WHERE id=$8`,[...values,id]) :
-    await db.query('INSERT INTO hub_recruitment_campaigns(title,reward,starts_on,ends_on,archived,minimum_days,minimum_visits) VALUES($1,$2,$3,$4,$5,COALESCE($6,0),COALESCE($7,0))',values);
+    starts_on=$3,ends_on=$4,archived=$5,minimum_days=$6,minimum_visits=$7 WHERE id=$8`,[...values,id]) :
+    await db.query('INSERT INTO hub_recruitment_campaigns(title,reward,starts_on,ends_on,archived,minimum_days,minimum_visits) VALUES($1,$2,$3,$4,$5,$6,$7)',values);
    if (!result.rowCount) throw problem('Campaign not found.',404);
    await recordActivity(db,actor,'campaign_saved',title);
   },'membership');

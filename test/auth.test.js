@@ -65,9 +65,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
   const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name}));
   return {rows,rowCount:rows.length};
  }
- if(q.startsWith('SELECT id::text,name,rank,roles,')){
+ if(q.startsWith('SELECT id::text,name,roles,')){
   const rows=people.filter(p=>(!params[0]||p.portal_type===params[0])&&(!params[1]||p.id===String(params[1]))).map(p=>{
-   const basic={id:p.id,name:p.name,rank:p.rank,roles:p.roles,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null};
+   const basic={id:p.id,name:p.name,roles:p.roles,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null};
    return q.includes('is_admin,is_active,')?{...basic,is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash}:basic;
   });
   return {rows};

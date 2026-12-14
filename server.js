@@ -999,8 +999,8 @@ app.get('/api/overview',session,requireMember,async(req,res)=>{
  // look up the original assignee, who may differ from today's assignee.
  const history=group===null?'task_cycle_history h':'task_cycle_history h JOIN people hp ON hp.id=h.person_id AND hp.portal_type=$1';
  const personFields=manageAccounts
-  ? `id::text,name,rank,roles,is_admin,is_active,extra_permissions,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
-  : 'id::text,name,rank,roles,portal_type,other_label,participation_mode';
+  ? `id::text,name,roles,is_admin,is_active,extra_permissions,portal_type,other_label,participation_mode,to_char(member_since,'YYYY-MM-DD') AS member_since,portal_visit_count,portal_activity_at,(password_hash IS NOT NULL) AS has_password`
+  : 'id::text,name,roles,portal_type,other_label,participation_mode';
  await advanceTaskCycles(pool,null,group,self);
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[manageAccounts?null:group,manageAccounts?null:self]),
@@ -1057,7 +1057,7 @@ app.post('/api/people',session,requireMember,requirePermission('members'),async(
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Review the existing account or approve a separate verified application.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
-  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,extra_permissions,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode,permissions]);
+  const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,extra_permissions,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode,permissions]);
   await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
@@ -1100,7 +1100,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
   if(portalType==='leadership'&&otherLabel!=null)return {status:400,body:{error:'Only accounts in Members & volunteers can have a Member or Volunteer label.'}};
   const savedLabel=portalType==='other'?otherLabel??previous.other_label??'member':null;
-  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9,extra_permissions=$10 WHERE id=$5 RETURNING id::text,name,rank,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode,permissions]);
+  const {rows}=await client.query(`UPDATE people SET name=$1,rank=$2,roles=$3,password_hash=CASE WHEN $4::text IS NULL THEN password_hash ELSE $4 END,credential_version=CASE WHEN $4::text IS NULL AND is_admin=$6 AND portal_type=$7 THEN credential_version ELSE credential_version+1 END,is_admin=$6,portal_type=$7,other_label=$8,participation_mode=$9,extra_permissions=$10 WHERE id=$5 RETURNING id::text,name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password`,[name,labelRank(ranks,portalType),ranks,passwordHash,id,isAdmin,portalType,savedLabel,participationMode,permissions]);
   const changes=[];
   if(previous.name!==name)changes.push('Renamed from '+previous.name);
   if(JSON.stringify(previous.roles)!==JSON.stringify(ranks))changes.push('Roles: '+(previous.roles||[]).join(', ')+' → '+ranks.join(', '));
@@ -1516,11 +1516,12 @@ app.post('/api/push/status',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.json({configured:false,subscribed:false});
  const endpoint=req.body?.endpoint;
  if(!validEndpoint(endpoint))return res.status(400).json({error:'Invalid device subscription.'});
- const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled,failure_count>0 AS delivery_failed FROM web_push_subscriptions
-  WHERE person_id=$1 AND endpoint=$2 AND push_p256dh IS NOT NULL AND push_auth IS NOT NULL`,[req.user.personId,endpoint]);
+ const {rows}=await pool.query(`SELECT tasks_enabled,announcements_enabled,hub_enabled,failure_count>0 AS delivery_failed,
+  (push_p256dh IS NULL OR push_auth IS NULL) AS needs_repair FROM web_push_subscriptions
+  WHERE person_id=$1 AND endpoint=$2`,[req.user.personId,endpoint]);
  res.json({configured:true,subscribed:Boolean(rows.length),
   tasksEnabled:rows[0]?.tasks_enabled??true,announcementsEnabled:rows[0]?.announcements_enabled??false,
-  hubEnabled:rows[0]?.hub_enabled??false,deliveryFailed:rows[0]?.delivery_failed??false,...(previewPushSimulated()?{simulated:true}:{})});
+  hubEnabled:rows[0]?.hub_enabled??false,needsRepair:rows[0]?.needs_repair??false,deliveryFailed:rows[0]?.delivery_failed??false,...(previewPushSimulated()?{simulated:true}:{})});
 });
 app.post('/api/push/subscription',session,requireMember,async(req,res)=>{
  if(!pushConfigured())return res.status(503).json({error:'Push notifications are not configured yet.'});

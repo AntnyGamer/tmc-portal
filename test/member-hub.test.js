@@ -735,7 +735,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(item.minimum_days,7);
   assert.equal(item.minimum_visits,2);
   const {minimum_days,minimum_visits,...oldCampaign}=campaign;
-  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,200);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,400);
   const unchanged=(await hub('recruitment','peer')).body.campaigns[0];
   assert.equal(unchanged.minimum_days,7);
   assert.equal(unchanged.minimum_visits,2);

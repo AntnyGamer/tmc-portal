@@ -383,7 +383,7 @@ function rolePosition(role){
  }
  return rolePositions.get(role);
 }
-const rankOrder=p=>rolePosition(p.roles?.length?p.roles[0]:p.rank)??999;
+const rankOrder=p=>rolePosition(p.roles?.[0])??999;
 const roleLabel=role=>{const index=rolePosition(role);return index===undefined?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 function tasksFor(personId,status){
@@ -1326,11 +1326,11 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  const ownedRoles=new Map();
  for(const other of state.people){
   if(p&&same(other.id,p.id))continue;
-  for(const role of (other.roles||[other.rank]))ownedRoles.set(role,other.name);
+  for(const role of (other.roles??[]))ownedRoles.set(role,other.name);
  }
  $('personRoles').innerHTML=state.ranks.map(role=>{
   const owner=ownedRoles.get(role);
-  const checked=(p?.roles||[p?.rank]).includes(role);
+  const checked=(p?.roles??[]).includes(role);
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
@@ -2632,7 +2632,7 @@ async function loadPhoneNotifications(){
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
-  const needsRepair=status.subscribed&&!pushKeyMatches(subscription,config.publicKey);
+  const needsRepair=status.subscribed&&(status.needsRepair||!pushKeyMatches(subscription,config.publicKey));
   $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;

@@ -265,7 +265,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
       'delivered',count(d.delivered_at),'bounced',count(d.bounced_at),'failed',count(d.id) FILTER(WHERE d.state='failed' OR d.failed_at IS NOT NULL),
       'skipped',count(d.id) FILTER(WHERE d.state='skipped'),'attention',count(d.id) FILTER(WHERE d.state='attention'),
       'opened',count(d.opened_at),'clicked',count(d.clicked_at)) AS stats
-    FROM (SELECT * FROM newsletter_campaign ORDER BY updated_at DESC LIMIT 60) c
+    FROM (SELECT * FROM newsletter_campaign WHERE status IN ('draft','queued','cancelled','finished') ORDER BY updated_at DESC LIMIT 60) c
     LEFT JOIN newsletter_delivery d ON d.campaign=c.id GROUP BY c.id,c.subject,c.status,c.revision,c.scheduled_at,c.updated_at,c.article
     ORDER BY c.updated_at DESC`);
   res.json({rows,enabled:campaignEnabled(env),tracking:env.TMC_CAMPAIGN_ENGAGEMENT_EVENTS==='true'});
@@ -295,7 +295,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   res.json({sent:true});
  });
  router.get('/:id',async(req,res)=>{
-  const {rows:[row]}=await pool.query('SELECT id,subject,content AS blocks,audience,status,revision,scheduled_at,article FROM newsletter_campaign WHERE id=$1',[identify(req)]);
+  const {rows:[row]}=await pool.query("SELECT id,subject,content AS blocks,audience,status,revision,scheduled_at,article FROM newsletter_campaign WHERE id=$1 AND status IN ('draft','queued','cancelled','finished')",[identify(req)]);
   if(!row)throw bad('Campaign not found.',404);
   res.json(row);
  });

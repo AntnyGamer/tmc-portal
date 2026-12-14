@@ -508,7 +508,7 @@ test('push notifications require an explicit click and save preferences for this
 
 test('push repair replaces mismatched or missing registrations only after an explicit click',async t=>{
  const publicKey='AQID',oldEndpoint='https://fcm.googleapis.com/fcm/send/old-device';
- let subscribed=true,removed=[],saved=[],replacements=0;
+ let subscribed=true,needsRepair=true,removed=[],saved=[],replacements=0;
  let current={endpoint:oldEndpoint,options:{applicationServerKey:new Uint8Array([3,2,1]).buffer},
   unsubscribe:async()=>{current=null;return true;}};
  const registration={pushManager:{
@@ -523,12 +523,12 @@ test('push repair replaces mismatched or missing registrations only after an exp
  }};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/push')return json({configured:true,publicKey});
-  if(url==='/api/push/status')return json({configured:true,subscribed,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
+  if(url==='/api/push/status')return json({configured:true,subscribed,needsRepair,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
   if(url==='/api/push/subscription'&&options.method==='DELETE'){
    removed.push(JSON.parse(options.body).endpoint);subscribed=false;return json({ok:true});
   }
   if(url==='/api/push/subscription'&&options.method==='POST'){
-   saved.push(JSON.parse(options.body));subscribed=true;return json({subscribed:true});
+   saved.push(JSON.parse(options.body));subscribed=true;needsRepair=false;return json({subscribed:true});
   }
  });
  p.w.PushManager=class{};
@@ -537,6 +537,7 @@ test('push repair replaces mismatched or missing registrations only after an exp
  p.activate();
  p.$('pushSettingsButton').click();await turn();await turn();
  assert.equal(replacements,0);
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
  p.$('pushEnable').click();await turn();await turn();await turn();
  assert.deepEqual(removed,[oldEndpoint]);
  assert.equal(replacements,1);
@@ -551,6 +552,16 @@ test('push repair replaces mismatched or missing registrations only after an exp
  assert.equal(replacements,2);
  assert.equal(removed.length,1);
  assert.equal(saved[1].endpoint,current.endpoint);
+ needsRepair=true;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
+ assert.equal(p.$('pushAnnouncements').checked,true);
+ assert.equal(p.$('pushHub').checked,true);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.equal(replacements,2);
+ assert.equal(saved[2].endpoint,current.endpoint);
+ assert.equal(saved[2].announcementsEnabled,true);
+ assert.equal(saved[2].hubEnabled,true);
 });
 
 test('sign-in accepts a private typed name and optional account number without requesting a directory',async t=>{
