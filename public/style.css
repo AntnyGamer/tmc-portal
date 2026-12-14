@@ -615,12 +615,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-digital-card .hub-card-brand {gap:2.5mm}
  .hub-digital-card .hub-card-brand img {width:8mm;height:8mm}
  .hub-digital-card h3 {font-size:13pt;line-height:1.1;margin:1.5mm 0 0.5mm}
+ .hub-digital-card h3.hub-card-name-13 {margin-top:2.6mm}
  .hub-digital-card h3.hub-card-name-11 {font-size:11pt}
  .hub-digital-card h3.hub-card-name-9 {font-size:9pt}
  .hub-digital-card h3.hub-card-name-7 {font-size:7pt}
  .hub-digital-card :is(.hub-card-account-number,dt) {font-size:8pt}
  .hub-digital-card p {margin:0 0 1.5mm}
- .hub-digital-card dl {gap:1mm 3mm;margin:auto 0 2mm;flex-shrink:0}
+ .hub-digital-card dl {gap:1mm 3mm;margin:auto 0 2.8mm;flex-shrink:0}
  .hub-digital-card dd {margin:0.5mm 0 0}
  .hub-digital-card a {display:none}
 }
