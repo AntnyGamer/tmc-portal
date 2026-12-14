@@ -49,8 +49,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
 
 
 test('first-time sign-in prominently offers activation and opens the code form',async t=>{
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?
-  json({people:[{id:'2',name:'New Member'},{id:'3',name:'Existing Member'}]}):undefined);
+ const p=await portal(t);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const button=p.$('showActivation');
  button.click();
@@ -70,7 +69,7 @@ test('first-time sign-in prominently offers activation and opens the code form',
 
 test('service status appears only after three rejected password attempts and clears on leaving sign-in',async t=>{
  let responseStatus=401;
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
+ const p=await portal(t,url=>url==='/api/member'?json({error:'Sign-in failed'},responseStatus):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  const field=p.$('memberPassword'),link=p.$('signInServiceStatus');
  field.value='old password';typeSignInName(p,'One');assert.equal(field.value,'old password');
@@ -86,7 +85,7 @@ test('service status appears only after three rejected password attempts and cle
 
 test('pending sign-in prevents account switching and restores controls after rejection',async t=>{
  let finish;
- const p=await portal(t,url=>url==='/api/people-options?entry_type=other'?json({people:[{id:'2',name:'One',has_password:true},{id:'3',name:'Two',has_password:true}]}):url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
+ const p=await portal(t,url=>url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.$('login').querySelector('[data-entry-type="other"]').click();await turn();await turn();
  typeSignInName(p,'One');p.$('memberPassword').value='wrong password';
  p.$('memberForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
@@ -509,7 +508,7 @@ test('push notifications require an explicit click and save preferences for this
 
 test('push repair replaces mismatched or missing registrations only after an explicit click',async t=>{
  const publicKey='AQID',oldEndpoint='https://fcm.googleapis.com/fcm/send/old-device';
- let subscribed=true,removed=[],saved=[],replacements=0;
+ let subscribed=true,needsRepair=true,removed=[],saved=[],replacements=0;
  let current={endpoint:oldEndpoint,options:{applicationServerKey:new Uint8Array([3,2,1]).buffer},
   unsubscribe:async()=>{current=null;return true;}};
  const registration={pushManager:{
@@ -524,12 +523,12 @@ test('push repair replaces mismatched or missing registrations only after an exp
  }};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/push')return json({configured:true,publicKey});
-  if(url==='/api/push/status')return json({configured:true,subscribed,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
+  if(url==='/api/push/status')return json({configured:true,subscribed,needsRepair,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
   if(url==='/api/push/subscription'&&options.method==='DELETE'){
    removed.push(JSON.parse(options.body).endpoint);subscribed=false;return json({ok:true});
   }
   if(url==='/api/push/subscription'&&options.method==='POST'){
-   saved.push(JSON.parse(options.body));subscribed=true;return json({subscribed:true});
+   saved.push(JSON.parse(options.body));subscribed=true;needsRepair=false;return json({subscribed:true});
   }
  });
  p.w.PushManager=class{};
@@ -538,6 +537,7 @@ test('push repair replaces mismatched or missing registrations only after an exp
  p.activate();
  p.$('pushSettingsButton').click();await turn();await turn();
  assert.equal(replacements,0);
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
  p.$('pushEnable').click();await turn();await turn();await turn();
  assert.deepEqual(removed,[oldEndpoint]);
  assert.equal(replacements,1);
@@ -552,6 +552,16 @@ test('push repair replaces mismatched or missing registrations only after an exp
  assert.equal(replacements,2);
  assert.equal(removed.length,1);
  assert.equal(saved[1].endpoint,current.endpoint);
+ needsRepair=true;
+ p.$('pushSettingsButton').click();await turn();await turn();
+ assert.equal(p.$('pushEnable').textContent,'Repair notifications');
+ assert.equal(p.$('pushAnnouncements').checked,true);
+ assert.equal(p.$('pushHub').checked,true);
+ p.$('pushEnable').click();await turn();await turn();await turn();
+ assert.equal(replacements,2);
+ assert.equal(saved[2].endpoint,current.endpoint);
+ assert.equal(saved[2].announcementsEnabled,true);
+ assert.equal(saved[2].hubEnabled,true);
 });
 
 test('sign-in accepts a private typed name and optional account number without requesting a directory',async t=>{
@@ -4864,7 +4874,7 @@ test('Resources preserves Browse folder, search and scope when switching to Save
   if(url==='/api/resources?scope=member')return json({configured:true,files:[]});
   if(url==='/api/resources?scope=admin')return json({configured:true,files:[folder]});
   if(url==='/api/resources?scope=admin&folder='+folder.id)return json({configured:true,path:[{id:'root'},folder],files:[file]});
-  if(url==='/api/hub/resources?scope=admin')return json({favorites:[file],recent:[]});
+  if(url==='/api/hub/resources?scope=admin')return json({favorites:[file]});
  },{withHub:true});
  const button=p.$('resourceViewLinks').querySelector('[data-hub="resources"]');
  assert.ok(button);
@@ -4877,7 +4887,7 @@ test('Resources preserves Browse folder, search and scope when switching to Save
  assert.equal(p.$('hubDialog').open,true);
  assert.equal(p.$('resourcesDialog').open,false);
  assert.match(p.$('hubDialogContent').textContent,/Admin-only resources/);
- assert.match(p.$('hubDialogContent').textContent,/Recently viewed/);
+ assert.match(p.$('hubDialogContent').textContent,/Favorites/);
  assert.equal(p.w.location.pathname,'/saved-files');
  assert.equal(button.getAttribute('aria-current'),'page');
  assert.equal(p.w.document.querySelector('.portal-sidebar [data-page-link="library"]').getAttribute('aria-current'),'location');

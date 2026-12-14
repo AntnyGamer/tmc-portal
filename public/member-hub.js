@@ -1315,12 +1315,10 @@
  }
 
  function resourceShortcuts() {
-  const group=(title,items,blank)=>'<h3>'+title+'</h3>'+ (items.map(item=>
-   dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty(blank));
   const more=data.nextOffset?button('more-favorites','More favorites','',''+data.nextOffset,'text-btn'):'';
   const scope=resources.scope==='admin'?'<p class="muted">Admin-only resources</p>':'';
-  return scope+group('Favorites',data.favorites,'Favorite a file while browsing to find it here.')+more+
-   group('Recently viewed',data.recent,'Files you open will appear here.');
+  return scope+'<h3>Favorites</h3>'+(data.favorites.map(item=>
+   dashboardRow('resource',item.name,item.id,'Locate file')).join('')||empty('Favorite a file while browsing to find it here.'))+more;
  }
 
  function socialLinks(){
@@ -1585,11 +1583,6 @@
   }
   const row=$('resource-'+id);
   if (row) { row.classList.add('hub-highlight');row.focus();row.scrollIntoView?.({block:'nearest'}); }
- }
-
- function viewedResource(id) {
-  if (!authenticated()) return;
-  void request('resources/'+id+'?scope='+resources.scope,'PATCH',{viewed:true}).catch(()=>{});
  }
 
  const extraNotices=document.createElement('div');
@@ -2391,7 +2384,7 @@
   });
   if(query||sort!=='name'||participation!=='all')updateRoster();
  }
- window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,viewedResource,
+ window.TMCHub={onRender,clear,refreshNoticeTimes:renderNotices,announcements:updateAnnouncements,noticeRead,onNotificationCounts,allNoticesRead,
   refreshChecklist:()=>refreshDashboard(true),refreshRoster,openHash,rememberHash:()=>{lastHash=location.hash;},hasEntryLink:()=>Boolean(entryLink())};
  onRender();
 })();

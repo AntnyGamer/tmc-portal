@@ -17,7 +17,7 @@ const {app,encodePassword,initializeDatabase}=require('../server');
 test('task responses default Accepted, restrict changes to assignee, and reset on reassignment',async()=>{
  database=await PGlite.create();await initializeDatabase();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const response=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};}
- async function signIn(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
+ async function signIn(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Portal Admin':'Portal Member',password});assert.equal(r.status,200);return r.cookie;}
  try{
   await database.query('SELECT 1');await database.exec('CREATE TABLE IF NOT EXISTS dummy(x INT)');
   const a=await encodePassword('OWNER_PASSWORD'),b=await encodePassword('MEMBER_PASSWORD');
@@ -62,7 +62,7 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';process.env.PUBLIC_BASE_URL='https://portal.example.org';
   const pass1=await encodePassword('ADMIN_PASSWORD'),pass2=await encodePassword('MEMBER_PASSWORD');
   await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Example Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Example Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[pass1,pass2]);
-  async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
+  async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Example Admin':'Example Member',password});assert.equal(r.status,200);return r.cookie;}
   const admin=await login('1','ADMIN_PASSWORD'),member=await login('2','MEMBER_PASSWORD');
   assert.equal((await request('/api/session','GET',undefined,member)).body.emailPrompt,true);
   assert.equal((await request('/api/admin/export','GET',undefined,member)).status,403);

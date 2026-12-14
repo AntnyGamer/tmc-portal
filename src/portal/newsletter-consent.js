@@ -6,8 +6,6 @@ const schema=
  " source TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL, application_id UUID REFERENCES membership_applications(id) ON DELETE SET NULL"+
  " ); CREATE INDEX IF NOT EXISTS newsletter_consent_normalized ON newsletter_consent(lower(email),status);";
 
-const independentContacts=(env=process.env)=>env.TMC_WEBSITE_CONTACTS_MODE==='portal';
-
 async function recordApplicationConsent(db, application){
  if(application.details.newsletter!==true)return false;
  const values=[application.email,application.submitted_at,application.id];
@@ -23,4 +21,4 @@ async function recordApplicationConsent(db, application){
  return false;
 }
 
-module.exports={schema,independentContacts,recordApplicationConsent};
+module.exports={schema,recordApplicationConsent};

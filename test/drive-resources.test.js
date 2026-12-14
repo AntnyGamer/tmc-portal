@@ -587,8 +587,7 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
  const drive=createResourceDrive({folderId:FOLDER,request:async opts=>{
   calls.push(opts);
   assert.equal(opts.params.pageSize,1000);
-  assert.ok(['nextPageToken,incompleteSearch,files(id,name,mimeType,createdTime,parents)',
-   'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)'].includes(opts.params.fields));
+  assert.equal(opts.params.fields,'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)');
   assert.ok(!opts.params.q.includes('createdTime'),'old imported files must remain discoverable');
   if(opts.params.q.includes("'"+FOLDER+"' in parents")){
    if(!opts.params.pageToken)return {data:{files:[
@@ -611,14 +610,13 @@ test('snapshot scans every nested resource, regardless of creation date, and ign
   'root_oldfile_12345','root_newfile_12345','root_second_12345',
   'graphics_old_123456','promo_oldfile_12345'
  ].sort());
- assert.equal(result.find(f=>f.id==='root_oldfile_12345').createdTime,old);
  assert.equal(calls.length,4);
  // Snapshots are demand driven; caching and de-duplication belong to the
  // shared PostgreSQL-backed counter, not the Drive connector.
- await drive.scanResourceFiles({includeCreatedTime:false});
+ await drive.scanResourceFiles();
  assert.equal(calls.length,8);
  assert.ok(calls.slice(4).every(call=>!call.params.fields.includes('createdTime')),
-  'subsequent scans avoid downloading creation dates');
+  'scans avoid downloading creation dates');
 });
 
 test('snapshot rejects a partial Drive traversal instead of reporting a false count',async()=>{
@@ -770,7 +768,7 @@ test('preview synthetic resource drive supports browsing, previewing, uploading,
  const root=await drive.browse();
  assert.ok(root.files.some(f=>f.folder&&f.name==='Onboarding Guides'));
  const scanned=await drive.scanResourceFiles();
- assert.ok(Array.isArray(scanned)&&scanned.every(f=>f.id&&f.createdTime));
+ assert.ok(Array.isArray(scanned)&&scanned.every(f=>f.id));
  const handbook=root.files.find(f=>!f.folder&&f.name.endsWith('.txt'));
  const dl=await drive.download(handbook.id,{preview:true});
  const chunks=[];for await(const c of dl.stream)chunks.push(c);

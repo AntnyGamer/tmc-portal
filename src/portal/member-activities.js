@@ -264,7 +264,8 @@ async function queueEventReminders(db, personId) {
     AND NOT EXISTS (SELECT 1 FROM hub_notices n WHERE n.person_id=p.person_id AND n.kind='event'
       AND n.target_id=a.id::text AND n.reason='reminder-'||a.schedule_revision)
     AND (p.person_id=$1 OR ($1::bigint IS NULL AND EXISTS (
-     SELECT 1 FROM web_push_subscriptions device WHERE device.person_id=p.person_id AND device.hub_enabled)))
+     SELECT 1 FROM web_push_subscriptions device WHERE device.person_id=p.person_id AND device.hub_enabled
+      AND device.push_p256dh IS NOT NULL AND device.push_auth IS NOT NULL)))
   ORDER BY p.person_id,a.id
   ON CONFLICT DO NOTHING`, [personId ?? null]);
 }

@@ -8,7 +8,7 @@ Keep the existing website contact sender configured. Provision a separate Resend
 
 The portal sender also makes the existing transactional email queues eligible to run. Review pending membership and notification work when configuring that sender.
 
-Use the existing portal consent mode. Review authorized Wix, Resend contacts, provider suppressions and portal consent exports with `scripts/ops/newsletter-reconcile.py`. Resolve existing exclusions before the first campaign. Set up the Resend webhook at `https://portal.themoralcoalition.org/api/newsletter/resend-events` with `contact.updated`, `suppression.added`, `email.suppressed`, `email.delivered`, `email.bounced`, `email.failed` and `email.complained`. Store its signing secret as `TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET`. For delivery, set `TMC_CAMPAIGN_POSTAL_ADDRESS` to the organization's mailing address and enable `TMC_EMAIL_CAMPAIGNS_ENABLED`.
+Review portal consent and current Resend withdrawals and suppressions before sending. Set up the Resend webhook at `https://portal.themoralcoalition.org/api/newsletter/resend-events` with `contact.updated`, `suppression.added`, `email.suppressed`, `email.delivered`, `email.bounced`, `email.failed` and `email.complained`. Store its signing secret as `TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET`. For delivery, set `TMC_CAMPAIGN_POSTAL_ADDRESS` to the organization's mailing address and enable `TMC_EMAIL_CAMPAIGNS_ENABLED`.
 
 Campaigns use the existing Resend email transport. Resend requires full account access for creating native broadcasts and managing contacts. A portal campaign sends to a frozen, deduplicated set of verified subscribers after an administrator confirms the count. The worker rechecks local exclusions and recipient filters before every send. Resend applies its account suppressions as well. The portal keeps explicit one-click unsubscribe links and accepts signed exclusion events. Email from the campaign composer is always subscription-based. Existing notification tools handle essential portal communications.
 
@@ -16,7 +16,7 @@ Each campaign can target up to 1,000 subscribers. The worker sends gradually, ba
 
 The portal uses its own subscriber consent records and signed provider exclusion events. No full-access Resend management credential or contact synchronization is needed for campaign delivery.
 
-Open **Email campaigns → Newsletter subscriptions** to review or export consent records, including withdrawals and suppressions. This directory shows the Portal's newsletter records. The member roster and Wix contact list do not confer newsletter consent.
+Open **Email campaigns → Newsletter subscriptions** to review or export consent records, including withdrawals and suppressions. This directory shows the Portal's newsletter records. Membership does not confer newsletter consent.
 
 Keep Resend open and click tracking off unless the organization has agreed to use it. If enabled in Resend, subscribe the webhook to `email.opened` and `email.clicked` and set `TMC_CAMPAIGN_ENGAGEMENT_EVENTS=true`. The dashboard represents provider-reported events.
 

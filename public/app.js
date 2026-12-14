@@ -383,7 +383,7 @@ function rolePosition(role){
  }
  return rolePositions.get(role);
 }
-const rankOrder=p=>rolePosition(p.roles?.length?p.roles[0]:p.rank)??999;
+const rankOrder=p=>rolePosition(p.roles?.[0])??999;
 const roleLabel=role=>{const index=rolePosition(role);return index===undefined?role:`${role} (#${index+1})`;};
 const byRank=(a,b)=>rankOrder(a)-rankOrder(b)||a.name.localeCompare(b.name);
 function tasksFor(personId,status){
@@ -1326,11 +1326,11 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  const ownedRoles=new Map();
  for(const other of state.people){
   if(p&&same(other.id,p.id))continue;
-  for(const role of (other.roles||[other.rank]))ownedRoles.set(role,other.name);
+  for(const role of (other.roles??[]))ownedRoles.set(role,other.name);
  }
  $('personRoles').innerHTML=state.ranks.map(role=>{
   const owner=ownedRoles.get(role);
-  const checked=(p?.roles||[p?.rank]).includes(role);
+  const checked=(p?.roles??[]).includes(role);
   return `<label class="role-check${owner?' assigned-role':''}"><input type="checkbox" name="roles" value="${escapeHtml(role)}" ${checked?'checked':''} ${owner?'disabled':''}><span>${escapeHtml(roleLabel(role))}</span>${owner?`<small>Assigned to ${escapeHtml(owner)}</small>`:''}</label>`;
  }).join('');
  updatePersonRolesSummary();
@@ -1748,7 +1748,6 @@ function sortResourceCards(){
 }
 async function openResourcePreview(file){
  if(!authenticated()||!file||file.mimeType===RESOURCE_FOLDER_TYPE||!$('resourcesDialog').open)return;
- window.TMCHub?.viewedResource(file.id);
  const dialog=$('resourcePreviewDialog'),visual=resourceVisual(file),id=encodeURIComponent(file.id);
  const requestNumber=++videoPreviewRequest,version=sessionVersion;
  const stage=$('resourcePreviewStage');
@@ -2633,7 +2632,7 @@ async function loadPhoneNotifications(){
   $('pushTasks').checked=status.tasksEnabled??true;
   $('pushAnnouncements').checked=status.announcementsEnabled??false;
   $('pushHub').checked=status.hubEnabled??false;
-  const needsRepair=status.subscribed&&!pushKeyMatches(subscription,config.publicKey);
+  const needsRepair=status.subscribed&&(status.needsRepair||!pushKeyMatches(subscription,config.publicKey));
   $('pushEnable').textContent=needsRepair?'Repair notifications':status.subscribed?'Save preferences':'Enable notifications';
   $('pushDisable').classList.toggle('hidden',!status.subscribed);
   $('pushEnable').disabled=false;
@@ -3321,7 +3320,7 @@ const tourSteps=[
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part. You can also submit your own.'},
  {id:'announcements',target:'#announcementsList .announcement-title',fallback:'#announcementsHeading',title:'Announcements',copy:'Read updates from The Moral Coalition and confirm you’ve read them when requested.'},
- {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find favorites and recently viewed files.'},
+ {id:'library',target:'#resourcesList [data-resource-open][aria-label="Open Graphics" i]',fallback:'#resourcesHeading',title:'Resources',copy:'Open the Graphics folder to browse graphics. Use Saved files to find your favorites.'},
  {id:'notifications',target:'#notificationsPanel .notifications-heading h2',title:'Notifications',copy:'View portal updates. Choose which email and device alerts you receive in Settings.'},
  {id:'recruitment',target:'#hubDialogContent [data-hub="copy-link"]',fallback:'#hubDialogTitle',title:'Recruitment',copy:'Copy your referral link to share it with someone. Campaigns and referral progress are on this page.'},
  {id:'profile',target:'#hubContributionHeading',fallback:'#hubDialogTitle',title:'Membership history',copy:'Contribution history shows recorded event attendance, volunteer time and completed assignments.'},

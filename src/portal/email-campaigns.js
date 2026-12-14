@@ -5,14 +5,13 @@ const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
-const {independentContacts}=require('./newsletter-consent');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {escapeHtml,lines,renderEmail}=require('../notifications/email-template');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS newsletter_campaign (
   id UUID PRIMARY KEY, subject TEXT NOT NULL, content JSONB NOT NULL, audience JSONB NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('draft','template','queued','cancelled','finished')),
+  status TEXT NOT NULL CHECK(status IN ('draft','queued','cancelled','finished')),
   author BIGINT REFERENCES people(id) ON DELETE SET NULL, revision INTEGER NOT NULL DEFAULT 1,
   scheduled_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), article JSONB
  );
@@ -34,7 +33,7 @@ const schema=`
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_RECIPIENTS=1000;
 const bad=(message,status=400)=>Object.assign(Error(message),{status});
-const campaignEnabled=env=>productionMain(env)&&independentContacts(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
+const campaignEnabled=env=>productionMain(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_CAMPAIGN_POSTAL_ADDRESS&&/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(env.TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET??''));
 const address=(value,type)=>{
  const url=typeof value==='string'&&value.length<=1000?URL.parse(value):null;
@@ -266,7 +265,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
       'delivered',count(d.delivered_at),'bounced',count(d.bounced_at),'failed',count(d.id) FILTER(WHERE d.state='failed' OR d.failed_at IS NOT NULL),
       'skipped',count(d.id) FILTER(WHERE d.state='skipped'),'attention',count(d.id) FILTER(WHERE d.state='attention'),
       'opened',count(d.opened_at),'clicked',count(d.clicked_at)) AS stats
-    FROM (SELECT * FROM newsletter_campaign ORDER BY updated_at DESC LIMIT 60) c
+    FROM (SELECT * FROM newsletter_campaign WHERE status IN ('draft','queued','cancelled','finished') ORDER BY updated_at DESC LIMIT 60) c
     LEFT JOIN newsletter_delivery d ON d.campaign=c.id GROUP BY c.id,c.subject,c.status,c.revision,c.scheduled_at,c.updated_at,c.article
     ORDER BY c.updated_at DESC`);
   res.json({rows,enabled:campaignEnabled(env),tracking:env.TMC_CAMPAIGN_ENGAGEMENT_EVENTS==='true'});
@@ -296,16 +295,15 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   res.json({sent:true});
  });
  router.get('/:id',async(req,res)=>{
-  const {rows:[row]}=await pool.query('SELECT id,subject,content AS blocks,audience,status,revision,scheduled_at,article FROM newsletter_campaign WHERE id=$1',[identify(req)]);
+  const {rows:[row]}=await pool.query("SELECT id,subject,content AS blocks,audience,status,revision,scheduled_at,article FROM newsletter_campaign WHERE id=$1 AND status IN ('draft','queued','cancelled','finished')",[identify(req)]);
   if(!row)throw bad('Campaign not found.',404);
   res.json(row);
  });
  router.post('/',change(async(req,db)=>{
   const {subject,blocks}=campaignContent(req.body);
   const {rows:[row]}=await db.query(`INSERT INTO newsletter_campaign(id,subject,content,audience,status,author,article)
-   VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,revision`,
-  [randomUUID(),subject,JSON.stringify(blocks),JSON.stringify(audience(req.body.audience)),req.body.template===true?'template':'draft',req.user.personId,
-   req.body.template===true?null:articleTarget(req.body.article)]);
+   VALUES($1,$2,$3,$4,'draft',$5,$6) RETURNING id,revision`,
+  [randomUUID(),subject,JSON.stringify(blocks),JSON.stringify(audience(req.body.audience)),req.user.personId,articleTarget(req.body.article)]);
   return {status:201,body:row};
  }));
  router.post('/:id',change(async(req,db)=>{
@@ -313,7 +311,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
   const revision=req.body.revision;
   if(!Number.isSafeInteger(revision)||revision<1)throw bad('Reload the draft before saving.');
   const {rows:[row]}=await db.query(`UPDATE newsletter_campaign SET subject=$2,content=$3,audience=$4,revision=revision+1,updated_at=NOW()
-   WHERE id=$1 AND revision=$5 AND status IN ('draft','template') RETURNING id,revision`,
+   WHERE id=$1 AND revision=$5 AND status='draft' RETURNING id,revision`,
   [identify(req),subject,JSON.stringify(blocks),JSON.stringify(audience(req.body.audience)),revision]);
   if(!row)throw bad('The campaign changed. Reload it before saving.',409);
   return row;
@@ -364,7 +362,7 @@ function registerCampaigns(app,{pool,access,adminWrite,env=process.env}){
 }
 
 function registerCampaignUnsubscribe(app,{pool,env=process.env}){
- if(!productionMain(env)||!independentContacts(env))return;
+ if(!productionMain(env))return;
  const path='/newsletter/unsubscribe/:id';
  const headers=res=>res.set('Cache-Control','no-store').set('X-Robots-Tag','noindex, nofollow');
  app.get(path,(req,res)=>{

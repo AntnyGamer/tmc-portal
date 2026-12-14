@@ -20,47 +20,47 @@ async function setup(t,{initial=[],refreshMs=300000,scanResourceFiles,adminDrive
  return {counter,pg,setFiles:next=>{files=next;},scans:()=>scans};
 }
 
-test('first scan preserves legacy recent files without treating all old resources as newly added',async t=>{
+test('first scan establishes the existing resource baseline',async t=>{
  const now=new Date(Date.now()-3600000).toISOString();
  const old=file('old_resource_12345'),recent=file('recent_resource_12345',now);
  const {counter,pg,setFiles,scans}=await setup(t,{initial:[old,recent]});
- assert.equal(await counter.recentCount('member'),1);
- assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),0);
+ assert.equal(await counter.recentCount('member'),0);
  assert.equal(scans(),1,'one Drive scan serves repeated dashboard requests');
  let rows=(await pg.query("SELECT file_id,first_available_at FROM portal_resource_seen ORDER BY file_id")).rows;
  assert.equal(rows.length,2);
  assert.ok(new Date(rows[0].first_available_at).getTime()<Date.now()-7*86400000);
  setFiles([recent,old]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),0);
  const imported=file('import_old_123456','2017-02-03T12:00:00Z');
  setFiles([recent,old,imported]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),2,'old external files newly shared with members count as new');
+ assert.equal(await counter.recentCount('member'),1,'old external files newly shared with members count as new');
  const first=(await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1", [imported.id])).rows[0].first_available_at;
  assert.ok(Date.now()-new Date(first).getTime()<120000);
  setFiles([old,imported,recent]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),2);
+ assert.equal(await counter.recentCount('member'),1);
  assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
  setFiles([old,recent]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),0);
  assert.equal((await pg.query("SELECT present FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].present,false);
  setFiles([imported,old,recent]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),2);
+ assert.equal(await counter.recentCount('member'),1);
  assert.equal((await pg.query("SELECT first_available_at FROM portal_resource_seen WHERE file_id=$1",[imported.id])).rows[0].first_available_at.getTime(),first.getTime());
  await pg.query("UPDATE portal_resource_seen SET first_available_at=NOW()-INTERVAL '8 days' WHERE file_id=$1",[imported.id]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1,'expired files stop counting while still available');
+ assert.equal(await counter.recentCount('member'),0,'expired files stop counting while still available');
  setFiles([]);
  counter.invalidate('member');
  assert.equal(await counter.recentCount('member'),0,'an empty complete snapshot removes all present files');
  assert.equal((await pg.query('SELECT COUNT(*)::integer AS n FROM portal_resource_seen WHERE present=TRUE')).rows[0].n,0);
  setFiles([recent]);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1,'restoring a recent file retains its original availability');
+ assert.equal(await counter.recentCount('member'),0,'restoring a recent file retains its original availability');
  const replacement=file('replacement_resource_12345');
  setFiles([replacement]);
  counter.invalidate('member');
@@ -98,9 +98,9 @@ test('concurrent dashboard requests share one scan, and invalidation retries in-
  assert.equal(requests,1);
  counter.invalidate('member');
  release();
- assert.deepEqual(await Promise.all([first,same]),[2,2]);
+ assert.deepEqual(await Promise.all([first,same]),[1,1]);
  assert.equal(requests,2);
- assert.equal(await counter.recentCount('member'),2);
+ assert.equal(await counter.recentCount('member'),1);
 });
 
 test('administrator-only resources do not affect the member count',async t=>{
@@ -108,7 +108,7 @@ test('administrator-only resources do not affect the member count',async t=>{
  const privateDrive={enabled:()=>true,async scanResourceFiles(){return [file('admin_recent_12345',new Date().toISOString())];}};
  const {counter}=await setup(t,{initial:[old],adminDrive:privateDrive});
  assert.equal(await counter.recentCount('member'),0);
- assert.equal(await counter.recentCount('admin'),1);
+ assert.equal(await counter.recentCount('admin'),0);
  assert.equal(await counter.recentCount('member'),0);
 });
 
@@ -131,10 +131,10 @@ test('resource count refresh reuses the checked-out client rather than waiting o
    }
   })
  });
- assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),0);
  assert.equal(checkedOut,false);
  counter.invalidate('member');
- assert.equal(await counter.recentCount('member'),1);
+ assert.equal(await counter.recentCount('member'),0);
  assert.equal(checkedOut,false);
 });
 

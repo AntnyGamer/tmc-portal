@@ -11,7 +11,7 @@ const {schema,recordApplicationConsent}=require('../src/portal/newsletter-consen
 
 test('signed Resend withdrawals are sticky, idempotent and confined to approved production configuration',async t=>{
  const key=Buffer.alloc(32,5);
- const env={TMC_DEPLOYMENT_BRANCH:'main',TMC_WEBSITE_CONTACTS_MODE:'portal',
+ const env={TMC_DEPLOYMENT_BRANCH:'main',
   TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET:'whsec_'+key.toString('base64')};
  const db=new PGlite();
  t.after(()=>db.close());
@@ -28,7 +28,7 @@ test('signed Resend withdrawals are sticky, idempotent and confined to approved 
  const live=express(), preview=express(), disabled=express();
  registerNewsletterExclusions(live,{env,getDatabase:async()=>db});
  registerNewsletterExclusions(preview,{env:{...env,TMC_DEPLOYMENT_PREVIEW:'true'},getDatabase:async()=>db});
- registerNewsletterExclusions(disabled,{env:{...env,TMC_WEBSITE_CONTACTS_MODE:'wix'},getDatabase:async()=>db});
+ registerNewsletterExclusions(disabled,{env:{...env,TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET:''},getDatabase:async()=>db});
  app.use('/live',live);
  app.use('/preview',preview);
  app.use('/disabled',disabled);

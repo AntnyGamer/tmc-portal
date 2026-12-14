@@ -20,19 +20,19 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  const r=await database.query(sql,params);return {...r,rowCount:r.affectedRows||r.rows.length};
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app}=require('../server');
+const {app,initializeDatabase}=require('../server');
 test('the sheet relay requires a personal portal session for every read and edit',async()=>{
  database=await PGlite.create();const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
  async function request(path,method='GET',body,cookie,extra={}){const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
  try{
-  assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
+  await initializeDatabase();
   for(const method of ['GET','PATCH'])assert.equal((await request('/api/donation-sheet',method,method==='PATCH'?{address:'A1'}:undefined)).status,401);
   assert.equal(providerCalls.length,0);
   await database.query("INSERT INTO people(name,rank,roles,password_hash,portal_type,is_admin) VALUES('Leader','President',ARRAY['President'],$1,'leadership',FALSE),('Other','Other','{}',$1,'other',FALSE),('Admin','Secretary',ARRAY['Secretary'],$1,'leadership',TRUE)",[hash]);
   const edit={sheetId:0,address:'B2',value:'Synthetic edit',revision:'a'.repeat(64)};
   let otherCookie,leaderCookie,adminCookie;
   for(const [id,area] of [['1','leadership'],['2','other'],['3','leadership']]){
-   const signed=await request('/api/member','POST',{entry_type:area,person_id:id,password});assert.equal(signed.status,200);
+   const signed=await request('/api/member','POST',{entry_type:area,name:['Leader','Other','Admin'][Number(id)-1],password});assert.equal(signed.status,200);
    if(id==='2')otherCookie=signed.cookie;
    if(id==='1')leaderCookie=signed.cookie;
    if(id==='3')adminCookie=signed.cookie;

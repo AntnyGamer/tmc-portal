@@ -3,7 +3,6 @@
 const {createHmac,timingSafeEqual}=require('node:crypto');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
-const {independentContacts}=require('./newsletter-consent');
 const {emailAddress}=require('../notifications/email-delivery');
 
 function validSignature(req,key){
@@ -21,7 +20,7 @@ function validSignature(req,key){
 
 function registerNewsletterExclusions(app,{getDatabase,env=process.env}){
  const secret=env.TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET??'';
- if(!productionMain(env)||!independentContacts(env)||!/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(secret))return;
+ if(!productionMain(env)||!/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(secret))return;
  const key=Buffer.from(secret.slice(6),'base64');
  if(key.length<16)return;
  app.post('/api/newsletter/resend-events',express.raw({type:'application/json',limit:'12kb',inflate:false}),async(req,res)=>{

@@ -9,7 +9,6 @@ delete process.env.VAPID_PUBLIC_KEY;
 delete process.env.VAPID_PRIVATE_KEY;
 delete process.env.VIDEO_WORKER_ORIGIN;
 delete process.env.VIDEO_WORKER_SHARED_SECRET;
-delete process.env.WIX_CONTACT_SYNC_API_KEY;
 delete process.env.RESEND_API_KEY;
 delete process.env.EMAIL_FROM;
 delete process.env.GOOGLE_CALENDAR_ID;
@@ -62,13 +61,9 @@ pg.Pool.prototype.query=async function(sql,params=[]){
    (!params[2]||p.id===params[2])).slice(0,2).map(p=>({id:p.id}));
   return {rows,rowCount:rows.length};
  }
- if(q.startsWith('SELECT id::text,name FROM people WHERE portal_type=$1')){
-  const rows=people.filter(p=>p.portal_type===params[0]&&p.is_active!==false).map(p=>({id:p.id,name:p.name}));
-  return {rows,rowCount:rows.length};
- }
- if(q.startsWith('SELECT id::text,name,rank,roles,')){
+ if(q.startsWith('SELECT id::text,name,roles,')){
   const rows=people.filter(p=>(!params[0]||p.portal_type===params[0])&&(!params[1]||p.id===String(params[1]))).map(p=>{
-   const basic={id:p.id,name:p.name,rank:p.rank,roles:p.roles,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null};
+   const basic={id:p.id,name:p.name,roles:p.roles,portal_type:p.portal_type,other_label:p.other_label??null,participation_mode:p.participation_mode??null};
    return q.includes('is_admin,is_active,')?{...basic,is_admin:p.is_admin,is_active:p.is_active!==false,has_password:!!p.password_hash}:basic;
   });
   return {rows};
@@ -161,7 +156,8 @@ async function request(base,path,method='GET',body=null,cookie='',extraHeaders={
 }
 async function withServer(work){const server=app.listen(0);try{return await work('http://127.0.0.1:'+server.address().port);}finally{await new Promise(resolve=>server.close(resolve));}}
 async function login(base,id='1',password='USER_ONE_PASSWORD',extraHeaders={}){
- return request(base,'/api/member','POST',{entry_type:'leadership',person_id:id,password},'',extraHeaders);
+ const name=people.find(p=>p.id===String(id).replace(/^0+/,''))?.name||'Unknown account';
+ return request(base,'/api/member','POST',{entry_type:'leadership',name,account_number:id,password},'',extraHeaders);
 }
 test('API responses never allow caching regardless of path capitalization',()=>withServer(async base=>{
  const signedIn=await login(base,'2','USER_TWO_PASSWORD',{'X-Forwarded-For':'198.51.100.219'});
@@ -212,7 +208,7 @@ test('diagnostics is authenticated and exposes integration health only to admini
  const admin=await login(base,'1','USER_ONE_PASSWORD',{'X-Forwarded-For':'198.51.100.244'});
  assert.equal(admin.status,200);
  const result=await request(base,path,'GET',null,admin.cookie);assert.equal(result.status,200);assert.equal(Object.hasOwn(result.json,'integrations'),false);assert.ok(Object.values(result.json.integrationHealth).every(v=>v==='Not configured'));
- assert.equal(result.json.integrationHealth['Wix contact integration'],'Not configured');
+ assert.equal(result.json.integrationHealth['Newsletter confirmation queue'],'Not configured');
  const metrics=result.json.serverMetrics;
  assert.ok(metrics.cores>=1);assert.ok(metrics.memoryTotalBytes>0);assert.ok(metrics.processRssBytes>0);
  assert.ok(metrics.memoryAvailableBytes>=0&&metrics.memoryAvailableBytes<=metrics.memoryTotalBytes);
@@ -334,13 +330,9 @@ test('typing a name signs in without exposing the member directory',()=>withServ
   password_hash:pass('PORTAL_INTAKE_PASSWORD'),credential_version:1};
  people.push(person);
  try{
-  const list=await request(base,'/api/people-options?entry_type=other');
-  assert.equal(list.status,200);
-  assert.deepEqual(list.json.people,[]);
-  assert.ok(!JSON.stringify(list.json).includes(person.email_address));
   const body={entry_type:'other',password:'PORTAL_INTAKE_PASSWORD'};
   const picked=await request(base,'/api/member','POST',{...body,person_id:person.id});
-  assert.equal(picked.status,200);
+  assert.equal(picked.status,400);
   assert.equal((await request(base,'/api/member','POST',{...body,email:person.email_address})).status,400);
   const unknown=await request(base,'/api/member','POST',{...body,name:'Unknown Member'});
   const wrong=await request(base,'/api/member','POST',{...body,name:person.name,password:'incorrect'});
@@ -348,8 +340,7 @@ test('typing a name signs in without exposing the member directory',()=>withServ
   assert.deepEqual(wrong.json,unknown.json);
   const wrongId=await request(base,'/api/member','POST',{...body,person_id:person.id,password:'incorrect'});
   const missingId=await request(base,'/api/member','POST',{...body,person_id:'9876543219'});
-  assert.equal(wrongId.status,401);assert.equal(missingId.status,401);
-  assert.deepEqual(wrongId.json,unknown.json);assert.deepEqual(missingId.json,unknown.json);
+  assert.equal(wrongId.status,400);assert.equal(missingId.status,400);
   const valid=await request(base,'/api/member','POST',{...body,name:' application MEMBER '});
   assert.equal(valid.status,200);
   assert.equal(valid.json.personId,person.id);
@@ -362,14 +353,11 @@ test('the role descriptions page is public without unlocking private API data',(
  for(const rank of RANKS)assert.ok(html.includes(rank),rank+' is published');
  assert.equal((await request(base,'/api/overview')).status,401);
 }));
-test('the public sign-in options expose no accounts and completion is owner-only',async()=>{
+test('unauthenticated access is denied and completion is owner-only',async()=>{
  const server=app.listen(0);
  try{
   const base='http://127.0.0.1:'+server.address().port;
   assert.equal((await request(base,'/api/overview')).status,401);
-  const options=await request(base,'/api/people-options?entry_type=leadership');
-  assert.equal(options.status,200);assert.equal(options.cookie,'');
-  assert.deepEqual(options.json.people,[]);
   const unknown=await login(base,'2','bad');assert.equal(unknown.status,401);assert.equal(unknown.cookie,'');
   const member=await login(base,'2','USER_TWO_PASSWORD');assert.equal(member.status,200);assert.equal(member.json.admin,false);
   assert.equal((await request(base,'/api/people','POST',{name:'X'},member.cookie)).status,403);
@@ -393,7 +381,7 @@ test('the public sign-in options expose no accounts and completion is owner-only
   assert.equal(editClash.status,409);assert.match(editClash.json.error,/Secretary.*Person Two/);
   const activated=await request(base,`/api/people/${pending.json.id}`,'PATCH',{name:'Person Four',roles:['Events Director'],password:'PERSON_FOUR_PASSWORD',is_admin:false},owner.cookie);
   assert.equal(activated.status,200);assert.equal(activated.json.has_password,true);
-  const newLogin=await request(base,'/api/member','POST',{entry_type:'leadership',person_id:pending.json.id,password:'PERSON_FOUR_PASSWORD'},member.cookie);
+  const newLogin=await request(base,'/api/member','POST',{entry_type:'leadership',name:'Person Four',account_number:pending.json.id,password:'PERSON_FOUR_PASSWORD'},member.cookie);
   assert.equal(newLogin.status,200);assert.equal(newLogin.json.admin,false);
   assert.equal((await request(base,'/api/session','GET',null,member.cookie)).json.stage,'locked','a new sign-in rotates the previous session');
   assert.equal((await request(base,'/api/lock','POST',null,newLogin.cookie)).status,200);
@@ -549,10 +537,10 @@ test('a successful sign-in does not erase unrelated failures from the same IP',(
  assert.equal((await login(base,'9876543191','incorrect',ip)).status,429);
 }));
 
-test('browsing the name lists cannot reset personal-password rate limits',()=>withServer(async base=>{
+test('checking the session cannot reset personal-password rate limits',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'198.51.100.42'};
  for(let i=0;i<10;i++)assert.equal((await login(base,'2','incorrect',ip)).status,401);
- assert.equal((await request(base,'/api/people-options?entry_type=other','GET',null,'',ip)).status,200);
+ assert.equal((await request(base,'/api/session','GET',null,'',ip)).status,200);
  const blocked=await login(base,'2','incorrect',ip);assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);
 }));
 
@@ -593,7 +581,7 @@ test('database TLS settings preserve certificate and hostname verification',()=>
  assert.equal(databaseUrl(''),'');assert.throws(()=>databaseUrl('bad secret connection value'),error=>error.message==='Invalid database connection URL');
 });
 
-test('member IDs reject ambiguous non-scalar and unsafe numeric input',()=>withServer(async base=>{
+test('account numbers reject ambiguous non-scalar and unsafe numeric input',()=>withServer(async base=>{
  const ip={'X-Forwarded-For':'192.0.2.150'};
  for(const personId of [[1],{id:'1'},1.5,9007199254740992])assert.equal((await login(base,personId,'incorrect',ip)).status,400);
 }));

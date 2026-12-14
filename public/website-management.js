@@ -136,13 +136,13 @@ function showComposer(show){
  $('campaign-directory').hidden=show;
  (show?$('compose-title'):$('new')).focus({preventScroll:true});
 }
-function edit(item=null,asCopy=false){
+function edit(item=null){
  audienceGeneration++;
- current=asCopy?null:item;
+ current=item?.id?item:null;
  article=item?.article??null;
  $('campaign-article').hidden=!article;
  $('campaign-article').textContent=article?'This campaign waits for the selected article to be published at '+article.canonical+'.':'';
- $('compose-title').textContent=current?(current.status==='template'?'Edit template':'Edit campaign'):'New campaign';
+ $('compose-title').textContent=current?'Edit campaign':'New campaign';
  $('subject').value=item?.subject||'';
  $('blocks').replaceChildren();
  for(const block of item?.blocks||[{type:'text',text:''}])addBlock(block);
@@ -159,16 +159,13 @@ function edit(item=null,asCopy=false){
  $('compose-status').textContent='';
  draftBaseline=draftState();
 }
-async function save(template=false){
- const existing=current;
- const item={...composition(),audience:audience(),template,revision:existing?.revision,article:template?null:article};
- const fresh=template||!existing;
- const result=await request('campaigns'+(fresh?'':'/'+existing.id),item);
- const saved={...item,...result,status:template?'template':existing?.status??'draft'};
+async function save(){
+ const item={...composition(),audience:audience(),revision:current?.revision,article};
+ const result=await request('campaigns'+(current?'/'+current.id:''),item);
+ const saved={...item,...result,status:'draft'};
  current=saved;
- if(template){article=null;$('campaign-article').hidden=true;}
- $('compose-title').textContent=current.status==='template'?'Edit template':'Edit campaign';
- $('compose-status').textContent=template?'Template saved.':'Campaign saved.';
+ $('compose-title').textContent='Edit campaign';
+ $('compose-status').textContent='Campaign saved.';
  draftBaseline=draftState();
  await campaigns();
  return saved;
@@ -186,14 +183,10 @@ async function campaigns(){
  for(const item of data.rows){
   const actions=make('div');
   actions.className='hub-tools';
-  actions.append(button(item.status==='draft'||item.status==='template'?'Edit':'Preview',action('campaign-status',async()=>{
+  actions.append(button(item.status==='draft'?'Edit':'Preview',action('campaign-status',async()=>{
    const saved=await request('campaigns/'+item.id);
-   if(['draft','template'].includes(saved.status)){edit(saved);showComposer(true);}
+   if(saved.status==='draft'){edit(saved);showComposer(true);}
    else await preview(saved);
-  })));
-  if(item.status==='template')actions.append(button('Use template',action('campaign-status',async()=>{
-   edit(await request('campaigns/'+item.id),true);
-   showComposer(true);
   })));
   if(item.can_cancel)actions.append(button('Cancel',action('campaign-status',async()=>{
    if(window.confirm('Cancel this scheduled campaign?')){await request('campaigns/'+item.id+'/cancel',{});await campaigns();}
@@ -258,7 +251,6 @@ function scheduledAt(){
  return when.toISOString();
 }
 async function confirmation(){
- if(current?.status==='template')throw Error('Use the template to create a new campaign before sending.');
  const scheduled=scheduledAt();
  const {id,revision,subject,article}=await save();
  const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
@@ -532,7 +524,7 @@ async function prepareArticle(id){
  if(data.summary)blocks.push({type:'text',text:data.summary});
  if(data.cover)blocks.push({type:'image',text:data.title.slice(0,200),url:'https://www.themoralcoalition.org'+data.cover});
  blocks.push({type:'button',text:'Read the article',url:data.canonical});
- edit({subject:data.title.slice(0,150),blocks,article:{id:data.id,canonical:data.canonical,digest:data.digest}},true);
+ edit({subject:data.title.slice(0,150),blocks,article:{id:data.id,canonical:data.canonical,digest:data.digest}});
  if(data.scheduled){
   const valid=new Date(data.scheduled);
   if(+valid>Date.now()+60_000)$('schedule').value=new Date(+valid-valid.getTimezoneOffset()*60_000).toISOString().slice(0,16);
@@ -719,7 +711,6 @@ $('campaign-back').onclick=()=>{
  showComposer(false);
 };
 $('compose').onsubmit=action('compose-status',()=>save());
-$('template').onclick=action('compose-status',()=>save(true));
 $('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
 $('test-email').onclick=action('compose-status',async()=>{
  const item={...composition(),audience:audience(true)};

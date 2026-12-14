@@ -15,18 +15,18 @@ pg.Pool.prototype.query=async function(sql,params=[]){
  return {...result,rowCount:result.affectedRows||result.rows.length};
 };
 pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app,encodePassword}=require('../server');
+const {app,encodePassword,initializeDatabase}=require('../server');
 const {queueDeadlineReminders}=require('../src/portal/task-notifications');
 const {advanceTaskCycles}=require('../src/portal/task-cycles');
 
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
  async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
- async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',person_id:id,password});assert.equal(r.status,200);return r.cookie;}
+ async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Task Admin':'Task Member',password});assert.equal(r.status,200);return r.cookie;}
  async function row(id){return (await database.query('SELECT * FROM tasks WHERE id=$1',[id])).rows[0];}
  let admin,member,id;
  try{
-  assert.equal((await request('/api/people-options?entry_type=leadership')).status,200);
+  await initializeDatabase();
   await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Task Admin','President',ARRAY['President'],$1,TRUE),('Task Member','Secretary',ARRAY['Secretary'],$2,FALSE)",[await encodePassword('TASK_ADMIN_PASSWORD'),await encodePassword('TASK_MEMBER_PASSWORD')]);
   admin=await login('1','TASK_ADMIN_PASSWORD');member=await login('2','TASK_MEMBER_PASSWORD');
   await t.test('administrators assign a seven-day task with a goal of 35',async()=>{
@@ -246,10 +246,10 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
     ('Email unactivated','Leadership',TRUE,NULL) RETURNING id::text`);
    const ids=fixtures.map(row=>row.id);
    try{
-    await database.query(`INSERT INTO web_push_subscriptions(person_id,endpoint,tasks_enabled)
-     SELECT id,'https://fcm.googleapis.com/fcm/send/fixture-'||id,id<>$2::bigint
+    await database.query(`INSERT INTO web_push_subscriptions(person_id,endpoint,tasks_enabled,push_p256dh,push_auth)
+     SELECT id,'https://fcm.googleapis.com/fcm/send/fixture-'||id,id<>$2::bigint,$4::text,$5::text
      FROM people WHERE id=ANY($1::bigint[])
-     UNION ALL SELECT $3::bigint,'https://fcm.googleapis.com/fcm/send/fixture-second-device',TRUE`,[ids.slice(0,4),ids[1],ids[0]]);
+     UNION ALL SELECT $3::bigint,'https://fcm.googleapis.com/fcm/send/fixture-second-device',TRUE,$4::text,$5::text`,[ids.slice(0,4),ids[1],ids[0],require('../src/notifications/push-alerts').generateKeys().publicKey,require('node:crypto').randomBytes(16).toString('base64url')]);
     await database.query("UPDATE people SET email_enabled=TRUE,email_address='fixture@example.invalid',email_enabled_at=NOW() WHERE id=ANY($1::bigint[])",[ids.slice(4)]);
     await database.query(`INSERT INTO tasks(person_id,title,status,due_at)
      SELECT id,'Batch reminder fixture','current',NOW()+INTERVAL '6 hours' FROM people WHERE id=ANY($1::bigint[])`,[ids]);

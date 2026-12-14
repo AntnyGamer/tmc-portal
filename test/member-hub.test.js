@@ -143,7 +143,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   ('Membership Organiser','Membership Director',ARRAY['Membership Director'],$1,false,'leadership',NULL,NULL),
   ('Communications Organiser','Communications Director',ARRAY['Communications Director'],$1,false,'leadership',NULL,NULL)`,[password]);
  for (const [index,account] of ['admin','events','volunteer','member','peer','membership','engagement'].entries()) {
-  const loggedIn=await call('/api/member',null,'POST',{person_id:String(index+1),password:'Synthetic hub password',
+  const {rows:[{name}]}=await database.query('SELECT name FROM people WHERE id=$1',[index+1]);
+  const loggedIn=await call('/api/member',null,'POST',{name,password:'Synthetic hub password',
    entry_type:['member','peer'].includes(account)?'other':'leadership'});
   assert.equal(loggedIn.status,200);
   credentials[account]=loggedIn.cookie;
@@ -734,7 +735,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(item.minimum_days,7);
   assert.equal(item.minimum_visits,2);
   const {minimum_days,minimum_visits,...oldCampaign}=campaign;
-  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,200);
+  assert.equal((await hub('recruitment/campaigns/'+item.id,'membership','PATCH',oldCampaign)).status,400);
   const unchanged=(await hub('recruitment','peer')).body.campaigns[0];
   assert.equal(unchanged.minimum_days,7);
   assert.equal(unchanged.minimum_visits,2);
@@ -746,7 +747,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const id=applicant.id;
   const issued=await call('/api/people/'+id+'/activation','admin','POST',{});
   assert.equal(issued.status,201);
-  const activate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',person_id:id,code:issued.body.code,password:'New applicant password',referral_code});
+  const activate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',name:'New Applicant',account_number:id,code:issued.body.code,password:'New applicant password',referral_code});
   assert.equal((await activate('INVALID')).status,400);
   assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[id])).rows[0].password_hash,null);
   const unknown=code==='ZZZZZZZZ'?'YYYYYYYY':'ZZZZZZZZ';
@@ -813,7 +814,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const {rows:[second]}=await database.query(`INSERT INTO people(name,rank,roles,portal_type,other_label)
    VALUES('Another Applicant','Other','{}','other','member') RETURNING id::text`);
   const secondCode=await call('/api/people/'+second.id+'/activation','admin','POST',{});
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:second.id,code:secondCode.body.code,password:'Another applicant password',referral_code:code})).status,200);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Another Applicant',account_number:second.id,code:secondCode.body.code,password:'Another applicant password',referral_code:code})).status,200);
   const path='recruitment/referrals/'+second.id;
   const pending=(await hub('recruitment','membership')).body.referrals.find(r=>r.referred_id===second.id);
   assert.equal(pending.campaign,null);
@@ -838,7 +839,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await database.query("UPDATE people SET email_address='Same@example.org' WHERE id=4");
   await database.query("INSERT INTO hub_member_codes(person_id,membership_id,referral_code) VALUES($1,'ZZZZZZZY','ZZZZZZZX')",[third.id]);
   const thirdCode=await call('/api/people/'+third.id+'/activation','admin','POST',{});
-  const thirdActivate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',person_id:third.id,code:thirdCode.body.code,password:'Third applicant password',referral_code});
+  const thirdActivate=referral_code=>call('/api/activate',null,'POST',{entry_type:'other',name:'Third Applicant',account_number:third.id,code:thirdCode.body.code,password:'Third applicant password',referral_code});
   assert.equal((await thirdActivate('ZZZZZZZX')).status,409);
   assert.equal((await thirdActivate(code)).status,409);
   assert.equal((await database.query('SELECT password_hash FROM people WHERE id=$1',[third.id])).rows[0].password_hash,null);
@@ -893,28 +894,20 @@ test('member hub supports authenticated member and organizer workflows',async t 
 
  await t.test('resource shortcuts are personal and recheck scope and Drive location',async()=>{
   const file='shared-file-123';
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes',viewed:true})).status,400);
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:'yes'})).status,400);
-  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true,viewed:true})).status,200);
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:'yes'})).status,400);
+  assert.equal((await hub('resources/'+file+'?scope=member','member','PATCH',{favorite:true})).status,200);
   resourceLookups.length=0;
   const saved=await hub('resources','member');
-  assert.deepEqual(resourceLookups,[file],'a favorite that is also recent is checked once per request');
+  assert.deepEqual(resourceLookups,[file]);
   assert.equal(saved.body.favorites[0].id,file);
-  assert.equal(saved.body.recent[0].id,file);
-  assert.deepEqual((await hub('resources','peer')).body,{favorites:[],recent:[]});
+  assert.deepEqual((await hub('resources','peer')).body,{favorites:[]});
   assert.equal((await hub('resources/secret-file-123/location?scope=admin','member')).status,403);
   assert.equal((await hub('resources/secret-file-123/location','member')).status,404);
   assert.equal((await hub('resources/'+file+'/location','member')).body.path[1].name,'Guides');
   assert.equal((await hub('resources?offset=400','member')).status,400);
   files.delete(file);
-  assert.deepEqual((await hub('resources','member')).body,{favorites:[],recent:[]});
+  assert.deepEqual((await hub('resources','member')).body,{favorites:[]});
   assert.equal((await hub('resources/'+file,'member','PATCH',{favorite:false})).status,200);
-  await database.query(`INSERT INTO hub_resource_shortcuts(person_id,scope,file_id,viewed_at,favorited_at)
-   SELECT 4,'member','test-resource-'||i,NOW()-i*INTERVAL '1 minute',CASE WHEN i=31 THEN NOW() END
-   FROM generate_series(1,31) i`);
-  assert.equal((await hub('resources/test-resource-31','member','PATCH',{favorite:false})).status,200);
-  const {rows:[recent]}=await database.query("SELECT count(*)::int AS count FROM hub_resource_shortcuts WHERE person_id=4 AND scope='member' AND favorited_at IS NULL");
-  assert.equal(recent.count,30);
  });
 
  await t.test('onboarding honors member preferences and cards revoke on deactivation',async()=>{
@@ -1080,7 +1073,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const rosterA=(await hub('roster?person='+idA,'admin')).body.items[0].emailOptions.find(o=>o.kind==='activate');
   assert.equal(rosterA.deliveryFailed,true);
   assert.equal(rosterA.disabled,false,'failed activation must not trigger 5-minute cooldown');
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idA,code:issuedA.body.code,password:'Existing code works'})).status,200);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Fail Preserve 422',account_number:idA,code:issuedA.body.code,password:'Existing code works'})).status,200);
 
   const issuedB=await call('/api/people/'+idB+'/activation','admin','POST',{});
   const captured=[];
@@ -1095,8 +1088,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(captured[1].key,captured[0].key,'retry after ambiguous failure reuses idempotency key');
   assert.equal(captured[1].code,captured[0].code,'retry after ambiguous failure preserves the same activation code');
   assert.equal((await call('/api/people/'+idB+'/membership-email','admin','POST',{kind:'activate'})).status,429);
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idB,code:issuedB.body.code,password:'Stale password 1'})).status,401);
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idB,code:captured[0].code,password:'Recovered code works'})).status,200);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Fail Timeout Ambiguous',account_number:idB,code:issuedB.body.code,password:'Stale password 1'})).status,401);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Fail Timeout Ambiguous',account_number:idB,code:captured[0].code,password:'Recovered code works'})).status,200);
 
   const issuedC=await call('/api/people/'+idC+'/activation','admin','POST',{});
   let releaseFlight,inFlightStarted;
@@ -1105,7 +1098,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const pendingSend=call('/api/people/'+idC+'/membership-email','admin','POST',{kind:'activate'});
   await flightReady;
   assert.equal((await call('/api/people/'+idC+'/membership-email','admin','POST',{kind:'activate'})).status,409,'concurrent send rejected without waiting on external request');
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idC,code:issuedC.body.code,password:'Activated while email in flight'})).status,200);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Concurrent Lockfree',account_number:idC,code:issuedC.body.code,password:'Activated while email in flight'})).status,200);
   releaseFlight();
   assert.equal((await pendingSend).status,200);
   const {rows:[cRow]}=await database.query('SELECT activation_hash,password_hash FROM people WHERE id=$1',[idC]);
@@ -1120,7 +1113,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
    throw Object.assign(Error('network timeout'),{name:'AbortError'});
   };
   assert.equal((await call('/api/people/'+idE+'/membership-email','admin','POST',{kind:'activate'})).status,503);
-  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',person_id:idE,code:stagedCode,password:'Timed-out email code works'})).status,200);
+  assert.equal((await call('/api/activate',null,'POST',{entry_type:'other',name:'Ambiguous Staged Code',account_number:idE,code:stagedCode,password:'Timed-out email code works'})).status,200);
 
   const idD=await makeAccount('Approved App Onboarding','app-onboard@example.invalid');
   const appId=crypto.randomUUID(),genId=crypto.randomUUID();

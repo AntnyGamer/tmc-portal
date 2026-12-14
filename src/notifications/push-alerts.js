@@ -9,6 +9,7 @@ const ALLOWED_HOSTS=new Set([
 const CONTACT='mailto:themoralcoalition@gmail.com';
 const VAPID_HEADER=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
 const ELIGIBLE_DEVICE=`p.is_active AND p.password_hash IS NOT NULL
+ AND s.push_p256dh IS NOT NULL AND s.push_auth IS NOT NULL
  AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled)`;
 const CLAIMABLE_DEVICE=`(s.retry_after IS NULL OR s.retry_after<=NOW())
  AND (s.claimed_at IS NULL OR s.claimed_at<NOW()-INTERVAL '2 minutes')`;
@@ -103,9 +104,9 @@ async function sendPush(endpoint,link,keys){
  const token=VAPID_HEADER+'.'+payload;
  const signature=crypto.sign('sha256',Buffer.from(token),{key:key.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
  // Explicitly request prompt delivery for opted-in, user-visible alerts even when the app is idle.
- const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400',Urgency:'high'};
- const body=link&&validEncryptionKeys(keys)?encryptedPush(link,keys):undefined;
- if(body){headers['Content-Encoding']='aes128gcm';headers['Content-Type']='application/octet-stream';}
+ const headers={Authorization:'vapid t='+token+'.'+signature+', k='+key.publicKey,TTL:'86400',Urgency:'high',
+  'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream'};
+ const body=encryptedPush(link,keys);
  const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
  discardResponseBody(response);
  if(!response.ok){

@@ -18,6 +18,7 @@ function withVapidKeys(t,configure=true){
  return keys;
 }
 const CLAIM='2026-12-02 12:00:00.123456+00';
+const deviceKeys=()=>({push_p256dh:generateKeys().publicKey,push_auth:crypto.randomBytes(16).toString('base64url')});
 function restoreVapidKeys(previous){
  if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
  else process.env.VAPID_PUBLIC_KEY=previous[0];
@@ -75,17 +76,17 @@ test('push VAPID validation follows credential changes',t=>{
  assert.equal(available(),true);
 });
 
-test('push queue signs each generic request and advances its cursor only after delivery',async t=>{
+test('push queue signs each encrypted request and advances its cursor only after delivery',async t=>{
  const oldFetch=global.fetch;
  t.after(()=>{global.fetch=oldFetch;});
- const pair=withVapidKeys(t);
+ const pair=withVapidKeys(t),keys=deviceKeys();
  let sent=0,taskCursor='4',announcementCursor='2';
  const queries=[];
  const pool={query:async(sql,params=[])=>{
   queries.push({sql,params});
   if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
   if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
-  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:null,...keys}]};
   if(sql.includes('task_cursor=GREATEST(')){
    taskCursor=params[2]??taskCursor;announcementCursor=params[3]??announcementCursor;return {rowCount:1,rows:[]};
   }
@@ -95,7 +96,8 @@ test('push queue signs each generic request and advances its cursor only after d
   sent++;
   assert.equal(url,ENDPOINT);
   assert.equal(options.method,'POST');
-   assert.equal(options.body,undefined);
+   assert.ok(Buffer.isBuffer(options.body));
+   assert.equal(options.headers['Content-Encoding'],'aes128gcm');
    assert.equal(options.headers.TTL,'86400');
    assert.equal(options.redirect,'error');
    const authorization=options.headers.Authorization;
@@ -113,7 +115,7 @@ test('push queue signs each generic request and advances its cursor only after d
    return {ok:true,status:201};
   };
   await sendPendingPushes(pool);
-  assert.equal(sent,2,'Both pending categories should produce separate generic device alerts');
+  assert.equal(sent,2,'Both pending categories should produce separate encrypted device alerts');
   assert.equal(taskCursor,'5');
   assert.equal(announcementCursor,'3');
   const lookups=queries.filter(q=>q.sql.includes('FROM notification_recipients')||q.sql.includes('FROM portal_announcements'));
@@ -191,8 +193,9 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
   INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);
   INSERT INTO portal_announcements VALUES (1,false,'other');
  `);
- const seed=async()=>db.query(`INSERT INTO web_push_subscriptions (id,person_id,endpoint,announcements_enabled)
-  VALUES(1,7,$1,true) ON CONFLICT(id) DO UPDATE SET person_id=7,announcements_enabled=true,claimed_at=NULL,announcement_cursor=0`,[ENDPOINT]);
+ const keys=deviceKeys();
+ const seed=async()=>db.query(`INSERT INTO web_push_subscriptions (id,person_id,endpoint,announcements_enabled,push_p256dh,push_auth)
+  VALUES(1,7,$1,true,$2,$3) ON CONFLICT(id) DO UPDATE SET person_id=7,announcements_enabled=true,claimed_at=NULL,announcement_cursor=0`,[ENDPOINT,keys.push_p256dh,keys.push_auth]);
  const changed=async()=>db.exec(`UPDATE web_push_subscriptions SET person_id=8,claimed_at=NULL,announcement_cursor=25`);
  await seed();
  const sends=t.mock.method(global,'fetch',async()=>({ok:true,status:201}));
@@ -217,6 +220,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
 
 test('push sweeps isolate device failures, bound parallel sends and honor provider retry timing',async t=>{
  withVapidKeys(t);
+ const keys=deviceKeys();
  const rows=Array.from({length:9},(_,index)=>({id:String(index+1)}));
  const advanced=[],retried=[],deleted=[],released=[];
  let active=0,peak=0;
@@ -227,7 +231,7 @@ test('push sweeps isolate device failures, bound parallel sends and honor provid
    if(id==='1')throw Error('claim failed');
    return {rows:[{claimed_at:CLAIM}]};
   }
-  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT+'-'+id,task_id:'5'}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT+'-'+id,task_id:'5',...keys}]};
   if(sql.includes('task_cursor=GREATEST('))advanced.push(id);
   if(sql.includes('failure_count=failure_count+1'))retried.push(params);
   if(sql.includes('DELETE FROM web_push_subscriptions'))deleted.push(id);
@@ -254,12 +258,13 @@ test('push sweeps isolate device failures, bound parallel sends and honor provid
 
 test('successful category advances independently when another category fails',async t=>{
  withVapidKeys(t);
+ const keys=deviceKeys();
  const advances=[],retries=[];
  let attempt=0;
  const pool={query:async(sql,params=[])=>{
   if(sql.includes('SELECT s.id::text'))return {rows:[{id:'1'}]};
   if(sql.includes('SET claimed_at=clock_timestamp()'))return {rows:[{claimed_at:CLAIM}]};
-  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9'}]};
+  if(sql.includes('END AS task_id'))return {rows:[{endpoint:ENDPOINT,task_id:'5',announcement_id:'3',hub_id:'9',...keys}]};
   if(sql.includes('task_cursor=GREATEST('))advances.push(params.slice(2));
   if(sql.includes('failure_count=failure_count+1'))retries.push(params);
   return {rows:[],rowCount:1};

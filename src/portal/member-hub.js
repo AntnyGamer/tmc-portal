@@ -13,11 +13,9 @@ const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagem
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
   scope TEXT CHECK(scope IN ('member','admin')),
   file_id VARCHAR(120),
-  viewed_at TIMESTAMPTZ,
-  favorited_at TIMESTAMPTZ,
+  favorited_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(person_id,scope,file_id)
  );
- CREATE INDEX IF NOT EXISTS hub_resource_viewed ON hub_resource_shortcuts(person_id,viewed_at DESC) WHERE viewed_at IS NOT NULL;
  CREATE INDEX IF NOT EXISTS hub_resource_favorites ON hub_resource_shortcuts(person_id,favorited_at DESC) WHERE favorited_at IS NOT NULL;
 `;
 
@@ -70,34 +68,21 @@ function registerMemberHub(app, dependencies) {
  });
  app.get('/api/hub/resources', ...member, async (req,res) => {
   const {scope,drive} = resourceContext(req);
-  if (!drive.enabled()) return res.json({favorites:[],recent:[]});
+  if (!drive.enabled()) return res.json({favorites:[]});
   const page=req.query.offset ?? '0';
   if (typeof page !== 'string' || !/^(0|8|16|24|32|40|48)$/.test(page)) throw problem('Invalid favorites page.');
   const offset=Number(page);
-  const {rows:storedRows} = await pool.query(`(SELECT file_id,'favorites' AS section,favorited_at AS at FROM hub_resource_shortcuts
-   WHERE person_id=$1 AND scope=$2 AND favorited_at IS NOT NULL ORDER BY favorited_at DESC,file_id LIMIT 9 OFFSET $3)
-   UNION ALL
-   (SELECT file_id,'recent',viewed_at AS at FROM hub_resource_shortcuts
-   WHERE person_id=$1 AND scope=$2 AND viewed_at IS NOT NULL AND $3=0 ORDER BY viewed_at DESC,file_id LIMIT 8)
-   ORDER BY at DESC,file_id`,[req.user.personId,scope,offset]);
-  const favorites=[],recent=[];
-  for(const row of storedRows)(row.section==='favorites'?favorites:recent).push(row);
-  const rows = [...favorites.slice(0,8),...recent];
-  const checked = new Map();
+  const {rows} = await pool.query(`SELECT file_id FROM hub_resource_shortcuts
+   WHERE person_id=$1 AND scope=$2 AND favorited_at IS NOT NULL ORDER BY favorited_at DESC,file_id LIMIT 9 OFFSET $3`,[req.user.personId,scope,offset]);
   const paths = new Map();
-  const items = {favorites:[],recent:[],...(favorites.length>8?{nextOffset:offset+8}:{})};
-  // A favorite may also be recent. Schedule each file only once, with up to
-  // four concurrent Google lookups; preserve each section's original order.
-  const ids = [...new Set(rows.map(row=>row.file_id))];
-  for (let index=0;index<ids.length;index+=4) {
-   await Promise.all(ids.slice(index,index+4).map(async id=>{
-    try { checked.set(id,await drive.locate(id,paths)); }
+  const items = {favorites:[],...(rows.length>8?{nextOffset:offset+8}:{})};
+  const pageRows=rows.slice(0,8);
+  for (let index=0;index<pageRows.length;index+=4) {
+   const files=await Promise.all(pageRows.slice(index,index+4).map(async ({file_id})=>{
+    try { return (await drive.locate(file_id,paths)).file; }
     catch(error) { if(error.status!==404)throw error; }
    }));
-  }
-  for (const row of rows) {
-   const result = checked.get(row.file_id);
-   if (result) items[row.section].push(result.file);
+   items.favorites.push(...files.filter(Boolean));
   }
   res.json(items);
  });
@@ -111,30 +96,20 @@ function registerMemberHub(app, dependencies) {
   const {scope,drive} = resourceContext(req);
   const id = req.params.id;
   const body = req.body || {};
-  if ((Object.hasOwn(body,'viewed') && typeof body.viewed !== 'boolean') ||
-      (Object.hasOwn(body,'favorite') && typeof body.favorite !== 'boolean') ||
-      (body.viewed !== true && typeof body.favorite !== 'boolean')) throw problem('Choose a resource action.');
+  if (typeof body.favorite !== 'boolean') throw problem('Choose a resource action.');
   if (!drive.enabled()) throw problem('This resource is unavailable.',404);
-  if (body.favorite !== false || body.viewed === true) await drive.locate(id);
+  if (body.favorite) await drive.locate(id);
   else if (!/^[A-Za-z0-9_-]{10,120}$/.test(id)) throw problem('Invalid resource ID.');
   await transaction(pool,req.user,async (db,actor) => {
    if (scope === 'admin' && actor.level !== 'admin') throw problem('Administrator access required.',403);
    await db.query('SELECT pg_advisory_xact_lock(216,hashtext($1))',[actor.personId]);
-   await db.query(`INSERT INTO hub_resource_shortcuts(person_id,scope,file_id,viewed_at,favorited_at)
-    VALUES($1,$2,$3,CASE WHEN $4 THEN NOW() END,CASE WHEN $5 THEN NOW() END)
-    ON CONFLICT(person_id,scope,file_id) DO UPDATE SET
-    viewed_at=COALESCE(EXCLUDED.viewed_at,hub_resource_shortcuts.viewed_at),
-    favorited_at=CASE WHEN $5 IS NULL THEN hub_resource_shortcuts.favorited_at ELSE EXCLUDED.favorited_at END`,
-   [actor.personId,scope,id,body.viewed === true,body.favorite ?? null]);
-   if (body.viewed === true || body.favorite === false) await db.query(`DELETE FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2
-    AND favorited_at IS NULL AND (viewed_at IS NULL OR file_id IN (
-     SELECT file_id FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2 AND viewed_at IS NOT NULL
-     AND favorited_at IS NULL ORDER BY viewed_at DESC,file_id OFFSET 30))`,[actor.personId,scope]);
-   if (body.favorite === true) {
+   if (body.favorite) {
+    await db.query(`INSERT INTO hub_resource_shortcuts(person_id,scope,file_id,favorited_at)
+     VALUES($1,$2,$3,NOW()) ON CONFLICT(person_id,scope,file_id) DO UPDATE SET favorited_at=EXCLUDED.favorited_at`,[actor.personId,scope,id]);
     const {rows:[result]} = await db.query(`SELECT COUNT(*)::int AS count FROM hub_resource_shortcuts
      WHERE person_id=$1 AND scope=$2 AND favorited_at IS NOT NULL`,[actor.personId,scope]);
     if (result.count > 50) throw problem('Remove a favorite before saving another.',409);
-   }
+   } else await db.query('DELETE FROM hub_resource_shortcuts WHERE person_id=$1 AND scope=$2 AND file_id=$3',[actor.personId,scope,id]);
   });
   res.json({ok:true});
  });

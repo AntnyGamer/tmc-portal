@@ -21,7 +21,6 @@ const schema=`
 const WEEK_MS=7*86400000;
 const DEFAULT_REFRESH_MS=5*60000;
 const CACHE_MS=60000;
-const OLD_DATE='2000-01-01T00:00:00.000Z';
 
 function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS}){
  const state=new Map();
@@ -46,34 +45,27 @@ function createRecentResourceCounter({pool,drives,refreshMs=DEFAULT_REFRESH_MS})
   if(!force&&prior.scannedAt&&prior.checkedAt-prior.scannedAt<refreshMs)return prior;
   // Fetch a complete snapshot *before* changing the database. Failed Drive
   // scans never partially mark resources as missing.
-  const files=await drives[scope].scanResourceFiles({includeCreatedTime:!prior.scannedAt});
+  const files=await drives[scope].scanResourceFiles();
   const ids=files.map(file=>file.id);
   const client=await pool.connect();
   let inTransaction=false;
   try{
    await client.query('BEGIN');inTransaction=true;
    if(!prior.scannedAt)await client.query('INSERT INTO portal_resource_scans(scope) VALUES($1) ON CONFLICT(scope) DO NOTHING',[scope]);
-   const {rows:locked}=await client.query('SELECT scanned_at,NOW() AS checked_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
+   const {rows:locked}=await client.query('SELECT scanned_at FROM portal_resource_scans WHERE scope=$1 FOR UPDATE',[scope]);
    const previous=locked[0]?.scanned_at?new Date(locked[0].scanned_at).getTime():0;
-   const checkedAt=new Date(locked[0].checked_at).getTime(),cutoff=checkedAt-WEEK_MS;
    // A concurrent instance may have finished a fresher scan while we waited.
    if(!previous||previous<prior.checkedAt){
-    const baseline=!previous;
-    const dates=baseline?files.map(file=>{
-     const created=Date.parse(file.createdTime||'');
-     return created>=cutoff&&created<=checkedAt?file.createdTime:OLD_DATE;
-    }):null;
-    // Send timestamps only for the initial snapshot. Later scans send IDs
-    // alone and let PostgreSQL timestamp new entries consistently. The two
-    // mutations touch disjoint file IDs, so they can share one SQL round trip.
+    // The first scan establishes a baseline, not a historical import.
+    // Subsequent additions are dated when first observed by the portal.
     await client.query(`WITH removed AS (
      UPDATE portal_resource_seen SET present=FALSE WHERE scope=$1 AND present=TRUE AND NOT (file_id=ANY($2::text[]))
     ), added AS (INSERT INTO portal_resource_seen(scope,file_id,first_available_at,present)
-     SELECT $1, entries.id, ${baseline?'entries.available':'NOW()'}, TRUE
-     FROM UNNEST($2::text[]${baseline?',$3::timestamptz[]':''}) AS entries(id${baseline?',available':''})
+     SELECT $1, entries.id, CASE WHEN $3::boolean THEN NOW()-INTERVAL '7 days' ELSE NOW() END, TRUE
+     FROM UNNEST($2::text[]) AS entries(id)
      ON CONFLICT(scope,file_id) DO UPDATE SET present=TRUE
      WHERE portal_resource_seen.present=FALSE
-    ) UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1`,baseline?[scope,ids,dates]:[scope,ids]);
+    ) UPDATE portal_resource_scans SET scanned_at=NOW() WHERE scope=$1`,[scope,ids,!previous]);
    }
    await client.query('COMMIT');inTransaction=false;
    return await readState(scope,client);
