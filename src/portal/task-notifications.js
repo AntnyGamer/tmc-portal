@@ -48,7 +48,8 @@ async function queueDeadlineReminders(database,personId=null){
  // Insert in task order so concurrent checks acquire conflicting reminder keys in the same order.
  const audience=personId===null?`p.is_active=TRUE AND p.password_hash IS NOT NULL
   AND ((p.email_enabled AND p.email_address IS NOT NULL)
-   OR EXISTS(SELECT 1 FROM web_push_subscriptions s WHERE s.person_id=p.id AND s.tasks_enabled=TRUE))`:
+   OR EXISTS(SELECT 1 FROM web_push_subscriptions s WHERE s.person_id=p.id AND s.tasks_enabled=TRUE
+    AND s.push_p256dh IS NOT NULL AND s.push_auth IS NOT NULL))`:
   't.person_id=$1::bigint';
  return database.query(`WITH due AS (
   SELECT t.id,p.id AS person_id,p.name,t.title,d.deadline FROM tasks t JOIN people p ON p.id=t.person_id
