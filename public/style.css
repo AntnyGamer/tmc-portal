@@ -619,7 +619,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-digital-card h3.hub-card-name-9 {font-size:9pt}
  .hub-digital-card h3.hub-card-name-7 {font-size:7pt}
  .hub-digital-card :is(.hub-card-account-number,dt) {font-size:8pt}
- .hub-digital-card p {margin:0 0 1.5mm}
+ .hub-digital-card p {margin:0 0 4mm}
  .hub-digital-card dl {gap:1mm 3mm;margin:0}
  .hub-digital-card dd {margin:0.5mm 0 0}
  .hub-digital-card a {display:none}
