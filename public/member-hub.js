@@ -530,7 +530,6 @@
   }finally{image.close();}
  }
  function syncPhotoHighlight(form){
-  if(form.dataset.hubForm!=='recap')return;
   const selected=photoSelections.get(form)?.resourceId;
   for(const row of form.querySelectorAll('[data-photo-resource]'))row.setAttribute('aria-pressed',String(row.dataset.photoResource===selected));
  }
@@ -583,12 +582,11 @@
      (index===path.length-1?'<span aria-current="location">'+name+'</span>':
       '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
    }).join('')+'</nav>';
-   const recap=panel.closest('form').dataset.hubForm==='recap';
-   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(recap&&!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
-    (recap&&!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
+   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
+    (!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
     (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
      '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
-    '</svg>'+(recap&&!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
+    '</svg>'+(!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
    list.innerHTML=nav+
     (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
      '<p class="portal-empty-state">No compatible photos here.</p>')+
@@ -597,7 +595,8 @@
    syncPhotoHighlight(panel.closest('form'));
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
- recapDialog.addEventListener('error',event=>{
+ for(const root of [content,recapDialog]){
+ root.addEventListener('error',event=>{
   const img=event.target;
   if(img.matches?.('.hub-photo-thumbnail img')){
    if(img.hasAttribute('data-original-preview')){
@@ -606,7 +605,6 @@
    }else img.remove();
   }else if(img.matches?.('[data-photo-preview]'))img.hidden=true;
  },true);
- for(const root of [content,recapDialog]){
  root.addEventListener('toggle',event=>{
   const panel=event.target;
   if(!panel.matches('[data-photo-resources]')||!panel.open)return;

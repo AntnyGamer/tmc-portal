@@ -4664,13 +4664,14 @@ test('event photo selection reads only shared resources and saves a compressed p
  assert.equal(picker.querySelectorAll('.hub-photo-file').length,2);
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
- assert.equal(picker.querySelector('[data-photo-resource]').hasAttribute('aria-pressed'),false);
- assert.equal(picker.querySelector('[data-photo-resource] img'),null);
+ assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'true');
+ assert.equal(picker.querySelector('[data-photo-resource] img').getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
  assert.equal(form.querySelector('[data-photo-preview]'),null);
  const remove=form.querySelector('[data-photo-remove]');
  assert.ok(remove.querySelector('svg[aria-hidden="true"]'));
  assert.equal(remove.getAttribute('aria-label'),'Remove photo');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
+ assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'false');
  assert.equal(form.querySelector('[data-photo-status]').textContent,'');
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.equal(remove.hidden,false);
