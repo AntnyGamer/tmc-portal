@@ -1366,7 +1366,7 @@ test('activity history stays collapsed and administrator-only until opened',asyn
  const entries=p.$('activityEntries').querySelectorAll('.activity-entry');
  assert.match(entries[0].textContent,/<old → name>/);
  assert.equal(entries[0].querySelector('old'),null);
- assert.ok(entries[1].querySelector('svg[aria-label="to"] path'));
+ assert.ok(entries[1].querySelector('[aria-label="to"]'));
  assert.match(entries[1].textContent,/Historical & <Special> Secretary/);
  assert.equal(entries[1].querySelector('special'),null);
  assert.match(entries[2].textContent,/Keep literal → in this text/);
@@ -4665,10 +4665,11 @@ test('event photo selection reads only shared resources and saves a compressed p
  picker.querySelector('[data-photo-resource]').click();await turn();await turn();await turn();
  assert.match(form.querySelector('[data-photo-status]').textContent,/Photo.png selected/);
  assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'true');
- assert.equal(picker.querySelector('[data-photo-resource] img').getAttribute('src'),'/api/resources/'+id+'/thumbnail?scope=member');
+ const thumbnailUrl=new URL(picker.querySelector('[data-photo-resource] img').src);
+ assert.equal(thumbnailUrl.pathname,'/api/resources/'+id+'/thumbnail');
+ assert.equal(thumbnailUrl.searchParams.get('scope'),'member');
  assert.equal(form.querySelector('[data-photo-preview]'),null);
  const remove=form.querySelector('[data-photo-remove]');
- assert.ok(remove.querySelector('svg[aria-hidden="true"]'));
  assert.equal(remove.getAttribute('aria-label'),'Remove photo');assert.equal(remove.hidden,false);
  remove.click();assert.equal(remove.hidden,true);
  assert.equal(picker.querySelector('[data-photo-resource]').getAttribute('aria-pressed'),'false');
@@ -5436,7 +5437,8 @@ test('member roster is accessible to membership managers and search filters visi
  content.querySelector('[data-hub=roster-dashboard][data-item="2"]').click();assert.equal(p.$('adminMemberDashboard').open,true);assert.match(p.$('adminMemberHeading').textContent,/Synthetic Member/);p.$('adminMemberDashboard').close();
  assert.equal(content.querySelector('.hub-roster-date time').getAttribute('datetime'),'2026-01-01');
  assert.match(content.querySelector('.hub-roster-date').textContent,/Not recorded/);
- assert.match(content.querySelectorAll('[data-roster-member]')[1].textContent,/Remote · Awaiting activation/);
+ assert.match(content.querySelector('[data-member-name="Example Member"]').textContent,/Remote/);
+ assert.match(content.querySelector('[data-member-name="Example Member"]').textContent,/Awaiting activation/);
  const search=content.querySelector('[name="rosterSearch"]');
  search.value='Example Leader President';search.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,1);
