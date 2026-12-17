@@ -202,7 +202,7 @@
   const upcoming=requiredAnnouncement
    ? dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required')
    : nextAssignment?dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
-   : event?dashboardRow('events',event.title,event.id,dateTimeString(event.starts_at)):'';
+   : event?dashboardRow('events',event.title,event.id,eventDateRange(event.starts_at,event.ends_at)):'';
   $('hubPriority').hidden=!upcoming;
   $('hubPriorityTitle').textContent=requiredAnnouncement?'Needs attention':'Up next';
   cardList($('hubPriorityAction'),upcoming);
@@ -255,7 +255,7 @@
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   $('hubDashboardSetupProgress').value=dashboard.onboardingCompleted??0;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
-   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
+   eventDateRange(item.starts_at,item.ends_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
   updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || opportunityDeadline(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
@@ -385,7 +385,7 @@
  }
 
  function activityTime(element,name,property='value') {
-  const date=element.elements.namedItem(name)?.[property]||'';
+  const date=element.elements.namedItem(name)?.[property]||(name==='ends'?element.elements.namedItem('starts')?.[property]:'')||'';
   const time=element.elements.namedItem(name+'_time');
   return time?(date&&time[property]?date+'T'+time[property]:''):date;
  }
@@ -393,7 +393,6 @@
  function syncEndRequirements(element) {
   const {ends,ends_time:time}=element.elements;
   if(!time)return;
-  ends.required=Boolean(time.value||time.validity.badInput);
   time.required=Boolean(ends.value||ends.validity.badInput);
  }
 
@@ -732,12 +731,20 @@
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
+ function eventDateRange(start,end) {
+  const startText=dateTimeString(start).replace(' · ', ', ');
+  if(!end)return startText;
+  const first=displayDateParts(new Date(start)),last=displayDateParts(new Date(end));
+  const sameDay=first.year===last.year&&first.month===last.month&&first.day===last.day;
+  const endText=sameDay?(preferredTimeFormatters||timeFormatters)[displaySettings.timeFormat].format(new Date(end)):dateTimeString(end).replace(' · ', ', ');
+  return startText+' – '+endText;
+ }
  function opportunityDeadline(deadline){return deadline?'Sign up by '+dateTimeString(deadline):'No signup deadline';}
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline, now=Date.now(), pastStart=Date.parse(time)<=now;
   const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||pastStart;
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
-  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):opportunityDeadline(time);
+  const timeText=event?eventDateRange(time,item.ends_at):opportunityDeadline(time);
   const seats=review||item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responsePending=pendingEventResponses.has(item.id)?' aria-disabled="true"':'';
   const responses=closed?'':event?
@@ -2302,7 +2309,7 @@
     if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
     if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
     if(section==='events'){
-     if(Boolean(body.ends)!==Boolean(body.ends_time))throw Error('Enter both an end date and time, or leave both blank.');
+     if(body.ends&&!body.ends_time)throw Error('Enter an end time when specifying an end date.');
      for(const name of ['starts','ends']){
       body[name]=activityTime(element,name);
       delete body[name+'_time'];

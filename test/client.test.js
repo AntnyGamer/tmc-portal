@@ -4399,9 +4399,7 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(editor.elements.ends_time.required,false);
  editor.elements.ends_time.value='15:00';
  editor.elements.ends_time.dispatchEvent(new p.w.Event('input',{bubbles:true}));
- assert.equal(editor.elements.ends.validity.valueMissing,true);
- editor.elements.ends_time.value='';
- editor.elements.ends_time.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+ assert.equal(editor.elements.ends.validity.valueMissing,false);
  assert.equal(editor.elements.ends.required,false);
  editor.elements.time_zone.value='UTC';
  assert.equal(editor.elements.location.required,true);
@@ -4421,7 +4419,7 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(attempts,1);
  assert.equal(submit.disabled,true);
  assert.equal(posted.title,item.title);
- assert.equal(posted.ends,'');
+ assert.equal(posted.ends,'2027-01-02T15:00');
  assert.equal(posted.starts,'2027-01-02T14:00');
  assert.equal(Object.hasOwn(posted,'starts_time'),false);
  assert.equal(Object.hasOwn(posted,'ends_time'),false);
@@ -4431,8 +4429,11 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(submit.disabled,false);
  assert.equal(error.textContent,'The event must end after it starts.');
  assert.equal(editor.elements.title.value,item.title);
+ editor.elements.ends_time.value='';
+ editor.elements.ends_time.dispatchEvent(new p.w.Event('input',{bubbles:true}));
  submit.click();await turn();await turn();
  assert.equal(attempts,2);
+ assert.equal(posted.ends,'');
  assert.match(p.$('hubDialogContent').textContent,/Synthetic event/);
  assert.doesNotMatch(p.$('hubDialogContent').querySelector('article > p.muted').textContent,/ to |1970/);
  assert.equal(p.$('hubDialogContent').querySelector('form[data-hub-form="activity"]').elements.ends.value,'');
