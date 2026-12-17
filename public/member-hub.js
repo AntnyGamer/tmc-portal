@@ -634,8 +634,7 @@
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
   form.querySelector('[data-photo-upload]').value='';
-  const recap=form.dataset.hubForm==='recap';
-  const pending=beginPhotoSelection(form,'Loading shared photo...',recap?target.dataset.photoResource:undefined);
+  const pending=beginPhotoSelection(form,'Loading shared photo...',target.dataset.photoResource);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
