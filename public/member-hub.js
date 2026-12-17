@@ -202,7 +202,7 @@
   const upcoming=requiredAnnouncement
    ? dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required')
    : nextAssignment?dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
-   : event?dashboardRow('events',event.title,event.id,dateTimeString(event.starts_at)):'';
+   : event?dashboardRow('events',event.title,event.id,eventDateRange(event.starts_at,event.ends_at)):'';
   $('hubPriority').hidden=!upcoming;
   $('hubPriorityTitle').textContent=requiredAnnouncement?'Needs attention':'Up next';
   cardList($('hubPriorityAction'),upcoming);
@@ -255,7 +255,7 @@
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   $('hubDashboardSetupProgress').value=dashboard.onboardingCompleted??0;
   cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
-   dateTimeString(item.starts_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
+   eventDateRange(item.starts_at,item.ends_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
   updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || opportunityDeadline(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
@@ -385,7 +385,7 @@
  }
 
  function activityTime(element,name,property='value') {
-  const date=element.elements.namedItem(name)?.[property]||'';
+  const date=element.elements.namedItem(name)?.[property]||(name==='ends'?element.elements.namedItem('starts')?.[property]:'')||'';
   const time=element.elements.namedItem(name+'_time');
   return time?(date&&time[property]?date+'T'+time[property]:''):date;
  }
@@ -393,7 +393,6 @@
  function syncEndRequirements(element) {
   const {ends,ends_time:time}=element.elements;
   if(!time)return;
-  ends.required=Boolean(time.value||time.validity.badInput);
   time.required=Boolean(ends.value||ends.validity.badInput);
  }
 
@@ -531,7 +530,6 @@
   }finally{image.close();}
  }
  function syncPhotoHighlight(form){
-  if(form.dataset.hubForm!=='recap')return;
   const selected=photoSelections.get(form)?.resourceId;
   for(const row of form.querySelectorAll('[data-photo-resource]'))row.setAttribute('aria-pressed',String(row.dataset.photoResource===selected));
  }
@@ -584,12 +582,11 @@
      (index===path.length-1?'<span aria-current="location">'+name+'</span>':
       '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
    }).join('')+'</nav>';
-   const recap=panel.closest('form').dataset.hubForm==='recap';
-   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(recap&&!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
-    (recap&&!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
+   const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
+    (!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
     (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
      '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
-    '</svg>'+(recap&&!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
+    '</svg>'+(!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
    list.innerHTML=nav+
     (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
      '<p class="portal-empty-state">No compatible photos here.</p>')+
@@ -598,7 +595,8 @@
    syncPhotoHighlight(panel.closest('form'));
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
- recapDialog.addEventListener('error',event=>{
+ for(const root of [content,recapDialog]){
+ root.addEventListener('error',event=>{
   const img=event.target;
   if(img.matches?.('.hub-photo-thumbnail img')){
    if(img.hasAttribute('data-original-preview')){
@@ -607,7 +605,6 @@
    }else img.remove();
   }else if(img.matches?.('[data-photo-preview]'))img.hidden=true;
  },true);
- for(const root of [content,recapDialog]){
  root.addEventListener('toggle',event=>{
   const panel=event.target;
   if(!panel.matches('[data-photo-resources]')||!panel.open)return;
@@ -637,8 +634,7 @@
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
   form.querySelector('[data-photo-upload]').value='';
-  const recap=form.dataset.hubForm==='recap';
-  const pending=beginPhotoSelection(form,'Loading shared photo...',recap?target.dataset.photoResource:undefined);
+  const pending=beginPhotoSelection(form,'Loading shared photo...',target.dataset.photoResource);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
@@ -732,12 +728,20 @@
    <div class="hub-calendar-list">${visibleItems.map(item=>activityCard(item,false)).join('') || empty('No events this month.')}</div>`;
  }
 
+ function eventDateRange(start,end) {
+  const startText=dateTimeString(start).replace(' · ', ', ');
+  if(!end)return startText;
+  const first=displayDateParts(new Date(start)),last=displayDateParts(new Date(end));
+  const sameDay=first.year===last.year&&first.month===last.month&&first.day===last.day;
+  const endText=sameDay?(preferredTimeFormatters||timeFormatters)[displaySettings.timeFormat].format(new Date(end)):dateTimeString(end).replace(' · ', ', ');
+  return startText+' – '+endText;
+ }
  function opportunityDeadline(deadline){return deadline?'Sign up by '+dateTimeString(deadline):'No signup deadline';}
  function activityCard(item,expanded) {
   const event=item.kind==='event', time=item.starts_at||item.deadline, now=Date.now(), pastStart=Date.parse(time)<=now;
   const archived=Boolean(item.archived_at), review=!event&&['pending','denied'].includes(item.review_status), closed=archived||review||item.can_respond===false||pastStart;
   const heading=expanded?esc(item.title):button(view,item.title,item.id,'','hub-item-link');
-  const timeText=event?dateTimeString(time)+(item.ends_at?' to '+dateTimeString(item.ends_at):''):opportunityDeadline(time);
+  const timeText=event?eventDateRange(time,item.ends_at):opportunityDeadline(time);
   const seats=review||item.capacity===null?'':Math.max(item.capacity-item.taken,0)+' places left';
   const responsePending=pendingEventResponses.has(item.id)?' aria-disabled="true"':'';
   const responses=closed?'':event?
@@ -2302,7 +2306,7 @@
     if(!unchanged('time_zone')||!unchanged(section==='events'?'starts':'deadline'))body.occurrence=selectedOccurrence('occurrence');
     if(section==='events'&&(!unchanged('time_zone')||!unchanged('ends')))body.end_occurrence=selectedOccurrence('end_occurrence');
     if(section==='events'){
-     if(Boolean(body.ends)!==Boolean(body.ends_time))throw Error('Enter both an end date and time, or leave both blank.');
+     if(body.ends&&!body.ends_time)throw Error('Enter an end time when specifying an end date.');
      for(const name of ['starts','ends']){
       body[name]=activityTime(element,name);
       delete body[name+'_time'];
