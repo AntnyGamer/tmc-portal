@@ -37,7 +37,7 @@ jobs:
       - name: Verify Oracle CI approval gate
         run: python3 -m unittest discover -s test -p 'test_*.py'
       - name: Verify Cloudflare Worker bundle
-        run: npx --yes wrangler@4.173.1 deploy --dry-run --config video-worker/wrangler.toml
+        run: npx --yes wrangler@4.176.1 deploy --dry-run --config video-worker/wrangler.toml
       - name: Verify production installation
         run: npm ci --omit=dev --no-audit --no-fund
         env:
