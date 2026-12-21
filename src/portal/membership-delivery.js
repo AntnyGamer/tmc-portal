@@ -2,6 +2,7 @@
 const {sendEmail,publicPortalOrigin,emailAvailable}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 const builtins=require('./builtin-automations');
+const socialLinks=require('./social-links');
 const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
 function applicationEmail(item,key,origin){
@@ -25,10 +26,11 @@ function applicationEmail(item,key,origin){
     'Choose “Activate your account”, then enter the six-digit code and create your membership password.'];
    const expiry='The code expires on '+activationExpiry+'.';
    const help=(item.manualCode?'':'An eligible referral from your application will be applied when you activate. ')+'For help, contact themoralcoalition@gmail.com.';
+   const links=item.manualCode?[]:socialLinks.filter(([name])=>name==='Discord'||name==='WhatsApp').map(([name,url])=>({label:'Join '+name,url}));
    return {subject:'Your TMC Portal activation code',
-    text:'Your one-time activation code:\n'+code+'\n\n'+message+'\n\nOpen '+origin+'/\n'+steps.join(' ')+' '+expiry+'\n\n'+security+'\n\n'+help,
+    text:'Your one-time activation code:\n'+code+'\n\n'+message+'\n\nOpen '+origin+'/\n'+steps.join(' ')+' '+expiry+(links.length?'\n\n'+links.map(({label,url})=>label+': '+url).join('\n'):'')+'\n\n'+security+'\n\n'+help,
     html:renderEmail({title:'Welcome to The Moral Coalition!',paragraphs:[message],code,steps,
-     action:{label:'Activate your account',url:origin+'/'},footer:[{bold:expiry},security,help]})};
+     action:{label:'Activate your account',url:origin+'/'},links,footer:[{bold:expiry},security,help]})};
   }
  }
 }
