@@ -75,10 +75,25 @@ async function confirmRegistration(pool,id,kind,key,value){
  });
 }
 
-function page(title,content,script=''){
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-  '<title>'+e(title)+' · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css"><link rel="stylesheet" href="/event-registration.css">'+script+'</head>'+
-  '<body><main><h1>'+e(title)+'</h1>'+content+'</main></body></html>';
+function page(title,content,script='',description='Event registration and confirmation for The Moral Coalition.'){
+ return [
+  '<!doctype html>',
+  '<html lang="en">',
+  ' <head>',
+  '  <meta charset="utf-8">',
+  '  <meta name="viewport" content="width=device-width,initial-scale=1">',
+  '  <meta name="description" content="'+e(description)+'">',
+  '  <meta name="robots" content="noindex,nofollow">',
+  '  <title>'+e(title)+' · The Moral Coalition</title>',
+  '  <link rel="stylesheet" href="/verify-email.css">',
+  '  <link rel="stylesheet" href="/event-registration.css">',
+  script,
+  ' </head>',
+  ' <body>',
+  '  <main><h1>'+e(title)+'</h1>'+content+'</main>',
+  ' </body>',
+  '</html>'
+ ].filter(Boolean).join('\n');
 }
 const button=label=>'<button class="button" type="submit">'+label+'</button>';
 const selfForm=body=>'<form method="post">'+body+'</form>';
@@ -184,7 +199,9 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
      '<label hidden>Website <input name="website" tabindex="-1" autocomplete="off"></label>'+
      '<p>We use this email for registration and event reminders. <a href="https://www.themoralcoalition.org/privacy-policy">Privacy Policy</a></p>'+
      '<div class="cf-turnstile" data-sitekey="'+e(env.TMC_EVENT_TURNSTILE_SITE_KEY)+'" data-action="event_rsvp"></div>'+button('Request registration')):
-     '<p>Registration has closed.</p>'),'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>'));
+     '<p>Registration has closed.</p>'),
+   '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>',
+   'View event registration information for '+event.title+', hosted by The Moral Coalition.'));
  });
  app.post(publicPath,privatePage,check,restrictOrigin,parser,throttle('public-event-registration'),async(req,res)=>{
   const id=getId(req);
