@@ -4362,8 +4362,8 @@ test('opening a membership notification ignores an outdated unread snapshot',asy
 
 test('event creation works through the real form button and shows errors next to it',async t=>{
  let finish,attempts=0,posted;
- const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'in_person',
-  starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'Meeting hall',meeting_url:'',
+ const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'remote',
+  starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'',meeting_url:'',
   time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
@@ -4406,10 +4406,7 @@ test('event creation works through the real form button and shows errors next to
  editor.elements.mode.value='remote';
  editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
  assert.equal(editor.elements.location.required,false);
- assert.equal(editor.elements.meeting_url.required,true);
- editor.elements.mode.value='in_person';
- editor.elements.mode.dispatchEvent(new p.w.Event('change',{bubbles:true}));
- editor.elements.location.value=item.location;
+ assert.equal(editor.elements.meeting_url.required,false);
  const capacity=editor.elements.capacity,more=capacity.closest('details');
  more.open=false;capacity.value='0';submit.click();
  assert.equal(attempts,0);assert.equal(more.open,true);assert.match(error.textContent,/Maximum participants/);
@@ -4419,6 +4416,8 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(attempts,1);
  assert.equal(submit.disabled,true);
  assert.equal(posted.title,item.title);
+ assert.equal(posted.mode,'remote');
+ assert.equal(posted.meeting_url,'');
  assert.equal(posted.ends,'2027-01-02T15:00');
  assert.equal(posted.starts,'2027-01-02T14:00');
  assert.equal(Object.hasOwn(posted,'starts_time'),false);

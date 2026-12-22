@@ -442,7 +442,7 @@
    textarea('description','Description',item?.description,3000,true)+'<div class="hub-fields">'+
    select('audience','Who can see this in the portal?',audience,item?.audience)+select('mode','How to take part',modes,item?.mode)+
    (event?locationInput(item?.location):input('location','Location',item?.location,'maxlength="300"'))+
-   input('meeting_url','Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
+   input('meeting_url',event?'Meeting link (optional)':'Meeting link',item?.meeting_url,'type="text" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2000"')+
    when+'</div>'+(event?select('event_tag','Event tag',eventTags,item?.event_tag||'')+
     check('published','Publish on the public website and calendar',item?.published??true)+
     '<p data-public-event-warning class="muted hub-tools-description">The title, description, location, date and selected photo will be public. Meeting links are excluded from public listings.</p>'+
@@ -779,6 +779,7 @@
    (!expanded&&event&&item.location?'<p class="muted">'+esc(item.location)+'</p>':'')+
    (expanded?'<p class="hub-copy">'+esc(item.description)+'</p>'+(item.location?'<p>'+esc(item.location)+'</p>':'')+
     '<p class="muted">Organizer time zone: '+esc(zoneLabel(item.time_zone,time))+'</p>'+
+    (event&&!archived&&item.mode!=='in_person'&&!item.meeting_url&&Date.parse(item.ends_at||item.starts_at)>now?'<p class="muted">Meeting link not available yet.</p>':'')+
     (review?'<dl class="hub-review-summary"><dt>Audience</dt><dd>'+esc(audience[item.audience])+'</dd>'+
      '<dt>Capacity</dt><dd>'+esc(item.capacity??'Unlimited')+'</dd><dt>Signups</dt><dd>'+
      (item.approval_required?'Require approval':'Automatically confirmed')+'</dd><dt>Personal assignment</dt><dd>'+
@@ -2184,7 +2185,6 @@
   const fields=element.elements;
   if(view!=='events') return;
   fields.location.required=fields.mode.value!=='remote';
-  fields.meeting_url.required=fields.mode.value!=='in_person';
   const published=fields.namedItem('published');
   if(published){
    const publicAudience=fields.audience.value==='all';

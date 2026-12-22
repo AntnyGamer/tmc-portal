@@ -128,7 +128,6 @@ function activityInput(body, kind) {
  const mode = choice(body.mode, ['in_person','remote','hybrid'], 'participation type');
  const location = field(body.location, 'a location', 300, isEvent && mode !== 'remote');
  const meetingUrl = webUrl(body.meeting_url, 'meeting link');
- if (isEvent && mode !== 'in_person' && !meetingUrl) throw problem('Enter an HTTPS meeting link.');
  const starts = isEvent ? zonedInstant(body.starts, zone, occurrence) : null;
  const ends = isEvent && body.ends != null && body.ends !== '' ? zonedInstant(body.ends, zone, body.end_occurrence ?? occurrence) : null;
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence, true);

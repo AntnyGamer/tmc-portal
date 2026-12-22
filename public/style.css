@@ -821,10 +821,11 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .website-analytics-breakdown meter::-moz-meter-bar{background:var(--hub-accent);border-radius:6px}
 .website-analytics-outcomes .website-table-wrap{background:var(--portal-surface);margin-bottom:0}
 #websiteManagementPanel .website-analytics-outcomes h4{margin-top:0}
-.website-campaign-block{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,3fr);gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--portal-line)}
+.website-campaign-block{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--portal-line)}
 .website-campaign-block:last-child{padding-bottom:0}
-.website-campaign-block :is(label:nth-child(3),.hub-tools){grid-column:1/-1}
-.website-campaign-block textarea{min-height:75px;resize:vertical}
+.website-campaign-block>label:first-child{width:min(100%,220px)}
+.website-campaign-block textarea{min-height:120px;resize:vertical}
+.website-campaign-block>.hub-tools{--action-display:flex;justify-content:flex-end}
 #compose>button{justify-self:start}
 #audience-list{max-height:15rem;overflow:auto}
 #audience-list label{min-height:44px;align-items:center;overflow-wrap:anywhere}
@@ -832,7 +833,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .website-campaign-dialog{width:min(92vw,670px)}
 .website-email-preview{display:block;width:100%;height:min(62vh,560px);border:1px solid var(--portal-line);border-radius:8px;background:#fff}
 @media(max-width:640px){
- .hub-attendee-list .hub-roster-row,.website-campaign-block{grid-template-columns:minmax(0,1fr);gap:8px}
+ .hub-attendee-list .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:8px}
+ .website-campaign-block{gap:8px}
  .hub-attendee-list .hub-roster-meta{justify-content:flex-start}
  .website-table-wrap table{min-width:420px}
  .website-table-wrap .website-record-table{min-width:0;display:block}
