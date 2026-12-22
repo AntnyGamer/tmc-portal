@@ -3,6 +3,7 @@ const {problem, requiredId, publicCalendarFeed, PUBLIC_CALENDAR_PATH} = require(
 const {listActivities} = require('./member-activities');
 const {publicPortalOrigin} = require('../notifications/email-delivery');
 const {canRegister}=require('./public-event-registration');
+const {END_NOTE,PLACEHOLDER_DURATION_MS}=require('./google-calendar-sync');
 
 function calendarText(value) {
  return String(value ?? '').replaceAll('\\','\\\\').replace(/\r\n?|\n/g,'\\n').replaceAll(';','\\;').replaceAll(',','\\,')
@@ -42,7 +43,9 @@ function calendarEntry(kind, item, origin) {
  const end = isEvent ? item.ends_at : allDay ? nextDay(start) : new Date(+new Date(start) + 30 * 60000);
  const date = value => allDay ? value.replaceAll('-', '') : calendarTime(value);
  return {
-  title: item.title, start:date(start), end:end == null ? null : date(end), allDay, location:isEvent ? item.location || '' : '',
+  title: item.title, start:date(start), end:end == null ? null : date(end),
+  placeholderEnd:isEvent && end == null ? calendarTime(+new Date(start) + PLACEHOLDER_DURATION_MS) : null,
+  allDay, location:isEvent ? item.location || '' : '',
   url: origin + '/#' + kind + '-' + item.id, uid: 'tmc-' + kind + '-' + item.id + '@' + CALENDAR_UID_HOST,
   updated:calendarTime(item.updated_at), revision:item.revision ?? 0,
   cancelled:Boolean(item.archived_at), reminder:isEvent && !item.archived_at
@@ -69,9 +72,10 @@ function renderCalendar(entries) {
 }
 
 function googleUrl(entry, title) {
+ const missingEnd = entry.end == null && Boolean(entry.placeholderEnd);
  const url = new URL('https://calendar.google.com/calendar/render');
- url.search = new URLSearchParams({action:'TEMPLATE',text:title,dates:entry.start + '/' + (entry.end || entry.start),
-  details:entry.url,...(entry.location?{location:entry.location}:{})});
+ url.search = new URLSearchParams({action:'TEMPLATE',text:title,dates:entry.start + '/' + (entry.end || entry.placeholderEnd || entry.start),
+  details:missingEnd ? entry.url + '\n\n' + END_NOTE : entry.url,...(entry.location?{location:entry.location}:{})});
  return url.href;
 }
 

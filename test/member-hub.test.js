@@ -551,8 +551,11 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.doesNotMatch(ics,/DTEND:|19700101/);
   const google=await hub(cal+'?format=google','member');
   assert.equal(google.status,303);
-  const dates=new URL(google.location).searchParams.get('dates').split('/');
-  assert.equal(dates[0],dates[1]);
+  const googleParams=new URL(google.location).searchParams;
+  const dates=googleParams.get('dates').split('/');
+  const compactToMs=value=>Date.parse(value.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,'$1-$2-$3T$4:$5:$6Z'));
+  assert.equal(compactToMs(dates[1])-compactToMs(dates[0]),3600000);
+  assert.match(googleParams.get('details'),/End time not specified\. The displayed calendar duration is a placeholder\./);
   const feed=(await call('/tmc-events.ics')).body;
   const entry=feed.split('BEGIN:VEVENT').find(value=>value.includes('SUMMARY:'+title));
   assert.ok(entry);
