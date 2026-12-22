@@ -64,7 +64,7 @@ function action(status,work){
 }
 
 const chosen=new Set();
-let audienceGeneration=0;
+let audienceGeneration=0, composerGeneration=0, composerBusy=false, queuePending=false;
 let current=null, deliveryEnabled=false, audienceAfter=null, audienceResult=null, subscriberOffset=0, testRequest=null;
 let article=null;
 let draftBaseline='';
@@ -174,8 +174,35 @@ function showComposer(show){
  $('subscribers').hidden=show;
  (show?$('compose-title'):$('new')).focus({preventScroll:true});
 }
+function updateComposerActions(){
+ for(const control of [$('campaign-back'),$('compose').querySelector('button[type="submit"]'),$('preview')])control.disabled=composerBusy;
+ for(const id of ['test-email','confirm-open'])$(id).disabled=composerBusy||!deliveryEnabled;
+}
+function campaignAction(work){
+ return async event=>{
+  event?.preventDefault();
+  if(composerBusy)return;
+  const generation=composerGeneration,version=sessionVersion;
+  const active=()=>generation===composerGeneration&&version===sessionVersion;
+  composerBusy=true;
+  updateComposerActions();
+  const feedback=$('compose-status');
+  feedback.textContent='Loading…';
+  try{await work(active);}
+  catch(error){if(active())feedback.textContent=error.message;}
+  finally{if(active()){
+   composerBusy=false;
+   updateComposerActions();
+   if(feedback.textContent==='Loading…')feedback.textContent='';
+  }}
+ };
+}
 function edit(item=null){
- audienceGeneration++;
+ composerGeneration++;
+ composerBusy=false;
+ queuePending=false;
+ $('campaign-dialog').querySelector('form[method="dialog"] button').disabled=false;
+ updateComposerActions();
  current=item?.id?item:null;
  article=item?.article??null;
  $('campaign-article').hidden=!article;
@@ -197,23 +224,26 @@ function edit(item=null){
  $('compose-status').textContent='';
  draftBaseline=draftState();
 }
-async function save(){
+async function save(active){
  const item={...composition(),audience:audience(),revision:current?.revision,article};
+ const snapshot=draftState();
  const result=await request('campaigns'+(current?'/'+current.id:''),item);
  const saved={...item,...result,status:'draft'};
+ if(!active())return saved;
  current=saved;
  $('compose-title').textContent='Edit campaign';
  $('compose-status').textContent='Campaign saved.';
- draftBaseline=draftState();
+ draftBaseline=snapshot;
  await campaigns();
  return saved;
 }
 async function campaigns(){
+ const version=sessionVersion;
  const data=await request('campaigns');
+ if(version!==sessionVersion)return;
  deliveryEnabled=data.enabled;
  $('campaign-status').textContent=data.enabled?'':'Delivery is unavailable. You can still prepare and preview campaigns.';
- $('test-email').disabled=!deliveryEnabled;
- $('confirm-open').disabled=!deliveryEnabled;
+ updateComposerActions();
  const list=$('campaign-list');
  list.replaceChildren();
  list.closest('.website-table-wrap').hidden=!data.rows.length;
@@ -222,7 +252,9 @@ async function campaigns(){
   const actions=make('div');
   actions.className='hub-tools';
   actions.append(button(item.status==='draft'?'Edit':'Preview',action('campaign-status',async()=>{
+   const generation=composerGeneration,version=sessionVersion;
    const saved=await request('campaigns/'+item.id);
+   if(generation!==composerGeneration||version!==sessionVersion)return;
    if(saved.status==='draft'){edit(saved);showComposer(true);}
    else await preview(saved);
   })));
@@ -248,33 +280,42 @@ function clearRecipientResults(){
  audienceResult=null;
  $('audience-list').replaceChildren();
  $('audience-more').hidden=true;
+ $('audience-load').disabled=false;
+ $('audience-more').disabled=false;
  updateRecipientCount();
 }
 async function recipients(append){
+ if($('audience-load').disabled||(append&&!audienceAfter))return;
  const generation=++audienceGeneration;
  const options=audience(true),filters=JSON.stringify(options);
- const result=await request('campaigns/audience',{audience:options,after:append?audienceAfter:null});
- if(generation!==audienceGeneration||filters!==JSON.stringify(audience(true)))return;
- const list=$('audience-list');
- if(!append)list.replaceChildren();
- audienceResult=result;
- for(const email of result.emails){
-  const label=make('label');
-  label.className='hub-check';
-  const input=make('input');
-  input.type='checkbox';
-  input.checked=chosen.has(email);
-  input.addEventListener('change',()=>{
-   $('selection').value='selected';
-   if(input.checked)chosen.add(email);else chosen.delete(email);
-   updateRecipientCount();
-  });
-  label.append(input,make('span',email));
-  list.append(label);
- }
- audienceAfter=result.next;
- $('audience-more').hidden=!audienceAfter;
- updateRecipientCount();
+ const active=()=>generation===audienceGeneration&&filters===JSON.stringify(audience(true));
+ $('audience-load').disabled=$('audience-more').disabled=true;
+ $('audience-count').textContent='Checking…';
+ try{
+  const result=await request('campaigns/audience',{audience:options,after:append?audienceAfter:null});
+  if(!active())return;
+  const list=$('audience-list');
+  if(!append)list.replaceChildren();
+  audienceResult=result;
+  for(const email of result.emails){
+   const label=make('label');
+   label.className='hub-check';
+   const input=make('input');
+   input.type='checkbox';
+   input.checked=chosen.has(email);
+   input.addEventListener('change',()=>{
+    $('selection').value='selected';
+    if(input.checked)chosen.add(email);else chosen.delete(email);
+    updateRecipientCount();
+   });
+   label.append(input,make('span',email));
+   list.append(label);
+  }
+  audienceAfter=result.next;
+  $('audience-more').hidden=!audienceAfter;
+  updateRecipientCount();
+ }catch(error){if(active())$('audience-count').textContent=error.message;}
+ finally{if(active())$('audience-load').disabled=$('audience-more').disabled=false;}
 }
 function dialog(title,content){
  $('dialog-title').textContent=title;
@@ -304,10 +345,14 @@ function scheduledAt(){
 function updateDeliveryLabel(){
  $('confirm-open').textContent=$('schedule').value?'Review & schedule':'Review & send';
 }
-async function confirmation(){
- const scheduled=scheduledAt();
- const {id,revision,subject,article}=await save();
+async function confirmation(active){
+ const scheduled=scheduledAt(),snapshot=draftState();
+ const {id,revision,subject,article}=await save(active);
+ if(!active())return;
+ if(draftState()!==snapshot)throw Error('The campaign changed. Review it again before sending.');
  const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
+ if(!active())return;
+ if(draftState()!==snapshot)throw Error('The campaign changed. Review it again before sending.');
  if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' recipients.');
  const details=make('div');
  details.className='hub-form';
@@ -323,12 +368,22 @@ async function confirmation(){
  status.setAttribute('role','status');
  const submit=button('Confirm campaign',action('confirm-status',async()=>{
   if(count.value!==String(info.count))throw Error('Enter the displayed recipient count.');
-  await request('campaigns/'+id+'/queue',{...info,confirm:info.count,scheduledAt:scheduled});
-  $('campaign-dialog').close();
-  edit();
-  showComposer(false);
-  await campaigns();
-  $('campaign-status').textContent='Campaign queued.';
+  if(!active()||draftState()!==snapshot)throw Error('The campaign changed. Close this review and try again.');
+  const close=$('campaign-dialog').querySelector('form[method="dialog"] button');
+  queuePending=true;
+  close.disabled=submit.disabled=true;
+  try{
+   await request('campaigns/'+id+'/queue',{...info,confirm:info.count,scheduledAt:scheduled});
+   if(!active())return;
+   $('campaign-dialog').close();
+   edit();
+   showComposer(false);
+   await campaigns();
+   $('campaign-status').textContent='Campaign queued.';
+  }finally{if(active()){
+   queuePending=false;
+   close.disabled=submit.disabled=false;
+  }}
  }));
  submit.className='primary';
  details.append(label,submit,status);
@@ -573,7 +628,9 @@ function resetRedirect(){
 }
 
 async function prepareArticle(id){
+ const generation=composerGeneration,version=sessionVersion;
  const data=await editor('article-campaign?path='+encodeURIComponent(id));
+ if(generation!==composerGeneration||version!==sessionVersion)return;
  const blocks=[];
  if(data.summary)blocks.push({type:'text',text:data.summary});
  if(data.cover)blocks.push({type:'image',text:data.title.slice(0,200),url:'https://www.themoralcoalition.org'+data.cover});
@@ -765,27 +822,33 @@ $('campaign-back').onclick=()=>{
  edit();
  showComposer(false);
 };
-$('compose').onsubmit=action('compose-status',()=>save());
-$('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
-$('test-email').onclick=action('compose-status',async()=>{
+$('compose').onsubmit=campaignAction(save);
+$('preview').onclick=campaignAction(async active=>{
+ const result=await request('campaigns/preview',{...composition(),audience:audience(true)});
+ if(active())showPreview(result);
+});
+$('test-email').onclick=campaignAction(async active=>{
  const item={...composition(),audience:audience(true)};
  const fingerprint=JSON.stringify(item);
  if(testRequest?.fingerprint!==fingerprint)testRequest={fingerprint,key:crypto.randomUUID()};
  await request('campaigns/test',{...item,key:testRequest.key});
+ if(!active())return;
  testRequest=null;
  $('compose-status').textContent='Test email accepted.';
 });
-$('include-non-subscribers').onchange=()=>{
+function changeEligibility(){
  chosen.clear();
  clearRecipientResults();
-};
-for(const name of ['member','participation'])$(name).addEventListener('change',clearRecipientResults);
-for(const name of ['role','audience-query'])$(name).addEventListener('input',clearRecipientResults);
+}
+$('include-non-subscribers').onchange=changeEligibility;
+for(const name of ['member','participation'])$(name).addEventListener('change',changeEligibility);
+$('role').addEventListener('input',changeEligibility);
+$('audience-query').addEventListener('input',clearRecipientResults);
 $('selection').onchange=updateRecipientCount;
 $('schedule').addEventListener('input',updateDeliveryLabel);
-$('audience-load').onclick=action('audience-count',()=>recipients(false));
-$('audience-more').onclick=action('audience-count',()=>recipients(true));
-$('confirm-open').onclick=action('compose-status',confirmation);
+$('audience-load').onclick=()=>recipients(false);
+$('audience-more').onclick=()=>recipients(true);
+$('confirm-open').onclick=campaignAction(confirmation);
 $('subscriber-filters').onsubmit=action('subscriber-status',()=>{subscriberOffset=0;return subscribers();});
 function moveSubscriberPage(increment){
  return action('subscriber-status',async()=>{
@@ -897,6 +960,7 @@ for(const tab of tabs)tab.addEventListener('click',event=>{
 window.addEventListener('beforeunload',event=>{
  if(!$('compose').hidden&&draftState()!==draftBaseline){event.preventDefault();event.returnValue=true;}
 });
+$('campaign-dialog').addEventListener('cancel',event=>{if(queuePending)event.preventDefault();});
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
  clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
