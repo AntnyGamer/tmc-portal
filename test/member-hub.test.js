@@ -535,14 +535,15 @@ test('member hub supports authenticated member and organizer workflows',async t 
   }
  });
 
- await t.test('events can omit, add and clear an end time, including calendar publication',async()=>{
+ await t.test('events can omit, add and clear an end time and meeting link, including calendar publication',async()=>{
   const {ends,published,...base}=event;
   const title='Event without an end';
-  const body={...base,title,capacity:null};
+  const body={...base,title,mode:'remote',location:'',meeting_url:'',capacity:null};
   const made=await hub('events','events','POST',body);
   assert.equal(made.status,201,JSON.stringify(made.body));
   const id=made.body.item.id,path='events/'+id,cal='calendar/event/'+id;
   assert.equal((await hub(path,'member')).body.item.ends_at,null);
+  assert.equal((await hub(path,'member')).body.item.meeting_url,'');
   assert.ok((await hub('events','member')).body.items.some(item=>item.id===id));
   assert.ok((await hub('dashboard','member')).body.events.some(item=>item.id===id));
   const ics=(await hub(cal,'member')).body;
@@ -557,10 +558,13 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(entry);
   assert.doesNotMatch(entry,/DTEND:/);
   assert.equal((await hub(path,'events','PATCH',{...body,ends:body.starts,revision:1})).status,400);
-  assert.equal((await hub(path,'events','PATCH',{...body,ends:tomorrowEnd,revision:1})).status,200);
+  assert.equal((await hub(path,'events','PATCH',{...body,meeting_url:'javascript:alert(1)',revision:1})).status,400);
+  assert.equal((await hub(path,'events','PATCH',{...body,ends:tomorrowEnd,meeting_url:event.meeting_url,revision:1})).status,200);
+  assert.equal((await hub(path,'member')).body.item.meeting_url,event.meeting_url);
   assert.match((await hub(cal,'member')).body,/DTEND:/);
   assert.equal((await hub(path,'events','PATCH',{...body,ends:'',revision:2})).status,200);
   assert.equal((await hub(path,'member')).body.item.ends_at,null);
+  assert.equal((await hub(path,'member')).body.item.meeting_url,'');
   assert.equal((await hub(path,'events','PATCH',{...body,ends:null,published:false,revision:3})).status,200);
   const withdrawal=(await call('/tmc-events.ics')).body.split('BEGIN:VEVENT').find(value=>value.includes('UID:tmc-event-'+id+'@'));
   assert.ok(withdrawal);

@@ -774,7 +774,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .website-table-wrap :is(th,td){padding:9px 10px;vertical-align:top;overflow-wrap:anywhere}
 .website-table-wrap th{white-space:nowrap;overflow-wrap:normal;background:var(--portal-bg);color:var(--portal-muted);font-size:12px;text-align:start}
 .website-table-wrap td{border-top:1px solid var(--portal-line);font-size:13px}
-.website-table-wrap td .hub-tools,.website-campaign-block .hub-tools{margin:0}
+.website-table-wrap td .hub-tools{margin:0}
 #websiteManagementPanel .website-table-wrap .website-actions{margin:0;gap:6px}
 #websiteManagementPanel .website-table-wrap table{table-layout:auto}
 #websiteManagementPanel .website-table-wrap td{overflow-wrap:break-word}
@@ -821,18 +821,58 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .website-analytics-breakdown meter::-moz-meter-bar{background:var(--hub-accent);border-radius:6px}
 .website-analytics-outcomes .website-table-wrap{background:var(--portal-surface);margin-bottom:0}
 #websiteManagementPanel .website-analytics-outcomes h4{margin-top:0}
-.website-campaign-block{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,3fr);gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--portal-line)}
-.website-campaign-block:last-child{padding-bottom:0}
-.website-campaign-block :is(label:nth-child(3),.hub-tools){grid-column:1/-1}
-.website-campaign-block textarea{min-height:75px;resize:vertical}
-#compose>button{justify-self:start}
-#audience-list{max-height:15rem;overflow:auto}
-#audience-list label{min-height:44px;align-items:center;overflow-wrap:anywhere}
+#app #websiteManagementPanel #compose{width:100%;max-width:none;container:campaign-composer / inline-size;gap:16px}
+.campaign-composer-heading{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;min-width:0}
+#websiteManagementPanel .campaign-composer-heading h4{font-size:19px;margin:0;line-height:1.3}
+.campaign-composer-heading #campaign-back{display:inline-flex;align-items:center;gap:5px;padding:6px 8px 6px 0;color:var(--portal-accent);white-space:nowrap}
+.campaign-article-note{margin:0;padding:10px 12px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-bg);overflow-wrap:anywhere}
+.campaign-workspace{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:16px;min-width:0}
+@container campaign-composer (min-width:800px){
+ .campaign-workspace{grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr)}
+}
+.campaign-message{display:grid;gap:14px;min-width:0;padding:16px;border:1px solid var(--portal-line);border-radius:12px}
+#websiteManagementPanel .campaign-message h4{margin:0;font-size:15px}
+.campaign-message>label{font-weight:600}
+.campaign-message>label input{font-weight:400}
+#blocks{display:grid;gap:12px;min-width:0}
+.website-campaign-block{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-bg)}
+.campaign-block-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;min-width:0}
+#websiteManagementPanel .campaign-block-toolbar select{flex:0 1 200px;width:auto;min-width:min(100%,140px);max-width:100%}
+.campaign-block-actions{display:flex;align-items:center;gap:5px;margin-left:auto}
+#websiteManagementPanel .campaign-block-control{width:44px;min-width:44px;padding:0;display:grid;place-items:center}
+.website-campaign-block textarea{display:block;min-height:64px;resize:vertical}
+.website-campaign-block:is([data-type=text],[data-type=bold],[data-type=italic]) textarea{min-height:144px}
+.campaign-add-block{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:100%}
+.campaign-settings{display:grid;align-content:start;gap:12px;min-width:0}
+#websiteManagementPanel .campaign-settings-card{display:grid;gap:12px;margin:0;padding:12px 14px 14px;min-width:0}
+#websiteManagementPanel .campaign-settings-card>.hub-check{margin:0}
+.campaign-settings-card p{margin:0;font-size:13px;overflow-wrap:anywhere}
+.campaign-recipient-search,.campaign-filter-fields{display:grid;gap:9px;min-width:0}
+#websiteManagementPanel .campaign-filters{margin:0}
+.campaign-filter-fields{padding-top:8px}
+.campaign-recipient-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.campaign-recipient-actions #audience-count{flex:1 1 100px}
+#audience-list:empty{display:none}
+#audience-list:not(:empty){max-height:16rem;overflow:auto;border:1px solid var(--portal-line);border-radius:8px}
+#audience-list label{min-height:44px;align-items:center;padding:8px 10px;overflow-wrap:anywhere}
+#audience-list label+label{border-top:1px solid var(--portal-line)}
+#audience-list label:has(input:checked){background:var(--portal-soft)}
+.campaign-settings-card #audience-more{justify-self:start}
+.campaign-composer-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:1px solid var(--portal-line)}
+.campaign-composer-footer #compose-status{margin:0;flex:1 1 180px;overflow-wrap:anywhere}
+.campaign-submit-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;max-width:100%}
+.campaign-submit-actions button{min-width:0;white-space:normal}
+@media(max-width:640px){
+ .campaign-message{padding:12px}
+ .website-campaign-block{padding:10px}
+ .campaign-submit-actions{width:100%;justify-content:stretch}
+ .campaign-submit-actions button{flex:1 1 130px}
+}
 #websiteManagementPanel .hub-tool-card{text-decoration:none}
 .website-campaign-dialog{width:min(92vw,670px)}
 .website-email-preview{display:block;width:100%;height:min(62vh,560px);border:1px solid var(--portal-line);border-radius:8px;background:#fff}
 @media(max-width:640px){
- .hub-attendee-list .hub-roster-row,.website-campaign-block{grid-template-columns:minmax(0,1fr);gap:8px}
+ .hub-attendee-list .hub-roster-row{grid-template-columns:minmax(0,1fr);gap:8px}
  .hub-attendee-list .hub-roster-meta{justify-content:flex-start}
  .website-table-wrap table{min-width:420px}
  .website-table-wrap .website-record-table{min-width:0;display:block}

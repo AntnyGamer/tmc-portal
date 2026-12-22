@@ -64,16 +64,35 @@ function action(status,work){
 }
 
 const chosen=new Set();
-let audienceGeneration=0;
-let current=null, deliveryEnabled=false, audienceAfter=null, subscriberOffset=0, testRequest=null;
+let audienceGeneration=0, composerGeneration=0, composerBusy=false, queuePending=false;
+let current=null, deliveryEnabled=false, audienceAfter=null, audienceResult=null, subscriberOffset=0, testRequest=null;
 let article=null;
 let draftBaseline='';
 const blockTypes={text:'Paragraph',heading:'Heading',bold:'Bold paragraph',italic:'Italic paragraph',link:'Link',button:'Button',image:'Image'};
-function addBlock(initial={type:'text',text:'',url:''}){
+function updateBlockControls(){
+ const blocks=[...$('blocks').children];
+ $('block-add').disabled=blocks.length>=20;
+ for(const [i,block] of blocks.entries()){
+  block.querySelector('[data-block-action="up"]').disabled=i===0;
+  block.querySelector('[data-block-action="down"]').disabled=i===blocks.length-1;
+  block.querySelector('[data-block-action="remove"]').disabled=blocks.length===1;
+ }
+}
+function blockAction(name,label,path,handler){
+ const control=button('',handler);
+ control.className='small-btn icon-control campaign-block-control';
+ control.dataset.blockAction=name;
+ control.setAttribute('aria-label',label);
+ control.title=label;
+ control.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>';
+ return control;
+}
+function addBlock(initial={type:'text',text:'',url:''},focus=false){
  if($('blocks').children.length>=20)return;
  const wrapper=make('div');
  wrapper.className='website-campaign-block';
  const kind=make('select');
+ kind.setAttribute('aria-label','Block format');
  for(const [type,label] of Object.entries(blockTypes))kind.add(new Option(label,type));
  kind.value=initial.type;
  const content=make('textarea');
@@ -83,34 +102,52 @@ function addBlock(initial={type:'text',text:'',url:''}){
  url.type='url';
  url.maxLength=1000;
  url.value=initial.url||'';
- const labeled=(title,control)=>{
-  const label=make('label',title+' ');
-  label.append(control);
-  return label;
- };
- const urlLabel=labeled('HTTPS address',url);
- const contentLabel=labeled('Content',content);
+ const urlLabel=make('label','HTTPS address ');
+ urlLabel.append(url);
+ const contentLabel=make('label');
+ contentLabel.append(content);
  const adjust=()=>{
+  wrapper.dataset.type=kind.value;
   url.required=['image','link','button'].includes(kind.value);
-  urlLabel.hidden=!url.required;
+  urlLabel.hidden=url.disabled=!url.required;
+  const paragraph=['text','bold','italic'].includes(kind.value);
+  content.rows=paragraph?6:2;
   content.maxLength=kind.value==='text'?2400:200;
-  contentLabel.firstChild.textContent=kind.value==='image'?'Image description ':kind.value==='text'?'Paragraph ':'Text ';
+  const label=({image:'Image description',link:'Link text',button:'Button text',heading:'Heading'})[kind.value]||'Paragraph';
+  content.setAttribute('aria-label',label);
+  content.placeholder=paragraph?'Write your message…':label;
+  urlLabel.firstChild.textContent=(kind.value==='image'?'Image URL':'HTTPS address')+' ';
  };
  kind.addEventListener('change',adjust);
  adjust();
+ const toolbar=make('div');
+ toolbar.className='campaign-block-toolbar';
  const actions=make('div');
- actions.className='hub-tools';
- actions.append(button('Move up',()=>{
-  if(!wrapper.previousElementSibling)return;
-  wrapper.before(wrapper.previousElementSibling);
-  actions.firstElementChild.focus();
- }),button('Remove',()=>{
-  const next=wrapper.nextElementSibling||wrapper.previousElementSibling;
-  wrapper.remove();
-  (next?.querySelector('select')||$('block-add')).focus();
- }));
- wrapper.append(labeled('Format',kind),contentLabel,urlLabel,actions);
+ actions.className='campaign-block-actions';
+ const move=(direction)=>{
+  const sibling=direction==='up'?wrapper.previousElementSibling:wrapper.nextElementSibling;
+  if(!sibling)return;
+  if(direction==='up')sibling.before(wrapper);else sibling.after(wrapper);
+  updateBlockControls();
+  const control=wrapper.querySelector('[data-block-action="'+direction+'"]');
+  (control.disabled?kind:control).focus();
+ };
+ actions.append(
+  blockAction('up','Move block up','m18 15-6-6-6 6',()=>move('up')),
+  blockAction('down','Move block down','m6 9 6 6 6-6',()=>move('down')),
+  blockAction('remove','Remove block','M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3',()=>{
+   if($('blocks').children.length===1)return;
+   const next=wrapper.nextElementSibling||wrapper.previousElementSibling;
+   wrapper.remove();
+   updateBlockControls();
+   (next?.querySelector('select')||$('block-add')).focus();
+  })
+ );
+ toolbar.append(kind,actions);
+ wrapper.append(toolbar,contentLabel,urlLabel);
  $('blocks').append(wrapper);
+ updateBlockControls();
+ if(focus)content.focus();
 }
 function audience(display=false){
  const selected=!display&&$('selection').value==='selected';
@@ -134,10 +171,38 @@ const draftState=()=>JSON.stringify([draftContent(),$('include-non-subscribers')
 function showComposer(show){
  $('compose').hidden=!show;
  $('campaign-directory').hidden=show;
+ $('subscribers').hidden=show;
  (show?$('compose-title'):$('new')).focus({preventScroll:true});
 }
+function updateComposerActions(){
+ for(const control of [$('campaign-back'),$('compose').querySelector('button[type="submit"]'),$('preview')])control.disabled=composerBusy;
+ for(const id of ['test-email','confirm-open'])$(id).disabled=composerBusy||!deliveryEnabled;
+}
+function campaignAction(work){
+ return async event=>{
+  event?.preventDefault();
+  if(composerBusy)return;
+  const generation=composerGeneration,version=sessionVersion;
+  const active=()=>generation===composerGeneration&&version===sessionVersion;
+  composerBusy=true;
+  updateComposerActions();
+  const feedback=$('compose-status');
+  feedback.textContent='Loading…';
+  try{await work(active);}
+  catch(error){if(active())feedback.textContent=error.message;}
+  finally{if(active()){
+   composerBusy=false;
+   updateComposerActions();
+   if(feedback.textContent==='Loading…')feedback.textContent='';
+  }}
+ };
+}
 function edit(item=null){
- audienceGeneration++;
+ composerGeneration++;
+ composerBusy=false;
+ queuePending=false;
+ $('campaign-dialog').querySelector('form[method="dialog"] button').disabled=false;
+ updateComposerActions();
  current=item?.id?item:null;
  article=item?.article??null;
  $('campaign-article').hidden=!article;
@@ -145,37 +210,40 @@ function edit(item=null){
  $('compose-title').textContent=current?'Edit campaign':'New campaign';
  $('subject').value=item?.subject||'';
  $('blocks').replaceChildren();
- for(const block of item?.blocks||[{type:'text',text:''}])addBlock(block);
+ for(const block of item?.blocks?.length?item.blocks:[{type:'text',text:''}])addBlock(block);
  for(const name of ['member','role','participation'])$(name).value=item?.audience?.[name]||'';
  $('include-non-subscribers').checked=item?.audience?.includeNonSubscribers===true;
  $('audience-query').value=item?.audience?.query||'';
  $('selection').value=item?.audience?.selected?.length?'selected':'all';
  chosen.clear();
  for(const email of item?.audience?.selected||[])chosen.add(email);
- $('audience-list').replaceChildren();
- $('audience-count').textContent='';
- $('audience-more').hidden=true;
+ $('campaign-filters').open=['member','role','participation'].some(name=>$(name).value);
+ clearRecipientResults();
  $('schedule').value='';
+ updateDeliveryLabel();
  $('compose-status').textContent='';
  draftBaseline=draftState();
 }
-async function save(){
+async function save(active){
  const item={...composition(),audience:audience(),revision:current?.revision,article};
+ const snapshot=draftState();
  const result=await request('campaigns'+(current?'/'+current.id:''),item);
  const saved={...item,...result,status:'draft'};
+ if(!active())return saved;
  current=saved;
  $('compose-title').textContent='Edit campaign';
  $('compose-status').textContent='Campaign saved.';
- draftBaseline=draftState();
+ draftBaseline=snapshot;
  await campaigns();
  return saved;
 }
 async function campaigns(){
+ const version=sessionVersion;
  const data=await request('campaigns');
+ if(version!==sessionVersion)return;
  deliveryEnabled=data.enabled;
  $('campaign-status').textContent=data.enabled?'':'Delivery is unavailable. You can still prepare and preview campaigns.';
- $('test-email').disabled=!deliveryEnabled;
- $('confirm-open').disabled=!deliveryEnabled;
+ updateComposerActions();
  const list=$('campaign-list');
  list.replaceChildren();
  list.closest('.website-table-wrap').hidden=!data.rows.length;
@@ -184,7 +252,9 @@ async function campaigns(){
   const actions=make('div');
   actions.className='hub-tools';
   actions.append(button(item.status==='draft'?'Edit':'Preview',action('campaign-status',async()=>{
+   const generation=composerGeneration,version=sessionVersion;
    const saved=await request('campaigns/'+item.id);
+   if(generation!==composerGeneration||version!==sessionVersion)return;
    if(saved.status==='draft'){edit(saved);showComposer(true);}
    else await preview(saved);
   })));
@@ -198,32 +268,54 @@ async function campaigns(){
   row(list,[item.subject,pill(item.status),date(item.scheduled_at),details,actions]);
  }
 }
+function updateRecipientCount(){
+ const parts=[];
+ if(audienceResult)parts.push(audienceResult.overLimit?'Over 1,000 matching recipients':audienceResult.count+' matching recipients');
+ if($('selection').value==='selected')parts.push(chosen.size+' selected');
+ $('audience-count').textContent=parts.join(' · ');
+}
+function clearRecipientResults(){
+ audienceGeneration++;
+ audienceAfter=null;
+ audienceResult=null;
+ $('audience-list').replaceChildren();
+ $('audience-more').hidden=true;
+ $('audience-load').disabled=false;
+ $('audience-more').disabled=false;
+ updateRecipientCount();
+}
 async function recipients(append){
+ if($('audience-load').disabled||(append&&!audienceAfter))return;
  const generation=++audienceGeneration;
  const options=audience(true),filters=JSON.stringify(options);
- const result=await request('campaigns/audience',{audience:options,after:append?audienceAfter:null});
- if(generation!==audienceGeneration||filters!==JSON.stringify(audience(true)))return;
- const list=$('audience-list');
- if(!append)list.replaceChildren();
- const update=()=>$('audience-count').textContent=(result.overLimit?'Over 1,000 matching recipients':result.count+' matching recipients')+
-  ($('selection').value==='selected'?' · '+chosen.size+' selected':'');
- for(const email of result.emails){
-  const label=make('label');
-  label.className='hub-check';
-  const input=make('input');
-  input.type='checkbox';
-  input.checked=chosen.has(email);
-  input.addEventListener('change',()=>{
-   $('selection').value='selected';
-   if(input.checked)chosen.add(email);else chosen.delete(email);
-   update();
-  });
-  label.append(input,make('span',email));
-  list.append(label);
- }
- audienceAfter=result.next;
- $('audience-more').hidden=!audienceAfter;
- update();
+ const active=()=>generation===audienceGeneration&&filters===JSON.stringify(audience(true));
+ $('audience-load').disabled=$('audience-more').disabled=true;
+ $('audience-count').textContent='Checking…';
+ try{
+  const result=await request('campaigns/audience',{audience:options,after:append?audienceAfter:null});
+  if(!active())return;
+  const list=$('audience-list');
+  if(!append)list.replaceChildren();
+  audienceResult=result;
+  for(const email of result.emails){
+   const label=make('label');
+   label.className='hub-check';
+   const input=make('input');
+   input.type='checkbox';
+   input.checked=chosen.has(email);
+   input.addEventListener('change',()=>{
+    $('selection').value='selected';
+    if(input.checked)chosen.add(email);else chosen.delete(email);
+    updateRecipientCount();
+   });
+   label.append(input,make('span',email));
+   list.append(label);
+  }
+  audienceAfter=result.next;
+  $('audience-more').hidden=!audienceAfter;
+  updateRecipientCount();
+ }catch(error){if(active())$('audience-count').textContent=error.message;}
+ finally{if(active())$('audience-load').disabled=$('audience-more').disabled=false;}
 }
 function dialog(title,content){
  $('dialog-title').textContent=title;
@@ -250,10 +342,17 @@ function scheduledAt(){
  if(local!==value)throw Error('This local time does not exist after the daylight saving transition.');
  return when.toISOString();
 }
-async function confirmation(){
- const scheduled=scheduledAt();
- const {id,revision,subject,article}=await save();
+function updateDeliveryLabel(){
+ $('confirm-open').textContent=$('schedule').value?'Review & schedule':'Review & send';
+}
+async function confirmation(active){
+ const scheduled=scheduledAt(),snapshot=draftState();
+ const {id,revision,subject,article}=await save(active);
+ if(!active())return;
+ if(draftState()!==snapshot)throw Error('The campaign changed. Review it again before sending.');
  const info=await request('campaigns/'+id+'/confirmation?revision='+encodeURIComponent(revision));
+ if(!active())return;
+ if(draftState()!==snapshot)throw Error('The campaign changed. Review it again before sending.');
  if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' recipients.');
  const details=make('div');
  details.className='hub-form';
@@ -269,16 +368,26 @@ async function confirmation(){
  status.setAttribute('role','status');
  const submit=button('Confirm campaign',action('confirm-status',async()=>{
   if(count.value!==String(info.count))throw Error('Enter the displayed recipient count.');
-  await request('campaigns/'+id+'/queue',{...info,confirm:info.count,scheduledAt:scheduled});
-  $('campaign-dialog').close();
-  edit();
-  showComposer(false);
-  await campaigns();
-  $('campaign-status').textContent='Campaign queued.';
+  if(!active()||draftState()!==snapshot)throw Error('The campaign changed. Close this review and try again.');
+  const close=$('campaign-dialog').querySelector('form[method="dialog"] button');
+  queuePending=true;
+  close.disabled=submit.disabled=true;
+  try{
+   await request('campaigns/'+id+'/queue',{...info,confirm:info.count,scheduledAt:scheduled});
+   if(!active())return;
+   $('campaign-dialog').close();
+   edit();
+   showComposer(false);
+   await campaigns();
+   $('campaign-status').textContent='Campaign queued.';
+  }finally{if(active()){
+   queuePending=false;
+   close.disabled=submit.disabled=false;
+  }}
  }));
  submit.className='primary';
  details.append(label,submit,status);
- dialog('Confirm newsletter campaign',details);
+ dialog('Confirm email campaign',details);
 }
 
 async function subscribers(){
@@ -519,7 +628,9 @@ function resetRedirect(){
 }
 
 async function prepareArticle(id){
+ const generation=composerGeneration,version=sessionVersion;
  const data=await editor('article-campaign?path='+encodeURIComponent(id));
+ if(generation!==composerGeneration||version!==sessionVersion)return;
  const blocks=[];
  if(data.summary)blocks.push({type:'text',text:data.summary});
  if(data.cover)blocks.push({type:'image',text:data.title.slice(0,200),url:'https://www.themoralcoalition.org'+data.cover});
@@ -529,6 +640,7 @@ async function prepareArticle(id){
   const valid=new Date(data.scheduled);
   if(+valid>Date.now()+60_000)$('schedule').value=new Date(+valid-valid.getTimezoneOffset()*60_000).toISOString().slice(0,16);
  }
+ updateDeliveryLabel();
  draftBaseline=draftState();
  showComposer(true);
 }
@@ -703,34 +815,40 @@ async function loadAutomations(){
  $('automation-history').replaceChildren(history);
 }
 
-$('block-add').onclick=()=>addBlock();
+$('block-add').onclick=()=>addBlock(undefined,true);
 $('new').onclick=()=>{edit();showComposer(true);};
 $('campaign-back').onclick=()=>{
  if(draftState()!==draftBaseline&&!window.confirm('Discard your unsaved campaign changes?'))return;
  edit();
  showComposer(false);
 };
-$('compose').onsubmit=action('compose-status',()=>save());
-$('preview').onclick=action('compose-status',()=>preview({...composition(),audience:audience(true)}));
-$('test-email').onclick=action('compose-status',async()=>{
+$('compose').onsubmit=campaignAction(save);
+$('preview').onclick=campaignAction(async active=>{
+ const result=await request('campaigns/preview',{...composition(),audience:audience(true)});
+ if(active())showPreview(result);
+});
+$('test-email').onclick=campaignAction(async active=>{
  const item={...composition(),audience:audience(true)};
  const fingerprint=JSON.stringify(item);
  if(testRequest?.fingerprint!==fingerprint)testRequest={fingerprint,key:crypto.randomUUID()};
  await request('campaigns/test',{...item,key:testRequest.key});
+ if(!active())return;
  testRequest=null;
  $('compose-status').textContent='Test email accepted.';
 });
-$('include-non-subscribers').onchange=()=>{
- audienceGeneration++;
- audienceAfter=null;
+function changeEligibility(){
  chosen.clear();
- $('audience-list').replaceChildren();
- $('audience-count').textContent='';
- $('audience-more').hidden=true;
-};
-$('audience-load').onclick=action('compose-status',()=>recipients(false));
-$('audience-more').onclick=action('compose-status',()=>recipients(true));
-$('confirm-open').onclick=action('compose-status',confirmation);
+ clearRecipientResults();
+}
+$('include-non-subscribers').onchange=changeEligibility;
+for(const name of ['member','participation'])$(name).addEventListener('change',changeEligibility);
+$('role').addEventListener('input',changeEligibility);
+$('audience-query').addEventListener('input',clearRecipientResults);
+$('selection').onchange=updateRecipientCount;
+$('schedule').addEventListener('input',updateDeliveryLabel);
+$('audience-load').onclick=()=>recipients(false);
+$('audience-more').onclick=()=>recipients(true);
+$('confirm-open').onclick=campaignAction(confirmation);
 $('subscriber-filters').onsubmit=action('subscriber-status',()=>{subscriberOffset=0;return subscribers();});
 function moveSubscriberPage(increment){
  return action('subscriber-status',async()=>{
@@ -741,7 +859,7 @@ function moveSubscriberPage(increment){
 }
 $('subscriber-prev').onclick=moveSubscriberPage(-50);
 $('subscriber-next').onclick=moveSubscriberPage(50);
-$('time-zone').textContent='Schedule uses '+(schedulingZone||'your device time zone')+'. Review the exact time before sending.';
+$('time-zone').textContent='Leave blank to send now. Time zone: '+(schedulingZone||'your device time zone')+'.';
 const analyticsDate=days=>{
  const value=new Date();
  value.setDate(value.getDate()-days);
@@ -819,6 +937,7 @@ function open(hash='',focus=false){
  }
  for(const child of panel.querySelectorAll('[data-website-section]'))child.hidden=child.id!==section;
  if(subscriptionLink){
+  $('subscribers').hidden=false;
   $('subscribers').open=true;
   $('subscribers').querySelector('summary').focus();
  }else if(focus)$('website-'+section+'-title').focus();
@@ -841,6 +960,7 @@ for(const tab of tabs)tab.addEventListener('click',event=>{
 window.addEventListener('beforeunload',event=>{
  if(!$('compose').hidden&&draftState()!==draftBaseline){event.preventDefault();event.returnValue=true;}
 });
+$('campaign-dialog').addEventListener('cancel',event=>{if(queuePending)event.preventDefault();});
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
  clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
@@ -849,7 +969,7 @@ window.TMCWebsite={open,clear(){
  $('subscribers').open=false;
  $('campaign-dialog').close();
  edit();
- $('compose').hidden=true;$('campaign-directory').hidden=false;
+ $('compose').hidden=true;$('campaign-directory').hidden=false;$('subscribers').hidden=false;
  for(const id of ['campaign-list','subscriber-list','analytics-report','seo-report','scan-output','redirect-list','automation-rules','automation-history','dialog-content'])$(id).replaceChildren();
  for(const id of ['campaign','subscriber','redirect']){
   $(id+'-empty').hidden=true;

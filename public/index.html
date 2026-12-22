@@ -432,37 +432,53 @@
   <h3 id="website-campaigns-title" tabindex="-1">Email campaigns</h3>
   <p id="campaign-status" class="muted" role="status"></p>
   <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div><div class="website-table-wrap"><table class="website-record-table" role="table" aria-label="Email campaigns"><thead><tr><th>Subject</th><th>Status</th><th>Schedule</th><th>Delivery</th><th>Actions</th></tr></thead><tbody id="campaign-list"></tbody></table></div><p id="campaign-empty" class="portal-empty-state" hidden>No campaigns yet.</p></div>
-  <form id="compose" class="hub-form" hidden><button type="button" id="campaign-back" class="small-btn">Back to campaigns</button>
-   <h4 id="compose-title" tabindex="-1">New campaign</h4>
-   <p id="campaign-article" hidden></p>
-   <label>Subject <input id="subject" maxlength="150" required></label>
-   <div id="blocks"></div>
-   <button class="small-btn" type="button" id="block-add">Add content block</button>
-   <fieldset>
-    <legend>Recipients</legend>
-    <label class="hub-check"><input type="checkbox" id="include-non-subscribers"> Include contacts who are not newsletter subscribers</label>
-    <div class="hub-fields website-fields">
-     <label>Membership status <select id="member"><option value="">Any</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="no_account">No activated portal account</option></select></label>
-     <label>Role <input id="role" maxlength="100" placeholder="Exact portal role"></label>
-     <label>Participation <select id="participation"><option value="">Any</option><option value="in_person">In person</option><option value="remote">Remote</option></select></label>
-     <div style="display:grid;gap:7px;min-width:0;align-self:end"><label for="audience-query">Search recipients</label><span style="position:relative;display:block;min-width:0"><input type="search" id="audience-query" maxlength="254" placeholder=" " style="width:100%;box-sizing:border-box;padding-inline-end:40px"><button class="search-clear" style="min-height:0" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></span></div>
-     <label>Send to <select id="selection"><option value="all">All matching recipients</option><option value="selected">Individually selected recipients</option></select></label>
+  <form id="compose" class="hub-form" hidden>
+   <header class="campaign-composer-heading">
+    <button type="button" id="campaign-back" class="text-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg> Back to campaigns</button>
+    <h4 id="compose-title" tabindex="-1">New campaign</h4>
+   </header>
+   <p id="campaign-article" class="campaign-article-note" hidden></p>
+   <div class="campaign-workspace">
+    <section class="campaign-message" aria-labelledby="campaign-message-heading">
+     <h4 id="campaign-message-heading">Message</h4>
+     <label>Subject <input id="subject" maxlength="150" required></label>
+     <div id="blocks"></div>
+     <button class="small-btn campaign-add-block" type="button" id="block-add"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add block</button>
+    </section>
+    <div class="campaign-settings">
+     <fieldset class="campaign-settings-card">
+      <legend>Recipients</legend>
+      <label>Send to <select id="selection"><option value="all">All matching recipients</option><option value="selected">Individually selected recipients</option></select></label>
+      <label class="hub-check"><input type="checkbox" id="include-non-subscribers"> Include contacts who are not newsletter subscribers</label>
+      <details id="campaign-filters" class="hub-details campaign-filters">
+       <summary>Recipient filters</summary>
+       <div class="campaign-filter-fields">
+        <label>Membership status <select id="member"><option value="">Any</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="no_account">No activated portal account</option></select></label>
+        <label>Role <input id="role" maxlength="100" placeholder="Exact portal role"></label>
+        <label>Participation <select id="participation"><option value="">Any</option><option value="in_person">In person</option><option value="remote">Remote</option></select></label>
+       </div>
+      </details>
+      <div class="campaign-recipient-search"><label for="audience-query">Search recipients</label><span style="position:relative;display:block;min-width:0"><input type="search" id="audience-query" maxlength="254" placeholder=" " style="width:100%;box-sizing:border-box;padding-inline-end:40px"><button class="search-clear" style="min-height:0" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></span></div>
+      <div class="campaign-recipient-actions"><button class="small-btn" type="button" id="audience-load">Check recipients</button><p id="audience-count" class="muted" role="status"></p></div>
+      <div id="audience-list"></div>
+      <button class="small-btn" type="button" id="audience-more" hidden>More recipients</button>
+     </fieldset>
+     <fieldset class="campaign-settings-card">
+      <legend>Delivery</legend>
+      <label>Scheduled time (optional) <input type="datetime-local" id="schedule" aria-describedby="time-zone"></label>
+      <p id="time-zone" class="muted"></p>
+     </fieldset>
     </div>
-    <div class="hub-tools website-actions"><button class="small-btn" type="button" id="audience-load">Check recipients</button><button class="small-btn" type="button" id="audience-more" hidden>More recipients</button></div>
-    <p id="audience-count" class="muted" role="status"></p>
-    <div id="audience-list"></div>
-   </fieldset>
-   <div class="hub-tools website-actions">
-    <button class="primary" type="submit">Save campaign</button>
-    <button class="small-btn" type="button" id="preview">Preview</button><button class="small-btn" type="button" id="test-email">Send test to my verified email</button>
    </div>
-   <fieldset>
-    <legend>Delivery</legend>
-    <label>Scheduled time (leave blank to send now) <input type="datetime-local" id="schedule"></label>
-    <p id="time-zone"></p>
-    <button class="primary" type="button" id="confirm-open">Review and confirm sending</button>
-   </fieldset>
-   <p id="compose-status" class="muted" role="status"></p>
+   <footer class="campaign-composer-footer">
+    <p id="compose-status" class="muted" role="status"></p>
+    <div class="campaign-submit-actions">
+     <button class="small-btn" type="submit">Save draft</button>
+     <button class="small-btn" type="button" id="preview">Preview</button>
+     <button class="small-btn" type="button" id="test-email">Send myself a test</button>
+     <button class="primary" type="button" id="confirm-open">Review &amp; send</button>
+    </div>
+   </footer>
   </form>
  <details id="subscribers" class="hub-details website-subscribers">
   <summary>Newsletter subscriptions</summary>
