@@ -109,7 +109,7 @@ function addBlock(initial={type:'text',text:'',url:''},focus=false){
  const adjust=()=>{
   wrapper.dataset.type=kind.value;
   url.required=['image','link','button'].includes(kind.value);
-  urlLabel.hidden=!url.required;
+  urlLabel.hidden=url.disabled=!url.required;
   const paragraph=['text','bold','italic'].includes(kind.value);
   content.rows=paragraph?6:2;
   content.maxLength=kind.value==='text'?2400:200;
@@ -779,7 +779,8 @@ $('include-non-subscribers').onchange=()=>{
  chosen.clear();
  clearRecipientResults();
 };
-for(const name of ['member','role','participation','audience-query'])$(name).addEventListener('input',clearRecipientResults);
+for(const name of ['member','participation'])$(name).addEventListener('change',clearRecipientResults);
+for(const name of ['role','audience-query'])$(name).addEventListener('input',clearRecipientResults);
 $('selection').onchange=updateRecipientCount;
 $('schedule').addEventListener('input',updateDeliveryLabel);
 $('audience-load').onclick=action('audience-count',()=>recipients(false));
