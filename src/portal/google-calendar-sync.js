@@ -50,12 +50,13 @@ function eventId(calendarId,row){
 }
 
 const END_NOTE='End time not specified. The displayed calendar duration is a placeholder.';
+const PLACEHOLDER_DURATION_MS=3600000;
 function eventData(id,row){
  const unspecified=row.ends_at==null;
  // Google requires an end timestamp and rejected endTimeUnspecified=true on
  // the dedicated calendar. Use a labeled compatibility duration instead.
  return {id,summary:row.title,location:row.location||'',start:{dateTime:new Date(row.starts_at).toISOString()},
-  end:{dateTime:new Date(row.ends_at ?? (+new Date(row.starts_at)+3600000)).toISOString()},
+  end:{dateTime:new Date(row.ends_at ?? (+new Date(row.starts_at)+PLACEHOLDER_DURATION_MS)).toISOString()},
   ...(unspecified?{description:END_NOTE}:{endTimeUnspecified:false}),
   extendedProperties:{private:{tmcPortalPublication:id,...(unspecified?{tmcPortalEndUnspecified:'true'}:{})}}};
 }
@@ -302,4 +303,4 @@ function startGoogleCalendarSync(pool){
  return ()=>{stopped=true;clearInterval(timer);};
 }
 
-module.exports={schema,config,calendarClient,verifyCalendarAccess,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};
+module.exports={schema,config,calendarClient,verifyCalendarAccess,END_NOTE,PLACEHOLDER_DURATION_MS,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};

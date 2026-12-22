@@ -43,7 +43,7 @@ const makeToken=(key,kind,id,item)=>id+'.'+signature(key,kind,id,item).toString(
 const path='/event-registration';
 
 async function publicRecord(db,id,lock=false){
- const {rows:[event]}=await db.query('SELECT id::text,title,starts_at,time_zone,capacity,registration_deadline,registration_required '+
+ const {rows:[event]}=await db.query('SELECT id::text,title,starts_at,ends_at,mode,location,time_zone,capacity,registration_deadline,registration_required '+
   'FROM hub_activities WHERE id=$1 AND '+publicEvent+(lock?' FOR UPDATE':''),[id]);
  return event;
 }
@@ -97,7 +97,27 @@ function page(title,content,script='',description='Event registration and confir
 }
 const button=label=>'<button class="button" type="submit">'+label+'</button>';
 const selfForm=body=>'<form method="post">'+body+'</form>';
-const date=(value,zone)=>new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:zone}).format(new Date(value));
+function ordinalDay(day){
+ const n=Number(day);
+ if(!Number.isInteger(n))return day;
+ const mod100=n%100;
+ if(mod100>=11&&mod100<=13)return n+'th';
+ return n+({1:'st',2:'nd',3:'rd'}[n%10]||'th');
+}
+function formatEventDate(value,end,zone){
+ let formatter;
+ try{formatter=new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:zone||'America/New_York'});}
+ catch{formatter=new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:'America/New_York'});}
+ const startDate=new Date(value),endDate=end?new Date(end):null;
+ const parts=endDate&&endDate>startDate?formatter.formatRangeToParts(startDate,endDate):formatter.formatToParts(startDate);
+ return parts.map(part=>part.type==='day'?ordinalDay(part.value):part.value).join('');
+}
+function eventLocation(event){
+ const location=(event.location||'').trim();
+ if(event.mode==='remote')return location?'Online · '+location:'Online';
+ if(event.mode==='hybrid')return location?location+' & Online':'In-person & Online';
+ return location;
+}
 const managerPath=path+'/:id/manage';
 const managementApi='/api/hub/events/:id/registration';
 const rosterPageSize=50;
@@ -191,7 +211,9 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
   const event=await publicRecord(pool,getId(req));
   if(!event)return res.sendStatus(404);
   res.set('Content-Security-Policy',"default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self'; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
-  res.send(page(event.title,'<p>'+e(date(event.starts_at,event.time_zone))+'</p>'+
+  const location=eventLocation(event);
+  res.send(page(event.title,'<p>'+e(formatEventDate(event.starts_at,event.ends_at,event.time_zone))+'</p>'+
+   (location?'<p>'+e(location)+'</p>':'')+
    (event.registration_required?'<p>Registration is required to attend.</p>':'')+
    (registrationOpen(event)?'<p>Portal members can <a href="/events">RSVP in the portal</a>. Guests can confirm registration by email.</p>'+
     selfForm('<p><label>Your name <input maxlength="100" name="name" autocomplete="name" required></label></p>'+
@@ -266,7 +288,7 @@ async function eventRegistrationDelivery(db,key,env,send){
   ), claimed AS (
    UPDATE hub_event_guest g SET claim=$1,claim_until=NOW()+INTERVAL '45 seconds',attempts=attempts+1
    FROM next WHERE g.id=next.id RETURNING g.*
-  ) SELECT g.*,a.title,a.starts_at,a.time_zone,a.schedule_revision,a.location,a.meeting_url,
+  ) SELECT g.*,a.title,a.starts_at,a.ends_at,a.time_zone,a.schedule_revision,a.mode,a.location,a.meeting_url,
    (${builtins.enabled('confirmation')} AND g.confirmation_sent_at IS NULL AND g.confirmed_at>NOW()-INTERVAL '22 hours') AS needs_confirmation
    FROM claimed g JOIN hub_activities a ON a.id=g.item_id`,[claim]);
  if(!item)return;
@@ -276,7 +298,8 @@ async function eventRegistrationDelivery(db,key,env,send){
  const link=publicPortalOrigin()+path+'/'+item.item_id+'/'+kind+'#'+makeToken(key,kind,item.id,item.item_id);
  const event='https://www.themoralcoalition.org/events/'+item.item_id;
  const title='Confirm your event registration';
- const details=pending?[]:[['Event',item.title],['Starts',date(item.starts_at,item.time_zone)],...(item.location?[['Location',item.location]]:[])];
+ const location=eventLocation(item);
+ const details=pending?[]:[['Event',item.title],['Date & time',formatEventDate(item.starts_at,item.ends_at,item.time_zone)],...(location?[['Location',location]]:[])];
  try{
   const setting=pending?null:confirmed?'confirmation':'guest';
   const valid=await db.query(`SELECT config.content FROM hub_event_guest g JOIN hub_activities a ON a.id=g.item_id

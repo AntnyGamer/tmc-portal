@@ -29,7 +29,7 @@ const profiles=`CREATE TABLE people (
  );
  CREATE TABLE membership_applications(id UUID PRIMARY KEY,verified_at TIMESTAMPTZ,status TEXT,decided_at TIMESTAMPTZ,person_id BIGINT);
  CREATE TABLE hub_activities(id BIGINT PRIMARY KEY,kind TEXT,published BOOLEAN,audience TEXT,review_status TEXT, archived_at TIMESTAMPTZ,
-  starts_at TIMESTAMPTZ,time_zone TEXT,capacity INTEGER,title TEXT,schedule_revision INTEGER DEFAULT 1,location TEXT,meeting_url TEXT,updated_at TIMESTAMPTZ DEFAULT NOW(), registration_enabled BOOLEAN NOT NULL DEFAULT FALSE,registration_required BOOLEAN NOT NULL DEFAULT FALSE,registration_deadline TIMESTAMPTZ);
+  starts_at TIMESTAMPTZ,ends_at TIMESTAMPTZ,time_zone TEXT,capacity INTEGER,title TEXT,schedule_revision INTEGER DEFAULT 1,mode TEXT,location TEXT,meeting_url TEXT,updated_at TIMESTAMPTZ DEFAULT NOW(), registration_enabled BOOLEAN NOT NULL DEFAULT FALSE,registration_required BOOLEAN NOT NULL DEFAULT FALSE,registration_deadline TIMESTAMPTZ);
  CREATE TABLE hub_participation(item_id BIGINT,person_id BIGINT,response TEXT,attended_at TIMESTAMPTZ);
  CREATE TABLE hub_notices(id BIGSERIAL PRIMARY KEY,person_id BIGINT,kind TEXT,target_id TEXT,reason TEXT,UNIQUE(person_id,kind,target_id,reason));
  `;
