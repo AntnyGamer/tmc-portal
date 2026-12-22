@@ -397,7 +397,7 @@ test('GA4 reports compare equivalent periods and handle missing permissions with
  };
  const result=await buildReport(client,'123456',dates,mocked);
  assert.equal(result.available,true);
- assert.equal(requests.length,2);
+ assert.equal(requests.length,4);
  assert.deepEqual(result.reports.summary.rows,[]);
  assert.equal((await buildReport(client,'123456',dates,async()=>new Response(null,{status:403}))).available,false);
  const app=express();
@@ -405,6 +405,9 @@ test('GA4 reports compare equivalent periods and handle missing permissions with
  const server=app.listen(0,'127.0.0.1');
  await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
- const response=await fetch('http://127.0.0.1:'+server.address().port+path+'analytics?from=2026-11-28&through=2026-12-02',{headers:{'x-fixture-role':'admin'}});
+ const origin='http://127.0.0.1:'+server.address().port+path;
+ const response=await fetch(origin+'analytics?from=2026-11-28&through=2026-12-02',{headers:{'x-fixture-role':'admin'}});
  assert.equal((await response.json()).available,false);
+ const realtime=await fetch(origin+'analytics/realtime',{headers:{'x-fixture-role':'admin'}});
+ assert.equal((await realtime.json()).available,false);
 });

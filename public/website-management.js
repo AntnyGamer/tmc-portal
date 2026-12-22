@@ -409,10 +409,93 @@ async function subscribers(){
  }
 }
 
-const totals=['Active visitors','Sessions','Page views','Engagement rate','Average session'];
-const reports={pages:'Popular pages',sources:'Traffic sources',referrals:'Referrals',countries:'Countries',
- devices:'Devices',browsers:'Browsers',systems:'Operating systems',campaigns:'Traffic campaigns'};
-const conversions={membership_application_completed:'Membership application completions',newsletter_subscription_confirmed:'Newsletter confirmations'};
+const reportLabels={pages:'Top pages',landingPages:'Landing pages',channels:'Channels',sources:'Sources & medium',referrals:'Referrals',
+ campaigns:'Traffic campaigns',countries:'Countries',regions:'Regions',cities:'Cities',devices:'Devices',browsers:'Browsers',
+ systems:'Operating systems',daily:'Daily trend',newVsReturning:'New vs returning',conversions:'Website outcomes',
+ channelConversions:'Channel conversions',campaignConversions:'Campaign conversions',weekdays:'Activity by weekday'};
+const conversionLabels={membership_application_completed:'Membership applications',newsletter_subscription_confirmed:'Newsletter confirmations'};
+const WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const SVG_NS='http://www.w3.org/2000/svg';
+const svgEl=(tag,attrs={})=>{
+ const el=document.createElementNS(SVG_NS,tag);
+ for(const [key,value] of Object.entries(attrs))el.setAttribute(key,String(value));
+ return el;
+};
+const isNum=value=>typeof value==='number'&&Number.isFinite(value);
+const fmtInt=value=>isNum(value)?Math.round(value).toLocaleString():'—';
+const fmtPct=(value,digits=1)=>isNum(value)?new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:digits,minimumFractionDigits:0}).format(value):'—';
+const fmtRatio=(num,den)=>isNum(num)&&isNum(den)&&den>0?(num/den).toFixed(2):'—';
+function fmtDuration(seconds){
+ if(!isNum(seconds)||seconds<0)return '—';
+ const total=Math.round(seconds);
+ if(total<60)return total+' s';
+ const hrs=Math.floor(total/3600),mins=Math.floor((total%3600)/60),secs=total%60;
+ if(hrs)return hrs+'h '+mins+'m';
+ return mins+'m '+secs+'s';
+}
+const fmtDurationAvg=(duration,users)=>isNum(duration)&&isNum(users)&&users>0?duration/users:null;
+function deltaBadge(cur,prev,mode='pct'){
+ if(!isNum(cur)||!isNum(prev))return null;
+ if(mode==='pp'){
+  const diff=(cur-prev)*100;
+  const rounded=Math.round(diff*10)/10;
+  const sign=rounded>0?'+':'';
+  return {text:sign+rounded.toFixed(1)+' pp',cls:rounded>0?'is-up':rounded<0?'is-down':'is-flat'};
+ }
+ if(prev===0){
+  if(cur===0)return {text:'0%',cls:'is-flat'};
+  return {text:'New',cls:'is-up',title:'Previous period was 0'};
+ }
+ const pct=((cur-prev)/prev)*100;
+ const rounded=Math.round(pct*10)/10;
+ const sign=rounded>0?'+':'';
+ return {text:sign+rounded.toFixed(1)+'%',cls:rounded>0?'is-up':rounded<0?'is-down':'is-flat'};
+}
+const reportDate=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'});
+const shortDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
+const parseGaDate=raw=>/^\d{8}$/.test(raw)?raw.slice(0,4)+'-'+raw.slice(4,6)+'-'+raw.slice(6,8):raw;
+const localIso=value=>value.getFullYear()+'-'+String(value.getMonth()+1).padStart(2,'0')+'-'+String(value.getDate()).padStart(2,'0');
+function presetDates(preset){
+ const today=new Date();today.setHours(0,0,0,0);
+ const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);
+ const daysAgo=n=>{const d=new Date(today);d.setDate(d.getDate()-n);return d;};
+ if(preset==='yesterday')return [localIso(yesterday),localIso(yesterday)];
+ if(preset==='this-month'){
+  const start=new Date(today.getFullYear(),today.getMonth(),1);
+  return [localIso(start),localIso(today.getDate()===1?today:yesterday)];
+ }
+ if(preset==='last-month'){
+  const start=new Date(today.getFullYear(),today.getMonth()-1,1);
+  const end=new Date(today.getFullYear(),today.getMonth(),0);
+  return [localIso(start),localIso(end)];
+ }
+ if(preset==='ytd'){
+  const start=new Date(today.getFullYear(),0,1);
+  return [localIso(start),localIso(today.getMonth()===0&&today.getDate()===1?today:yesterday)];
+ }
+ const count=Number(preset);
+ if(Number.isInteger(count)&&count>=1&&count<=366)return [localIso(daysAgo(count)),localIso(yesterday)];
+ return null;
+}
+function csvField(value){
+ const text=String(value??'').replace(/^([\s\uFEFF]*[=+@-]|[\r\n\t])/u,"'$1");
+ return '"'+text.replaceAll('"','""')+'"';
+}
+function summarizeConversions(report,dimensionIndex=0){
+ const totals=new Map();
+ if(!report||report.thresholded)return totals;
+ for(const row of report.rows){
+  const key=row.dimensions[dimensionIndex];
+  const event=row.dimensions[dimensionIndex+1];
+  const count=row.metrics[0];
+  if(!key||!isNum(count))continue;
+  const entry=totals.get(key)||{total:0,events:[]};
+  entry.total+=count;
+  if(event&&count>0)entry.events.push(`${fmtInt(count)} ${conversionLabels[event]||event}`);
+  totals.set(key,entry);
+ }
+ return totals;
+}
 function reportTable(title,columns,values,thresholded){
  const section=make('article');
  section.append(make('h4',title));
@@ -432,88 +515,645 @@ function reportTable(title,columns,values,thresholded){
  section.append(scroll);
  return section;
 }
-const metric=(value,index)=>value===null||value===undefined?'—':index===3?
- new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1}).format(value):
- index===4?Math.round(value).toLocaleString()+' s':value.toLocaleString();
-const reportDate=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'});
-function analyticsCards(summary){
- const period=name=>summary.rows.find(item=>item.dimensions.includes(name))?.metrics;
- const current=period('current'),previous=period('previous');
- const cards=make('dl');
- cards.className='website-analytics-metrics';
- totals.forEach((label,i)=>{
-  const tile=make('div');
-  const comparison=make('span','Previous '+metric(previous?.[i],i));
-  comparison.className='muted';
-  tile.append(make('dt',label),make('dd',metric(current?.[i],i)),comparison);
-  cards.append(tile);
- });
- return cards;
+function appendDelta(container,delta){
+ if(!delta){container.append(make('span','—'));return;}
+ const badge=make('span',delta.text);
+ badge.className='analytics-delta '+delta.cls;
+ if(delta.title)badge.title=delta.title;
+ container.append(badge);
 }
-function analyticsBreakdown(title,report){
+function analyticsPanel(title,note=''){
  const section=make('section');
- section.className='website-analytics-breakdown';
- section.append(make('h5',title));
- if(report.thresholded)section.append(make('p','Google withheld some data for privacy.'));
- const entries=report.rows.filter(item=>Number.isFinite(item.metrics[0]));
- if(!entries.length){section.append(emptyState('No data for this period.'));return section;}
- const list=make('ol');
- const max=Math.max(1,...entries.map(item=>item.metrics[0]));
- for(const item of entries){
-  const element=make('li');
-  const label=make('span',item.dimensions[0]);
-  const value=make('strong',metric(item.metrics[0]));
-  const bar=make('meter');
-  bar.max=max;
-  bar.value=item.metrics[0];
-  bar.setAttribute('aria-hidden','true');
-  element.append(label,value,bar);
-  list.append(element);
+ section.className='analytics-panel';
+ const header=make('div');
+ header.className='analytics-panel-header';
+ header.append(make('h4',title));
+ section.append(header);
+ if(note){const p=make('p',note);p.className='analytics-note';section.append(p);}
+ return {section,header};
+}
+function miniBar(value,max){
+ const svg=svgEl('svg',{class:'analytics-bar-svg',viewBox:'0 0 100 5',preserveAspectRatio:'none','aria-hidden':'true'});
+ svg.append(svgEl('rect',{class:'analytics-bar-track',x:0,y:0,width:100,height:5,rx:2.5}));
+ if(isNum(value)&&value>0&&isNum(max)&&max>0){
+  const pct=Math.max(1,Math.min(100,(value/max)*100));
+  svg.append(svgEl('rect',{class:'analytics-bar-fill',x:0,y:0,width:pct.toFixed(2),height:5,rx:2.5}));
  }
- section.append(list);
+ return svg;
+}
+function createDataTable(columns){
+ const scroll=make('div');
+ scroll.className='analytics-table-scroll';
+ const table=make('table');
+ table.className='analytics-table';
+ const head=table.createTHead().insertRow();
+ for(const [name,num] of columns){const th=make('th',name);if(num)th.className='is-num';head.append(th);}
+ const body=table.createTBody();
+ scroll.append(table);
+ return {scroll,body};
+}
+function summaryMetricRows(summary){
+ const period=name=>summary.rows.find(item=>item.dimensions.includes(name))?.metrics||[];
+ const cur=period('current'),prev=period('previous');
+ return [
+  ['Active visitors',cur[0],prev[0],fmtInt,'pct',v=>isNum(v)?v:''],
+  ['New visitors',cur[6],prev[6],fmtInt,'pct',v=>isNum(v)?v:''],
+  ['Sessions',cur[1],prev[1],fmtInt,'pct',v=>isNum(v)?v:''],
+  ['Page views',cur[2],prev[2],fmtInt,'pct',v=>isNum(v)?v:''],
+  ['Engagement rate',cur[3],prev[3],v=>fmtPct(v,1),'pp',v=>isNum(v)?(v*100).toFixed(2)+'%':''],
+  ['Avg. engagement',fmtDurationAvg(cur[5],cur[0]),fmtDurationAvg(prev[5],prev[0]),fmtDuration,'pct',v=>isNum(v)?Math.round(v):''],
+  ['Avg. session',cur[4],prev[4],fmtDuration,'pct',v=>isNum(v)?Math.round(v):''],
+  ['Pages / session',isNum(cur[2])&&isNum(cur[1])&&cur[1]>0?cur[2]/cur[1]:null,isNum(prev[2])&&isNum(prev[1])&&prev[1]>0?prev[2]/prev[1]:null,v=>isNum(v)?v.toFixed(2):'—','pct',v=>isNum(v)?v.toFixed(2):'']
+ ];
+}
+function analyticsKpis(summary){
+ const grid=make('dl');
+ grid.className='analytics-kpi-grid';
+ for(const [label,nowVal,prevVal,format,mode] of summaryMetricRows(summary)){
+  const card=make('div');
+  card.className='analytics-kpi-card';
+  const foot=make('div');
+  foot.className='analytics-kpi-foot';
+  appendDelta(foot,deltaBadge(nowVal,prevVal,mode));
+  foot.append(make('span','Prev '+format(prevVal)));
+  card.append(make('dt',label),make('dd',format(nowVal)),foot);
+  grid.append(card);
+ }
+ return grid;
+}
+function niceMax(value){
+ if(!isNum(value)||value<=0)return 4;
+ const exp=Math.pow(10,Math.floor(Math.log10(value)));
+ const scaled=value/exp;
+ const step=scaled<=1?1:scaled<=2?2:scaled<=5?5:10;
+ return step*exp;
+}
+function analyticsTrendChart(daily,selectedRange){
+ const {section,header}=analyticsPanel('Traffic trend');
+ if(daily.thresholded){
+  const note=make('p','Google withheld some daily data for privacy.');
+  note.className='analytics-note';
+  section.append(note);
+ }
+ const points=daily.rows
+  .map(row=>{
+   const iso=parseGaDate(row.dimensions[0]);
+   const ts=Date.parse(iso);
+   return Number.isFinite(ts)?{iso,ts,activeUsers:row.metrics[0],sessions:row.metrics[1],screenPageViews:row.metrics[2],newUsers:row.metrics[3]}:null;
+  })
+  .filter(Boolean)
+  .sort((a,b)=>a.ts-b.ts);
+ if(!points.length){
+  section.append(emptyState('No daily data returned for this period.'));
+  return section;
+ }
+ const seriesList=[['activeUsers','Active visitors'],['sessions','Sessions'],['screenPageViews','Page views'],['newUsers','New visitors']];
+ let activeKey='activeUsers',activeIndex=points.length-1;
+ const switcher=make('div');
+ switcher.className='analytics-switch';
+ switcher.setAttribute('role','group');
+ switcher.setAttribute('aria-label','Trend metric');
+ const readout=make('div');
+ readout.className='analytics-chart-readout';
+ readout.setAttribute('aria-live','polite');
+ const wrap=make('div');
+ wrap.className='analytics-chart-wrap';
+ const rangeStart=Date.parse(selectedRange.startDate);
+ const rangeEnd=Date.parse(selectedRange.endDate);
+ const dayMs=86400_000;
+ const totalDays=Math.max(1,Math.round((rangeEnd-rangeStart)/dayMs)+1);
+ const span=Math.max(dayMs,rangeEnd-rangeStart);
+ const updateReadout=()=>{
+  const pt=points[activeIndex];
+  readout.replaceChildren();
+  readout.append(make('strong',reportDate.format(new Date(pt.iso))));
+  for(const [key,label] of seriesList)readout.append(make('span',label+': '+fmtInt(pt[key])));
+ };
+ const draw=()=>{
+  wrap.replaceChildren();
+  for(const btn of switcher.children)btn.setAttribute('aria-pressed',String(btn.dataset.metric===activeKey));
+  const width=720,height=210,padL=46,padR=16,padT=14,padB=28;
+  const plotW=width-padL-padR,plotH=height-padT-padB;
+  const maxVal=niceMax(Math.max(0,...points.map(p=>isNum(p[activeKey])?p[activeKey]:0)));
+  const xFor=ts=>totalDays===1?padL+plotW/2:padL+((ts-rangeStart)/span)*plotW;
+  const yFor=v=>padT+plotH-(Math.max(0,v)/maxVal)*plotH;
+  const svg=svgEl('svg',{class:'analytics-chart-svg',viewBox:`0 0 ${width} ${height}`,role:'img',tabindex:0,
+   'aria-label':'Daily '+seriesList.find(([k])=>k===activeKey)[1].toLowerCase()+' chart. Use left and right arrow keys to inspect days.'});
+  for(const tick of [0,0.5,1]){
+   const val=maxVal*tick,y=yFor(val);
+   svg.append(svgEl('line',{class:'analytics-chart-grid',x1:padL,y1:y.toFixed(1),x2:width-padR,y2:y.toFixed(1)}));
+   const label=svgEl('text',{class:'analytics-chart-axis-text',x:padL-8,y:(y+4).toFixed(1),'text-anchor':'end'});
+   label.textContent=Number.isInteger(val)?val.toLocaleString():val.toFixed(1);
+   svg.append(label);
+  }
+  const tickDates=totalDays===1?[rangeStart]:[rangeStart,rangeStart+Math.round((rangeEnd-rangeStart)/2),rangeEnd];
+  tickDates.forEach((ts,idx)=>{
+   const anchor=totalDays===1?'middle':idx===0?'start':idx===2?'end':'middle';
+   const label=svgEl('text',{class:'analytics-chart-axis-text',x:xFor(ts).toFixed(1),y:height-8,'text-anchor':anchor});
+   label.textContent=shortDate.format(new Date(ts));
+   svg.append(label);
+  });
+  // Break line segments across missing calendar dates instead of interpolating fabricated days.
+  const segments=[];
+  let current=[];
+  for(let i=0;i<points.length;i++){
+   const p=points[i],val=p[activeKey];
+   if(!isNum(val)){if(current.length){segments.push(current);current=[];}continue;}
+   if(current.length&&p.ts-current.at(-1).ts>dayMs*1.5){segments.push(current);current=[];}
+   current.push(p);
+  }
+  if(current.length)segments.push(current);
+  for(const seg of segments){
+   if(seg.length>=2){
+    const d=seg.map((p,i)=>(i?'L':'M')+xFor(p.ts).toFixed(1)+' '+yFor(p[activeKey]).toFixed(1)).join(' ');
+    const area=d+` L${xFor(seg.at(-1).ts).toFixed(1)} ${(padT+plotH).toFixed(1)} L${xFor(seg[0].ts).toFixed(1)} ${(padT+plotH).toFixed(1)} Z`;
+    svg.append(svgEl('path',{class:'analytics-chart-area',d:area}));
+    svg.append(svgEl('path',{class:'analytics-chart-line',d}));
+   }
+  }
+  const crosshair=svgEl('line',{class:'analytics-chart-crosshair',x1:0,y1:padT,x2:0,y2:padT+plotH});
+  const activeDot=svgEl('circle',{class:'analytics-chart-dot is-active',cx:0,cy:0,r:4.5});
+  svg.append(crosshair,activeDot);
+  for(const p of points){
+   if(!isNum(p[activeKey]))continue;
+   if(points.length<=45||segments.some(seg=>seg.length===1&&seg[0]===p)){
+    svg.append(svgEl('circle',{class:'analytics-chart-dot',cx:xFor(p.ts).toFixed(1),cy:yFor(p[activeKey]).toFixed(1),r:points.length>20?2.5:3.2}));
+   }
+  }
+  const syncMarker=()=>{
+   const p=points[activeIndex],val=p[activeKey],x=xFor(p.ts).toFixed(1);
+   crosshair.setAttribute('x1',x);crosshair.setAttribute('x2',x);
+   if(isNum(val)){activeDot.setAttribute('cx',x);activeDot.setAttribute('cy',yFor(val).toFixed(1));activeDot.removeAttribute('visibility');}
+   else activeDot.setAttribute('visibility','hidden');
+   updateReadout();
+  };
+  const nearestIndex=clientX=>{
+   const rect=svg.getBoundingClientRect();
+   if(!rect.width)return activeIndex;
+   const xSvg=((clientX-rect.left)/rect.width)*width;
+   let best=0,bestDist=Infinity;
+   for(let i=0;i<points.length;i++){
+    const dist=Math.abs(xFor(points[i].ts)-xSvg);
+    if(dist<bestDist){bestDist=dist;best=i;}
+   }
+   return best;
+  };
+  const hit=svgEl('rect',{class:'analytics-chart-hit',x:padL,y:padT,width:plotW,height:plotH});
+  hit.addEventListener('pointermove',event=>{activeIndex=nearestIndex(event.clientX);syncMarker();});
+  hit.addEventListener('click',event=>{activeIndex=nearestIndex(event.clientX);syncMarker();});
+  svg.addEventListener('keydown',event=>{
+   if(event.key==='ArrowLeft'){event.preventDefault();activeIndex=Math.max(0,activeIndex-1);syncMarker();}
+   else if(event.key==='ArrowRight'){event.preventDefault();activeIndex=Math.min(points.length-1,activeIndex+1);syncMarker();}
+   else if(event.key==='Home'){event.preventDefault();activeIndex=0;syncMarker();}
+   else if(event.key==='End'){event.preventDefault();activeIndex=points.length-1;syncMarker();}
+  });
+  svg.append(hit);
+  syncMarker();
+  wrap.append(svg);
+ };
+ for(const [key,label] of seriesList){
+  const btn=make('button',label);
+  btn.type='button';
+  btn.dataset.metric=key;
+  btn.addEventListener('click',()=>{activeKey=key;draw();});
+  switcher.append(btn);
+ }
+ header.append(switcher);
+ section.append(readout,wrap);
+ if(points.length<totalDays){
+  const gapNote=make('p',`GA4 returned ${points.length} of ${totalDays} calendar days in this range. Missing dates are left blank.`);
+  gapNote.className='analytics-note';
+  section.append(gapNote);
+ }
+ const details=make('details');
+ details.className='analytics-daily-details';
+ details.append(make('summary','Daily data table'));
+ const {scroll,body}=createDataTable([['Date',false],['Active visitors',true],['New visitors',true],['Sessions',true],['Page views',true]]);
+ for(const p of [...points].reverse()){
+  const tr=body.insertRow();
+  tr.append(make('td',reportDate.format(new Date(p.iso))));
+  for(const key of ['activeUsers','newUsers','sessions','screenPageViews'])tr.append(numCell(fmtInt(p[key])));
+ }
+ details.append(scroll);
+ section.append(details);
+ draw();
  return section;
 }
-let analyticsPending=false;
-async function analytics(){
- if(analyticsPending)return;
- const form=$('analytics-range');
- const range=new URLSearchParams(new FormData(form));
- const output=$('analytics-report');
- analyticsPending=true;
- output.setAttribute('aria-busy','true');
- $('analytics-status').textContent='Loading Google Analytics…';
- let data;
- try{data=await request('analytics?'+range);}
- finally{analyticsPending=false;output.setAttribute('aria-busy','false');}
- $('analytics-status').textContent=data.available?'':data.reason;
- if(!data.available)return;
+function analyticsOutcomesPanel(conversion,summary){
+ const {section}=analyticsPanel('Website outcomes',conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
+ const find=(event,period)=>conversion.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period))?.metrics[0]??null;
+ const sessions=name=>summary?.rows.find(item=>item.dimensions.includes(name))?.metrics[1]??null;
+ const curSessions=sessions('current');
+ const {scroll,body}=createDataTable([['Event',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
+ for(const [event,label] of Object.entries(conversionLabels)){
+  const cur=find(event,'current'),prev=find(event,'previous');
+  const rate=!conversion.thresholded&&isNum(cur)&&isNum(curSessions)&&curSessions>0?cur/curSessions:null;
+  const tr=body.insertRow();
+  const dCell=numCell('');dCell.replaceChildren();appendDelta(dCell,deltaBadge(cur,prev,'pct'));
+  tr.append(make('td',label),numCell(fmtInt(cur)),numCell(fmtInt(prev)),dCell,numCell(isNum(rate)?fmtPct(rate,rate<0.01?2:1):'—'));
+ }
+ section.append(scroll);
+ return section;
+}
+function analyticsNewReturningPanel(report){
+ const {section}=analyticsPanel('New vs returning visitors',report.thresholded?'Google applied data thresholds to this report.':'');
+ const entries=report.rows.filter(item=>isNum(item.metrics[0]));
+ if(!entries.length){section.append(emptyState('No visitor breakdown returned for this period.'));return section;}
+ const totalUsers=entries.reduce((sum,item)=>sum+item.metrics[0],0);
+ const find=name=>entries.find(item=>item.dimensions[0].toLowerCase()===name);
+ const newRow=find('new'),retRow=find('returning');
+ if(totalUsers>0&&(newRow||retRow)){
+  const newPct=((newRow?.metrics[0]||0)/totalUsers)*100;
+  const svg=svgEl('svg',{class:'analytics-split-svg',viewBox:'0 0 100 12',preserveAspectRatio:'none',role:'img',
+   'aria-label':`New visitors ${newPct.toFixed(1)}%, returning visitors ${(100-newPct).toFixed(1)}%`});
+  svg.append(svgEl('rect',{class:'analytics-split-secondary',x:0,y:0,width:100,height:12}));
+  if(newPct>0)svg.append(svgEl('rect',{class:'analytics-split-primary',x:0,y:0,width:newPct.toFixed(2),height:12}));
+  const legend=make('div');
+  legend.className='analytics-legend';
+  for(const [cls,label,row] of [['is-primary','New',newRow],['is-secondary','Returning',retRow]]){
+   const item=make('span');
+   item.className='analytics-legend-item';
+   const swatch=make('span');swatch.className='analytics-legend-swatch '+cls;
+   const val=row?.metrics[0];
+   item.append(swatch,make('span',label+': '+fmtInt(val)+(isNum(val)&&totalUsers>0?' ('+fmtPct(val/totalUsers,1)+')':'')));
+   legend.append(item);
+  }
+  section.append(svg,legend);
+ }
+ const {scroll,body}=createDataTable([['Segment',false],['Visitors',true],['Sessions',true],['Avg. engagement',true],['Eng. rate',true]]);
+ for(const item of entries){
+  const label=item.dimensions[0];
+  const tr=body.insertRow();
+  tr.append(make('td',label.charAt(0).toUpperCase()+label.slice(1)),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),
+   numCell(fmtDuration(fmtDurationAvg(item.metrics[4],item.metrics[0]))),numCell(fmtPct(item.metrics[3],1)));
+ }
+ section.append(scroll);
+ return section;
+}
+function analyticsRankedTable(report,columns,renderRow,{limit=8,primaryIndex=0,minCityUsers}={}){
+ const fragment=document.createDocumentFragment();
+ const notes=[];
+ if(report.thresholded)notes.push('Google withheld some data for privacy.');
+ if(report.privacyFiltered&&minCityUsers)notes.push(`Cities with fewer than ${minCityUsers} active visitors are omitted for privacy.`);
+ if(notes.length){const p=make('p',notes.join(' '));p.className='analytics-note';fragment.append(p);}
+ const entries=report.rows.filter(item=>isNum(item.metrics[primaryIndex]));
+ if(!entries.length){fragment.append(emptyState('No data for this period.'));return fragment;}
+ const max=Math.max(1,...entries.map(item=>item.metrics[primaryIndex]));
+ const total=entries.reduce((sum,item)=>sum+item.metrics[primaryIndex],0);
+ let expanded=false;
+ const {scroll,body}=createDataTable(columns);
+ const toggle=entries.length>limit?make('button',`Show all (${entries.length})`):null;
+ if(toggle){toggle.type='button';toggle.className='small-btn analytics-toggle-more';}
+ const draw=()=>{
+  body.replaceChildren();
+  const visible=expanded?entries:entries.slice(0,limit);
+  for(const item of visible)body.append(renderRow(item,max,total));
+  if(toggle)toggle.textContent=expanded?'Show fewer':`Show all (${entries.length})`;
+ };
+ draw();
+ fragment.append(scroll);
+ if(toggle){toggle.addEventListener('click',()=>{expanded=!expanded;draw();});fragment.append(toggle);}
+ return fragment;
+}
+function rankedCell(label,value,max,badge=null){
+ const td=make('td');
+ td.className='analytics-label-cell';
+ const box=make('div');
+ box.className='analytics-bar-row';
+ const top=make('span',label);
+ if(badge?.total){
+  const pill=make('span',badge.total+' conv.');
+  pill.className='analytics-conv-badge';
+  if(badge.events.length)pill.title=badge.events.join(' · ');
+  top.append(pill);
+ }
+ box.append(top,miniBar(value,max));
+ td.append(box);
+ return td;
+}
+function numCell(text){
+ const td=make('td',text);
+ td.className='is-num';
+ return td;
+}
+function analyticsBreakdownCard(title,report,columns,renderRow,options={}){
+ const {section}=analyticsPanel(title);
+ section.append(analyticsRankedTable(report,columns,renderRow,options));
+ return section;
+}
+function analyticsTabbedCard(title,tabs){
+ const available=tabs.filter(tab=>tab.report);
+ if(!available.length)return null;
+ const {section,header}=analyticsPanel(title);
+ const switcher=make('div');
+ switcher.className='analytics-switch';
+ switcher.setAttribute('role','group');
+ switcher.setAttribute('aria-label',title);
+ const body=make('div');
+ let activeId=available[0].id;
+ const draw=()=>{
+  for(const btn of switcher.children)btn.setAttribute('aria-pressed',String(btn.dataset.tab===activeId));
+  const current=available.find(tab=>tab.id===activeId)||available[0];
+  body.replaceChildren(current.render());
+ };
+ for(const tab of available){
+  const btn=make('button',tab.label);
+  btn.type='button';
+  btn.dataset.tab=tab.id;
+  btn.addEventListener('click',()=>{activeId=tab.id;draw();});
+  switcher.append(btn);
+ }
+ header.append(switcher);
+ section.append(body);
+ draw();
+ return section;
+}
+function analyticsWeekdaysPanel(report){
+ const {section}=analyticsPanel('Activity by weekday',report.thresholded?'Google applied data thresholds to this report.':'Helps time announcements, blog posts, and email campaigns.');
+ const byDay=new Map(report.rows.map(row=>[row.dimensions[0],{sessions:row.metrics[0],users:row.metrics[1]}]));
+ const rows=WEEKDAYS.map(name=>({name,...(byDay.get(name)||{sessions:null,users:null})}));
+ if(!rows.some(item=>isNum(item.sessions))){section.append(emptyState('No weekday activity returned for this period.'));return section;}
+ const max=Math.max(1,...rows.map(item=>isNum(item.sessions)?item.sessions:0));
+ const width=640,height=160,padL=14,padR=14,padT=20,padB=28;
+ const slot=(width-padL-padR)/7,barW=Math.min(54,slot-14),plotH=height-padT-padB;
+ const svg=svgEl('svg',{class:'analytics-weekday-svg',viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':'Sessions by day of week'});
+ rows.forEach((item,index)=>{
+  const x=padL+index*slot+(slot-barW)/2;
+  const val=item.sessions;
+  const barH=isNum(val)&&val>0?Math.max(3,(val/max)*plotH):0;
+  const y=padT+plotH-barH;
+  const rect=svgEl('rect',{class:'analytics-weekday-bar'+(isNum(val)?'':' is-empty'),x:x.toFixed(1),y:(isNum(val)?y:padT+plotH-2).toFixed(1),width:barW.toFixed(1),height:(isNum(val)?barH:2).toFixed(1),rx:4});
+  const tip=svgEl('title');
+  tip.textContent=isNum(val)?`${item.name}: ${fmtInt(val)} sessions, ${fmtInt(item.users)} active visitors`:`${item.name}: No data returned`;
+  rect.append(tip);
+  svg.append(rect);
+  const valLabel=svgEl('text',{class:'analytics-chart-axis-text',x:(x+barW/2).toFixed(1),y:(isNum(val)?y-6:padT+plotH-7).toFixed(1),'text-anchor':'middle'});
+  valLabel.textContent=fmtInt(val);
+  svg.append(valLabel);
+  const dayLabel=svgEl('text',{class:'analytics-chart-axis-text',x:(x+barW/2).toFixed(1),y:height-9,'text-anchor':'middle'});
+  dayLabel.textContent=item.name.slice(0,3);
+  svg.append(dayLabel);
+ });
+ section.append(svg);
+ return section;
+}
+function exportAnalyticsCsv(data){
+ if(!data?.available)return;
  const [selected,previous]=data.dateRanges;
- const dates=item=>reportDate.formatRange(new Date(item.startDate),new Date(item.endDate));
- const comparison=make('p',dates(selected)+' compared with '+dates(previous));
- comparison.className='muted website-analytics-period';
- output.replaceChildren(comparison);
+ const lines=[];
+ const push=(...cells)=>lines.push(cells.map(csvField).join(','));
+ push('TMC Website Analytics Export');
+ push('Selected period',selected.startDate+' to '+selected.endDate);
+ push('Comparison period',previous.startDate+' to '+previous.endDate);
+ lines.push('');
  const summary=data.reports.summary;
  if(summary){
-  output.append(analyticsCards(summary));
-  if(summary.thresholded)output.append(make('p','Google withheld some overview data for privacy.'));
+  push('Summary');
+  if(summary.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Metric','Selected','Previous','Change');
+  for(const [label,c,p,,mode,csvFmt] of summaryMetricRows(summary)){
+   const csvLabel=label==='Avg. engagement'?'Avg. engagement time (s)':label==='Avg. session'?'Avg. session duration (s)':label;
+   push(csvLabel,csvFmt(c),csvFmt(p),deltaBadge(c,p,mode)?.text||'');
+  }
+  lines.push('');
  }
- const conversion=data.reports.conversions;
- if(conversion){
-  const value=(event,period)=>conversion.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period))?.metrics[0];
-  const outcomes=reportTable('Website outcomes',['Event','Selected period','Previous period'],
-   Object.entries(conversions).map(([name,label])=>[label,metric(value(name,'current')),metric(value(name,'previous'))]),conversion.thresholded);
-  outcomes.className='website-analytics-outcomes';
-  output.append(outcomes);
+ if(data.reports.daily){
+  push('Daily trend');
+  if(data.reports.daily.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Date','Active visitors','New visitors','Sessions','Page views');
+  for(const r of data.reports.daily.rows)push(parseGaDate(r.dimensions[0]),r.metrics[0]??'',r.metrics[3]??'',r.metrics[1]??'',r.metrics[2]??'');
+  lines.push('');
  }
- for(const [heading,keys] of [['Content and traffic',['pages','sources','referrals','campaigns']],['Audience',['devices','countries','browsers','systems']]]){
-  const cards=keys.filter(key=>data.reports[key]).map(key=>analyticsBreakdown(reports[key],data.reports[key]));
-  if(!cards.length)continue;
-  const grid=make('div');
-  grid.className='website-analytics-breakdowns';
-  grid.append(...cards);
-  output.append(make('h4',heading),grid);
+ if(data.reports.conversions){
+  const conv=data.reports.conversions;
+  const curSessions=summary?.rows.find(r=>r.dimensions.includes('current'))?.metrics[1]??null;
+  const find=(ev,per)=>conv.rows.find(r=>r.dimensions.includes(ev)&&r.dimensions.includes(per))?.metrics[0]??null;
+  push('Website outcomes');
+  if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Event','Selected','Previous','Change','Rate per session');
+  for(const [ev,label] of Object.entries(conversionLabels)){
+   const c=find(ev,'current'),p=find(ev,'previous');
+   const rate=!conv.thresholded&&isNum(c)&&isNum(curSessions)&&curSessions>0?((c/curSessions)*100).toFixed(2)+'%':'';
+   push(label,c??'',p??'',deltaBadge(c,p,'pct')?.text||'',rate);
+  }
+  lines.push('');
  }
- if(data.unavailableReports.length)output.append(make('p','Reports unavailable: '+data.unavailableReports.map(key=>reports[key]||key).join(', ')+'.'));
+ const sections=[
+  ['newVsReturning','New vs returning',['Segment'],['Active visitors','Sessions','Page views','Engagement rate','Total engagement (s)']],
+  ['channels','Channels',['Channel'],['Sessions','Active visitors','Engagement rate']],
+  ['channelConversions','Channel conversions',['Channel','Event'],['Completions']],
+  ['sources','Sources & medium',['Source / medium'],['Sessions','Active visitors','Engagement rate']],
+  ['referrals','Referrals',['Referrer'],['Sessions','Active visitors']],
+  ['campaigns','Traffic campaigns',['Campaign'],['Sessions','Active visitors','Engagement rate']],
+  ['campaignConversions','Campaign conversions',['Campaign','Event'],['Completions']],
+  ['pages','Top pages',['Page path'],['Page views','Active visitors','Total engagement (s)']],
+  ['landingPages','Landing pages',['Landing page'],['Sessions','Active visitors','Engagement rate','Total engagement (s)']],
+  ['countries','Countries',['Country'],['Sessions','Active visitors']],
+  ['regions','Regions',['Region','Country'],['Sessions','Active visitors']],
+  ['cities','Cities',['City','Region','Country'],['Sessions','Active visitors']],
+  ['devices','Devices',['Device'],['Sessions','Active visitors','Engagement rate']],
+  ['browsers','Browsers',['Browser'],['Sessions','Active visitors']],
+  ['systems','Operating systems',['Operating system'],['Sessions','Active visitors']],
+  ['weekdays','Activity by weekday',['Weekday'],['Sessions','Active visitors']]
+ ];
+ for(const [key,title,dims,mets] of sections){
+  const report=data.reports[key];
+  if(!report)continue;
+  push(title);
+  if(report.thresholded)push('Note','Google applied data thresholds to this report.');
+  if(report.privacyFiltered)push('Note',`Cities with fewer than ${data.minCityUsers||5} active visitors are omitted for privacy.`);
+  push(...dims,...mets);
+  for(const r of report.rows)push(...r.dimensions,...r.metrics.map(v=>v??''));
+  lines.push('');
+ }
+ if(data.unavailableReports?.length){
+  push('Unavailable sections',data.unavailableReports.map(key=>reportLabels[key]||key).join(', '));
+  lines.push('');
+ }
+ const safeDate=v=>/^\d{4}-\d\d-\d\d$/.test(String(v||''))?v:'report';
+ const url=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const link=make('a');
+ link.href=url;
+ link.download=`tmc-analytics-${safeDate(selected.startDate)}-to-${safeDate(selected.endDate)}.csv`;
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+let analyticsGeneration=0,realtimeGeneration=0,lastAnalyticsReport=null;
+function resetRealtime(){
+ realtimeGeneration++;
+ const pill=$('analytics-realtime');
+ pill.hidden=true;
+ pill.classList.remove('is-live','is-unavailable');
+ pill.removeAttribute('title');
+ $('analytics-realtime-text').textContent='Active now: —';
+}
+async function refreshRealtime(){
+ const generation=++realtimeGeneration,version=sessionVersion;
+ const pill=$('analytics-realtime'),text=$('analytics-realtime-text'),btn=$('analytics-realtime-refresh');
+ pill.hidden=false;
+ btn.setAttribute('aria-busy','true');
+ btn.disabled=true;
+ try{
+  const data=await request('analytics/realtime');
+  if(generation!==realtimeGeneration||version!==sessionVersion)return;
+  pill.classList.toggle('is-live',Boolean(data.available&&isNum(data.activeUsers)&&data.activeUsers>0));
+  pill.classList.toggle('is-unavailable',!data.available||!isNum(data.activeUsers));
+  if(!data.available){
+   text.textContent='Active now: —';
+   pill.title=data.reason||'Real-time visitor data is unavailable.';
+   return;
+  }
+  text.textContent='Active now: '+fmtInt(data.activeUsers);
+  const parts=['Active visitors in the last 30 minutes'];
+  if(isNum(data.screenPageViews))parts.push(fmtInt(data.screenPageViews)+' page views');
+  if(data.thresholded)parts.push('Google applied data thresholds');
+  parts.push('Location excluded for privacy');
+  pill.title=parts.join(' · ');
+ }catch{
+  if(generation!==realtimeGeneration||version!==sessionVersion)return;
+  pill.classList.remove('is-live');
+  pill.classList.add('is-unavailable');
+  text.textContent='Active now: —';
+  pill.title='Real-time visitor data is unavailable.';
+ }finally{
+  if(generation===realtimeGeneration&&version===sessionVersion){
+   btn.removeAttribute('aria-busy');
+   btn.disabled=false;
+  }
+ }
+}
+async function analytics(){
+ const generation=++analyticsGeneration,version=sessionVersion;
+ const form=$('analytics-range');
+ const range=new URLSearchParams(new FormData(form));
+ const output=$('analytics-report'),status=$('analytics-status'),exportBtn=$('analytics-export');
+ lastAnalyticsReport=null;
+ exportBtn.disabled=true;
+ output.setAttribute('aria-busy','true');
+ status.textContent='Loading Google Analytics…';
+ const loading=make('div','Loading report…');
+ loading.className='analytics-loading';
+ output.replaceChildren(loading);
+ let data;
+ try{
+  data=await request('analytics?'+range);
+ }catch(error){
+  if(generation!==analyticsGeneration||version!==sessionVersion)return;
+  output.setAttribute('aria-busy','false');
+  output.replaceChildren();
+  resetRealtime();
+  status.textContent=error.message;
+  return;
+ }
+ if(generation!==analyticsGeneration||version!==sessionVersion)return;
+ output.setAttribute('aria-busy','false');
+ if(!data.available){
+  output.replaceChildren();
+  resetRealtime();
+  status.textContent=data.reason;
+  return;
+ }
+ void refreshRealtime();
+ status.textContent='';
+ lastAnalyticsReport=data;
+ exportBtn.disabled=false;
+ const [selected,previous]=data.dateRanges;
+ const fmtRange=item=>reportDate.formatRange(new Date(item.startDate),new Date(item.endDate));
+ const meta=make('div');
+ meta.className='analytics-meta-strip';
+ meta.append(make('p',fmtRange(selected)+' vs '+fmtRange(previous)));
+ const thresholdCount=Object.values(data.reports).filter(r=>r?.thresholded).length;
+ if(thresholdCount)meta.append(make('p','Privacy thresholds applied by Google to some sections'));
+ output.replaceChildren(meta);
+ if(data.reports.summary)output.append(analyticsKpis(data.reports.summary));
+ if(data.reports.daily)output.append(analyticsTrendChart(data.reports.daily,selected));
+ const outcomesRow=[];
+ if(data.reports.conversions)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions,data.reports.summary));
+ if(data.reports.newVsReturning)outcomesRow.push(analyticsNewReturningPanel(data.reports.newVsReturning));
+ if(outcomesRow.length){
+  const grid=make('div');grid.className='analytics-grid-2';grid.append(...outcomesRow);output.append(grid);
+ }
+ const channelConvs=summarizeConversions(data.reports.channelConversions,0);
+ const campaignConvs=summarizeConversions(data.reports.campaignConversions,0);
+ const acquisitionCards=[];
+ if(data.reports.channels)acquisitionCards.push(analyticsBreakdownCard('Channels',data.reports.channels,[['Channel',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
+  const name=item.dimensions[0]==='(not set)'?'Unattributed':item.dimensions[0];
+  const tr=make('tr');
+  tr.append(rankedCell(name,item.metrics[0],max,channelConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));
+  return tr;
+ }));
+ if(data.reports.sources)acquisitionCards.push(analyticsBreakdownCard('Sources & medium',data.reports.sources,[['Source / medium',false],['Sessions',true],['Visitors',true],['Eng. rate',true]],(item,max)=>{
+  const tr=make('tr');
+  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtPct(item.metrics[2],1)));
+  return tr;
+ }));
+ if(data.reports.referrals)acquisitionCards.push(analyticsBreakdownCard('Referrals',data.reports.referrals,[['Referrer',false],['Sessions',true],['Visitors',true]],(item,max)=>{
+  const tr=make('tr');
+  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));
+  return tr;
+ }));
+ if(data.reports.campaigns)acquisitionCards.push(analyticsBreakdownCard('Traffic campaigns',data.reports.campaigns,[['Campaign',false],['Sessions',true],['Eng. rate',true]],(item,max)=>{
+  const tr=make('tr');
+  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max,campaignConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)));
+  return tr;
+ }));
+ if(acquisitionCards.length){
+  output.append(Object.assign(make('h4','Acquisition'),{className:'analytics-section-title'}));
+  const grid=make('div');grid.className='analytics-grid-2';grid.append(...acquisitionCards);output.append(grid);
+ }
+ const contentCards=[];
+ if(data.reports.pages)contentCards.push(analyticsBreakdownCard('Top pages',data.reports.pages,[['Page',false],['Views',true],['Visitors',true],['Avg. eng.',true]],(item,max)=>{
+  const tr=make('tr');
+  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtDuration(fmtDurationAvg(item.metrics[2],item.metrics[1]))));
+  return tr;
+ }));
+ if(data.reports.landingPages)contentCards.push(analyticsBreakdownCard('Landing pages',data.reports.landingPages,[['Landing page',false],['Sessions',true],['Eng. rate',true],['Avg. eng.',true]],(item,max)=>{
+  const tr=make('tr');
+  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)),numCell(fmtDuration(fmtDurationAvg(item.metrics[3],item.metrics[1]))));
+  return tr;
+ }));
+ if(contentCards.length){
+  output.append(Object.assign(make('h4','Content'),{className:'analytics-section-title'}));
+  const grid=make('div');grid.className='analytics-grid-2';grid.append(...contentCards);output.append(grid);
+ }
+ const geoCard=analyticsTabbedCard('Geography',[
+  {id:'countries',label:'Country',report:data.reports.countries,render:()=>analyticsRankedTable(data.reports.countries,[['Country',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
+   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
+  })},
+  {id:'regions',label:'Region',report:data.reports.regions,render:()=>analyticsRankedTable(data.reports.regions,[['Region',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
+   const label=[item.dimensions[0],item.dimensions[1]].filter(Boolean).join(', ');
+   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
+  })},
+  {id:'cities',label:'City',report:data.reports.cities,render:()=>analyticsRankedTable(data.reports.cities,[['City',false],['Sessions',true],['Visitors',true]],(item,max)=>{
+   const label=[item.dimensions[0],item.dimensions[1],item.dimensions[2]].filter(Boolean).join(', ');
+   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));return tr;
+  },{minCityUsers:data.minCityUsers||5})}
+ ]);
+ const techCard=analyticsTabbedCard('Technology',[
+  {id:'devices',label:'Devices',report:data.reports.devices,render:()=>analyticsRankedTable(data.reports.devices,[['Device',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
+   const label=item.dimensions[0].charAt(0).toUpperCase()+item.dimensions[0].slice(1);
+   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));return tr;
+  })},
+  {id:'browsers',label:'Browsers',report:data.reports.browsers,render:()=>analyticsRankedTable(data.reports.browsers,[['Browser',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
+   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
+  })},
+  {id:'systems',label:'OS',report:data.reports.systems,render:()=>analyticsRankedTable(data.reports.systems,[['Operating system',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
+   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
+  })}
+ ]);
+ const audienceCards=[geoCard,techCard].filter(Boolean);
+ if(audienceCards.length||data.reports.weekdays){
+  output.append(Object.assign(make('h4','Audience & timing'),{className:'analytics-section-title'}));
+  if(audienceCards.length){
+   const grid=make('div');grid.className='analytics-grid-2';grid.append(...audienceCards);output.append(grid);
+  }
+  if(data.reports.weekdays)output.append(analyticsWeekdaysPanel(data.reports.weekdays));
+ }
+ if(data.unavailableReports?.length){
+  const missing=make('p','Unavailable sections: '+data.unavailableReports.map(key=>reportLabels[key]||key).join(', ')+'.');
+  missing.className='analytics-note';
+  output.append(missing);
+ }
 }
 
 async function seo(){
@@ -860,23 +1500,22 @@ function moveSubscriberPage(increment){
 $('subscriber-prev').onclick=moveSubscriberPage(-50);
 $('subscriber-next').onclick=moveSubscriberPage(50);
 $('time-zone').textContent='Leave blank to send now. Time zone: '+(schedulingZone||'your device time zone')+'.';
-const analyticsDate=days=>{
- const value=new Date();
- value.setDate(value.getDate()-days);
- return new Date(+value-value.getTimezoneOffset()*60_000).toISOString().slice(0,10);
-};
-$('analytics-range').elements.from.value=analyticsDate(28);
-$('analytics-range').elements.through.value=analyticsDate(1);
+const [defaultFrom,defaultThrough]=presetDates('28');
+$('analytics-range').elements.from.value=defaultFrom;
+$('analytics-range').elements.through.value=defaultThrough;
 $('analytics-period').onchange=event=>{
- const days=Number(event.target.value);
- if(!days)return;
- $('analytics-range').elements.from.value=analyticsDate(days);
- $('analytics-range').elements.through.value=analyticsDate(1);
+ const range=presetDates(event.target.value);
+ if(!range)return;
+ $('analytics-range').elements.from.value=range[0];
+ $('analytics-range').elements.through.value=range[1];
+ void analytics();
 };
 for(const field of [$('analytics-range').elements.from,$('analytics-range').elements.through]){
  field.oninput=()=>$('analytics-period').value='custom';
 }
-$('analytics-range').onsubmit=action('analytics-status',analytics);
+$('analytics-range').onsubmit=event=>{event.preventDefault();void analytics();};
+$('analytics-export').onclick=()=>exportAnalyticsCsv(lastAnalyticsReport);
+$('analytics-realtime-refresh').onclick=()=>{void refreshRealtime();};
 $('seo-load').onclick=action('seo-status',seo);
 $('scan-start').onclick=action('seo-status',async()=>{await editor('link-scan',{});await scanStatus();});
 $('redirect-load').onclick=action('redirect-status',loadRedirects);
@@ -910,7 +1549,7 @@ const initializers={
   try{await api('/api/website/status');}catch{if(authenticated())$('website-overview-status').textContent='The website editor is currently unavailable.';}
  }),
  campaigns:action('campaign-status',campaigns),
- analytics:action('analytics-status',analytics),
+ analytics:()=>{void analytics();},
  automations:action('automation-status',loadAutomations),
  seo:action('seo-status',()=>Promise.all([seo(),scanStatus()])),
  redirects:action('redirect-status',loadRedirects)
@@ -963,7 +1602,7 @@ window.addEventListener('beforeunload',event=>{
 $('campaign-dialog').addEventListener('cancel',event=>{if(queuePending)event.preventDefault();});
 $('campaign-dialog').addEventListener('close',()=>$('dialog-content').replaceChildren());
 window.TMCWebsite={open,clear(){
- clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;
+ clearTimeout(scanTimer);scanGeneration++;audienceGeneration++;analyticsGeneration++;lastAnalyticsReport=null;$('analytics-export').disabled=true;resetRealtime();
  closeBuiltin();$('builtin-list').replaceChildren();$('custom-automations').hidden=true;
  loaded.clear();preparedArticle=null;subscriberOffset=0;audienceAfter=null;testRequest=null;redirects=null;redirectLimit=200;deliveryEnabled=false;
  $('subscribers').open=false;
