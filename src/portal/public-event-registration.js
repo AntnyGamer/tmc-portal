@@ -216,8 +216,8 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
    (location?'<p>'+e(location)+'</p>':'')+
    (event.registration_required?'<p>Registration is required to attend.</p>':'')+
    (registrationOpen(event)?'<p>Portal members can <a href="/events">RSVP in the portal</a>. Guests can confirm registration by email.</p>'+
-    selfForm('<p><label>Your name <input maxlength="100" name="name" autocomplete="name" required></label></p>'+
-     '<p><label>Email address <input maxlength="254" name="email" type="email" autocomplete="email" required></label></p>'+
+    selfForm('<p><label class="guest-registration-field">Your name: <input maxlength="100" name="name" autocomplete="name" required></label></p>'+
+     '<p><label class="guest-registration-field">Email address: <input maxlength="254" name="email" type="email" autocomplete="email" required></label></p>'+
      '<label hidden>Website <input name="website" tabindex="-1" autocomplete="off"></label>'+
      '<p>We use this email for registration and event reminders. <a href="https://www.themoralcoalition.org/privacy-policy">Privacy Policy</a></p>'+
      '<div class="cf-turnstile" data-sitekey="'+e(env.TMC_EVENT_TURNSTILE_SITE_KEY)+'" data-action="event_rsvp"></div>'+button('Request registration')):
