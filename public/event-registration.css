@@ -3,8 +3,8 @@
 main:has(h2){width:min(100%,52rem)}
 form{display:grid;gap:.75rem;margin:0 0 1.25rem}
 form label{display:block}
-form input:not([type=checkbox]),select{max-width:100%;font:inherit;border:1px solid #a994ae;border-radius:.4rem;padding:.45rem}
+form input:not([type=checkbox]),select{max-width:100%;min-height:44px;font:inherit;border:2px solid #cdbed4;border-radius:8px;padding:8px 11px}
 form p{margin:0}
 li{margin:.75rem 0;overflow-wrap:anywhere}
 li form{margin:.4rem 0}
-li button.button{width:auto;font-size:.9rem;padding:.4rem .7rem}
+li button.button{display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:36px;font-size:13px;padding:6px 12px}
