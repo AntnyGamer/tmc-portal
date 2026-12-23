@@ -115,7 +115,7 @@
  const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
  const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
- const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
+ const form = (action,fields,submit,id='',actions='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}${actions?'<div class="form-actions hub-recap-actions">':''}<button type="submit" class="primary">${submit}</button>${actions?actions+'</div>':''}</form>`;
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  let statusTimer;
  const status = (text,timeout=0) => {
@@ -458,12 +458,13 @@
     '<textarea id="recapDescription" name="description" maxlength="120" rows="3" required aria-describedby="recapCount">'+esc(item.recap_description)+'</textarea>'+
     '<output id="recapCount" for="recapDescription" class="hub-character-count" data-recap-count aria-live="off"></output></div>'+
     photoEditor({id:item.id,has_photo:item.has_recap_photo},true)+hidden('revision',item.revision)+
-    '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id)+
-   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>';
+    '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id,
+   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>'+
+   (!item.recap_description?'<button type="button" class="small-btn" data-recap-skip>Don&#39;t create a recap</button>':''));
   updateRecapCount();
   recapDialog.showModal();
  }
- async function saveRecap(element,snooze=false) {
+ async function saveRecap(element,action="save") {
   if(!recapDialog.open||!element?.isConnected||element.dataset.saving)return;
   element.dataset.saving='true';
   const id=element.dataset.item,version=sessionVersion;
@@ -471,12 +472,12 @@
   const restore=temporarilyDisable(recapDialog.querySelectorAll('button'));
   error.textContent='';
   try{
-   const body=snooze?{snooze:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
-   if(!snooze)applyPhoto(element,body);
+   const body=action==="snooze"?{snooze:true}:action==="skip"?{skip:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
+   if(action==="save")applyPhoto(element,body);
    await request('events/'+id+'/recap','PATCH',body);
    if(version!==sessionVersion||!element.isConnected||!recapDialog.open)return;
    recapDialog.close();
-   if(view==='events'&&dialog.open&&!snooze&&(!focused||focused===id))await open('events',focused,true);
+   if(view==='events'&&dialog.open&&action==="save"&&(!focused||focused===id))await open('events',focused,true);
    void refreshDashboard(true);
   }catch(e){if(element.isConnected)error.textContent=e.message;}
   finally{delete element.dataset.saving;restore();}
@@ -496,10 +497,11 @@
   event.preventDefault();void saveRecap(event.target);
  });
  recapDialog.addEventListener('click',event=>{
-  if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),true);
+  if(event.target.closest('[data-recap-skip]'))void saveRecap(recapDialog.querySelector('form'),'skip');
+  else if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),'snooze');
  });
  recapDialog.addEventListener('cancel',event=>{
-  event.preventDefault();if(!recapDialog.querySelector('[data-recap-snooze]')?.disabled)void saveRecap(recapDialog.querySelector('form'),true);
+  event.preventDefault();if(!recapDialog.querySelector('[data-recap-snooze]')?.disabled)void saveRecap(recapDialog.querySelector('form'),'snooze');
  });
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {

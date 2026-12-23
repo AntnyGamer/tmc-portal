@@ -435,6 +435,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-form {margin:10px 0;font-size:13px}
 .hub-form :is(input:not([type=checkbox],[type=radio]),select,textarea) {box-sizing:border-box;width:100%;min-width:0;padding:8px;font:inherit;border-width:2px}
 .hub-form button[type=submit] {justify-self:start}
+.hub-recap-actions{--action-display:flex;flex-wrap:wrap}
 .hub-form[data-hub-form="minutes"]{width:100%;margin:0}
 .hub-minutes-controls{display:flex;align-items:stretch;gap:8px;min-width:0}
 .hub-form .hub-minutes-controls>input{flex:0 1 7rem;min-width:3.5rem}

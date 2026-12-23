@@ -50,6 +50,9 @@ const schema = `
   remind_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(item_id,person_id)
  );
+ CREATE TABLE IF NOT EXISTS hub_event_recap_skips (
+  item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE
+ );
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
@@ -307,6 +310,12 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    await transaction(pool,req.user,async(db,actor)=>{
     const item=await lockedActivity(db,actor,id,kind,true);
     if(item.archived_at||new Date(item.ends_at||item.starts_at)>new Date())throw problem('Recaps are available after the event ends.',409);
+    if(body.skip===true){
+     await db.query(`INSERT INTO hub_event_recap_skips(item_id)
+      SELECT id FROM hub_activities WHERE id=$1 AND recap_description=''
+      ON CONFLICT DO NOTHING`,[id]);
+     return;
+    }
     if(body.snooze===true){
      await db.query(`INSERT INTO hub_event_recap_snoozes(item_id,person_id,remind_at)
       SELECT id,$2,NOW()+INTERVAL '1 hour' FROM hub_activities WHERE id=$1 AND recap_description=''
@@ -518,6 +527,7 @@ async function pendingEventRecap(db,user) {
   (octet_length(a.recap_photo_data)>0) AS has_recap_photo
   FROM hub_activities a LEFT JOIN hub_event_recap_snoozes s ON s.item_id=a.id AND s.person_id=$1
   WHERE a.kind='event' AND a.archived_at IS NULL AND a.recap_description=''
+   AND NOT EXISTS (SELECT 1 FROM hub_event_recap_skips k WHERE k.item_id=a.id)
    AND COALESCE(a.ends_at,a.starts_at)<=NOW() AND (s.remind_at IS NULL OR s.remind_at<=NOW())
   ORDER BY COALESCE(a.ends_at,a.starts_at) DESC,a.id DESC LIMIT 1`,[user.personId]);
  return item??null;
