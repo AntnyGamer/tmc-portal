@@ -51,7 +51,6 @@ const schema = `
   remind_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(item_id,person_id)
  );
- ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_dismissed BOOLEAN NOT NULL DEFAULT FALSE;
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
