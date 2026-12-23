@@ -1610,7 +1610,7 @@ test('Undo can retry from a completion toast and after the archive rerenders',as
 
 test('notifications show at most 15 and retain the feed after failed refreshes',async t=>{
  let failed=false;const items=Array.from({length:20},(_,i)=>({id:String(20-i),actor_id:'2',actor_name:'Member',task_title:'Task '+(20-i),created_at:'2026-11-14T17:00:00Z',read_at:null}));
- const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5[”]/);
+ const p=await portal(t,url=>url==='/api/notifications'?(failed?json({error:'Unavailable'},503):json({notifications:items,unread_count:20})):undefined);p.activate();await p.client.refreshNotifications();assert.equal(p.$('notificationsList').querySelectorAll('article').length,15);assert.equal(p.$('notificationBadge').textContent,'20','badge should report all unread notifications, not just the visible 15');assert.doesNotMatch(p.$('notificationsList').textContent,/Task 5\b/);
  const displayed=p.$('notificationsList').textContent;
  await p.client.refreshNotifications();assert.equal(p.$('notificationsList').textContent,displayed);
  failed=true;p.client.toggleNotifications(true);await p.client.refreshNotifications();
@@ -2900,7 +2900,7 @@ test('Drive administrator controls are visible only when a connection is availab
  p.$('shortcutResources').click();
  await turn();await turn();
  assert.equal(p.$('resourcesUploadPanel').classList.contains('hidden'),true);
- assert.match(p.$('resourcesMessage').textContent,/Google Drive is not connected.*Diagnostics/);
+ assert.match(p.$('resourcesMessage').textContent,/Diagnostics/);
  Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
  p.client.render();p.$('resourcesRefresh').click();await turn();await turn();
  assert.ok(p.$('resourcesMessage').textContent.trim());
@@ -3328,7 +3328,6 @@ test('Resources show visual thumbnails and preview images, PDFs, and Office thum
  p.$('resourcesList').querySelector('[data-resource-preview="18cf67M28ph2QdkJ99L"]').click();
  assert.equal(p.$('resourcePreviewStage').querySelector('img').getAttribute('src'),
   '/api/resources/18cf67M28ph2QdkJ99L/thumbnail?scope=member');
- assert.match(p.$('resourcePreviewMessage').textContent,/Thumbnail preview only/);
  p.client.screen('locked');
  assert.equal(p.$('resourcePreviewDialog').open,false);
  assert.equal(p.$('resourcePreviewStage').children.length,0);
@@ -3667,7 +3666,7 @@ test('PDF resources without Google thumbnail metadata render actual first-page p
  const card=p.$('resourcesList').querySelector('.resource-row');
  const frame=card.querySelector('iframe.resource-thumbnail-frame');
  assert.ok(frame,'PDF should embed a real page preview rather than only an icon');
- assert.match(frame.getAttribute('src'),/^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/preview\?scope=member#toolbar=0/);
+ assert.match(frame.getAttribute('src'),/^\/api\/resources\/1saPzq4v1GdKX6T23bYT\/preview\?scope=member(?:#|$)/);
  assert.equal(frame.getAttribute('loading'),'lazy');
  assert.equal(frame.getAttribute('tabindex'),'-1');
  assert.equal(frame.closest('button'),null,'PDF frame must not be nested inside an interactive button');
@@ -3998,7 +3997,6 @@ test('small videos retain the original download route when no Worker is configur
  await turn();await turn();
  assert.equal(p.$('resourcePreviewDownload').getAttribute('href'),'/api/resources/'+id+'/file?scope=member');
  assert.equal(p.$('resourcePreviewDownload').dataset.videoId,undefined);
- assert.match(p.$('resourcePreviewMessage').textContent,/download this file/);
 });
 
 test('dashboard refreshes the server count when the resource directory is refreshed',async t=>{

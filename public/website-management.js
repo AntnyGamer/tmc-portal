@@ -424,7 +424,6 @@ const svgEl=(tag,attrs={})=>{
 const isNum=value=>typeof value==='number'&&Number.isFinite(value);
 const fmtInt=value=>isNum(value)?Math.round(value).toLocaleString():'—';
 const fmtPct=(value,digits=1)=>isNum(value)?new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:digits,minimumFractionDigits:0}).format(value):'—';
-const fmtRatio=(num,den)=>isNum(num)&&isNum(den)&&den>0?(num/den).toFixed(2):'—';
 function fmtDuration(seconds){
  if(!isNum(seconds)||seconds<0)return '—';
  const total=Math.round(seconds);
