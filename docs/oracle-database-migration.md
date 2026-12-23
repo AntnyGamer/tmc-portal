@@ -1,20 +1,10 @@
-# Oracle PostgreSQL migration and encrypted Drive backups
+# Oracle PostgreSQL operations and encrypted Drive backups
 
-This is an operator runbook, not an assertion that production has been migrated.
-Do not change the live database connection until the restore and backup gates below
-have passed. Keep the existing Neon database intact.
+## Database configuration
 
-## Source and target
-The inspected source was PostgreSQL 18, database tmc_portal, UTF-8 with C.UTF-8
-collation, 34 public tables, 12 sequences, no row-level-security tables, and
-only the built-in plpgsql extension. Recheck these facts immediately before
-migration. Install PostgreSQL 18 on the Ubuntu ARM64 host from the official
-PostgreSQL repository for its actual Ubuntu release. Use local TCP loopback only
-(listen_addresses = 'localhost') and SCRAM authentication. Do not expose port
-5432 to the internet or relax database TLS verification for remote connections.
-Use a dedicated non-superuser portal role and a database owned by that role.
-Leave PostgreSQL resource settings conservative initially; tune after real
-measurements rather than allocating memory solely to avoid idle reclamation.
+Use PostgreSQL 18 with local loopback access, SCRAM authentication
+and a dedicated non-superuser portal role. Do not expose port 5432
+or disable TLS verification for remote database connections.
 
 ## Independent backup storage
 Use a dedicated private folder in The Moral Coalition's Google Drive, separate
@@ -61,8 +51,7 @@ Run systemctl daemon-reload and manually start tmc-db-backup.service before
 enabling tmc-db-backup.timer. A successful service exit verifies the encrypted
 upload, not decryptability; rehearse recovery separately. The timer runs every
 three hours with 15-day retention (roughly 52 MB at the observed encrypted archive size).
-Monitor timer failures and backup freshness externally. Keep the existing
-Neon source intact until the independent recovery and migration gates pass.
+Monitor timer failures and backup freshness externally.
 
 ## Host diagnostics and optional owner control
 
@@ -97,41 +86,6 @@ when the pool is not busy; pool counts are current.
 A sudden severe memory shortage can still affect the portal service (the live
 systemd unit uses OOMPolicy=stop). Do not treat this optional mode as
 provider-verified or guaranteed to prevent reclamation.
-
-## Restore rehearsal and cutover
-1. Confirm actual instance identity, SSH host key, operating system, free disk,
-   portal service/unit and application environment path. Verify PostgreSQL 18
-   and the current portal release. Ensure no other service writes to Neon.
-2. With PostgreSQL 18 pg_dump, take a consistent custom-format archive from the
-   existing Neon connection. Use an appropriately protected service/password file
-   and verify-full TLS. Restore to a new isolated PostgreSQL database owned by the
-   local portal role using pg_restore --exit-on-error --single-transaction
-   --no-owner --no-privileges --no-tablespaces. Verify tables, exact row counts,
-   constraints, sequence values, and representative application queries. Do not
-   start a test portal with production email, calendar or push credentials.
-3. Encrypt and upload a backup of the rehearsal database. Download it to the
-   trusted recovery machine, decrypt with the offline key, and restore into a
-   separate new PostgreSQL 18 database. Verify integrity and row counts there.
-   Keep the key and the recovery procedure available independently of the VM.
-4. Arrange a short maintenance window. Stop the portal and any workers that can
-   write to Neon. Verify the old database has no other writers. Create the final
-   fresh consistent dump and restore into a **new, empty** local production
-   database. Never clean or overwrite the existing source or rehearsal DB.
-5. Compare the frozen source and restored target: database schema, exact counts
-   for every table, sequence state (including is_called), constraints and
-   representative results. Create and verify an off-instance encrypted backup
-   of the final database. Preserve the old protected service configuration and
-   source DB unchanged.
-6. Only after all gates pass, update the portal database connection to the local
-   database and start the portal. Use loopback and a dedicated role; local-only
-   sslmode=disable is acceptable, but remote database URLs must retain TLS
-   verification. Verify login, portal data, integrations, recurring jobs,
-   and health checks; verify new writes appear only in local PostgreSQL.
-7. Keep Neon as rollback material. Reverting the old connection is safe only
-   before new writes have reached local PostgreSQL. After new writes, a rollback
-   requires stopping writes and restoring/reconciling the latest data first;
-   otherwise it loses updates. Do not delete Neon or disable backup retention
-   as part of the initial cutover.
 
 ## References
 - https://www.postgresql.org/download/linux/ubuntu/
