@@ -272,7 +272,7 @@
    if (version!==sessionVersion || dashboardPending!==pending) return;
    dashboard = result;
    renderDashboard();
-   if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap);
+   if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap,true);
   } catch {
    if (version===sessionVersion && !dashboard) {
     if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
@@ -450,17 +450,16 @@
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
- function showRecap(item) {
+ function showRecap(item,automatic=false) {
   if(recapDialog.open)return;
-  recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2></div><p><strong>'+esc(item.title)+'</strong></p>'+
+  recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2><button type="button" class="close" data-recap-close'+(automatic?' data-recap-skip':'')+' aria-label="'+(automatic?'Dismiss recap reminder':'Close recap')+'"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p><strong>'+esc(item.title)+'</strong></p>'+
    '<p class="muted">Briefly describe what happened and use a photo taken at the event, not its promotional image. Public event recaps appear on the website.</p>'+
    form('recap','<label for="recapDescription">Recap description</label><div class="hub-recap-description">'+
     '<textarea id="recapDescription" name="description" maxlength="120" rows="3" required aria-describedby="recapCount">'+esc(item.recap_description)+'</textarea>'+
     '<output id="recapCount" for="recapDescription" class="hub-character-count" data-recap-count aria-live="off"></output></div>'+
     photoEditor({id:item.id,has_photo:item.has_recap_photo},true)+hidden('revision',item.revision)+
     '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id,
-   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>'+
-   (!item.recap_description?'<button type="button" class="small-btn" data-recap-skip>Don&#39;t create a recap</button>':''));
+   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>');
   updateRecapCount();
   recapDialog.showModal();
  }
@@ -498,6 +497,7 @@
  });
  recapDialog.addEventListener('click',event=>{
   if(event.target.closest('[data-recap-skip]'))void saveRecap(recapDialog.querySelector('form'),'skip');
+  else if(event.target.closest('[data-recap-close]'))recapDialog.close();
   else if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),'snooze');
  });
  recapDialog.addEventListener('cancel',event=>{
