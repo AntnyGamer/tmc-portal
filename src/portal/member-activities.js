@@ -33,6 +33,7 @@ const schema = `
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   photo_data TEXT NOT NULL DEFAULT '',
   recap_description VARCHAR(120) NOT NULL DEFAULT '',
+  recap_dismissed BOOLEAN NOT NULL DEFAULT FALSE,
   recap_photo_data TEXT NOT NULL DEFAULT '',
   event_tag TEXT,
   review_status TEXT NOT NULL DEFAULT 'approved' CHECK(review_status IN ('approved','pending','denied')),
@@ -50,9 +51,7 @@ const schema = `
   remind_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(item_id,person_id)
  );
- CREATE TABLE IF NOT EXISTS hub_event_recap_skips (
-  item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE
- );
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS recap_dismissed BOOLEAN NOT NULL DEFAULT FALSE;
  CREATE TABLE IF NOT EXISTS hub_calendar_withdrawals (
   item_id BIGINT PRIMARY KEY REFERENCES hub_activities(id) ON DELETE CASCADE,
   starts_at TIMESTAMPTZ NOT NULL,
@@ -311,9 +310,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item=await lockedActivity(db,actor,id,kind,true);
     if(item.archived_at||new Date(item.ends_at||item.starts_at)>new Date())throw problem('Recaps are available after the event ends.',409);
     if(body.skip===true){
-     await db.query(`INSERT INTO hub_event_recap_skips(item_id)
-      SELECT id FROM hub_activities WHERE id=$1 AND recap_description=''
-      ON CONFLICT DO NOTHING`,[id]);
+     await db.query("UPDATE hub_activities SET recap_dismissed=TRUE WHERE id=$1 AND recap_description=''",[id]);
      return;
     }
     if(body.snooze===true){
@@ -325,10 +322,9 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if(item.revision!==body.revision)throw problem('This event changed. Reopen it before editing.',409);
     const description=field(body.description,'an event recap',120,true);
     const photo=body.photo_data===undefined?null:eventPhoto(body.photo_data);
-    await db.query(`UPDATE hub_activities SET recap_description=$2,recap_photo_data=COALESCE($3,recap_photo_data),
+    await db.query(`UPDATE hub_activities SET recap_description=$2,recap_photo_data=COALESCE($3,recap_photo_data),recap_dismissed=FALSE,
      revision=revision+1,updated_at=NOW() WHERE id=$1`,[id,description,photo]);
     await db.query('DELETE FROM hub_event_recap_snoozes WHERE item_id=$1',[id]);
-    await db.query('DELETE FROM hub_event_recap_skips WHERE item_id=$1',[id]);
     await recordActivity(db,actor,'event_updated',item.title,'Event recap saved');
    },area);
    res.json({ok:true});
@@ -528,7 +524,7 @@ async function pendingEventRecap(db,user) {
   (octet_length(a.recap_photo_data)>0) AS has_recap_photo
   FROM hub_activities a LEFT JOIN hub_event_recap_snoozes s ON s.item_id=a.id AND s.person_id=$1
   WHERE a.kind='event' AND a.archived_at IS NULL AND a.recap_description=''
-   AND NOT EXISTS (SELECT 1 FROM hub_event_recap_skips k WHERE k.item_id=a.id)
+   AND NOT a.recap_dismissed
    AND COALESCE(a.ends_at,a.starts_at)<=NOW() AND (s.remind_at IS NULL OR s.remind_at<=NOW())
   ORDER BY COALESCE(a.ends_at,a.starts_at) DESC,a.id DESC LIMIT 1`,[user.personId]);
  return item??null;
