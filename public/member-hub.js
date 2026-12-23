@@ -501,7 +501,11 @@
   else if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),'snooze');
  });
  recapDialog.addEventListener('cancel',event=>{
-  event.preventDefault();if(!recapDialog.querySelector('[data-recap-snooze]')?.disabled)void saveRecap(recapDialog.querySelector('form'),'snooze');
+  event.preventDefault();
+  const close=recapDialog.querySelector('[data-recap-close]');
+  if(!close||close.disabled)return;
+  if(close.hasAttribute('data-recap-skip'))void saveRecap(recapDialog.querySelector('form'),'snooze');
+  else recapDialog.close();
  });
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {
