@@ -26,8 +26,7 @@ PostgreSQL role. Use local peer authentication, CONNECT and read-only access
 to the target database, USAGE on the schema and SELECT on all tables and
 sequences, including future tables via default privileges. No password is
 needed for the backup role. The database selector in /etc/tmc-backup/database
-must be either tmc_portal_rehearsal or tmc_portal. Do not leave any SSH
-authorized key for this account.
+must be tmc_portal. Do not leave any SSH authorized key for this account.
 
 Install scripts/ops/backup-postgres.sh and scripts/ops/backup-drive.cjs
 under /opt/tmc-backup, root-owned, and the systemd service and timer under
@@ -42,8 +41,8 @@ without writing a plaintext dump to disk. It uploads only the ciphertext,
 downloads it and verifies the exact bytes, then permanently deletes backups
 older than 15 days. Deletion is restricted to verified owned, unshared,
 tagged archive files in the dedicated folder; metadata is rechecked
-immediately before each delete. A rehearsal backup cannot expire production
-backups. Unrelated files are never selected. Failed upload or readback
+immediately before each delete. Retention is scoped to the archive's database;
+unrelated files are never selected. Failed upload or readback
 prevents rotation. The uploader caps each archive at 16 MiB and fails
 closed if the limit is reached; monitor size and adjust after review.
 

@@ -81,7 +81,7 @@ async function downloadBackup({folder,credentials,id,database,fetcher=fetch}){
 }
 async function uploadBackup({folder,credentials,bytes,database,objectKey,snapshotKey,fetcher=fetch,now=new Date()}){
  const website=websiteDatabases.includes(database);
- if(!website&&!['tmc_portal','tmc_portal_rehearsal','tmc_portal_config'].includes(database))throw Error('Invalid backup configuration');
+ if(!website&&!['tmc_portal','tmc_portal_config'].includes(database))throw Error('Invalid backup configuration');
  if(database===websiteObject?!digestPattern.test(objectKey||''):objectKey!==undefined)throw Error('Invalid backup object key');
  if(snapshotKey!==undefined&&(!website||database===websiteObject||!/^[a-f0-9]{40}$/.test(snapshotKey)))
   throw Error('Invalid website snapshot recipient');
@@ -105,7 +105,7 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,snapsho
   ...(snapshotKey?{tmcRecipient:snapshotKey}:{})}};
  const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n'),bytes,Buffer.from('\r\n--'+boundary+'--\r\n')]);
  const uploaded=await (await request(query('https://www.googleapis.com/upload/drive/v3/files',{uploadType:'multipart',fields:'id,size,parents,sha256Checksum,shared'}),{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();
- if(!/^[A-Za-z0-9_-]{10,120}$/.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
+ if(!idPattern.test(uploaded.id||'')||Number(uploaded.size)!==bytes.length||
   uploaded.parents?.length!==1||uploaded.parents[0]!==folder||uploaded.shared!==false||
   (uploaded.sha256Checksum&&uploaded.sha256Checksum!==hash(bytes)))throw Error('Drive upload verification failed');
  const downloaded=await request(query(BASE+'/files/'+uploaded.id,{alt:'media'}));
@@ -117,7 +117,7 @@ async function uploadBackup({folder,credentials,bytes,database,objectKey,snapsho
  const cutoffMs=now.getTime()-15*86400000;
  const cutoff=new Date(cutoffMs).toISOString();
  const q="'"+folder+"' in parents and trashed = false and createdTime < '"+cutoff+"' and appProperties has { key='tmcBackup' and value='"+TAG+"' }";
- const eligible=item=>/^[A-Za-z0-9_-]{10,120}$/.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&[database,...(database==='tmc_portal'?['tmc_portal_rehearsal']:[])].includes(item.appProperties.database)&&(!website||item.appProperties.tmcRecipient===snapshotKey)&&item.name?.startsWith('tmc-'+item.appProperties.database+'-')&&item.name?.endsWith(suffix)&&Date.parse(item.createdTime)<cutoffMs;
+ const eligible=item=>idPattern.test(item.id||'')&&item.id!==uploaded.id&&item.ownedByMe===true&&item.shared===false&&item.trashed===false&&item.parents?.length===1&&item.parents[0]===folder&&['application/octet-stream','application/pgp-encrypted'].includes(item.mimeType)&&item.appProperties?.tmcBackup===TAG&&item.appProperties?.database===database&&(!website||item.appProperties.tmcRecipient===snapshotKey)&&item.name?.startsWith('tmc-'+database+'-')&&item.name?.endsWith(suffix)&&Date.parse(item.createdTime)<cutoffMs;
  const fields='id,name,parents,appProperties,createdTime,ownedByMe,shared,trashed,mimeType';
  let pageToken,expired=new Set();
  do{

@@ -32,7 +32,7 @@ const run=(m,database='tmc_portal')=>uploadBackup({folder,credentials,bytes,now,
 test('15-day retention permanently deletes only expired owned private tagged archives after readback',async()=>{
  const expired=artifact('expiredArchive123',{mimeType:'application/pgp-encrypted'});
  const moved=artifact('movedArchive12345');
- const items=[expired,moved,artifact('recentArchive123',{createdTime:'2026-11-18T00:00:00Z'}),artifact('boundaryArchive123',{createdTime:'2026-11-17T00:00:00Z'}),artifact('unrelatedArchive123',{appProperties:{}}),artifact('sharedArchive123',{shared:true}),artifact('folderArchive123',{mimeType:'application/vnd.google-apps.folder'}),artifact(newId),artifact('wrongParent12345',{parents:['elsewhere123']}),artifact('renamedArchive123',{name:'unrelated-file'})];
+ const items=[expired,moved,artifact('recentArchive123',{createdTime:'2026-11-18T00:00:00Z'}),artifact('boundaryArchive123',{createdTime:'2026-11-17T00:00:00Z'}),artifact('unrelatedArchive123',{appProperties:{}}),artifact('sharedArchive123',{shared:true}),artifact('folderArchive123',{mimeType:'application/vnd.google-apps.folder'}),artifact(newId),artifact('wrongParent12345',{parents:['elsewhere123']}),artifact('renamedArchive123',{name:'unrelated-file'}),artifact('oldRehearsal123',{name:'tmc-tmc_portal_rehearsal-2026-11-01-example.dump.gpg',appProperties:{tmcBackup:'tmc-postgres-v1',database:'tmc_portal_rehearsal'}})];
  const m=mock({items,current:{[moved.id]:{...moved,parents:['elsewhere123']}}});
  const result=await run(m);
  assert.deepEqual(m.deleted,[expired.id]);assert.equal(result.expired,1);
@@ -44,9 +44,9 @@ test('failed upload, mismatched readback, wrong account and shared folder never 
   await assert.rejects(run(m));assert.deepEqual(m.deleted,[]);
  }
 });
-test('a rehearsal backup cannot expire a production backup',async()=>{
+test('retired portal rehearsal backups are rejected before accessing Drive',async()=>{
  const m=mock({items:[artifact('expiredArchive123')]});
- await run(m,'tmc_portal_rehearsal');assert.deepEqual(m.deleted,[]);
+ await assert.rejects(run(m,'tmc_portal_rehearsal'),/Invalid backup configuration/);assert.deepEqual(m.calls,[]);
 });
 
 test('config archives use separate tags and retention, never deleting database backups',async()=>{
@@ -87,7 +87,9 @@ test('website snapshot retention preserves legacy backups and other recovery key
    ...(recipient?{tmcRecipient:recipient}:{})}
  });
  const expired=snapshot('expiredWebsite1234',key);
- const items=[expired,snapshot('legacyWebsite1234'),snapshot('oldRecoveryWebsite1234','d'.repeat(40))];
+ const rehearsal=artifact('websiteRehearsal123',{name:'tmc-tmc_website_rehearsal-2026-11-01-example.gpg',
+  appProperties:{tmcBackup:'tmc-website-v1',database:'tmc_website_rehearsal',tmcRecipient:key}});
+ const items=[expired,rehearsal,snapshot('legacyWebsite1234'),snapshot('oldRecoveryWebsite1234','d'.repeat(40))];
  const m=mock({items});
  const options={folder,credentials,bytes,now,database:'tmc_website_preview'};
  await uploadBackup({...options,snapshotKey:key,fetcher:m.fetcher});

@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 : "${RUNTIME_DIRECTORY:?systemd runtime directory required}"
 database=$(cat /etc/tmc-backup/database)
-case "$database" in tmc_portal|tmc_portal_rehearsal) ;; *) echo 'Invalid backup database' >&2; exit 1;; esac
+[[ $database == tmc_portal ]] || { echo 'Invalid backup database' >&2; exit 1; }
 recipient=$(cat /etc/tmc-backup/recipient)
 [[ $recipient =~ ^[0-9A-Fa-f]{40}$ ]] || exit 1
 export GNUPGHOME=/var/lib/tmc-backup/gnupg
@@ -22,11 +22,9 @@ timeout 240s pg_dump --host=/var/run/postgresql --username=tmc_backup \
  gpg --batch --no-tty --trust-model always --recipient "$recipient" --encrypt --output "$work/backup.dump.gpg"
 /opt/tmc-node/current/bin/node /opt/tmc-backup/backup-drive.cjs "$work/backup.dump.gpg" "$database"
 # Expose only a successful production-backup timestamp, never archive contents.
-if [[ $database == tmc_portal ]]; then
- status="${STATE_DIRECTORY:?systemd state directory required}"
- marker=$(mktemp "$status/.last-success.XXXXXXXX")
- trap 'rm -f -- "$marker"; rm -rf -- "$work"' EXIT
- date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"
- chmod 0644 "$marker"
- mv -f -- "$marker" "$status/last-success"
-fi
+status="${STATE_DIRECTORY:?systemd state directory required}"
+marker=$(mktemp "$status/.last-success.XXXXXXXX")
+trap 'rm -f -- "$marker"; rm -rf -- "$work"' EXIT
+date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"
+chmod 0644 "$marker"
+mv -f -- "$marker" "$status/last-success"
