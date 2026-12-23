@@ -328,6 +328,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     await db.query(`UPDATE hub_activities SET recap_description=$2,recap_photo_data=COALESCE($3,recap_photo_data),
      revision=revision+1,updated_at=NOW() WHERE id=$1`,[id,description,photo]);
     await db.query('DELETE FROM hub_event_recap_snoozes WHERE item_id=$1',[id]);
+    await db.query('DELETE FROM hub_event_recap_skips WHERE item_id=$1',[id]);
     await recordActivity(db,actor,'event_updated',item.title,'Event recap saved');
    },area);
    res.json({ok:true});
