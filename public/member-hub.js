@@ -115,7 +115,7 @@
  const locationInput = value => '<div class="hub-location-field"><label>Location<input name="location" value="'+esc(value||'')+'" maxlength="300" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="hubLocationSuggestions" aria-expanded="false"></label><div class="hub-location-suggestions hidden"><div id="hubLocationSuggestions" role="listbox" aria-label="Saved TMC locations"></div><p class="hub-member-search-status muted" role="status"></p></div></div>';
  const check = (name,label,checked) => `<label class="hub-check"><input type="checkbox" name="${name}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
  const textarea = (name,label,value='',max=3000,required=false) => `<label>${label}<textarea name="${name}" maxlength="${max}" rows="3"${required?' required':''}>${esc(value)}</textarea></label>`;
- const form = (action,fields,submit,id='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}<button type="submit" class="primary">${submit}</button></form>`;
+ const form = (action,fields,submit,id='',actions='') => `<form class="hub-form" data-hub-form="${action}" data-item="${esc(id)}">${fields}${actions?'<div class="form-actions hub-recap-actions">':''}<button type="submit" class="primary">${submit}</button>${actions?actions+'</div>':''}</form>`;
  const hidden = (name,value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
  let statusTimer;
  const status = (text,timeout=0) => {
@@ -272,7 +272,7 @@
    if (version!==sessionVersion || dashboardPending!==pending) return;
    dashboard = result;
    renderDashboard();
-   if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap);
+   if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap,true);
   } catch {
    if (version===sessionVersion && !dashboard) {
     if(dashboardPending===pending)for (const id of ['hubEvents','hubVolunteer']) cardList($(id),'','Use the section link to try again.');
@@ -450,20 +450,20 @@
    (item?hidden('revision',item.revision):'')+'<p class="error hub-form-error" role="alert"></p>',
    item?'Save changes':event?'Create event':data.canManage?'Post opportunity':'Submit for approval',item?.id);
  }
- function showRecap(item) {
+ function showRecap(item,automatic=false) {
   if(recapDialog.open)return;
-  recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2></div><p><strong>'+esc(item.title)+'</strong></p>'+
+  recapDialog.innerHTML='<div class="dialog-heading"><h2>Event recap</h2><button type="button" class="close" data-recap-close'+(automatic?' data-recap-skip':'')+' aria-label="'+(automatic?'Dismiss recap reminder':'Close recap')+'"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><p><strong>'+esc(item.title)+'</strong></p>'+
    '<p class="muted">Briefly describe what happened and use a photo taken at the event, not its promotional image. Public event recaps appear on the website.</p>'+
    form('recap','<label for="recapDescription">Recap description</label><div class="hub-recap-description">'+
     '<textarea id="recapDescription" name="description" maxlength="120" rows="3" required aria-describedby="recapCount">'+esc(item.recap_description)+'</textarea>'+
     '<output id="recapCount" for="recapDescription" class="hub-character-count" data-recap-count aria-live="off"></output></div>'+
     photoEditor({id:item.id,has_photo:item.has_recap_photo},true)+hidden('revision',item.revision)+
-    '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id)+
-   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>';
+    '<p class="error hub-form-error" role="alert"></p>','Save recap',item.id,
+   '<button type="button" class="small-btn" data-recap-snooze>Remind me in an hour</button>');
   updateRecapCount();
   recapDialog.showModal();
  }
- async function saveRecap(element,snooze=false) {
+ async function saveRecap(element,action="save") {
   if(!recapDialog.open||!element?.isConnected||element.dataset.saving)return;
   element.dataset.saving='true';
   const id=element.dataset.item,version=sessionVersion;
@@ -471,12 +471,12 @@
   const restore=temporarilyDisable(recapDialog.querySelectorAll('button'));
   error.textContent='';
   try{
-   const body=snooze?{snooze:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
-   if(!snooze)applyPhoto(element,body);
+   const body=action==="snooze"?{snooze:true}:action==="skip"?{skip:true}:{description:element.elements.description.value,revision:Number(element.elements.revision.value)};
+   if(action==="save")applyPhoto(element,body);
    await request('events/'+id+'/recap','PATCH',body);
    if(version!==sessionVersion||!element.isConnected||!recapDialog.open)return;
    recapDialog.close();
-   if(view==='events'&&dialog.open&&!snooze&&(!focused||focused===id))await open('events',focused,true);
+   if(view==='events'&&dialog.open&&action==="save"&&(!focused||focused===id))await open('events',focused,true);
    void refreshDashboard(true);
   }catch(e){if(element.isConnected)error.textContent=e.message;}
   finally{delete element.dataset.saving;restore();}
@@ -496,10 +496,16 @@
   event.preventDefault();void saveRecap(event.target);
  });
  recapDialog.addEventListener('click',event=>{
-  if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),true);
+  if(event.target.closest('[data-recap-skip]'))void saveRecap(recapDialog.querySelector('form'),'skip');
+  else if(event.target.closest('[data-recap-close]'))recapDialog.close();
+  else if(event.target.closest('[data-recap-snooze]'))void saveRecap(recapDialog.querySelector('form'),'snooze');
  });
  recapDialog.addEventListener('cancel',event=>{
-  event.preventDefault();if(!recapDialog.querySelector('[data-recap-snooze]')?.disabled)void saveRecap(recapDialog.querySelector('form'),true);
+  event.preventDefault();
+  const close=recapDialog.querySelector('[data-recap-close]');
+  if(!close||close.disabled)return;
+  if(close.hasAttribute('data-recap-skip'))void saveRecap(recapDialog.querySelector('form'),'snooze');
+  else recapDialog.close();
  });
  recapDialog.addEventListener('close',()=>{if(!recapDialog.open)recapDialog.replaceChildren();});
  function photoEditor(item,recap=false) {
