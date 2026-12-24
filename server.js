@@ -2,6 +2,7 @@
 const express = require('express');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp}=require('./src/portal/whatsapp');
+const {commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -454,6 +455,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${DISCORD_SCHEMA}
  ${WHATSAPP_SCHEMA}
+ ${BOT_COMMAND_SCHEMA}
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}

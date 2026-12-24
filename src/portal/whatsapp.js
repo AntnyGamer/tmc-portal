@@ -3,7 +3,7 @@ const express=require('express');
 const {createHash,createHmac,randomBytes,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
-const {sharedCommand,commandDescriptions}=require('./bot-commands');
+const {sharedCommand,platformCommands,enabledCommands,registerCommandSettings}=require('./bot-commands');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS whatsapp_links (
@@ -51,7 +51,7 @@ const schema=`
 const origin='https://portal.themoralcoalition.org';
 const replyLimit=1000,windowMs=86400000;
 const personalCommands=new Set(['profile','events','tasks','volunteer']);
-const availableNames=Object.keys(commandDescriptions).filter(name=>!['trivia','leaderboard'].includes(name));
+const supportedNames=platformCommands('whatsapp');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const validId=value=>typeof value==='string'&&/^[1-9]\d{5,24}$/.test(value);
 const validPhone=value=>typeof value==='string'&&/^[1-9]\d{7,14}$/.test(value);
@@ -144,11 +144,12 @@ async function unlinkSender(db,config,senderKey){
   return !!removed.rowCount;
  });
 }
-async function command(db,config,message,now,fetcher,person){
+async function command(db,config,message,now,fetcher,person,availableNames){
  const name=message.name;
  if(name==='unlink'||name==='stop')return await unlinkSender(db,config,message.senderKey)?'WhatsApp disconnected.':'Your WhatsApp account is not connected.';
  if(name==='link'&&message.arg)return linkChallenge(db,config,message);
- if(!availableNames.includes(name))return 'Unknown command. Send !help for available commands.';
+ if(!supportedNames.includes(name))return 'Unknown command. Send !help for available commands.';
+ if(!availableNames.includes(name))return 'This command is disabled. Send !help for available commands.';
  const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',availableNames,fetcher});
  if(!result)return null;
  const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
@@ -178,8 +179,9 @@ async function recordReplyOutcome(db,phoneId,error=null){
 }
 async function processMessage(db,config,message,fetcher,clock){
  if(!serviceWindow(message.stamp,clock()))return;
- const person=personalCommands.has(message.name)||message.name==='link'?await linkedPerson(db,config,message.senderKey):null;
- const messageText=await command(db,config,message,new Date(clock()),fetcher,person);
+ const availableNames=await enabledCommands(db,'whatsapp');
+ const person=availableNames.includes(message.name)&&(personalCommands.has(message.name)||message.name==='link')?await linkedPerson(db,config,message.senderKey):null;
+ const messageText=await command(db,config,message,new Date(clock()),fetcher,person,availableNames);
  const reservedAt=new Date(clock());
  if(!messageText||!await reserveReply(db,config,message,reservedAt,person))return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
@@ -213,6 +215,7 @@ async function accountStatus(db,config,user){
  return {available:true,linked:row.linked,linking:row.linked||!row.expires_at?null:row.confirmed?'confirm':'waiting',expiresAt:row.linked?null:row.expires_at,senderHint:row.linked?null:row.sender_hint};
 }
 function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb,config=configuration(),fetcher=fetch,clock=Date.now}){
+ registerCommandSettings(app,{platform:'whatsapp',getPool,session,requireMember,requireAdmin});
  app.get('/api/account/whatsapp',session,requireMember,async(req,res)=>{
   if(!config)return res.json({available:false,linked:false});
   res.json(await accountStatus(getPool(),config,req.user));

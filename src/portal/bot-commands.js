@@ -1,4 +1,7 @@
 'use strict';
+const express=require('express');
+const {withTransaction}=require('../data/transaction');
+const {problem}=require('./member-hub-common');
 
 const origin='https://portal.themoralcoalition.org';
 const commandDescriptions={
@@ -7,6 +10,41 @@ const commandDescriptions={
  donate:'Support TMC',portal:'Open the TMC portal',verse:'Bible verse of the day',trivia:'Play daily trivia',leaderboard:'Trivia rankings',
  volunteer:'Find volunteer opportunities',prayer:'Prayer of the day',history:'This day in history',help:'List available commands'
 };
+const commandSettingsSchema=`
+ CREATE TABLE IF NOT EXISTS bot_command_settings (
+  platform TEXT PRIMARY KEY CHECK(platform IN ('discord','whatsapp')),
+  disabled TEXT[] NOT NULL DEFAULT '{}'
+ );
+`;
+const requiredCommands=new Set(['link','unlink','help']);
+function platformCommands(platform){
+ return Object.keys(commandDescriptions).filter(name=>platform==='discord'||!['trivia','leaderboard'].includes(name));
+}
+async function enabledCommands(db,platform){
+ const {rows:[row]}=await db.query('SELECT disabled FROM bot_command_settings WHERE platform=$1',[platform]);
+ const disabled=new Set(row?.disabled||[]);
+ return platformCommands(platform).filter(name=>requiredCommands.has(name)||!disabled.has(name));
+}
+function commandOptions(platform,enabled){
+ return platformCommands(platform).map(name=>({name,description:commandDescriptions[name],enabled:requiredCommands.has(name)||enabled.includes(name),required:requiredCommands.has(name)}));
+}
+function registerCommandSettings(app,{platform,getPool,session,requireMember,requireAdmin}){
+ const path='/api/admin/'+platform+'/commands';
+ app.get(path,session,requireMember,requireAdmin,async(req,res)=>{
+  res.json({commands:commandOptions(platform,await enabledCommands(getPool(),platform))});
+ });
+ app.patch(path,express.json({limit:'4kb'}),session,requireMember,requireAdmin,async(req,res)=>{
+  const {name,enabled}=req.body||{},names=platformCommands(platform);
+  if(!names.includes(name)||requiredCommands.has(name)||typeof enabled!=='boolean')throw problem('Invalid bot command selection.');
+  const disabled=await withTransaction(getPool(),async db=>{
+   const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR SHARE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
+   if(!actor)throw problem('Administrator access required.',403);
+   const {rows:[row]}=await db.query("INSERT INTO bot_command_settings(platform,disabled) VALUES($1,CASE WHEN $3 THEN '{}'::text[] ELSE ARRAY[$2]::text[] END) ON CONFLICT(platform) DO UPDATE SET disabled=CASE WHEN $3 THEN array_remove(bot_command_settings.disabled,$2) WHEN $2=ANY(bot_command_settings.disabled) THEN bot_command_settings.disabled ELSE array_append(bot_command_settings.disabled,$2) END RETURNING disabled",[platform,name,enabled]);
+   return row.disabled;
+  });
+  res.json({commands:commandOptions(platform,names.filter(name=>!disabled.includes(name)))});
+ });
+}
 const verses=[
  ['Psalm 118:24','This is the day which the LORD hath made; we will rejoice and be glad in it.'],
  ['Micah 6:8','He hath shewed thee, O man, what is good; and what doth the LORD require of thee, but to do justly, and to love mercy, and to walk humbly with thy God?'],
@@ -137,4 +175,4 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  return result(rows.length?'Volunteer opportunities\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No current volunteer opportunities.',link('View opportunities',origin+'/opportunities'));
 }
 
-module.exports={commandDescriptions,sharedCommand,verse,dayOf,localTime,plain};
+module.exports={commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

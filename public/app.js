@@ -2432,11 +2432,49 @@ function activateSettingsTab(button){
  selectSettingsSection(button);
  if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();}
  if(button.getAttribute('aria-controls')==='securitySettings')void loadAccountSessions();
- if(button===$('discordAdminButton'))void openDiscordAdmin();
- if(button===$('whatsappAdminButton'))void openWhatsappAdmin();
+ if(button===$('discordAdminButton')){void openDiscordAdmin();void openBotCommandSettings('discord');}
+ if(button===$('whatsappAdminButton')){void openWhatsappAdmin();void openBotCommandSettings('whatsapp');}
 }
 for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
 $('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
+const botCommandViews={discord:{},whatsapp:{}};
+function renderBotCommands(platform,commands){
+ const list=$(platform+'CommandList');list.replaceChildren();
+ for(const command of commands){
+  if(command.required)continue;
+  const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span'),description=document.createElement('small');
+  label.className='bot-command-option';input.type='checkbox';input.checked=command.enabled;input.dataset.command=command.name;
+  text.textContent=(platform==='discord'?'/':'!')+command.name;description.textContent=command.description;text.append(description);label.append(input,text);list.append(label);
+ }
+}
+function botCommandCurrent(platform,view,version){return version===sessionVersion&&botCommandViews[platform].view===view&&state.admin&&authenticated()&&!$(platform+'AdminPanel').hidden;}
+async function openBotCommandSettings(platform){
+ const settings=botCommandViews[platform],version=sessionVersion,view={};settings.view=view;
+ const list=$(platform+'CommandList'),status=$(platform+'CommandStatus');list.replaceChildren();status.textContent='Loading commands.';
+ try{
+  if(settings.pending)await settings.pending;
+  if(!botCommandCurrent(platform,view,version))return;
+  const result=await api('/api/admin/'+platform+'/commands');
+  if(!botCommandCurrent(platform,view,version))return;
+  renderBotCommands(platform,result.commands);status.textContent='';
+ }catch(error){if(botCommandCurrent(platform,view,version))status.textContent=error.message;}
+}
+for(const platform of ['discord','whatsapp'])$(platform+'CommandList').addEventListener('change',async event=>{
+ const input=event.target,settings=botCommandViews[platform],view=settings.view,version=sessionVersion,list=event.currentTarget,status=$(platform+'CommandStatus');
+ if(!input.dataset.command||settings.pending||!botCommandCurrent(platform,view,version))return;
+ const name=input.dataset.command,enabled=input.checked,focused=document.activeElement===input;
+ for(const field of list.querySelectorAll('input'))field.disabled=true;
+ status.textContent='Saving.';
+ try{
+  const request=api('/api/admin/'+platform+'/commands',{method:'PATCH',body:JSON.stringify({name,enabled})});
+  settings.pending=request.then(()=>{},()=>{});
+  const result=await request;
+  if(!botCommandCurrent(platform,view,version))return;
+  renderBotCommands(platform,result.commands);status.textContent='Saved.';
+  if(focused)[...list.querySelectorAll('input')].find(field=>field.dataset.command===name)?.focus({preventScroll:true});
+ }catch(error){if(botCommandCurrent(platform,view,version)){input.checked=!enabled;status.textContent=error.message;}}
+ finally{settings.pending=null;if(botCommandCurrent(platform,view,version))for(const field of list.querySelectorAll('input'))field.disabled=false;}
+});
 function resetSettingsSections(){
  selectSettingsSection(settingsTabs[0]);
 }
