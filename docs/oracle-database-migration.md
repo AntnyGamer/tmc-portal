@@ -52,6 +52,23 @@ upload, not decryptability; rehearse recovery separately. The timer runs every
 three hours with 15-day retention (roughly 52 MB at the observed encrypted archive size).
 Monitor timer failures and backup freshness externally.
 
+Install the reviewed 60-backup-retry.conf from each backup service's
+directory under ops/systemd into the matching .service.d directory in
+/etc/systemd/system. Replace any older drop-in at that path; a Git release
+does not update installed units. The policy allows six starts in 15 minutes,
+including successful scheduled, deployment and manual backups, and retries
+failed services after two minutes. The shorter window avoids an hour-long
+lockout when two healthy backups precede a deployment. It still throttles
+repeated failures.
+
+When updating these units, stop the deployment and backup timers, wait for
+active jobs to finish, install the reviewed root-owned drop-ins, verify the
+units and reload systemd. Check the effective settings with
+systemctl show tmc-db-backup.service tmc-config-backup.service -p StartLimitIntervalUSec -p StartLimitBurst -p Restart -p RestartUSec.
+Verify a new successful run of each backup before resuming the timers.
+If a service remains rate-limited, investigate and wait for the interval
+to expire; never reset counters repeatedly or bypass the pre-deployment backup.
+
 ## Host diagnostics and optional owner control
 
 The backup service writes a timestamp to /var/lib/tmc-backup-status/last-success
@@ -100,12 +117,15 @@ read-only permissions checks the designated workflow for the exact current main
 SHA. Only the latest matching push run with a successful completed result is
 accepted. Missing, failed or in-progress CI blocks deployment; API errors fail
 closed. No GitHub write credential, deployment branch, signing key or inbound
-SSH connection is required. The deployer builds unprivileged, takes a database
-backup, verifies main has not advanced, switches the release pointer and rolls
-back on failed health checks. Recreate the API credential on recovery; it is
+SSH connection is required. The deployer builds unprivileged, requires a newly
+verified database backup, checks main again after the backup, switches the release
+pointer and rolls back on failed health checks. Recreate the API credential on recovery; it is
 not included in backups. Database schema changes must be backward-compatible.
 Cloudflare Worker and installed infrastructure-script changes still require
-operator review.
+operator review. Merge the new database-backup marker check into the installed
+/opt/tmc-deploy/deploy.sh, retaining host-specific CI handling, verified release
+retention and rollback logic. Do not replace a customized installed script
+with the repository template wholesale.
 
 ## Node.js runtime upgrades
 
@@ -148,8 +168,13 @@ release's `.node-version` before restoring services.
 
 Database and configuration archives use distinct private Drive backup tags,
 encrypted to the offline recovery key every three hours, with 15-day retention.
-Configuration backup includes the explicit service and credential allowlist,
-not private SSH or recovery keys. Store the recovery key and passphrase
+Configuration backup includes only the explicit service and credential allowlist,
+not private SSH or recovery keys. The known website and Discord environment files,
+their service drop-ins and the backup retry policy are included when installed.
+Merge these optional paths into /opt/tmc-backup/backup-config.sh without removing
+host-specific website, preview or release-retention recovery entries. They remain
+encrypted to the same offline recovery key and uploaded to the existing private
+Drive folder. Store the recovery key and passphrase
 separately from the server. Rebuild the recorded Git commit before restoring
 the archived service pointer. Verify a scratch database and service
 configuration before starting production synchronization. Recreate deployment

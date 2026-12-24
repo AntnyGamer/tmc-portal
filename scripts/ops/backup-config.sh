@@ -27,9 +27,16 @@ files=(
  opt/tmc-portal/load-portal-config.mjs
  opt/tmc-backup/backup-postgres.sh opt/tmc-backup/backup-drive.cjs opt/tmc-backup/backup-config.sh
 )
-# Deployment private credentials are excluded; the read-only key can be recreated.
-for f in etc/systemd/system/tmc-portal-deploy.service etc/systemd/system/tmc-portal-deploy.timer opt/tmc-deploy/deploy.sh opt/tmc-deploy/check-ci.py; do
- if [[ -f "/$f" ]]; then files+=("$f"); fi
+# Optional deployment and integration configuration; exclude private deploy keys.
+for f in \
+ etc/systemd/system/tmc-portal-deploy.service etc/systemd/system/tmc-portal-deploy.timer \
+ etc/systemd/system/tmc-db-backup.service.d/60-backup-retry.conf \
+ etc/systemd/system/tmc-config-backup.service.d/60-backup-retry.conf \
+ etc/systemd/system/tmc-portal.service.d/60-website.conf \
+ etc/systemd/system/tmc-portal.service.d/70-discord.conf \
+ etc/tmc-portal/website-integration.env etc/tmc-portal/discord.env \
+ opt/tmc-deploy/deploy.sh opt/tmc-deploy/check-ci.py; do
+ if [[ -e "/$f" || -L "/$f" ]]; then files+=("$f"); fi
 done
 for f in "${files[@]}"; do [[ -f "/$f" && ! -L "/$f" ]] || { echo "Required recovery file missing: $f"; exit 1; }; done
 tar --no-recursion -C / -czf - -- "${files[@]}" |
