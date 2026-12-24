@@ -1,5 +1,6 @@
 'use strict';
 const express = require('express');
+const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord}=require('./src/portal/discord');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -84,6 +85,7 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
  await initDb();
  return pool;
 }});
+registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:isPreview()?null:undefined});
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -441,6 +443,7 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
+ ${DISCORD_SCHEMA}
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
@@ -2035,6 +2038,7 @@ if(require.main===module)initDb().then(()=>{
  const stopNewsletterVerification=startNewsletterVerification(pool,SESSION_KEY);
  const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
  const stopAutomations=startAutomations(pool);
+ const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
@@ -2137,7 +2141,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
  const stop=()=>{if(stopping)return;stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stop();};
+ const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

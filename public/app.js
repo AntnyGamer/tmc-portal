@@ -545,6 +545,11 @@ function clearPrivateData(){
  $('downloadBackup').removeAttribute('href');
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('discordSettingsButton').disabled=false;
+ $('discordSettings').hidden=$('discordAdmin').hidden=true;
+ $('discordMessage').textContent=$('discordCounts').textContent=$('discordAdminMessage').textContent='';
+ $('discordAdmin').reset();
+ for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
  $('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
  setChangePasswordDisabled(false);
  clearTimeout(notice.timer);
@@ -2303,6 +2308,7 @@ $('openSettings').addEventListener('click',async()=>{
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  const version=sessionVersion;
+ if(discordIntent){discordIntent=false;void discordSettings();}
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -2328,6 +2334,86 @@ $('settingsForm').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion)$('settingsMessage').textContent=error.message;}
  finally{if(version===sessionVersion){settingsSavePending=null;button.disabled=false;}}
 });
+const discordQuery=new URLSearchParams(location.search);
+let discordIntent=location.pathname.replace(/\/$/,'')==='/settings'&&(discordQuery.get('discord')==='connect'||discordQuery.has('code')&&discordQuery.has('state')||discordQuery.has('error'));
+let discordAuthorization=discordIntent&&discordQuery.has('code')&&discordQuery.has('state')?{code:discordQuery.get('code'),state:discordQuery.get('state')}:null;
+let discordDenied=discordIntent&&discordQuery.has('error');
+if(discordIntent){
+ const url=new URL(location.href);
+ for(const key of ['discord','code','state','error','error_description','iss'])url.searchParams.delete(key);
+ history.replaceState(history.state,'',url);
+}
+async function discordSettings(action='GET'){
+ const version=sessionVersion,button=$('discordSettingsButton'),message=$('discordMessage');
+ if(!authenticated()||button.disabled)return;
+ button.disabled=true;
+ $('discordSettings').hidden=false;
+ $('discordConnect').hidden=$('discordDisconnect').hidden=$('discordAdmin').hidden=true;
+ message.textContent='Loading…';
+ try{
+  let result;
+  if(action==='start'){
+   result=await api('/api/account/discord/start',{method:'POST'});
+   if(version===sessionVersion)location.assign(result.url);
+   return;
+  }
+  if(discordAuthorization){
+   action= 'finish';const authorization=discordAuthorization;discordAuthorization=null;
+   result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
+  }else result=await api('/api/account/discord',{method:action});
+  if(version!==sessionVersion)return;
+  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Discord connected.':discordDenied?'Discord authorization was cancelled.':'Connect Discord to synchronize your membership roles.';
+  $('discordConnect').hidden=!result.available||result.linked;
+  $('discordDisconnect').hidden=!result.available||!result.linked;
+  discordDenied=false;
+  if(result.available&&state.admin)try{await loadDiscordAdmin(version);}catch(error){if(version===sessionVersion)message.textContent+=' Admin settings could not load.';}
+ }catch(error){
+  if(version===sessionVersion){
+   message.textContent=error.message;
+   if(action==='DELETE')$('discordDisconnect').hidden=false;
+   else if(action==='start'||action==='finish')$('discordConnect').hidden=false;
+  }
+ }finally{if(version===sessionVersion)button.disabled=false;}
+}
+async function loadDiscordAdmin(version){
+ const result=await api('/api/admin/discord');
+ if(version!==sessionVersion||!state.admin)return;
+ const form=$('discordAdmin');
+ $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Try again later.';
+ form.querySelector('button[type=submit]').disabled=!result.online;
+ for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
+  const field=form.elements.namedItem(key),selected=result.settings[key];
+  const options=[new Option('None',''),...choices.map(item=>new Option(item.name,item.id))];
+  if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
+  field.replaceChildren(...options);
+ }
+ for(const [key,value] of Object.entries(result.settings)){
+  const field=form.elements.namedItem(key);
+  if(!field)continue;
+  if(field.type==='checkbox')field.checked=value;
+  else field.value=value;
+ }
+ $('discordCounts').textContent=result.linked+' connected'+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
+ form.hidden=false;
+}
+$('discordSettingsButton').addEventListener('click',()=>void discordSettings());
+$('discordConnect').addEventListener('click',()=>void discordSettings('start'));
+$('discordDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your Discord account?'))void discordSettings('DELETE');});
+$('discordAdmin').addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(!authenticated()||!state.admin)return;
+ const version=sessionVersion,form=event.currentTarget,button=form.querySelector('button[type=submit]');
+ if(button.disabled)return;
+ button.disabled=true;
+ const next=Object.fromEntries([...form.elements].filter(field=>field.name).map(field=>[field.name,field.type==='checkbox'?field.checked:field.value.trim()]));
+ try{
+  await api('/api/admin/discord',{method:'PATCH',body:JSON.stringify(next)});
+  if(version===sessionVersion)$('discordAdminMessage').textContent='Discord settings saved.';
+ }catch(error){if(version===sessionVersion)$('discordAdminMessage').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('settingsDialog').addEventListener('close',()=>{$('discordSettings').hidden=$('discordAdmin').hidden=true;$('discordAdminMessage').textContent='';});
+
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;
  $('changePasswordForm').reset();$('changePasswordMessage').textContent='';

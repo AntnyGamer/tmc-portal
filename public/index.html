@@ -13,7 +13,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.766942c05e6c.css">
- <script defer src="/assets/app.b5cdbd08a078.js"></script>
+ <script defer src="/assets/app.dc95418f08c4.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=dea45937a58e"></script>
  <script defer src="/website-management.js?v=78a0b77d95f6"></script>
@@ -400,6 +400,26 @@
     </section>
     <section class="settings-group" aria-labelledby="securitySettingsTitle">
      <h3 id="securitySettingsTitle">Account &amp; security</h3>
+     <button id="discordSettingsButton" type="button" class="settings-link">Discord</button>
+     <div id="discordSettings" hidden>
+      <p id="discordMessage" role="status"></p>
+      <button id="discordConnect" type="button" class="small-btn" hidden>Connect Discord</button>
+      <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+      <form id="discordAdmin" hidden>
+       <h4>Discord integration</h4><p id="discordCounts" class="muted"></p>
+       <label><input type="checkbox" name="verseEnabled"> Daily Bible verse</label>
+       <label>Verse channel<select name="verseChannel"></select></label>
+       <label>Posting time (Eastern)<input type="time" name="verseTime" required></label>
+       <label><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
+       <label><input type="checkbox" name="remindersEnabled"> Event reminders</label>
+       <label>Event channel<select name="eventsChannel"></select></label>
+       <label>Member role<select name="memberRole"></select></label>
+       <label>Leadership role<select name="leaderRole"></select></label>
+       <p class="muted">Use distinct dedicated roles below the bot, with no management permissions.</p>
+       <button type="submit" class="small-btn">Save Discord settings</button>
+       <p id="discordAdminMessage" role="status"></p>
+      </form>
+     </div>
      <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
      <a id="downloadBackup" class="settings-link hidden">Download data backup</a>
      <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
