@@ -201,15 +201,16 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   let user,member;
   try{
    const tokenResponse=await fetcher(apiOrigin+'/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:config.application,client_secret:config.secret,grant_type:'authorization_code',code,redirect_uri:redirect}),redirect:'error',signal:AbortSignal.timeout(5000)});
-   if(!tokenResponse.ok)throw Error('Token exchange failed.');
+   if(!tokenResponse.ok)throw Object.assign(Error('Token exchange failed.'),{status:tokenResponse.status});
    const token=await tokenResponse.json();
    if(typeof token.access_token!=='string'||!token.access_token)throw Error('Invalid token.');
    user=await request('/users/@me',{authorization:'Bearer '+token.access_token});
    if(!snowflake(user?.id))throw Error('Invalid user.');
    member=await request(guild+'/members/'+user.id,{missingCode:10007});
-  }catch{
+  }catch(error){
+   console.error('Discord authorization failed:',error.status||error.name,error.discordCode||'');
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   throw problem('Discord authorization failed. Connect again.',502);
+   throw problem('Discord authorization failed. Connect again.',503);
   }
   if(!member||!Array.isArray(member.roles)||member.pending||user.bot||member.user?.bot||member.user&&member.user.id!==user.id){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
@@ -250,7 +251,14 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
  });
  app.patch('/api/admin/discord',express.json({limit:'4kb'}),session,requireMember,requireAdmin,async(req,res)=>{
   const next=validatedConfig(req.body);
-  const {channels,roles}=await guildMetadata(request,config);
+  let metadata;
+  try{metadata=await guildMetadata(request,config);}
+  catch(error){
+   console.error('Discord settings metadata failed:',error.status||error.name,error.discordCode||'');
+   // Discord credentials are unrelated to the administrator's portal session.
+   throw problem('Unable to reach Discord. Try again later.',503);
+  }
+  const {channels,roles}=metadata;
   for(const channel of [next.verseChannel,next.eventsChannel].filter(Boolean))if(!channels.some(row=>row.id===channel&&[0,5].includes(row.type)))throw problem('Choose a text channel in the official server.');
   for(const role of [next.memberRole,next.leaderRole].filter(Boolean))if(!roles.some(row=>row.id===role))throw problem('Choose a dedicated non-management role below the bot.');
   await withTransaction(getPool(),async db=>{

@@ -228,7 +228,7 @@ const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
-let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null;
+let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null,discordAdminSavePending=null;
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
@@ -544,7 +544,7 @@ function clearPrivateData(){
  $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('downloadBackup').removeAttribute('href');
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
- settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
  closeDiscordSettings();closeDiscordAdmin();resetSettingsSections();
  $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('dataSettingsSection').hidden=true;
@@ -2394,6 +2394,8 @@ async function openDiscordAdmin(){
  button.disabled=true;setSettingsPanel(button,true);$('discordAdmin').hidden=true;
  status.textContent='Loading.';
  try{
+  if(discordAdminSavePending)await discordAdminSavePending;
+  if(version!==sessionVersion||!state.admin||$('discordAdminPanel').hidden)return;
   const result=await api('/api/admin/discord');
   if(version!==sessionVersion||!state.admin||$('discordAdminPanel').hidden)return;
   const form=$('discordAdmin');
@@ -2436,10 +2438,12 @@ $('discordAdmin').addEventListener('submit',async event=>{
  button.disabled=true;
  const next=Object.fromEntries([...form.elements].filter(field=>field.name).map(field=>[field.name,field.type==='checkbox'?field.checked:field.value.trim()]));
  try{
-  await api('/api/admin/discord',{method:'PATCH',body:JSON.stringify(next)});
-  if(version===sessionVersion)$('discordAdminMessage').textContent='Discord settings saved.';
- }catch(error){if(version===sessionVersion)$('discordAdminMessage').textContent=error.message;}
- finally{button.disabled=false;}
+  const pending=api('/api/admin/discord',{method:'PATCH',body:JSON.stringify(next)});
+  discordAdminSavePending=pending.then(()=>{},()=>{});
+  await pending;
+  if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)$('discordAdminMessage').textContent='Discord settings saved.';
+ }catch(error){if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)$('discordAdminMessage').textContent=error.message;}
+ finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
 function closeDiscordSettings(){setSettingsPanel($('discordSettingsButton'),false);}
 $('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();});
