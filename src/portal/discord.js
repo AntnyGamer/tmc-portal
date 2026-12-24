@@ -131,7 +131,7 @@ function discordRequest(config,fetcher=fetch){
  return async(path,{method='GET',body,authorization='Bot '+config.token,allowMissing=false}={})=>{
   const response=await fetcher(apiOrigin+path,{method,headers:{...(authorization?{Authorization:authorization}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(5000)});
   if(response.status===404&&allowMissing)return null;
-  if(!response.ok)throw Object.assign(Error('Discord request failed.'),{status:response.status});
+  if(!response.ok){const error=await response.json().catch(()=>null);throw Object.assign(Error('Discord request failed.'),{status:response.status,discordCode:Number.isInteger(error?.code)?error.code:undefined});}
   return response.status===204?null:response.json();
  };
 }
@@ -212,12 +212,23 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   if(!i||typeof i!=='object'||Array.isArray(i))return res.sendStatus(400);
   if(i.type===1)return res.json({type:1});
   if(i.application_id!==config.application||i.guild_id!==config.guild||!snowflake(i.member?.user?.id)||!snowflake(i.id)||![2,3].includes(i.type)||typeof i.token!=='string'||!i.token)return res.sendStatus(400);
+  const work=(async()=>{
+   try{await initDb();return await command(getPool(),i);}
+   catch(error){console.error('Discord command failed:',error.code||error.name);return content('Discord is temporarily unavailable. Try again shortly.');}
+  })();
+  let timer;
+  const result=await Promise.race([work,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1500);})]);
+  clearTimeout(timer);
+  if(result)return res.json({type:4,data:{...result,flags:64}});
   res.json({type:5,data:{flags:64}});
-  let result;
-  try{await initDb();result=await command(getPool(),i);}
-  catch(error){console.error('Discord command failed:',error.code||error.name);result=content('Discord is temporarily unavailable. Try again shortly.');}
-  try{await request('/webhooks/'+config.application+'/'+encodeURIComponent(i.token)+'/messages/@original',{method:'PATCH',body:result,authorization:null});}
-  catch(error){console.error('Discord response failed:',error.status||error.name);}
+  const deferred=await work;
+  const path='/webhooks/'+config.application+'/'+encodeURIComponent(i.token)+'/messages/@original';
+  try{
+   for(let attempt=0;;attempt++){
+    try{await request(path,{method:'PATCH',body:deferred,authorization:null});break;}
+    catch(error){if(error.status!==404||attempt>=3)throw error;await new Promise(resolve=>setTimeout(resolve,250*2**attempt));}
+   }
+  }catch(error){console.error('Discord response failed:',error.status||error.name,error.discordCode||'');}
  });
  app.post('/api/account/discord/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
   const state=randomBytes(32).toString('hex');

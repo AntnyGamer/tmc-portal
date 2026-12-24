@@ -545,7 +545,7 @@ function clearPrivateData(){
  $('downloadBackup').removeAttribute('href');
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
- $('discordSettingsButton').disabled=false;
+ $('discordSettingsButton').disabled=false;$('discordSettingsButton').setAttribute("aria-expanded","false");
  $('discordSettings').hidden=$('discordAdmin').hidden=true;
  $('discordMessage').textContent=$('discordCounts').textContent=$('discordAdminMessage').textContent='';
  $('discordAdmin').reset();
@@ -2347,7 +2347,7 @@ async function discordSettings(action='GET'){
  const version=sessionVersion,button=$('discordSettingsButton'),message=$('discordMessage');
  if(!authenticated()||button.disabled)return;
  button.disabled=true;
- $('discordSettings').hidden=false;
+ $('discordSettings').hidden=false;button.setAttribute("aria-expanded","true");
  $('discordConnect').hidden=$('discordDisconnect').hidden=$('discordAdmin').hidden=true;
  message.textContent='Loading…';
  try{
@@ -2393,10 +2393,10 @@ async function loadDiscordAdmin(version){
   if(field.type==='checkbox')field.checked=value;
   else field.value=value;
  }
- $('discordCounts').textContent=result.linked+' connected'+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
+ $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
  form.hidden=false;
 }
-$('discordSettingsButton').addEventListener('click',()=>void discordSettings());
+$('discordSettingsButton').addEventListener('click',()=>{if($('discordSettings').hidden)void discordSettings();else closeDiscordSettings();});
 $('discordConnect').addEventListener('click',()=>void discordSettings('start'));
 $('discordDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your Discord account?'))void discordSettings('DELETE');});
 $('discordAdmin').addEventListener('submit',async event=>{
@@ -2412,7 +2412,8 @@ $('discordAdmin').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion)$('discordAdminMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
-$('settingsDialog').addEventListener('close',()=>{$('discordSettings').hidden=$('discordAdmin').hidden=true;$('discordAdminMessage').textContent='';});
+function closeDiscordSettings(){$('discordSettings').hidden=$('discordAdmin').hidden=true;$('discordSettingsButton').setAttribute("aria-expanded","false");$('discordAdminMessage').textContent='';}
+$('settingsDialog').addEventListener('close',closeDiscordSettings);
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;
