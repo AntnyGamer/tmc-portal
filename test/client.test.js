@@ -37,7 +37,7 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,getMemberResources,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit};');
+ w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,getMemberResources,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit,openBaileysAdmin,closeBaileysAdmin};');
  t.after(()=>w.close());await turn();await turn();
  const client=w.portalTest;
  const activate=()=>{
@@ -5975,4 +5975,31 @@ test('integration outage notifications identify the integration and open Diagnos
  assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="99"]').classList.contains('unread'),false);
  p.w.document.querySelector('.hub-extra-notices [data-item="99"]').click();await turn();await turn();
  assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));
+});
+
+test('WhatsApp administrator uses phone pairing only and clears sensitive fields on close',async t=>{
+ const base={available:true,enabled:false,connected:false,status:'disabled',hasSession:false,groups:[]};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/admin/baileys')return json(base);
+  if(url==='/api/admin/baileys/connect'){
+   assert.deepEqual(JSON.parse(options.body),{phoneNumber:'+15551234567'});
+   return json({...base,enabled:true,status:'pairing',pairingCode:'ABC12345',pairingExpiresAt:Date.now()+120000});
+  }
+ });
+ p.activate();p.$('whatsappAdminPanel').hidden=false;p.client.openBaileysAdmin();await turn();await turn();
+ assert.equal(p.$('baileysAdminPairForm').hidden,false);
+ assert.equal(p.$('baileysAdminQr'),null);
+ assert.equal(p.$('baileysAdminConnect').hidden,true);
+ p.$('baileysAdminPhone').value='+15551234567';
+ p.$('baileysAdminPairForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(p.$('baileysAdminPairing').hidden,false);
+ assert.equal(p.$('baileysAdminCode').textContent,'ABC1-2345');
+ assert.equal(p.$('baileysAdminPairForm').hidden,true);
+ let copied;
+ Object.defineProperty(p.w.navigator,'clipboard',{value:{writeText:async text=>{copied=text;}}});
+ p.$('baileysAdminCopy').click();await turn();assert.equal(copied,'ABC12345');
+ p.client.closeBaileysAdmin();
+ assert.equal(p.$('baileysAdminCode').textContent,'');
+ assert.equal(p.$('baileysAdminPhone').value,'');
+ assert.equal(p.$('baileysAdminPairing').hidden,true);
 });

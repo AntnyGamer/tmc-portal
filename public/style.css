@@ -1649,8 +1649,8 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .bot-integration p:empty{display:none}
 .bot-integration .settings-heading-actions{flex-wrap:wrap}
 .bot-heading-buttons{flex:none}
-.bot-pairing{display:grid;grid-template-columns:minmax(0,208px) minmax(0,1fr);align-items:start;gap:8px 14px;padding:12px;border:1px solid var(--portal-line);border-radius:8px;min-width:0}
-.bot-pairing img{grid-row:span 2;display:block;width:100%;max-width:208px;height:auto;background:#fff;border-radius:4px}
+.bot-pairing{display:grid;gap:10px;padding:12px;border:1px solid var(--portal-line);border-radius:8px;min-width:0}
+.bot-pairing code{font-size:20px;font-weight:700;letter-spacing:2px;user-select:all;overflow-wrap:anywhere}
 .bot-groups{gap:10px;border-top:1px solid var(--portal-line);padding-top:12px}
 .bot-group-list{display:grid;gap:4px;max-height:280px;overflow:auto}
 .bot-group-list .bot-command-option{display:flex;align-items:center;gap:8px;padding:4px 0;min-height:36px}
@@ -1698,8 +1698,6 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
  .settings-provider{padding:14px}
  .settings-provider-name{flex-basis:100%}
   .whatsapp-actions{justify-content:flex-start}
- .bot-pairing{grid-template-columns:1fr}
- .bot-pairing img{grid-row:auto;justify-self:center}
  .bot-integration{padding:12px}
  .whatsapp-admin-stats{gap:10px 12px}
  .whatsapp-admin-stats dd{font-size:14px}
