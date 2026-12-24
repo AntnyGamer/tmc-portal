@@ -723,7 +723,7 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
 });
 const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 const VALID_UI_PREFERENCES=Object.freeze({
- appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+ appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso'],landingPage:["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"]
 });
 function validDisplayZone(value){
  if(value==='auto')return true;
@@ -733,13 +733,15 @@ function validDisplayZone(value){
 function validUiPreference(key,value){return key==='timeZone'?validDisplayZone(value):VALID_UI_PREFERENCES[key]?.includes(value);}
 function normalizedPreferences(value){
  const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
- return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
+ const normalized=Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
   [key,validUiPreference(key,raw[key])?raw[key]:fallback]));
+ if(raw.landingPage!=='home'&&validUiPreference('landingPage',raw.landingPage))normalized.landingPage=raw.landingPage;
+ return normalized;
 }
 function validPreferencePatch(value){
  return value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.hasOwn(value,key))&&
-  Object.keys(value).every(key=>Object.hasOwn(DEFAULT_UI_PREFERENCES,key)&&validUiPreference(key,value[key]));
+  Object.keys(value).every(key=>(Object.hasOwn(DEFAULT_UI_PREFERENCES,key)||key==='landingPage')&&validUiPreference(key,value[key]));
 }
 app.get('/api/settings',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
@@ -749,7 +751,7 @@ app.get('/api/settings',session,requireMember,async(req,res)=>{
  res.json({preferences:normalizedPreferences(preferences),...(portalTourSteps.has(portalTour)?{portalTour}:{})});
 });
 app.patch('/api/settings',session,requireMember,async(req,res)=>{
- if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose valid display preferences and a landing page.'});
  const {rows}=await pool.query('UPDATE people SET ui_preferences=(CASE WHEN jsonb_typeof(ui_preferences)=\'object\' THEN ui_preferences ELSE \'{}\'::jsonb END)||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
   [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});

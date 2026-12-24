@@ -25,6 +25,7 @@ const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
@@ -51,7 +52,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   if(url.href!==location.href){
    const sameEntry=hash===location.hash;
    const canonicalizing=sameEntry&&(hash||url.pathname+'/'===location.pathname)||hash&&/^#(?:notice|hub-notice)-[1-9][0-9]{0,17}$/.test(location.hash);
-   history[replace||canonicalizing||(tourNavigating&&tourReplaceHistory)?'replaceState':'pushState'](null,'',url);
+   history[replace||restoringInitialRoute||canonicalizing||(tourNavigating&&tourReplaceHistory)?'replaceState':'pushState'](null,'',url);
    if(tourNavigating)tourReplaceHistory=true;
   }
   window.TMCHub?.rememberHash();window.TMCContent?.rememberHash();
@@ -146,6 +147,14 @@ for(const panel of portalPanels){
   if(panel.dataset.activePage===$('app').dataset.page){delete panel.dataset.activePage;navigatePortal('home');}
  });
 }
+function availableLandingPages(){
+ return landingPages.filter(page=>portalLinks.has(page)&&!portalLinks.get(page).hidden);
+}
+function populateLandingPages(){
+ const select=$('settingsLandingPage'),pages=availableLandingPages();
+ select.replaceChildren(...pages.map(page=>new Option(portalPages[page],page)));
+ select.value=pages.includes(displaySettings.landingPage)?displaySettings.landingPage:'home';
+}
 function restorePortalRoute(){
  if(!authenticated()||!overviewLoaded)return;
  if($('portalTourDialog').open||!$('tourResume').hidden)closePortalTour(false,false);
@@ -220,7 +229,7 @@ function signInControls(){
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
-const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto',landingPage:'home'});
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
 const formatNumber=value=>numberFormatter.format(Number(value));
@@ -546,6 +555,7 @@ function clearPrivateData(){
  $('downloadBackup').removeAttribute('href');
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('settingsLandingPage').replaceChildren(new Option('Home','home'));
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
  closeDiscordSettings();closeDiscordAdmin();clearWhatsappSettings();
  $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('whatsappAdminSection').hidden=$('dataSettingsSection').hidden=true;
@@ -806,7 +816,20 @@ async function loadOverview({background=false}={}){
   restoringInitialRoute=true;
   try{restorePortalRoute();}finally{restoringInitialRoute=false;}
  }
- if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
+ if(!background){
+  const navRevision=portalNavigationRevision;
+  const useLandingPage=firstOverview&&location.pathname==='/'&&!location.search&&!location.hash&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home';
+  void loadAccountSettings().then(settings=>{
+   if(!useLandingPage||version!==sessionVersion||navRevision!==portalNavigationRevision||!authenticated()||
+    location.pathname!=='/'||location.search||location.hash||document.querySelector(portalModalSelector))return;
+   const page=settings?.landingPage;
+   if(page!=='home'&&availableLandingPages().includes(page)){
+    restoringInitialRoute=true;
+    try{portalLinks.get(page).click();}finally{restoringInitialRoute=false;}
+   }
+  });
+  refreshNotifications();refreshEmailStatus();maybePromptEmail();
+ }
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -2359,6 +2382,7 @@ $('openSettings').addEventListener('click',async()=>{
  if(!authenticated())return;
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
+ populateLandingPages();
  const version=sessionVersion;
  if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
  void whatsappSettings();
@@ -2368,6 +2392,7 @@ $('openSettings').addEventListener('click',async()=>{
  populateSettingsTimeZones(displaySettings.timeZone);
  $('settingsTimeFormat').value=displaySettings.timeFormat;
  $('settingsDateFormat').value=displaySettings.dateFormat;
+ populateLandingPages();
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
  $('settingsSave').disabled=!result;
 });
@@ -2375,6 +2400,8 @@ $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;
  const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value,timeZone:$('settingsTimeZone').value};
+ const landingPage=$('settingsLandingPage').value;
+ if(landingPage!==displaySettings.landingPage&&availableLandingPages().includes(landingPage))next.landingPage=landingPage;
  const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
  try{
   const pending=api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
