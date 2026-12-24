@@ -12,11 +12,11 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.606e8c5cbbf9.css">
- <script defer src="/assets/app.adf370cf65aa.js"></script>
+ <link rel="stylesheet" href="/assets/style.2ba64f3c63d3.css">
+ <script defer src="/assets/app.62fa04338b02.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=68b3eb919889"></script>
- <script defer src="/website-management.js?v=78a0b77d95f6"></script>
+ <script defer src="/website-management.js?v=d9e606de7635"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -420,7 +420,7 @@
      <div id="whatsappProvider" class="settings-provider whatsapp-provider" hidden>
       <div class="settings-provider-name">
        <svg width="32" height="32" class="settings-provider-icon whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a9.9 9.9 0 0 0-8.6 14.9L2 22l5.2-1.4A10 10 0 1 0 12 2Zm0 18a8.1 8.1 0 0 1-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.1 8.1 0 1 1 12 20Z"/><path d="M9.2 7.1c-.2-.5-.4-.5-.7-.5h-.6c-.3 0-.6.1-.9.4-.3.3-1 1-1 2.3 0 1.4 1 2.7 1.1 2.9.1.2 2 3.1 4.9 4.2.7.3 1.3.4 1.7.5.7.2 1.3.1 1.8-.1.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2-.1-.2-.4-.3-.7-.4l-1.7-.8c-.3-.1-.5-.2-.7.1l-.8 1c-.1.2-.4.2-.6.1a7 7 0 0 1-2-1.3 7.5 7.5 0 0 1-1.4-1.7c-.2-.3 0-.4.1-.5l.4-.5.2-.4c.1-.2 0-.3 0-.5l-.8-1.9Z"/></svg>
-       <div><h4>WhatsApp Cloud API (test)</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
+       <div><h4>WhatsApp Cloud API</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
       </div>
       <div class="whatsapp-actions">
        <button id="whatsappConnect" type="button" class="primary" hidden>Connect</button>
@@ -475,13 +475,13 @@
      </div>
     </section>
     <section id="discordAdminPanel" class="settings-section" aria-labelledby="discordAdminHeading" hidden>
-     <header class="settings-section-heading settings-heading-actions"><div><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p><p id="discordIntegrationStatus" class="muted" role="status"></p></div><button id="discordIntegrationToggle" class="small-btn" type="button" hidden>Pause bot</button></header>
+     <header class="settings-section-heading settings-heading-actions"><div><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p><p id="discordIntegrationStatus" class="muted" role="status"></p></div><button id="discordIntegrationToggle" class="small-btn icon-control" type="button" hidden aria-label="Pause bot" title="Pause bot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></header>
      <p id="discordAdminStatus" class="muted" role="status"></p>
      <form id="discordAdmin" class="settings-fields discord-admin" hidden>
       <fieldset>
        <legend>Daily verses</legend>
        <label class="settings-check"><input type="checkbox" name="verseEnabled"> Post a daily Bible verse</label>
-       <div class="settings-field-grid"><label>Channel<select name="verseChannel"></select></label><label>Posting time (Eastern)<input type="time" name="verseTime" required></label></div>
+       <div class="settings-field-grid"><label>Channel<select name="verseChannel"></select></label><label>Posting time (Eastern time)<input type="time" name="verseTime" required></label></div>
       </fieldset>
       <fieldset>
        <legend>Events</legend>
@@ -490,8 +490,9 @@
       </fieldset>
       <fieldset>
        <legend>Membership roles</legend>
-       <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
-       <p id="discordRoleHelp" class="muted">Choose two distinct roles below the bot, without management permissions.</p>
+       <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>General leadership role<select name="leaderRole"></select></label></div>
+       <details><summary>Individual leadership roles</summary><div id="discordPositionRoles" class="settings-field-grid"></div></details>
+       <p id="discordRoleHelp" class="muted">Choose roles below the bot, without management permissions.</p>
       </fieldset>
       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
      </form>
@@ -500,8 +501,7 @@
     <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
      <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3></header>
      <section class="bot-integration" aria-labelledby="baileysAdminHeading">
-      <header class="settings-heading-actions"><div><h4 id="baileysAdminHeading">Linked device</h4><p id="baileysAdminStatus" class="muted" role="status"></p></div><button id="baileysAdminRefresh" type="button" class="small-btn">Refresh</button></header>
-      <p class="muted">Unofficial WhatsApp integration. Use a dedicated number only; account restrictions are possible.</p>
+      <header class="settings-heading-actions"><div><h4 id="baileysAdminHeading">Linked device</h4><p id="baileysAdminStatus" class="muted" role="status"></p></div><button id="baileysAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg></button></header>
       <p id="baileysAdminAccount" class="muted"></p>
       <div id="baileysAdminActions" class="settings-actions" hidden><button id="baileysAdminConnect" type="button" class="primary" hidden>Connect</button><button id="baileysAdminDisable" type="button" class="small-btn" hidden>Disable</button><button id="baileysAdminForget" type="button" class="small-btn settings-danger" hidden>Forget link</button></div>
       <div id="baileysAdminPairing" class="bot-pairing" hidden><img id="baileysAdminQr" width="208" height="208" alt="WhatsApp pairing QR code"><p>In WhatsApp on the dedicated number, open <strong>Linked devices</strong>, choose <strong>Link a device</strong> and scan this code.</p><p class="muted">This code refreshes automatically. Do not share it.</p></div>
@@ -509,17 +509,20 @@
       <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Only selected groups receive replies. Personal replies are visible to everyone in the group; link accounts privately with the bot.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
      </section>
      <section class="bot-integration" aria-labelledby="whatsappCloudHeading">
-      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">Cloud API (test only)</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn">Refresh</button><button id="whatsappIntegrationToggle" type="button" class="small-btn" hidden>Pause bot</button></div></header>
+      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg></button><button id="whatsappIntegrationToggle" type="button" class="small-btn icon-control" hidden aria-label="Pause bot" title="Pause bot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></div></header>
       <details id="whatsappAdminDetails" class="bot-details" hidden><summary>Usage and reply history</summary><div class="settings-fields">
       <dl class="whatsapp-admin-stats">
-       <div><dt>Bot number</dt><dd id="whatsappAdminNumber"></dd></div>
+       <div><dt>Test number</dt><dd id="whatsappAdminNumber"></dd></div>
        <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
        <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
-       <div><dt>Monthly replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+       <div><dt>Monthly reply attempts / limit</dt><dd id="whatsappAdminUsage"></dd></div>
        <div><dt>Last message received</dt><dd id="whatsappAdminReceivedAt"></dd></div>
        <div><dt>Last accepted reply</dt><dd id="whatsappAdminRepliedAt"></dd></div>
        <div><dt>Total messages received</dt><dd id="whatsappAdminReceived"></dd></div>
-       <div><dt>Total accepted / failed replies</dt><dd id="whatsappAdminReplies"></dd></div>
+       <div><dt>Total accepted replies</dt><dd id="whatsappAdminReplies"></dd></div>
+       <div><dt>Total failed replies</dt><dd id="whatsappAdminFailed"></dd></div>
+       <div><dt>Reply acceptance rate</dt><dd id="whatsappAdminRate"></dd></div>
+       <div><dt>Monthly replies remaining</dt><dd id="whatsappAdminRemaining"></dd></div>
       </dl>
       <div class="settings-reply-errors"><h4>Recent reply errors</h4><ul id="whatsappAdminErrors" class="muted"></ul></div>
       <p class="muted">Acceptance does not mean delivery. Replies are limited to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>

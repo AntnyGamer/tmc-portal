@@ -2461,7 +2461,9 @@ function renderBotIntegration(platform,active,result){
  const status=result[platform],toggle=$(platform+'IntegrationToggle'),message=$(platform+'IntegrationStatus');
  if(!status||typeof status.enabled!=='boolean'||typeof status.configured!=='boolean')throw Error('Unable to load bot controls.');
  active.status=status;
- toggle.hidden=!status.configured;toggle.textContent=status.enabled?'Pause bot':'Resume bot';
+ toggle.hidden=!status.configured;
+ toggle.title=status.enabled?'Pause bot':'Resume bot';toggle.setAttribute('aria-label',toggle.title);
+ toggle.querySelector('path').setAttribute('d',status.enabled?'M9 5v14M15 5v14':'m9 5 11 7-11 7z');
  message.textContent=status.configured&&!status.enabled&&platform==='discord'?'Commands and scheduled posts paused; role sync continues.':'';
  if(platform==='discord'){$('discordSyncCommands').hidden=$('discordSyncHint').hidden=!status.configured;$('discordSyncCommands').disabled=botIntegrationViews.discord.sync?.version===sessionVersion;}
 }
@@ -2693,9 +2695,14 @@ async function openDiscordAdmin(){
   status.textContent='';
   $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Check the bot connection.';
   form.querySelector('button[type=submit]').disabled=!result.online;
-  for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
+  const positions=result.positions||[];
+  $('discordPositionRoles').replaceChildren(...positions.map(position=>{
+   const label=document.createElement('label'),select=document.createElement('select');
+   label.textContent=position.name;select.name=position.key;label.append(select);return label;
+  }));
+  for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles,...Object.fromEntries(positions.map(position=>[position.key,result.roles]))})){
    const field=form.elements.namedItem(key),selected=result.settings[key];
-   const isRole=key==='memberRole'||key==='leaderRole',options=[new Option('None','')];
+   const isRole=key==='memberRole'||key==='leaderRole'||key.startsWith('positionRole_'),options=[new Option('None','')];
    if(isRole){
     const available=document.createElement('optgroup'),unavailable=document.createElement('optgroup');
     available.label='Available roles';unavailable.label='Unavailable roles';
@@ -2709,7 +2716,7 @@ async function openDiscordAdmin(){
     if(available.children.length)options.push(available);
     if(unavailable.children.length)options.push(unavailable);
    }else{
-    options.push(...choices.map(item=>new Option(item.name,item.id)));
+    options.push(...choices.map(item=>new Option('#'+item.name,item.id)));
     if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
    }
    field.replaceChildren(...options);
@@ -2722,7 +2729,7 @@ async function openDiscordAdmin(){
   }
   $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
   const eligible=result.roles.filter(role=>role.eligible!==false).length;
-  $('discordRoleHelp').textContent=eligible<2?'Create two ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose two distinct roles below the bot without management permissions. Unavailable roles show why.';
+  $('discordRoleHelp').textContent=eligible<2?'Create ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose roles below the bot without management permissions. Unavailable roles show why.';
   form.hidden=false;
  }catch(error){
   if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord is not configured. Set up the bot and OAuth connection on the server.':error.message;
@@ -2734,6 +2741,8 @@ function closeDiscordAdmin(){
  $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
  $('discordAdmin').reset();
+ $('discordPositionRoles').parentElement.open=false;
+ $('discordPositionRoles').replaceChildren();
  for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
 }
 
@@ -2956,7 +2965,7 @@ function closeWhatsappAdmin(){
  closeBaileysAdmin();
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
- for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
+ for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminFailed','whatsappAdminRate','whatsappAdminRemaining','whatsappAdminErrors'])$(id).textContent='';
  $('whatsappAdminRefresh').disabled=false;$('whatsappAdminDetails').open=false;
 }
 async function openWhatsappAdmin(){
@@ -2972,7 +2981,7 @@ async function openWhatsappAdmin(){
   if(!current())return;
   if(!result.available){details.hidden=true;status.textContent='Cloud API is not configured. Set up the test number and webhook on the server.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
-  status.textContent=result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured;
+  status.textContent='Test number · '+(result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';
@@ -2980,7 +2989,11 @@ async function openWhatsappAdmin(){
   $('whatsappAdminReceivedAt').textContent=result.lastReceivedAt?dateTimeString(result.lastReceivedAt):'Not recorded';
   $('whatsappAdminRepliedAt').textContent=result.lastSuccessfulReplyAt?dateTimeString(result.lastSuccessfulReplyAt):'Not recorded';
   $('whatsappAdminReceived').textContent=String(result.received??0);
-  $('whatsappAdminReplies').textContent=String(result.succeeded??0)+' / '+String(result.failed??0);
+  const accepted=Number(result.succeeded??0),failed=Number(result.failed??0);
+  $('whatsappAdminReplies').textContent=String(accepted);
+  $('whatsappAdminFailed').textContent=String(failed);
+  $('whatsappAdminRate').textContent=accepted+failed?(100*accepted/(accepted+failed)).toFixed(1)+'%':'Not recorded';
+  $('whatsappAdminRemaining').textContent=String(Math.max(0,Number(result.limit??1000)-Number(result.attempted??0)));
   const errors=Array.isArray(result.recentErrors)?result.recentErrors.slice(0,10):[];
   const items=errors.map(error=>{
    const li=document.createElement('li');
