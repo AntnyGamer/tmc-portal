@@ -775,7 +775,8 @@ function reload(options){
  return pending;
 }
 async function loadOverview({background=false}={}){
- const version=sessionVersion,revision=++overviewRevision;
+ const version=sessionVersion,revision=++overviewRevision,initialNavigation=portalNavigationRevision;
+ const initialHome=location.pathname==='/'&&!location.search&&!location.hash;
  let d;
  try{
   d=await api('/api/overview?active=1');
@@ -823,7 +824,7 @@ async function loadOverview({background=false}={}){
  }
  if(!background){
   const navRevision=portalNavigationRevision;
-  const useLandingPage=firstOverview&&location.pathname==='/'&&!location.search&&!location.hash&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home';
+  const useLandingPage=firstOverview&&initialHome&&initialNavigation===navRevision&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home';
   void loadAccountSettings().then(settings=>{
    if(!useLandingPage||version!==sessionVersion||navRevision!==portalNavigationRevision||!authenticated()||
     location.pathname!=='/'||location.search||location.hash||document.querySelector(portalModalSelector))return;

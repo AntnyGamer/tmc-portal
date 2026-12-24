@@ -38,7 +38,7 @@ function registerReportExports(app,{pool,access}){
   if(report==='roster'&&(start||end))throw problem('The roster is a current snapshot.');
   const definition=reports[report];
   const rows=await withTransaction(pool,async db=>{
-   const {rows:[actor]}=await db.query('SELECT is_admin,credential_version,extra_permissions FROM people WHERE id=$1 AND is_active AND password_hash IS NOT NULL',[req.user.personId]);
+   const {rows:[actor]}=await db.query('SELECT p.is_admin,p.credential_version,p.extra_permissions FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$2 AND s.expires_at>NOW()',[req.user.personId,req.user.sid]);
    if(!actor||actor.credential_version!==req.user.version||!allowed({...actor,personId:req.user.personId},'reports'))throw problem('Reports access required.',403);
    return (await db.query({text:definition.sql,values:report==='roster'?[]:[start,end],rowMode:'array'})).rows;
   },'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
