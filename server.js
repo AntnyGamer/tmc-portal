@@ -172,12 +172,19 @@ function unsign(token){try{
  if(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version))return null;
  return p;
 }catch{return null;}}
+function sessionDevice(req){
+ const agent=(req.get('User-Agent')||'').slice(0,512);
+ const browser=/Edg(?:e|A|iOS)?\//i.test(agent)?'Edge':/OPR\/|OPiOS\//i.test(agent)?'Opera':/SamsungBrowser\//i.test(agent)?'Samsung Internet':/Firefox\/|FxiOS\//i.test(agent)?'Firefox':/Chrome\/|CriOS\//i.test(agent)?'Chrome':/Safari\//i.test(agent)?'Safari':'Unknown browser';
+ const device=/Android/i.test(agent)?'Android':/iPhone|iPad|iPod/i.test(agent)?'iOS':/Windows/i.test(agent)?'Windows':/CrOS/i.test(agent)?'ChromeOS':/Macintosh|Mac OS X/i.test(agent)?'macOS':/Linux/i.test(agent)?'Linux':'Unknown device';
+ return browser+' on '+device;
+}
+function sessionReference(id){return crypto.createHmac('sha256',SESSION_KEY).update('portal-session-reference:'+id).digest('hex');}
 async function setSession(req,res,person){
  const payload={level:person.is_admin?'admin':'member',exp:Date.now()+PERSONAL_SESSION_DURATION,
   sid:crypto.randomBytes(32).toString('hex'),personId:person.id,version:person.credential_version,gateType:person.portal_type};
  await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1)
- INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
- [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
+ INSERT INTO portal_sessions(id,person_id,expires_at,device_label,last_active_at) VALUES($2,$3,$4,$5,NOW())`,
+ [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp),sessionDevice(req)]);
  writeSessionCookie(res,payload);
  await recordPortalVisit(pool,person.id).catch(error=>console.error('Portal activity update failed:',error.code||error.name));
 }
@@ -462,8 +469,12 @@ async function initializeDatabase(){await pool.query(`
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
-  expires_at TIMESTAMPTZ NOT NULL
+  expires_at TIMESTAMPTZ NOT NULL,
+  device_label VARCHAR(80),
+  last_active_at TIMESTAMPTZ
  );
+ ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS device_label VARCHAR(80);
+ ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
  `);
 }
@@ -481,8 +492,9 @@ async function session(req,res,next){
    const newExpiry=Date.now()+PERSONAL_SESSION_DURATION;
    // Renew at most hourly during normal use. Keep the same database row so sign-out still revokes every copy.
    if(u.exp<=newExpiry-HOUR){
-    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2)
-     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry)]);
+    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2),
+     device_label=COALESCE(device_label,$3),last_active_at=NOW()
+     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry),sessionDevice(req)]);
     if(!renewed){clearSession(res);req.user=null;return next();}
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
@@ -769,6 +781,31 @@ app.patch('/api/settings/tour',session,requireMember,async(req,res)=>{
  [req.user.personId,step,req.user.version]);
  if(!account)return res.status(401).json({error:'Session expired.'});
  res.json(account);
+});
+app.get('/api/account/sessions',session,requireMember,async(req,res)=>{
+ const {rows}=await pool.query(`SELECT id,device_label,last_active_at,expires_at FROM portal_sessions
+  WHERE person_id=$1 AND expires_at>NOW() ORDER BY (id=$2) DESC,expires_at DESC,id`,[req.user.personId,req.user.sid]);
+ if(!rows.some(row=>row.id===req.user.sid))return res.status(401).json({error:'Session expired.'});
+ res.json({sessions:rows.map(row=>{
+  const current=row.id===req.user.sid;
+  return {reference:current?null:sessionReference(row.id),current,device:row.device_label||(current?sessionDevice(req):'Unknown device'),
+   last_active_at:row.last_active_at||new Date(new Date(row.expires_at).getTime()-PERSONAL_SESSION_DURATION)};
+ })});
+});
+app.delete('/api/account/sessions/others',session,requireMember,async(req,res)=>{
+ const {rowCount}=await pool.query(`DELETE FROM portal_sessions WHERE person_id=$1 AND id<>$2 AND expires_at>NOW()
+  AND EXISTS(SELECT 1 FROM portal_sessions current_session WHERE current_session.id=$2 AND current_session.person_id=$1 AND current_session.expires_at>NOW())`,[req.user.personId,req.user.sid]);
+ res.json({revoked:rowCount});
+});
+app.delete('/api/account/sessions/:reference',session,requireMember,async(req,res)=>{
+ if(!/^[a-f0-9]{64}$/.test(req.params.reference))return res.status(400).json({error:'Invalid session reference.'});
+ const {rows}=await pool.query('SELECT id FROM portal_sessions WHERE person_id=$1 AND id<>$2 AND expires_at>NOW()',[req.user.personId,req.user.sid]);
+ const target=rows.find(row=>sessionReference(row.id)===req.params.reference);
+ if(!target)return res.status(404).json({error:'Session not found.'});
+ const {rowCount}=await pool.query(`DELETE FROM portal_sessions WHERE person_id=$1 AND id=$2 AND id<>$3 AND expires_at>NOW()
+  AND EXISTS(SELECT 1 FROM portal_sessions current_session WHERE current_session.id=$3 AND current_session.person_id=$1 AND current_session.expires_at>NOW())`,[req.user.personId,target.id,req.user.sid]);
+ if(!rowCount)return res.status(404).json({error:'Session not found.'});
+ res.json({revoked:rowCount});
 });
 app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res)=>{
  const {currentPassword,newPassword}=req.body||{};

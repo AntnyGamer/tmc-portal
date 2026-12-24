@@ -437,6 +437,12 @@
     </section>
     <section id="securitySettings" class="settings-section" aria-labelledby="securitySettingsTitle" hidden>
      <header class="settings-section-heading"><h3 id="securitySettingsTitle">Account &amp; security</h3><p>Manage your sign-in and member account.</p></header>
+     <section class="settings-sessions" aria-labelledby="activeSessionsTitle">
+      <div class="settings-sessions-heading"><h4 id="activeSessionsTitle">Active sessions</h4><button id="signOutOtherSessions" class="small-btn" type="button" hidden>Sign out all others</button></div>
+      <p class="muted">Activity updates about hourly while the portal is open.</p>
+      <p id="accountSessionsMessage" class="muted" role="status"></p>
+      <ul id="accountSessionsList" class="settings-session-list"></ul>
+     </section>
      <div class="settings-links">
       <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
       <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>

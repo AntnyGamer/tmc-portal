@@ -556,6 +556,7 @@ function clearPrivateData(){
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('settingsLandingPage').replaceChildren(new Option('Home','home'));
+ clearAccountSessions();
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
  closeDiscordSettings();closeDiscordAdmin();clearWhatsappSettings();
  $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('whatsappAdminSection').hidden=$('dataSettingsSection').hidden=true;
@@ -2355,6 +2356,7 @@ function syncSettingsMobileNav(){
 function selectSettingsSection(selected){
  if(!selected||selected.closest('[hidden]'))return;
  const previous=[...settingsTabs].find(button=>button.hasAttribute('aria-current'));
+ if(previous?.getAttribute('aria-controls')==='securitySettings'&&selected!==previous)clearAccountSessions();
  if(previous===$('discordAdminButton')&&selected!==previous)closeDiscordAdmin();
  if(previous===$('whatsappAdminButton')&&selected!==previous)closeWhatsappAdmin();
  for(const button of settingsTabs){
@@ -2365,10 +2367,71 @@ function selectSettingsSection(selected){
  }
  syncSettingsMobileNav();
 }
+let accountSessionsRequest=null;
+function clearAccountSessions(){
+ accountSessionsRequest=null;
+ $('accountSessionsList').replaceChildren();
+ $('accountSessionsMessage').textContent='';
+ $('signOutOtherSessions').hidden=true;
+}
+function renderAccountSessions(items){
+ const fragment=document.createDocumentFragment();
+ for(const item of items){
+  const row=document.createElement('li'),summary=document.createElement('div'),title=document.createElement('strong'),activity=document.createElement('span');
+  title.textContent=item.device;
+  activity.textContent=item.last_active_at?'Last active '+dateTimeString(item.last_active_at):'Activity unavailable';
+  summary.append(title,activity);row.append(summary);
+  if(item.current){
+   const badge=document.createElement('span');badge.className='settings-session-current';badge.textContent='This device';row.append(badge);
+  }else{
+   const button=document.createElement('button');button.type='button';button.className='small-btn';button.textContent='Sign out';
+   button.setAttribute('aria-label','Sign out '+item.device);button.dataset.sessionReference=item.reference;row.append(button);
+  }
+  fragment.append(row);
+ }
+ $('accountSessionsList').replaceChildren(fragment);
+ $('signOutOtherSessions').hidden=!items.some(item=>!item.current);
+}
+async function loadAccountSessions(reference=null){
+ if(!authenticated()||accountSessionsRequest)return;
+ const request={},version=sessionVersion;
+ accountSessionsRequest=request;
+ const active=()=>accountSessionsRequest===request&&version===sessionVersion;
+ const message=$('accountSessionsMessage');
+ for(const button of $('securitySettings').querySelectorAll('#accountSessionsList button,#signOutOtherSessions'))button.disabled=true;
+ message.textContent=reference?'Signing out...':'Loading sessions.';
+ let revoked=false;
+ try{
+  if(reference){await api('/api/account/sessions/'+encodeURIComponent(reference),{method:'DELETE'});revoked=true;}
+  const result=await api('/api/account/sessions');
+  if(!active())return;
+  renderAccountSessions(result.sessions);
+  message.textContent=reference?(reference==='others'?'Other sessions signed out.':'Session signed out.'):'';
+ }catch(error){
+  if(active()){
+   if(revoked){$('accountSessionsList').replaceChildren();$('signOutOtherSessions').hidden=true;}
+   message.textContent=error.message;
+  }
+ }finally{
+  if(active()){
+   accountSessionsRequest=null;
+   for(const button of $('securitySettings').querySelectorAll('#accountSessionsList button,#signOutOtherSessions'))button.disabled=false;
+  }
+ }
+}
+$('accountSessionsList').addEventListener('click',event=>{
+ const button=event.target.closest('[data-session-reference]');
+ if(button&&!button.disabled&&confirm('Sign out this session?'))void loadAccountSessions(button.dataset.sessionReference);
+});
+$('signOutOtherSessions').addEventListener('click',()=>{
+ if(!$('signOutOtherSessions').disabled&&confirm('Sign out all other sessions? This device will stay signed in.'))void loadAccountSessions('others');
+});
+
 function activateSettingsTab(button){
  if(!authenticated()||!button||button.closest('[hidden]'))return;
  selectSettingsSection(button);
  if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();}
+ if(button.getAttribute('aria-controls')==='securitySettings')void loadAccountSessions();
  if(button===$('discordAdminButton'))void openDiscordAdmin();
  if(button===$('whatsappAdminButton'))void openWhatsappAdmin();
 }
@@ -2630,7 +2693,7 @@ $('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start')
 $('whatsappCheck').addEventListener('click',()=>void whatsappSettings());
 $('whatsappConfirm').addEventListener('click',()=>void whatsappSettings('confirm'));
 $('whatsappDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your WhatsApp account?'))void whatsappSettings('DELETE');});
-$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();resetSettingsSections();});
+$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();clearAccountSessions();resetSettingsSections();});
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;
