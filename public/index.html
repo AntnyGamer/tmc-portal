@@ -13,10 +13,10 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.606e8c5cbbf9.css">
- <script defer src="/assets/app.adf370cf65aa.js"></script>
+ <script defer src="/assets/app.5744f2fd7d31.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=68b3eb919889"></script>
- <script defer src="/website-management.js?v=78a0b77d95f6"></script>
+ <script defer src="/website-management.js?v=d9e606de7635"></script>
 </head>
 <body>
  <div id="loading" class="center-screen"><div><p id="loadingMessage" class="muted" role="status">Loading…</p><button id="retryPortal" class="primary hidden" type="button">Retry</button></div></div>
@@ -420,7 +420,7 @@
      <div id="whatsappProvider" class="settings-provider whatsapp-provider" hidden>
       <div class="settings-provider-name">
        <svg width="32" height="32" class="settings-provider-icon whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a9.9 9.9 0 0 0-8.6 14.9L2 22l5.2-1.4A10 10 0 1 0 12 2Zm0 18a8.1 8.1 0 0 1-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.1 8.1 0 1 1 12 20Z"/><path d="M9.2 7.1c-.2-.5-.4-.5-.7-.5h-.6c-.3 0-.6.1-.9.4-.3.3-1 1-1 2.3 0 1.4 1 2.7 1.1 2.9.1.2 2 3.1 4.9 4.2.7.3 1.3.4 1.7.5.7.2 1.3.1 1.8-.1.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2-.1-.2-.4-.3-.7-.4l-1.7-.8c-.3-.1-.5-.2-.7.1l-.8 1c-.1.2-.4.2-.6.1a7 7 0 0 1-2-1.3 7.5 7.5 0 0 1-1.4-1.7c-.2-.3 0-.4.1-.5l.4-.5.2-.4c.1-.2 0-.3 0-.5l-.8-1.9Z"/></svg>
-       <div><h4>WhatsApp Cloud API (test)</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
+       <div><h4>WhatsApp Cloud API</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
       </div>
       <div class="whatsapp-actions">
        <button id="whatsappConnect" type="button" class="primary" hidden>Connect</button>
@@ -509,17 +509,20 @@
       <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Only selected groups receive replies. Personal replies are visible to everyone in the group; link accounts privately with the bot.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
      </section>
      <section class="bot-integration" aria-labelledby="whatsappCloudHeading">
-      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">Cloud API (test only)</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn">Refresh</button><button id="whatsappIntegrationToggle" type="button" class="small-btn" hidden>Pause bot</button></div></header>
+      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn">Refresh</button><button id="whatsappIntegrationToggle" type="button" class="small-btn" hidden>Pause bot</button></div></header>
       <details id="whatsappAdminDetails" class="bot-details" hidden><summary>Usage and reply history</summary><div class="settings-fields">
       <dl class="whatsapp-admin-stats">
-       <div><dt>Bot number</dt><dd id="whatsappAdminNumber"></dd></div>
+       <div><dt>Test number</dt><dd id="whatsappAdminNumber"></dd></div>
        <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
        <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
-       <div><dt>Monthly replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+       <div><dt>Monthly reply attempts / limit</dt><dd id="whatsappAdminUsage"></dd></div>
        <div><dt>Last message received</dt><dd id="whatsappAdminReceivedAt"></dd></div>
        <div><dt>Last accepted reply</dt><dd id="whatsappAdminRepliedAt"></dd></div>
        <div><dt>Total messages received</dt><dd id="whatsappAdminReceived"></dd></div>
-       <div><dt>Total accepted / failed replies</dt><dd id="whatsappAdminReplies"></dd></div>
+       <div><dt>Total accepted replies</dt><dd id="whatsappAdminReplies"></dd></div>
+       <div><dt>Total failed replies</dt><dd id="whatsappAdminFailed"></dd></div>
+       <div><dt>Reply acceptance rate</dt><dd id="whatsappAdminRate"></dd></div>
+       <div><dt>Monthly replies remaining</dt><dd id="whatsappAdminRemaining"></dd></div>
       </dl>
       <div class="settings-reply-errors"><h4>Recent reply errors</h4><ul id="whatsappAdminErrors" class="muted"></ul></div>
       <p class="muted">Acceptance does not mean delivery. Replies are limited to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>

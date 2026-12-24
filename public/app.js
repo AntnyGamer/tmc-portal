@@ -2956,7 +2956,7 @@ function closeWhatsappAdmin(){
  closeBaileysAdmin();
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
- for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
+ for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminFailed','whatsappAdminRate','whatsappAdminRemaining','whatsappAdminErrors'])$(id).textContent='';
  $('whatsappAdminRefresh').disabled=false;$('whatsappAdminDetails').open=false;
 }
 async function openWhatsappAdmin(){
@@ -2972,7 +2972,7 @@ async function openWhatsappAdmin(){
   if(!current())return;
   if(!result.available){details.hidden=true;status.textContent='Cloud API is not configured. Set up the test number and webhook on the server.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
-  status.textContent=result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured;
+  status.textContent='Test number · '+(result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';
@@ -2980,7 +2980,11 @@ async function openWhatsappAdmin(){
   $('whatsappAdminReceivedAt').textContent=result.lastReceivedAt?dateTimeString(result.lastReceivedAt):'Not recorded';
   $('whatsappAdminRepliedAt').textContent=result.lastSuccessfulReplyAt?dateTimeString(result.lastSuccessfulReplyAt):'Not recorded';
   $('whatsappAdminReceived').textContent=String(result.received??0);
-  $('whatsappAdminReplies').textContent=String(result.succeeded??0)+' / '+String(result.failed??0);
+  const accepted=Number(result.succeeded??0),failed=Number(result.failed??0);
+  $('whatsappAdminReplies').textContent=String(accepted);
+  $('whatsappAdminFailed').textContent=String(failed);
+  $('whatsappAdminRate').textContent=accepted+failed?(100*accepted/(accepted+failed)).toFixed(1)+'%':'Not recorded';
+  $('whatsappAdminRemaining').textContent=String(Math.max(0,Number(result.limit??1000)-Number(result.attempted??0)));
   const errors=Array.isArray(result.recentErrors)?result.recentErrors.slice(0,10):[];
   const items=errors.map(error=>{
    const li=document.createElement('li');
