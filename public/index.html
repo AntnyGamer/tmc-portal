@@ -12,8 +12,8 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.766942c05e6c.css">
- <script defer src="/assets/app.dc95418f08c4.js"></script>
+ <link rel="stylesheet" href="/assets/style.c7124938b69d.css">
+ <script defer src="/assets/app.8f8c00ca5521.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=dea45937a58e"></script>
  <script defer src="/website-management.js?v=78a0b77d95f6"></script>
@@ -364,70 +364,97 @@
    <div id="portalPageHost">
  <dialog id="donationDialog" data-portal-panel class="modal portal-panel donation-modal" aria-labelledby="donationHeading"><div class="dialog-heading"><h2 id="donationHeading">Donation Log</h2></div><div class="donation-toolbar"><label for="donationTab">Tab</label><select id="donationTab"></select><button id="donationRefresh" type="button" class="small-btn icon-control" aria-label="Refresh donation log" title="Refresh donation log"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></svg></button><button id="donationOriginal" type="button" class="text-btn hidden">Open original</button></div><p id="donationMessage" class="muted" role="status"></p><div id="donationGrid" class="donation-grid"></div><div class="donation-toolbar"><button id="donationPrevious" type="button" class="text-btn icon-control" disabled aria-label="Previous rows" title="Previous rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button><button id="donationNext" type="button" class="text-btn icon-control" disabled aria-label="Next rows" title="Next rows"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg></button></div><form id="donationEdit" class="form-fields hidden"><label id="donationCellLabel" for="donationValue">Cell value</label><textarea id="donationValue" maxlength="5000" rows="1"></textarea><button id="donationSave" type="submit" class="primary">Save cell</button></form></dialog>
 
- <dialog id="settingsDialog" data-portal-panel class="modal portal-panel settings-modal" aria-labelledby="settingsHeading">
+ <dialog id="settingsDialog" data-portal-panel class="modal portal-panel" aria-labelledby="settingsHeading">
   <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2></div>
   <div class="settings-layout">
-   <form id="settingsForm" class="form-fields settings-group" aria-labelledby="displayPreferencesTitle">
-    <h3 id="displayPreferencesTitle">Display preferences</h3>
-    <label for="settingsAppearance">Theme</label>
-    <select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select>
-    <label for="settingsTimeZone">Time zone</label>
-    <select id="settingsTimeZone"><option value="auto">Use device time zone</option><option value="UTC">UTC</option></select>
-    <label for="settingsTimeFormat">Time display</label>
-    <select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour (13:30)</option></select>
-    <label for="settingsDateFormat">Date display</label>
-    <select id="settingsDateFormat">
-     <option value="short">Nov 15, 2026 (default)</option>
-     <option value="mdy">11/15/2026 (month/day/year)</option>
-     <option value="dmy">15/11/2026 (day/month/year)</option>
-     <option value="iso">2026-11-15 (year-month-day)</option>
-    </select>
-    <p id="settingsMessage" class="muted" role="status"></p>
-    <div class="form-actions"><button id="settingsSave" type="submit" class="primary">Save settings</button></div>
-   </form>
-   <div class="settings-destinations">
-    <section class="settings-group" aria-labelledby="notificationsSettingsTitle">
-     <h3 id="notificationsSettingsTitle">Notifications</h3>
-     <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
-     <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
-    </section>
-    <section class="settings-group" aria-labelledby="helpSettingsTitle">
-     <h3 id="helpSettingsTitle">Device &amp; help</h3>
-     <button id="installHomeButton" type="button" class="settings-link">Add to home screen</button>
-     <button type="button" class="settings-link" data-portal-tour>Start tour</button>
-     <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
-     <a class="settings-link" href="/roles">Leadership roles</a>
-    </section>
-    <section class="settings-group" aria-labelledby="securitySettingsTitle">
-     <h3 id="securitySettingsTitle">Account &amp; security</h3>
-     <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
-     <a id="downloadBackup" class="settings-link hidden">Download data backup</a>
-     <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
-    </section>
-    <section class="settings-group" aria-labelledby="discordSettingsTitle">
-     <h3 id="discordSettingsTitle">Discord</h3>
-     <button id="discordSettingsButton" type="button" class="settings-link" aria-expanded="false" aria-controls="discordSettings">Manage Discord</button>
-     <div id="discordSettings" hidden>
-      <p id="discordMessage" role="status"></p>
-      <button id="discordConnect" type="button" class="small-btn" hidden>Connect Discord</button>
-      <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
-      <form id="discordAdmin" class="form-fields discord-admin" hidden>
-       <h4>Server settings</h4><p id="discordCounts" class="muted"></p>
-       <h4>Daily verses</h4><label class="discord-check"><input type="checkbox" name="verseEnabled"> Daily Bible verse</label>
-       <label class="discord-field">Verse channel<select name="verseChannel"></select></label>
-       <label class="discord-field">Posting time (Eastern)<input type="time" name="verseTime" required></label>
-       <h4>Events</h4><label class="discord-check"><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
-       <label class="discord-check"><input type="checkbox" name="remindersEnabled"> Event reminders</label>
-       <label class="discord-field">Event channel<select name="eventsChannel"></select></label>
-       <h4>Membership roles</h4><label class="discord-field">Member role<select name="memberRole"></select></label>
-       <label class="discord-field">Leadership role<select name="leaderRole"></select></label>
-       <p class="muted">Use distinct dedicated roles below the bot, with no management permissions.</p>
-       <button type="submit" class="primary">Save Discord settings</button>
-       <p id="discordAdminMessage" role="status"></p>
+   <section class="settings-category" aria-labelledby="personalSettingsTitle">
+    <h3 id="personalSettingsTitle">Personal settings</h3>
+    <div class="settings-group">
+     <h4 id="displayPreferencesTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="true" aria-controls="displayPreferences">Appearance &amp; formats</button></h4>
+     <form id="settingsForm" class="settings-fields" aria-labelledby="displayPreferencesTitle">
+      <div id="displayPreferences" class="settings-body">
+       <div class="settings-field-grid">
+        <label>Theme<select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select></label>
+        <label>Time zone<select id="settingsTimeZone"><option value="auto">Use device time zone</option><option value="UTC">UTC</option></select></label>
+        <label>Time display<select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour (13:30)</option></select></label>
+        <label>Date display<select id="settingsDateFormat">
+         <option value="short">Nov 15, 2026 (default)</option>
+         <option value="mdy">11/15/2026 (month/day/year)</option>
+         <option value="dmy">15/11/2026 (day/month/year)</option>
+         <option value="iso">2026-11-15 (year-month-day)</option>
+        </select></label>
+       </div>
+       <div class="settings-actions"><button id="settingsSave" type="submit" class="primary">Save preferences</button><p id="settingsMessage" class="muted" role="status"></p></div>
+      </div>
+     </form>
+    </div>
+    <div class="settings-group">
+     <h4 id="notificationsSettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="notificationSettings">Notifications</button></h4>
+     <div id="notificationSettings" class="settings-body settings-links" hidden>
+      <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
+      <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
+     </div>
+    </div>
+    <div class="settings-group">
+     <h4><button id="discordSettingsButton" type="button" class="settings-toggle" aria-expanded="false" aria-controls="discordSettings">Connected accounts</button></h4>
+     <div id="discordSettings" class="settings-body" hidden>
+      <div class="settings-provider">
+       <div><h5>Discord</h5><p id="discordMessage" class="muted" role="status"></p></div>
+       <button id="discordConnect" type="button" class="primary" hidden>Connect Discord</button>
+       <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+      </div>
+     </div>
+    </div>
+    <div class="settings-group">
+     <h4 id="securitySettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="securitySettings">Account &amp; security</button></h4>
+     <div id="securitySettings" class="settings-body settings-links" hidden>
+      <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
+      <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
+     </div>
+    </div>
+    <div class="settings-group">
+     <h4 id="helpSettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="helpSettings">Device &amp; help</button></h4>
+     <div id="helpSettings" class="settings-body settings-links" hidden>
+      <button id="installHomeButton" type="button" class="settings-link">Add to home screen</button>
+      <button type="button" class="settings-link" data-portal-tour>Start tour</button>
+      <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
+      <a class="settings-link" href="/roles">Leadership roles</a>
+     </div>
+    </div>
+   </section>
+   <section id="settingsAdmin" class="settings-category" aria-labelledby="adminSettingsTitle" hidden>
+    <h3 id="adminSettingsTitle">Administration</h3>
+    <div id="discordAdminSection" class="settings-group" hidden>
+     <h4><button id="discordAdminButton" type="button" class="settings-toggle" aria-expanded="false" aria-controls="discordAdminPanel">Discord server</button></h4>
+     <div id="discordAdminPanel" class="settings-body" hidden>
+      <p id="discordAdminStatus" class="muted" role="status"></p>
+      <form id="discordAdmin" class="settings-fields discord-admin" hidden>
+       <p id="discordCounts" class="muted"></p>
+       <fieldset>
+        <legend>Daily verses</legend>
+        <label class="settings-check"><input type="checkbox" name="verseEnabled"> Post a daily Bible verse</label>
+        <div class="settings-field-grid"><label>Channel<select name="verseChannel"></select></label><label>Posting time (Eastern)<input type="time" name="verseTime" required></label></div>
+       </fieldset>
+       <fieldset>
+        <legend>Events</legend>
+        <label class="settings-check"><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
+        <label class="settings-check"><input type="checkbox" name="remindersEnabled"> Event reminders</label>
+        <label>Channel<select name="eventsChannel"></select></label>
+       </fieldset>
+       <fieldset>
+        <legend>Membership roles</legend>
+        <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
+        <p class="muted">Choose distinct dedicated roles below the bot, without management permissions.</p>
+       </fieldset>
+       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
       </form>
      </div>
-    </section>
-   </div>
+    </div>
+    <div id="dataSettingsSection" class="settings-group" hidden>
+     <h4><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="dataSettings">Data &amp; reports</button></h4>
+     <div id="dataSettings" class="settings-body settings-links" hidden><a id="downloadBackup" class="settings-link hidden">Download data backup</a></div>
+    </div>
+   </section>
   </div>
  </dialog>
 

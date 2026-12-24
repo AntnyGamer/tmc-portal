@@ -545,11 +545,11 @@ function clearPrivateData(){
  $('downloadBackup').removeAttribute('href');
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
- $('discordSettingsButton').disabled=false;$('discordSettingsButton').setAttribute("aria-expanded","false");
- $('discordSettings').hidden=$('discordAdmin').hidden=true;
- $('discordMessage').textContent=$('discordCounts').textContent=$('discordAdminMessage').textContent='';
- $('discordAdmin').reset();
- for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
+ $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
+ closeDiscordSettings();closeDiscordAdmin();resetSettingsSections();
+ $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('dataSettingsSection').hidden=true;
+ $('discordMessage').textContent=$('discordCounts').textContent='';
+
  $('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
  setChangePasswordDisabled(false);
  clearTimeout(notice.timer);
@@ -993,7 +993,11 @@ function render(){
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
  const overdueFilter=$('overdueFilter');
  overdueFilter.classList.toggle('hidden',!canDo('assignments'));
- const backupLink=$('downloadBackup');backupLink.classList.toggle('hidden',!canDo('reports'));if(canDo('reports'))backupLink.setAttribute('href','/api/admin/export');else backupLink.removeAttribute('href');
+ const reports=canDo('reports'),backupLink=$('downloadBackup');
+ backupLink.classList.toggle('hidden',!reports);if(reports)backupLink.setAttribute('href','/api/admin/export');else backupLink.removeAttribute('href');
+ $('settingsAdmin').hidden=!state.admin&&!reports;
+ if(!state.admin&&!$('discordAdminSection').hidden)closeDiscordAdmin();
+ $('discordAdminSection').hidden=!state.admin;$('dataSettingsSection').hidden=!reports;
  $('areaFilterGroup').classList.toggle('hidden',!canDo('assignments')||state.mineOnly);
  $('areaFilter').value=canDo('assignments')?state.peopleFilter:'all';
  overdueFilter.setAttribute('aria-pressed',String(state.overdueOnly));
@@ -2302,6 +2306,16 @@ function populateSettingsTimeZones(current){
  }
  select.value=current;
 }
+function setSettingsPanel(button,open){
+ button.setAttribute('aria-expanded',String(open));
+ $(button.getAttribute('aria-controls')).hidden=!open;
+}
+for(const button of $('settingsDialog').querySelectorAll('[data-settings-toggle]')){
+ button.addEventListener('click',()=>setSettingsPanel(button,button.getAttribute('aria-expanded')!=='true'));
+}
+function resetSettingsSections(){
+ for(const button of $('settingsDialog').querySelectorAll('[data-settings-toggle]'))setSettingsPanel(button,button.getAttribute('aria-controls')==='displayPreferences');
+}
 $('openSettings').addEventListener('click',async()=>{
  toggleAccountMenu(false);
  if(!authenticated())return;
@@ -2347,8 +2361,8 @@ async function discordSettings(action='GET'){
  const version=sessionVersion,button=$('discordSettingsButton'),message=$('discordMessage');
  if(!authenticated()||button.disabled)return;
  button.disabled=true;
- $('discordSettings').hidden=false;button.setAttribute("aria-expanded","true");
- $('discordConnect').hidden=$('discordDisconnect').hidden=$('discordAdmin').hidden=true;
+ setSettingsPanel(button,true);
+ $('discordConnect').hidden=$('discordDisconnect').hidden=true;
  message.textContent='Loading…';
  try{
   let result;
@@ -2366,7 +2380,6 @@ async function discordSettings(action='GET'){
   $('discordConnect').hidden=!result.available||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
-  if(result.available&&state.admin)try{await loadDiscordAdmin(version);}catch(error){if(version===sessionVersion)message.textContent+=' Admin settings could not load.';}
  }catch(error){
   if(version===sessionVersion){
    message.textContent=error.message;
@@ -2375,27 +2388,43 @@ async function discordSettings(action='GET'){
   }
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
-async function loadDiscordAdmin(version){
- const result=await api('/api/admin/discord');
- if(version!==sessionVersion||!state.admin)return;
- const form=$('discordAdmin');
- $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Try again later.';
- form.querySelector('button[type=submit]').disabled=!result.online;
- for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
-  const field=form.elements.namedItem(key),selected=result.settings[key];
-  const options=[new Option('None',''),...choices.map(item=>new Option(item.name,item.id))];
-  if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
-  field.replaceChildren(...options);
- }
- for(const [key,value] of Object.entries(result.settings)){
-  const field=form.elements.namedItem(key);
-  if(!field)continue;
-  if(field.type==='checkbox')field.checked=value;
-  else field.value=value;
- }
- $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
- form.hidden=false;
+async function openDiscordAdmin(){
+ const button=$('discordAdminButton'),status=$('discordAdminStatus'),version=sessionVersion;
+ if(!authenticated()||!state.admin||button.disabled)return;
+ button.disabled=true;setSettingsPanel(button,true);$('discordAdmin').hidden=true;
+ status.textContent='Loading.';
+ try{
+  const result=await api('/api/admin/discord');
+  if(version!==sessionVersion||!state.admin||$('discordAdminPanel').hidden)return;
+  const form=$('discordAdmin');
+  status.textContent='';
+  $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Try again later.';
+  form.querySelector('button[type=submit]').disabled=!result.online;
+  for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
+   const field=form.elements.namedItem(key),selected=result.settings[key];
+   const options=[new Option('None',''),...choices.map(item=>new Option(item.name,item.id))];
+   if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
+   field.replaceChildren(...options);
+  }
+  for(const [key,value] of Object.entries(result.settings)){
+   const field=form.elements.namedItem(key);
+   if(!field)continue;
+   if(field.type==='checkbox')field.checked=value;
+   else field.value=value;
+  }
+  $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
+  form.hidden=false;
+ }catch(error){
+  if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord integration is not configured.':error.message;
+ }finally{if(version===sessionVersion)button.disabled=false;}
 }
+function closeDiscordAdmin(){
+ setSettingsPanel($('discordAdminButton'),false);$('discordAdmin').hidden=true;
+ $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
+ $('discordAdmin').reset();
+ for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
+}
+$('discordAdminButton').addEventListener('click',()=>{if($('discordAdminPanel').hidden)void openDiscordAdmin();else closeDiscordAdmin();});
 $('discordSettingsButton').addEventListener('click',()=>{if($('discordSettings').hidden)void discordSettings();else closeDiscordSettings();});
 $('discordConnect').addEventListener('click',()=>void discordSettings('start'));
 $('discordDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your Discord account?'))void discordSettings('DELETE');});
@@ -2412,8 +2441,8 @@ $('discordAdmin').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion)$('discordAdminMessage').textContent=error.message;}
  finally{button.disabled=false;}
 });
-function closeDiscordSettings(){$('discordSettings').hidden=$('discordAdmin').hidden=true;$('discordSettingsButton').setAttribute("aria-expanded","false");$('discordAdminMessage').textContent='';}
-$('settingsDialog').addEventListener('close',closeDiscordSettings);
+function closeDiscordSettings(){setSettingsPanel($('discordSettingsButton'),false);}
+$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();});
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;

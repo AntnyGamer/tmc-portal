@@ -63,8 +63,19 @@ as_deploy /opt/tmc-node/current/bin/node -e 'const r=require(process.argv[1]);if
 if /usr/bin/python3 /opt/tmc-deploy/check-ci.py "$sha"; then :; else
  rc=$?; [[ $rc == 3 ]] && exit 0; exit "$rc"
 fi
+# Require a new verified database backup, not a previous success or a skipped start.
+backup_marker=/var/lib/tmc-backup-status/last-success
+previous_backup=
+if [[ -e "$backup_marker" ]]; then previous_backup=$(stat -c '%i:%y' "$backup_marker"); fi
 systemctl start tmc-db-backup.service
-[[ $(systemctl show tmc-db-backup.service -p Result --value) == success ]]
+backup_result=$(systemctl show tmc-db-backup.service -p Result --value)
+[[ "$backup_result" == success &&
+   -f "$backup_marker" && ! -L "$backup_marker" ]]
+new_backup=$(stat -c '%i:%y' "$backup_marker")
+[[ -n "$new_backup" && "$new_backup" != "$previous_backup" ]] || {
+ echo 'Required database backup did not produce a new marker; release not switched.' >&2; exit 1;
+}
+[[ $(main_sha) == "$sha" ]] || exit 0
 [[ -d "$stage/release" && ! -L "$stage/release" && -f "$stage/release/server.js" ]]
 chown -hR root:root "$stage/release"
 chmod -R go-w "$stage/release"

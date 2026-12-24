@@ -195,16 +195,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 @media(max-width:560px){.email-pending-notice{align-items:stretch;flex-direction:column}.email-pending-notice button{align-self:flex-start}}
 
 
-.settings-modal{width:min(92vw,460px)}
-.settings-modal .form-actions .primary{margin-left:0}
-.settings-modal #settingsMessage{margin:0}
-.settings-modal #settingsMessage:empty{display:none}
-.settings-link{display:block;width:100%;text-align:left;padding:11px 14px;font-size:var(--control-font);font-weight:600;line-height:1.4;color:#51315b;background:#f9f6fa;border:2px solid var(--control-edge);border-radius:var(--control-radius);text-decoration:none;cursor:pointer;min-height:var(--control-height);margin:8px 0;transition:background-color .15s,border-color .15s}
-.settings-link:where(:not(:disabled)):is(:hover,:focus-visible){background:#f0e8f3;border-color:#9778a2}
-.settings-link.settings-danger{color:#a42f43;background:#fff8f8;border-color:#eabdc5}.settings-link.settings-danger:where(:not(:disabled)):is(:hover,:focus-visible){background:#fff0f2;border-color:#d88c99}.settings-danger{color:#ab3949}
-.settings-modal .form-fields label{margin-top:10px}
-.settings-modal .form-fields select{max-width:100%}
-
 /* Dark mode is applied only to the signed-in account. Public pages keep
    their light theme, and the initial login never inherits another user's settings. */
 :root[data-theme="dark"]{color-scheme:dark;background:#16121c;color:#eee8f1}
@@ -222,10 +212,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme="dark"] :is(.modal,.content-modal,.donation-modal){box-shadow:0 22px 65px #08060b99}
 :root[data-theme="dark"] :is(.account-menu-item,.account-menu-button,.inline-button,.text-btn,.settings-link,.rules-acknowledgment>a,.public-roles-link,.notification-button,.dashboard-heading h2,.dashboard-metric strong,.tab.selected,.cycle-history summary,.resources-history summary){color:#d5addf}
 :root[data-theme="dark"] :is(.account-menu-item,.account-menu-button):where(:not(:disabled)):hover{background:#382b41}
-:root[data-theme="dark"] .settings-link{background:#302639;border-color:#61506a;color:#ead5f0}
-:root[data-theme="dark"] .settings-link:where(:not(:disabled)):is(:hover,:focus-visible){background:#40304b;border-color:#ad87b9}
-:root[data-theme="dark"] .settings-link.settings-danger{background:#35252e;border-color:#774655;color:#ffb5c0}
-:root[data-theme="dark"] .settings-link.settings-danger:where(:not(:disabled)):is(:hover,:focus-visible){background:#4c2936;border-color:#aa6074}
 :root[data-theme="dark"] :is(.notification-item.unread,.activation-issued,.email-pending-notice,.you,.sheet-cell:where(:not(:disabled)):is(:hover,:focus-visible),.overdue-filter.selected){background:#302438;border-color:#56415f;color:#eee8f1}
 :root[data-theme="dark"] .activation-issued code{color:#eee8f1}
 :root[data-theme="dark"] :is(.muted,.rank,.due,.empty,.archived,.archive-meta,.task-copy p,.role,.signed-in,.brand span,.announcement-body,.announcement-meta,.dashboard-metric span,.task-settings-help,.resources-history-item small,.archive-toggle,.form-fields p,.progress-count,.cycle-history,.resources-history summary,.role-check small,.progress-input span){color:#b7adbd}
@@ -1596,13 +1582,42 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
  .admin-member-actions .primary{grid-column:1/-1}
 }
 
-.settings-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;align-items:start;max-width:930px}
-.settings-destinations,.settings-group{display:grid;min-width:0}
-.settings-destinations{gap:14px}
-.settings-group{align-content:start;gap:9px;background:var(--portal-bg);border:2px solid var(--surface-edge);border-radius:12px;padding:14px}
-.settings-group h3{font-size:16px;margin:0 0 3px}
-.settings-group .settings-link{margin:0}
-.settings-group .form-actions{justify-content:flex-start}
+.settings-layout{display:grid;gap:26px;max-width:800px}
+.settings-category{min-width:0}
+.settings-category>h3{font-size:14px;font-weight:650;color:var(--portal-muted);margin:0 0 8px}
+.settings-group{border-top:1px solid var(--portal-line);min-width:0}
+.settings-group:last-child{border-bottom:1px solid var(--portal-line)}
+.settings-group h4{margin:0}
+.settings-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:50px;padding:12px 4px;border:0;background:transparent;color:var(--portal-text);font-size:16px;font-weight:650;text-align:left}
+.settings-toggle:where(:not(:disabled)):is(:hover,:focus-visible),#settingsDialog .settings-link:where(:not(:disabled)):is(:hover,:focus-visible){color:var(--portal-accent);background:var(--portal-soft);border-radius:6px}
+.settings-toggle::after{content:'';flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 8px 4px 0;transition:transform .15s}
+.settings-toggle[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:-4px}
+.settings-body{display:grid;gap:12px;padding:0 4px 18px;min-width:0}
+.settings-links{gap:0;padding:0 4px 8px}
+#settingsDialog .settings-link{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:var(--control-height);margin:0;padding:9px 12px;border:0;background:transparent;color:var(--portal-accent);font-size:var(--control-font);font-weight:600;text-align:left;text-decoration:none}
+#settingsDialog .settings-link::after{content:'';width:7px;height:7px;flex:none;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg)}
+#settingsDialog .settings-link.settings-danger{color:var(--status-neg)}
+.settings-fields,.settings-field-grid{display:grid;gap:12px;min-width:0}
+.settings-field-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
+.settings-fields label{display:grid;gap:6px;min-width:0;font-size:var(--control-font);font-weight:600;color:var(--portal-text)}
+.settings-fields label :is(select,input:not([type=checkbox])){width:100%;min-width:0}
+.settings-actions,.settings-provider{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:10px}
+.settings-provider{justify-content:space-between;gap:12px}
+.settings-provider>div{flex:1 1 220px;min-width:0}
+.settings-provider h5{font-size:15px;margin:0 0 4px;font-weight:650}
+.settings-provider p,.settings-actions p,.settings-fields p,#discordAdminStatus{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.settings-actions p:empty,#discordAdminStatus:empty{display:none}
+.discord-admin fieldset{display:grid;gap:10px;min-width:0;border:0;margin:0;padding:10px 0 0;border-top:1px solid var(--portal-line)}
+.discord-admin legend{font-size:14px;font-weight:650;padding:0 8px 0 0}
+.discord-admin .settings-check{display:flex;align-items:center;gap:9px;cursor:pointer;min-height:32px}
+.discord-admin .settings-check input[type=checkbox]{appearance:auto;width:18px;height:18px;flex:none;min-width:18px;min-height:0;padding:0;margin:0;accent-color:var(--portal-accent)}
+@media(max-width:580px){
+ .settings-layout{gap:22px}
+ .settings-toggle{min-height:48px;font-size:15px}
+ .settings-field-grid{grid-template-columns:1fr;gap:11px}
+ .settings-provider>div{flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){.settings-toggle::after{transition:none}}
 
 .sign-in-service-status{align-self:center;margin-top:0;text-decoration:underline;animation:sign-in-status-reveal .25s ease-out}
 @keyframes sign-in-status-reveal{from{opacity:0}to{opacity:1}}
@@ -1614,17 +1629,3 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 
 /* Programmatic page-heading focus remains available to assistive technology. */
 #portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
-
-#discordSettings{min-width:0}
-#discordSettings>p{margin:8px 0}
-.discord-admin{margin-top:16px;padding-top:14px;border-top:1px solid var(--surface-edge);gap:10px}
-.discord-admin h4{margin:8px 0 0;font-size:var(--control-font)}
-.discord-admin h4:first-child{margin-top:0}
-.discord-admin p{margin:0}
-.discord-admin .discord-field{display:grid;gap:5px;min-width:0}
-.discord-admin .discord-field :is(select,input){width:100%;min-width:0}
-.discord-admin .discord-check{display:flex;align-items:center;gap:9px;cursor:pointer}
-.discord-admin .discord-check input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;min-height:0;padding:0;margin:0;accent-color:var(--portal-accent)}
-#discordSettingsButton[aria-expanded=true]{background:var(--portal-soft)}
-#discordSettingsButton::after{content:'+';float:right}
-#discordSettingsButton[aria-expanded=true]::after{content:'−'}
