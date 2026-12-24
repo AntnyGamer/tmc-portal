@@ -160,7 +160,11 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
   const account=sock&&manager.isCurrent(sock)?manager.accountId(sock):null;
   if(!signingKey||!status.enabled||!status.connected||typeof account!=='string'||!account)return null;
   const phone=userJid(status.account)?.number;
-  return {accountKey:hash(signingKey,'account',account),phoneNumber:phone&&/^[1-9]\d{7,14}$/.test(phone)?'+'+phone:null};
+  return {sock,account,accountKey:hash(signingKey,'account',account),phoneNumber:phone&&/^[1-9]\d{7,14}$/.test(phone)?'+'+phone:null};
+ }
+ async function lockConnection(db,ctx){
+  const {rows}=await db.query('SELECT 1 FROM baileys_settings WHERE singleton AND enabled AND account=$1 FOR SHARE',[ctx.account]);
+  if(!rows.length||!manager.isCurrent(ctx.sock)||manager.accountId(ctx.sock)!==ctx.account)throw problem('The WhatsApp connection changed. Try again.',409);
  }
  app.get('/api/account/baileys',session,requireMember,async(req,res)=>{
   const ctx=await context();
@@ -176,6 +180,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
   if(!ctx)throw problem('The WhatsApp bot is not connected.',503);
   const challenge=randomBytes(8).toString('hex');
   const expiresAt=await withTransaction(getPool(),async db=>{
+   await lockConnection(db,ctx);
    await activeSession(db,req.user);
    await db.query('DELETE FROM baileys_links WHERE person_id=$1 AND (account_key<>$2 OR credential_version<>$3)',[req.user.personId,ctx.accountKey,req.user.version]);
    if((await db.query('SELECT 1 FROM baileys_links WHERE person_id=$1',[req.user.personId])).rows.length)throw problem('Your WhatsApp account is already connected. Disconnect it first.',409);
@@ -190,6 +195,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
   if(!ctx)throw problem('The WhatsApp bot is not connected.',503);
   try{
    await withTransaction(getPool(),async db=>{
+    await lockConnection(db,ctx);
     await activeSession(db,req.user);
     const {rows:[challenge]}=await db.query('DELETE FROM baileys_link_challenges WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND account_key=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key',[req.user.personId,req.user.sid,req.user.version,ctx.accountKey]);
     if(!challenge)throw problem('Send the linking code privately from WhatsApp first, or request a new code.',400);
