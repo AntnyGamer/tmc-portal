@@ -2893,7 +2893,7 @@ function renderBaileysStatus(view,result){
   for(const group of groups){
    const label=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span');
    label.className='bot-command-option';input.type='checkbox';input.value=group.id;input.checked=Boolean(group.approved);
-   name.textContent=group.name||group.id;label.append(input,name);list.append(label);
+   name.textContent=group.label||group.name||group.id;label.append(input,name);list.append(label);
   }
  }
  syncBaileysControls(view);
@@ -2948,7 +2948,13 @@ $('baileysAdminRefresh').addEventListener('click',()=>{
 $('baileysAdminConnect').addEventListener('click',()=>void requestBaileysAdmin('connect'));
 $('baileysAdminPairForm').addEventListener('submit',event=>{
  event.preventDefault();
- if(!$('baileysAdminPair').disabled)void requestBaileysAdmin('connect',$('baileysAdminPhone').value.trim());
+ if($('baileysAdminPair').disabled)return;
+ const phone=$('baileysAdminPhone'),digits=phone.value.trim().replace(/^\+/,'').replace(/[ ().-]/g,'');
+ if(!/^[1-9]\d{7,14}$/.test(digits)){
+  $('baileysAdminError').textContent='Enter a valid WhatsApp number, including its country code.';phone.focus();return;
+ }
+ phone.value=digits;$('baileysAdminError').textContent='';
+ void requestBaileysAdmin('connect',digits);
 });
 $('baileysAdminCopy').addEventListener('click',async()=>{
  const view=baileysAdminView,code=$('baileysAdminCode').textContent.replace('-','');
