@@ -173,7 +173,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
  });
  app.post('/api/account/baileys/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
   const ctx=await context();
-  if(!ctx?.phoneNumber)throw problem('The WhatsApp bot is not connected to a verified phone number.',503);
+  if(!ctx)throw problem('The WhatsApp bot is not connected.',503);
   const challenge=randomBytes(8).toString('hex');
   const expiresAt=await withTransaction(getPool(),async db=>{
    await activeSession(db,req.user);

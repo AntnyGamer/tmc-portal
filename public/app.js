@@ -2811,12 +2811,15 @@ async function whatsappSettings(action='GET',provider='whatsapp'){
    if(!current())return;
    if(!result.available){setWhatsappAvailability(provider,false);return;}
    const {challenge,phoneNumber,expiresAt}=result;
-   if(typeof challenge!=='string'||!/^[a-f0-9]{16}$/.test(challenge)||typeof phoneNumber!=='string'||!/^\+[1-9]\d{7,14}$/.test(phoneNumber))throw Error('Unable to open the WhatsApp link. Try again.');
+   const validPhone=typeof phoneNumber==='string'&&/^\+[1-9]\d{7,14}$/.test(phoneNumber);
+   if(typeof challenge!=='string'||!/^[a-f0-9]{16}$/.test(challenge)||(!validPhone&&(provider!=='baileys'||phoneNumber!==null)))throw Error('Unable to open the WhatsApp link. Try again.');
    const command='!link '+challenge,expiry=new Date(expiresAt);
    if(!Number.isFinite(+expiry)||+expiry<=Date.now())throw Error('The link code expired. Try again.');
    view.link={expiresAt:+expiry};
    el('LinkMessage').textContent=command;
-   el('OpenChat').href='https://wa.me/'+phoneNumber.slice(1)+'?text='+encodeURIComponent(command);
+   el('OpenChat').hidden=!validPhone;
+   if(validPhone)el('OpenChat').href='https://wa.me/'+phoneNumber.slice(1)+'?text='+encodeURIComponent(command);
+   else el('OpenChat').removeAttribute('href');
    el('Expiry').textContent='Expires '+expiry.toLocaleString();
    result={available:true,linked:false,linking:'waiting'};
   }else if(action==='confirm')result=await api(path+'/confirm',{method:'POST'});
@@ -2915,6 +2918,7 @@ async function requestBaileysAdmin(action='GET',groups){
   renderBaileysStatus(view,result);
   if(action==='groups')message.textContent='Groups saved.';
   else message.textContent='';
+  if(action==='forget')status.textContent='Connection forgotten. Remove the linked device on the phone if it still appears.';
  }catch(error){
   if(currentBaileysView(view)){
    if(action==='groups')message.textContent=error.message;
@@ -2936,7 +2940,7 @@ $('baileysAdminRefresh').addEventListener('click',()=>{
 $('baileysAdminConnect').addEventListener('click',()=>void requestBaileysAdmin('connect'));
 $('baileysAdminDisable').addEventListener('click',()=>void requestBaileysAdmin('disable'));
 $('baileysAdminForget').addEventListener('click',()=>{
- if(confirm('Disconnect this WhatsApp linked device and forget its saved connection? You will need to pair it again.'))void requestBaileysAdmin('forget');
+ if(confirm('Forget this linked device, approved groups and member links? You and members will need to reconnect. Remove the device on the phone if it still appears.'))void requestBaileysAdmin('forget');
 });
 $('baileysGroupList').addEventListener('change',()=>{
  if(!baileysAdminView)return;
