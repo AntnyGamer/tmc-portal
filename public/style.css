@@ -627,7 +627,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-nav-group>summary::-webkit-details-marker{display:none}
 .portal-nav-group>summary:hover{background:#53365f;color:#fff}
 .portal-nav-group>summary:focus-visible{outline-color:#fff;outline-offset:-3px}
-.portal-nav-group>summary .arrow{transform:rotate(-90deg)}
+.portal-nav-group>summary .arrow{stroke-width:2.4;transform:rotate(-90deg)}
 .portal-nav-group[open]>summary .arrow{transform:none}
 .portal-nav-group:not([open]):has(.portal-nav-item[aria-current=page])>summary{background:#654477;color:#fff}
 .portal-nav-item{text-decoration:none;display:flex;align-items:center;text-align:left;gap:11px;width:100%;min-height:39px;border:0;border-radius:8px;padding:9px 11px;background:transparent;color:inherit;font-size:13px;font-weight:550;line-height:1.35}
