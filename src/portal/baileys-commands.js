@@ -106,6 +106,7 @@ async function command(db,accountKey,senderKey,hint,msg,signingKey,person,availa
  if(!supportedNames.includes(name))return 'I don’t recognize that command. Send !help to see what’s available.';
  if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
  if(personalCommands.has(name)&&!senderKey)return 'Unable to verify your WhatsApp identity. Please connect your account privately.';
+ if(group&&personalCommands.has(name)&&!person)return 'Connect your linked-device WhatsApp account in TMC Settings, then try this command again here: '+origin+'/settings?whatsapp=connect';
  const result=await sharedCommand(db,{name,person,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',availableNames});
  if(!result)return null;
  const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];

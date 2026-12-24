@@ -1,7 +1,10 @@
 'use strict';
 const express = require('express');
-const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord}=require('./src/portal/discord');
-const {schema:WHATSAPP_SCHEMA,registerWhatsApp}=require('./src/portal/whatsapp');
+const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
+const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
+const {schema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations}=require('./src/portal/bot-integration-controls');
+const {schema:BAILEYS_SESSION_SCHEMA,createBaileysManager,registerBaileysAdmin}=require('./src/portal/baileys-session');
+const {schema:BAILEYS_COMMAND_SCHEMA,createBaileysCommandHandler,registerBaileysAccount}=require('./src/portal/baileys-commands');
 const {commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
 const pg = require('pg');
 const crypto = require('node:crypto');
@@ -88,8 +91,9 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
  await initDb();
  return pool;
 }});
-registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:isPreview()?null:undefined});
-registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:isPreview()?null:undefined});
+const discordConfig=isPreview()?null:discordConfiguration(),whatsappConfig=isPreview()?null:whatsappConfiguration();
+registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
+registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -143,6 +147,12 @@ if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
 }
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
 if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
+const botAccess={getPool:()=>pool,session,requireMember,requireAdmin};
+const baileysManager=createBaileysManager({getPool:()=>pool,initDb,signingKey:SESSION_KEY,preview:isPreview()||TEST_MODE});
+baileysManager.setMessageHandler(createBaileysCommandHandler({getPool:()=>pool,signingKey:SESSION_KEY,manager:baileysManager}));
+registerBaileysAdmin(app,{...botAccess,manager:baileysManager});
+registerBaileysAccount(app,{...botAccess,manager:baileysManager,signingKey:SESSION_KEY});
+registerBotIntegrations(app,{...botAccess,configured:{discord:!!discordConfig,whatsapp:!!whatsappConfig}});
 const newResourcePreviews=new Map();
 const resourceRecency=createRecentResourceCounter({pool,drives:resourceDrives});
 const unknownPasswordHash='0'.repeat(32)+':'+'0'.repeat(128);
@@ -479,6 +489,9 @@ async function initializeDatabase(){await pool.query(`
  ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS device_label VARCHAR(80);
  ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
+ ${BOT_INTEGRATION_SCHEMA}
+ ${BAILEYS_SESSION_SCHEMA}
+ ${BAILEYS_COMMAND_SCHEMA}
  `);
 }
 async function ensureDatabase(req,res,next){try{if(pool)await initDb();else if(!TEST_MODE)throw Error('Missing pool');next();}catch(err){console.error('Database unavailable:',err.code||err.name);res.status(503).json({error:'Database temporarily unavailable.'});}}
@@ -2086,6 +2099,7 @@ if(require.main===module)initDb().then(()=>{
  const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
  const stopAutomations=startAutomations(pool);
  const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
+ if(!isPreview())void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
  const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
  let resourceScanRunning=false,stopping=false;
@@ -2187,7 +2201,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
- const stop=()=>{if(stopping)return;stopping=true;serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>pool.end().then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
+ const stop=()=>{if(stopping)return;stopping=true;const baileysStopped=Promise.resolve().then(()=>baileysManager.stop()).catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
  const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
