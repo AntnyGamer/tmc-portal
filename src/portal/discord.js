@@ -109,7 +109,7 @@ async function command(db,i,now=new Date(),fetcher=fetch){
  const id=i.member.user.id,name=i.type===3?'trivia':i.data?.name;
  const availableNames=await enabledCommands(db,'discord');
  if(!Object.hasOwn(commandDescriptions,name))return content('I don\'t recognize that command. Use /help to see what\'s available.');
- if(!availableNames.includes(name))return content('That command isn\'t available right now. Use /help to see what\'s available.');
+ if(!availableNames.includes(name))return content('That command is currently disabled. Use /help for available commands.');
  if(i.type===3)return answerTrivia(db,id,i.data?.custom_id,now);
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
@@ -172,7 +172,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
     try{await initDb();return await command(getPool(),i,new Date(receivedAt),fetcher);}
     catch(error){console.error('Discord command failed:',error.code||error.name);return content('I couldn\'t complete that command right now. Please try again shortly.');}
    })();
-   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('That command is taking longer than expected. Please check the portal or try again shortly.'))};
+   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('That command is taking longer than expected. Please try again shortly.'))};
    recent.set(interactionKey,entry);
    if(recent.size>500)recent.delete(recent.keys().next().value);
   }
@@ -228,7 +228,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    });
   }catch(error){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   if(error.code==='23505')throw problem('An account is already connected or disconnecting. Please try again once it has been disconnected.',409);
+   if(error.code==='23505')throw problem('An account is already connected or being disconnected. Try again once it has been disconnected.',409);
    throw error;
   }
   res.json({available:true,linked:true});

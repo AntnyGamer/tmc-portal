@@ -131,7 +131,7 @@ async function history(now,fetcher){
    return result('This day in history — '+readableDate+'\n'+event.year+': '+excerpt+'\nSource: Wikipedia contributors (CC BY-SA).',link('Read more on Wikipedia',source));
   }catch{
    record.expires=Date.now()+60_000;
-   return result('This day in history — '+readableDate+'\nToday\'s historical fact couldn\'t be loaded. Explore today’s historical events on Wikipedia.',link('This day in history',source));
+   return result('This day in history — '+readableDate+'\nCouldn\'t load today\'s fact. Explore the date on Wikipedia instead.',link('This day in history',source));
   }
  })();
  historyCache.set(fetcher,record);
@@ -165,14 +165,14 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  if(name==='profile')return result('Your TMC profile:\n'+plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label)||'Member'),link('View portal',origin));
  if(name==='tasks'){
   const {rows}=await db.query("SELECT title,due_at,due_date::text AS due_date FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
-  return result(rows.length?'Your current assignments:\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'You\'re all caught up! No current assignments.',link('View assignments',origin+'/assignments'));
+  return result(rows.length?'Your current assignments:\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'You\'re all caught up with your assignments!',link('View assignments',origin+'/assignments'));
  }
  if(name==='events'){
   const {rows}=await db.query("SELECT title,starts_at FROM hub_activities WHERE kind='event' AND review_status='approved' AND archived_at IS NULL AND starts_at>NOW() AND audience IN ('all',$1) ORDER BY starts_at,id LIMIT 8",[person.portal_type]);
-  return result(rows.length?'Upcoming events:\n'+rows.map(row=>'• '+plain(row.title)+' — '+dateText(row.starts_at)).join('\n'):'There are no upcoming events right now. Check back soon!',link('View events',origin+'/events'));
+  return result(rows.length?'Upcoming events:\n'+rows.map(row=>'• '+plain(row.title)+' — '+dateText(row.starts_at)).join('\n'):'No upcoming events right now. Check back soon!',link('View events',origin+'/events'));
  }
  const {rows}=await db.query("SELECT title,deadline FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND audience IN ('all',$1) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type]);
- return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'There are no volunteer opportunities posted right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
+ return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
 module.exports={commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

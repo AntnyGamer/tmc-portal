@@ -149,7 +149,7 @@ async function command(db,config,message,now,fetcher,person,availableNames){
  if(name==='unlink'||name==='stop')return await unlinkSender(db,config,message.senderKey)?'Your WhatsApp account is disconnected.':'Your WhatsApp account isn\'t currently connected.';
  if(name==='link'&&message.arg)return linkChallenge(db,config,message);
  if(!supportedNames.includes(name))return 'I don\'t recognize that command. Send !help to see what\'s available.';
- if(!availableNames.includes(name))return 'That command isn\'t available right now. Send !help to see what\'s available.';
+ if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
  const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',availableNames,fetcher});
  if(!result)return null;
  const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
