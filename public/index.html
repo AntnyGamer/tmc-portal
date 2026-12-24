@@ -239,7 +239,7 @@
      </div>
     </nav>
    </section>
-   
+
    <section id="personalProfile" class="personal-profile hidden" aria-labelledby="profileHeading">
     <div class="profile-hero">
      <div id="profileAvatar" class="profile-avatar" aria-hidden="true"></div>
@@ -289,7 +289,7 @@
     </div>
     <button id="emailPendingResend" class="small-btn" type="button">Resend verification email</button>
    </section>
-   
+
    <div id="mainAssignmentsAnchor"><div id="assignmentsWorkspace">
    <div class="page-heading"><h2 id="taskPageTitle" tabindex="-1">Assignments</h2><div id="adminTools" class="admin-tools hidden"><button id="addTask" type="button" class="small-btn">+ Assignment</button></div></div>
    <div class="task-scope" role="group" aria-label="Assignment scope">
@@ -400,29 +400,32 @@
     </section>
     <section class="settings-group" aria-labelledby="securitySettingsTitle">
      <h3 id="securitySettingsTitle">Account &amp; security</h3>
-     <button id="discordSettingsButton" type="button" class="settings-link">Discord</button>
+     <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
+     <a id="downloadBackup" class="settings-link hidden">Download data backup</a>
+     <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
+    </section>
+    <section class="settings-group" aria-labelledby="discordSettingsTitle">
+     <h3 id="discordSettingsTitle">Discord</h3>
+     <button id="discordSettingsButton" type="button" class="settings-link" aria-expanded="false" aria-controls="discordSettings">Manage Discord</button>
      <div id="discordSettings" hidden>
       <p id="discordMessage" role="status"></p>
       <button id="discordConnect" type="button" class="small-btn" hidden>Connect Discord</button>
       <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
-      <form id="discordAdmin" hidden>
-       <h4>Discord integration</h4><p id="discordCounts" class="muted"></p>
-       <label><input type="checkbox" name="verseEnabled"> Daily Bible verse</label>
-       <label>Verse channel<select name="verseChannel"></select></label>
-       <label>Posting time (Eastern)<input type="time" name="verseTime" required></label>
-       <label><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
-       <label><input type="checkbox" name="remindersEnabled"> Event reminders</label>
-       <label>Event channel<select name="eventsChannel"></select></label>
-       <label>Member role<select name="memberRole"></select></label>
-       <label>Leadership role<select name="leaderRole"></select></label>
+      <form id="discordAdmin" class="form-fields discord-admin" hidden>
+       <h4>Server settings</h4><p id="discordCounts" class="muted"></p>
+       <h4>Daily verses</h4><label class="discord-check"><input type="checkbox" name="verseEnabled"> Daily Bible verse</label>
+       <label class="discord-field">Verse channel<select name="verseChannel"></select></label>
+       <label class="discord-field">Posting time (Eastern)<input type="time" name="verseTime" required></label>
+       <h4>Events</h4><label class="discord-check"><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
+       <label class="discord-check"><input type="checkbox" name="remindersEnabled"> Event reminders</label>
+       <label class="discord-field">Event channel<select name="eventsChannel"></select></label>
+       <h4>Membership roles</h4><label class="discord-field">Member role<select name="memberRole"></select></label>
+       <label class="discord-field">Leadership role<select name="leaderRole"></select></label>
        <p class="muted">Use distinct dedicated roles below the bot, with no management permissions.</p>
-       <button type="submit" class="small-btn">Save Discord settings</button>
+       <button type="submit" class="primary">Save Discord settings</button>
        <p id="discordAdminMessage" role="status"></p>
       </form>
      </div>
-     <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
-     <a id="downloadBackup" class="settings-link hidden">Download data backup</a>
-     <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
     </section>
    </div>
   </div>
@@ -665,9 +668,9 @@
   </main>
   <nav class="portal-mobile-nav" aria-label="Mobile navigation"><a href="/" class="portal-nav-item" data-page-link="home" data-portal-action="home" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg><span>Home</span></a><a href="/assignments" class="portal-nav-item" data-page-link="tasks" data-hub="tasks"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M7.5 12l1.5 1.5 3-3 M14 12h3 M7.5 17l1.5 1.5 3-3 M14 17h3"/></svg><span>Assignments</span></a><a href="/events" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></a><a href="/announcements" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></a><a href="/more" class="portal-nav-item" data-page-link="more" data-portal-action="more"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h.1 M12 12h.1 M20 12h.1"/></svg><span>More</span></a></nav>
  </div>
- 
- 
- 
+
+
+
  <dialog id="membershipCardDialog" class="modal hub-dialog hub-card-dialog" aria-labelledby="membershipCardTitle">
   <div class="dialog-heading"><h2 id="membershipCardTitle">Membership card</h2><button type="button" class="close" data-close aria-label="Close membership card"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <div id="membershipCardContent" aria-live="polite"></div>
@@ -682,7 +685,7 @@
   <p id="resourcePreviewMessage" class="muted resource-preview-message"></p>
   <a id="resourcePreviewDownload" class="small-btn download-button" href="#" download aria-label="Download file" title="Download file"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4"/></svg><span>Download</span></a>
  </dialog>
- 
+
  <dialog id="changePasswordDialog" class="modal" aria-labelledby="changePasswordHeading">
   <div class="dialog-heading"><h2 id="changePasswordHeading">Change password</h2><button type="button" class="close" aria-label="Close password change" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div>
   <form id="changePasswordForm" class="form-fields">
@@ -840,7 +843,7 @@
  </div></dialog>
  <dialog id="taskDialog" class="modal" aria-labelledby="taskHeading"><div class="dialog-heading"><h2 id="taskHeading">Add assignment</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="taskForm" class="form-fields"><input id="taskId" type="hidden"><label for="taskPerson">Person</label><select id="taskPerson" required></select><label for="taskTitle">Assignment</label><input id="taskTitle" maxlength="180" required><label for="taskStatus">When</label><select id="taskStatus"><option value="current">Current</option><option value="future">Future</option></select><details id="taskExtras" class="task-extras"><summary>Deadline, goal, repeat &amp; notes</summary><div class="task-settings"><div><label for="taskGoal">Goal (optional)</label><input id="taskGoal" type="number" min="1" max="1000000" step="1" placeholder="35" inputmode="numeric"></div><div><label for="taskRepeat">Repeat every (days)</label><input id="taskRepeat" type="number" min="1" max="3650" step="1" placeholder="7" inputmode="numeric"></div></div><small class="muted task-settings-help">Leave Repeat blank for a one-time assignment. Repeating assignments reset on schedule. Changing the interval starts a new cycle.</small><div id="taskDateGroup"><div class="deadline-fields"><div><label for="taskDate">Due date</label><input id="taskDate" type="date"></div><div><label for="taskTime">Time (optional)</label><input id="taskTime" type="time"></div></div><small class="muted">Shown in your local time.</small></div><label for="taskNotes">Notes</label><textarea id="taskNotes" maxlength="1200" rows="2"></textarea></details><p id="taskError" class="error" role="alert"></p><div class="form-actions"><button id="deleteTask" type="button" class="danger hidden">Delete</button><button type="submit" class="primary">Save</button></div></form></dialog>
  <dialog id="progressDialog" class="modal" aria-labelledby="progressHeading"><div class="dialog-heading"><h2 id="progressHeading">Update progress</h2><button type="button" class="close" aria-label="Close" data-close><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><form id="progressForm" class="form-fields"><input id="progressTaskId" type="hidden"><input id="progressVersion" type="hidden"><p id="progressTaskTitle" class="progress-task-title"></p><label for="progressCount">Completed</label><div class="progress-input"><input id="progressCount" type="number" min="0" max="1000000" step="1" inputmode="numeric" required><span id="progressGoal"></span></div><p id="progressReset" class="muted progress-reset"></p><p id="progressError" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="primary">Save</button></div></form></dialog>
- 
+
  <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true" hidden></div>
  <aside id="tourResume" class="tour-resume" aria-label="Portal tour" hidden>
   <button id="tourResumeButton" type="button" class="primary">Continue tour</button>

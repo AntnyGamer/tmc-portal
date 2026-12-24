@@ -42,7 +42,8 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const commandDescriptions={
  link:'Connect your TMC account',unlink:'Disconnect your TMC account',profile:'View your membership information',
  events:'Upcoming TMC events',tasks:'Your assigned tasks',stats:'Organization statistics',recruit:'Membership application',
- donate:'Support TMC',portal:'Open the TMC portal',verse:'Bible verse of the day',trivia:'Play daily trivia',leaderboard:'Trivia rankings'
+ donate:'Support TMC',portal:'Open the TMC portal',verse:'Bible verse of the day',trivia:'Play daily trivia',leaderboard:'Trivia rankings',
+ volunteer:'Find volunteer opportunities',prayer:'Prayer of the day',history:'This day in history',help:'List available commands'
 };
 const commands=Object.entries(commandDescriptions).map(([name,description])=>({name,description,type:1}));
 const verses=[
@@ -104,6 +105,30 @@ function verse(now=new Date()){
  const [reference,words]=verses[index];
  return '“'+words+'”\n— '+reference+' (KJV)';
 }
+const prayers=[
+ 'Lord, guide our words and actions today. Help us serve others with humility and love. Amen.',
+ 'Heavenly Father, give us wisdom to choose what is right and courage to stand for it. Amen.',
+ 'Lord, comfort those who are suffering and show us how to help them. Amen.',
+ 'Father, teach us patience, forgiveness and compassion toward our neighbors. Amen.',
+ 'Lord, bless our community and help us work together for the common good. Amen.',
+ 'Heavenly Father, thank You for the gifts You have given us. Help us use them generously. Amen.',
+ 'Lord, make us instruments of peace and help us treat every person with dignity. Amen.'
+];
+async function history(now){
+ const day=dayOf(now),[year,month,date]=day.split('-');
+ const source='https://en.wikipedia.org/wiki/'+new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{month:'long',day:'numeric',timeZone:'UTC'}).replace(' ','_');
+ try{
+  const response=await fetch('https://en.wikipedia.org/api/rest_v1/feed/onthisday/events/'+month+'/'+date,{headers:{'User-Agent':'TMC-Portal/1.0 (https://themoralcoalition.org)'},signal:AbortSignal.timeout(2000),redirect:'error'});
+  if(!response.ok)throw Error('History unavailable');
+  const {events}=await response.json();
+  const entries=Array.isArray(events)?events.filter(event=>Number.isInteger(event.year)&&event.year<=Number(year)&&typeof event.text==='string'&&event.text.length>0):[];
+  if(!entries.length)throw Error('No history entries');
+  const relevant=entries.filter(event=>/church|christian|human rights|charity|peace|abolition|philosoph|education|constitution/i.test(event.text));
+  const choices=relevant.length?relevant:entries;
+  const event=choices[Math.floor(Date.parse(day+'T00:00:00Z')/86400000)%choices.length];
+  return content('**This day in history - '+month+'/'+date+'**\n'+event.year+': '+event.text.replace(/[@*_~|<>]/g,' ').slice(0,1200),button('Source: Wikipedia',source));
+ }catch{return content('Historical facts are temporarily unavailable.',button('This day in history',source));}
+}
 const defaults={verseEnabled:false,verseChannel:'',verseTime:'09:00',eventsEnabled:false,eventsChannel:'',remindersEnabled:false,memberRole:'',leaderRole:''};
 function validatedConfig(input){
  const out={};
@@ -131,7 +156,7 @@ function discordRequest(config,fetcher=fetch){
  return async(path,{method='GET',body,authorization='Bot '+config.token,allowMissing=false}={})=>{
   const response=await fetcher(apiOrigin+path,{method,headers:{...(authorization?{Authorization:authorization}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(5000)});
   if(response.status===404&&allowMissing)return null;
-  if(!response.ok)throw Object.assign(Error('Discord request failed.'),{status:response.status});
+  if(!response.ok){const error=await response.json().catch(()=>null);throw Object.assign(Error('Discord request failed.'),{status:response.status,discordCode:Number.isInteger(error?.code)?error.code:undefined});}
   return response.status===204?null:response.json();
  };
 }
@@ -168,6 +193,9 @@ async function command(db,i,now=new Date()){
  if(name==='recruit')return content('Invite someone to join TMC.',button('Apply to join','https://www.themoralcoalition.org/apply'));
  if(name==='donate')return content('Support The Moral Coalition.',button('Donate','https://www.gofundme.com/f/support-the-moral-coalitions-mission'));
  if(name==='verse')return content(verse(now));
+ if(name==='prayer')return content('**Prayer of the day**\n'+prayers[Math.floor(Date.parse(dayOf(now)+'T00:00:00Z')/86400000)%prayers.length]);
+ if(name==='history')return history(now);
+ if(name==='help')return content(Object.entries(commandDescriptions).map(([key,description])=>'/'+key+' - '+description).join('\n'));
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
   const {rows}=await db.query('SELECT discord_id,count(*)::int AS score FROM discord_trivia WHERE correct GROUP BY discord_id ORDER BY score DESC,discord_id LIMIT 10');
@@ -186,6 +214,10 @@ async function command(db,i,now=new Date()){
   return content('Active TMC members: '+row.members);
  }
  if(!person)return content('Connect your account first with /link.');
+ if(name==='volunteer'){
+  const {rows}=await db.query("SELECT title,deadline FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND audience IN ('all',$1) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type]);
+  return content(rows.length?rows.map(row=>'- '+plain(row.title)+(row.deadline?' - '+dateTag(row.deadline):'')).join('\n'):'No current volunteer opportunities.',button('View opportunities',origin+'/opportunities'));
+ }
  if(name==='profile')return content('**'+plain(person.name)+'**\n'+(person.roles.map(plain).join(', ')||plain(person.other_label)||'Member'));
  if(name==='tasks'){
   const {rows}=await db.query("SELECT title,due_at,due_date FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
@@ -212,12 +244,23 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   if(!i||typeof i!=='object'||Array.isArray(i))return res.sendStatus(400);
   if(i.type===1)return res.json({type:1});
   if(i.application_id!==config.application||i.guild_id!==config.guild||!snowflake(i.member?.user?.id)||!snowflake(i.id)||![2,3].includes(i.type)||typeof i.token!=='string'||!i.token)return res.sendStatus(400);
+  const work=(async()=>{
+   try{await initDb();return await command(getPool(),i);}
+   catch(error){console.error('Discord command failed:',error.code||error.name);return content('Discord is temporarily unavailable. Try again shortly.');}
+  })();
+  let timer;
+  const result=await Promise.race([work,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1500);})]);
+  clearTimeout(timer);
+  if(result)return res.json({type:4,data:{...result,flags:64}});
   res.json({type:5,data:{flags:64}});
-  let result;
-  try{await initDb();result=await command(getPool(),i);}
-  catch(error){console.error('Discord command failed:',error.code||error.name);result=content('Discord is temporarily unavailable. Try again shortly.');}
-  try{await request('/webhooks/'+config.application+'/'+encodeURIComponent(i.token)+'/messages/@original',{method:'PATCH',body:result,authorization:null});}
-  catch(error){console.error('Discord response failed:',error.status||error.name);}
+  const deferred=await work;
+  const path='/webhooks/'+config.application+'/'+encodeURIComponent(i.token)+'/messages/@original';
+  try{
+   for(let attempt=0;;attempt++){
+    try{await request(path,{method:'PATCH',body:deferred,authorization:null});break;}
+    catch(error){if(error.status!==404||attempt>=3)throw error;await new Promise(resolve=>setTimeout(resolve,250*2**attempt));}
+   }
+  }catch(error){console.error('Discord response failed:',error.status||error.name,error.discordCode||'');}
  });
  app.post('/api/account/discord/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
   const state=randomBytes(32).toString('hex');

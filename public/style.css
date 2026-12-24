@@ -1614,3 +1614,17 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 
 /* Programmatic page-heading focus remains available to assistive technology. */
 #portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
+
+#discordSettings{min-width:0}
+#discordSettings>p{margin:8px 0}
+.discord-admin{margin-top:16px;padding-top:14px;border-top:1px solid var(--surface-edge);gap:10px}
+.discord-admin h4{margin:8px 0 0;font-size:var(--control-font)}
+.discord-admin h4:first-child{margin-top:0}
+.discord-admin p{margin:0}
+.discord-admin .discord-field{display:grid;gap:5px;min-width:0}
+.discord-admin .discord-field :is(select,input){width:100%;min-width:0}
+.discord-admin .discord-check{display:flex;align-items:center;gap:9px;cursor:pointer}
+.discord-admin .discord-check input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;min-height:0;padding:0;margin:0;accent-color:var(--portal-accent)}
+#discordSettingsButton[aria-expanded=true]{background:var(--portal-soft)}
+#discordSettingsButton::after{content:'+';float:right}
+#discordSettingsButton[aria-expanded=true]::after{content:'−'}
