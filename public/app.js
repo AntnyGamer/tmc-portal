@@ -2606,7 +2606,7 @@ async function discordSettings(action='GET'){
    result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
   }else result=await api('/api/account/discord',{method:action});
   if(version!==sessionVersion)return;
-  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Discord connected.':discordDenied?'Discord authorization was cancelled.':'Connect Discord to synchronize your membership roles.';
+  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
   $('discordConnect').hidden=!result.available||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
@@ -2661,7 +2661,7 @@ async function openDiscordAdmin(){
   }
   $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
   const eligible=result.roles.filter(role=>role.eligible!==false).length;
-  $('discordRoleHelp').textContent=eligible<2?'Not enough eligible roles. In Discord, create two ordinary roles below the portal bot. Remove management permissions from those roles. Disabled options show what needs to change.':'Choose two distinct roles below the bot. Roles with management permissions are disabled; the list shows why a role is unavailable.';
+  $('discordRoleHelp').textContent=eligible<2?'Create two ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose two distinct roles below the bot without management permissions. Unavailable roles show why.';
   form.hidden=false;
  }catch(error){
   if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord integration is not configured.':error.message;
@@ -2716,7 +2716,7 @@ function whatsappStatus(result){
  setWhatsappAvailability(result.available===true);
  if(!whatsappAvailable)return;
  if(linked||linking!=='waiting'||whatsappLink&&result.expiresAt&&+new Date(result.expiresAt)!==whatsappLink.expiresAt)clearWhatsappLink();
- $('whatsappMessage').textContent=linked?'WhatsApp connected.':linking==='confirm'?(result.senderHint?'Message received ('+result.senderHint+'). Confirm if this is your account.':'Message received. Confirm to connect your account.'):linking==='waiting'?'Waiting for your message in WhatsApp.':'Connect WhatsApp to use the member bot.';
+ $('whatsappMessage').textContent=linked?'Connected.':linking==='confirm'?(result.senderHint?'Message received ('+result.senderHint+'). Confirm if this is your account.':'Message received. Confirm to connect your account.'):linking==='waiting'?'Waiting for your message in WhatsApp.':'Use the member bot in WhatsApp.';
  $('whatsappConnect').hidden=linked||linking==='confirm';
  $('whatsappConnect').textContent=linking==='waiting'?'New code':'Connect WhatsApp';
  $('whatsappCheck').hidden=linked||linking!=='waiting';
@@ -2762,19 +2762,19 @@ function closeWhatsappAdmin(){
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
  for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
- $('whatsappAdminButton').disabled=false;
+ $('whatsappAdminRefresh').disabled=false;
 }
 async function openWhatsappAdmin(){
- const button=$('whatsappAdminButton'),status=$('whatsappAdminStatus');
- if(!authenticated()||!state.admin||button.disabled)return;
+ const button=$('whatsappAdminRefresh'),status=$('whatsappAdminStatus'),details=$('whatsappAdminDetails');
+ if(!authenticated()||!state.admin||button.disabled||$('whatsappAdminPanel').hidden)return;
  const version=sessionVersion,revision=++whatsappAdminRevision;
  const current=()=>version===sessionVersion&&revision===whatsappAdminRevision&&state.admin&&authenticated()&&!$('whatsappAdminPanel').hidden;
  button.disabled=true;
- $('whatsappAdminDetails').hidden=true;status.textContent='Loading.';
+ status.textContent=details.hidden?'Loading…':'Refreshing…';
  try{
   const result=await api('/api/admin/whatsapp');
   if(!current())return;
-  if(!result.available){status.textContent='WhatsApp is disabled or not configured.';return;}
+  if(!result.available){details.hidden=true;status.textContent='WhatsApp is disabled or not configured.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
   status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
@@ -2794,10 +2794,11 @@ async function openWhatsappAdmin(){
   });
   if(!items.length){const li=document.createElement('li');li.textContent='No errors recorded.';items.push(li);}
   $('whatsappAdminErrors').replaceChildren(...items);
-  $('whatsappAdminDetails').hidden=false;
- }catch(error){if(current())status.textContent=error.message;}
+  details.hidden=false;
+ }catch(error){if(current())status.textContent=(details.hidden?'':'Could not refresh. Showing last results. ')+error.message;}
  finally{if(current())button.disabled=false;}
 }
+$('whatsappAdminRefresh').addEventListener('click',()=>void openWhatsappAdmin());
 $('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start'));
 $('whatsappCheck').addEventListener('click',()=>void whatsappSettings());
 $('whatsappConfirm').addEventListener('click',()=>void whatsappSettings('confirm'));
