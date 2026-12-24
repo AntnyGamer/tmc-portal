@@ -229,6 +229,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null,discordAdminSavePending=null;
+let whatsappAvailable=false,whatsappRequest=null,whatsappLink=null,whatsappAdminRevision=0;
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
@@ -546,8 +547,8 @@ function clearPrivateData(){
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
- closeDiscordSettings();closeDiscordAdmin();
- $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('dataSettingsSection').hidden=true;
+ closeDiscordSettings();closeDiscordAdmin();clearWhatsappSettings();
+ $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('whatsappAdminSection').hidden=$('dataSettingsSection').hidden=true;
  resetSettingsSections();
  $('discordMessage').textContent=$('discordCounts').textContent='';
 
@@ -999,6 +1000,8 @@ function render(){
  $('settingsAdmin').hidden=!state.admin&&!reports;
  if(!state.admin&&!$('discordAdminSection').hidden)closeDiscordAdmin();
  $('discordAdminSection').hidden=!state.admin;$('dataSettingsSection').hidden=!reports;
+ if(!state.admin&&!$('whatsappAdminSection').hidden)closeWhatsappAdmin();
+ $('whatsappAdminSection').hidden=!state.admin||!whatsappAvailable;
  if($('settingsDialog').querySelector('[data-settings-tab][aria-current=true]')?.closest('[hidden]'))resetSettingsSections();
  else syncSettingsMobileNav();
  $('areaFilterGroup').classList.toggle('hidden',!canDo('assignments')||state.mineOnly);
@@ -2330,6 +2333,7 @@ function selectSettingsSection(selected){
  if(!selected||selected.closest('[hidden]'))return;
  const previous=[...settingsTabs].find(button=>button.hasAttribute('aria-current'));
  if(previous===$('discordAdminButton')&&selected!==previous)closeDiscordAdmin();
+ if(previous===$('whatsappAdminButton')&&selected!==previous)closeWhatsappAdmin();
  for(const button of settingsTabs){
   const active=button===selected;
   if(active)button.setAttribute('aria-current','true');
@@ -2341,8 +2345,9 @@ function selectSettingsSection(selected){
 function activateSettingsTab(button){
  if(!authenticated()||!button||button.closest('[hidden]'))return;
  selectSettingsSection(button);
- if(button===$('discordSettingsButton'))void discordSettings();
+ if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();}
  if(button===$('discordAdminButton'))void openDiscordAdmin();
+ if(button===$('whatsappAdminButton'))void openWhatsappAdmin();
 }
 for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
 $('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
@@ -2355,7 +2360,8 @@ $('openSettings').addEventListener('click',async()=>{
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  const version=sessionVersion;
- if(discordIntent){discordIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
+ if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
+ void whatsappSettings();
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -2382,6 +2388,10 @@ $('settingsForm').addEventListener('submit',async event=>{
  finally{if(version===sessionVersion){settingsSavePending=null;button.disabled=false;}}
 });
 const discordQuery=new URLSearchParams(location.search);
+let whatsappIntent=location.pathname.replace(/\/$/,'')==='/settings'&&discordQuery.get('whatsapp')==='connect';
+if(whatsappIntent){
+ const url=new URL(location.href);url.searchParams.delete('whatsapp');history.replaceState(history.state,'',url);
+}
 let discordIntent=location.pathname.replace(/\/$/,'')==='/settings'&&(discordQuery.get('discord')==='connect'||discordQuery.has('code')&&discordQuery.has('state')||discordQuery.has('error'));
 let discordAuthorization=discordIntent&&discordQuery.has('code')&&discordQuery.has('state')?{code:discordQuery.get('code'),state:discordQuery.get('state')}:null;
 let discordDenied=discordIntent&&discordQuery.has('error');
@@ -2494,7 +2504,106 @@ $('discordAdmin').addEventListener('submit',async event=>{
  finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
 function closeDiscordSettings(){$('discordSettings').hidden=true;}
-$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();resetSettingsSections();});
+const whatsappControlIds=['whatsappConnect','whatsappCheck','whatsappConfirm','whatsappDisconnect'];
+function clearWhatsappLink(){
+ whatsappLink=null;
+ $('whatsappLinkDetails').hidden=true;
+ $('whatsappLinkMessage').textContent=$('whatsappExpiry').textContent='';
+ $('whatsappOpenChat').removeAttribute('href');
+}
+function clearWhatsappSettings(){
+ whatsappAvailable=false;whatsappRequest=null;
+ $('whatsappProvider').hidden=true;$('whatsappMessage').textContent='';
+ for(const id of whatsappControlIds){$(id).hidden=true;$(id).disabled=false;}
+ clearWhatsappLink();closeWhatsappAdmin();
+}
+function setWhatsappAvailability(available){
+ whatsappAvailable=available;
+ $('whatsappProvider').hidden=!available;
+ $('whatsappAdminSection').hidden=!available||!state.admin;
+ if(!available){
+  clearWhatsappLink();closeWhatsappAdmin();
+  if($('whatsappAdminButton').hasAttribute('aria-current'))resetSettingsSections();
+ }
+ syncSettingsMobileNav();
+}
+function whatsappStatus(result){
+ const linking=result.linking,linked=result.linked===true;
+ setWhatsappAvailability(result.available===true);
+ if(!whatsappAvailable)return;
+ if(linked||linking!=='waiting'||whatsappLink&&result.expiresAt&&+new Date(result.expiresAt)!==whatsappLink.expiresAt)clearWhatsappLink();
+ $('whatsappMessage').textContent=linked?'WhatsApp connected.':linking==='confirm'?(result.senderHint?'Message received ('+result.senderHint+'). Confirm if this is your account.':'Message received. Confirm to connect your account.'):linking==='waiting'?'Waiting for your message in WhatsApp.':'Connect WhatsApp to use the member bot.';
+ $('whatsappConnect').hidden=linked||linking==='confirm';
+ $('whatsappConnect').textContent=linking==='waiting'?'New code':'Connect WhatsApp';
+ $('whatsappCheck').hidden=linked||linking!=='waiting';
+ $('whatsappConfirm').hidden=linked||linking!=='confirm';
+ $('whatsappDisconnect').hidden=!linked;
+ $('whatsappLinkDetails').hidden=linking!=='waiting'||!whatsappLink;
+}
+async function whatsappSettings(action='GET'){
+ if(!authenticated()||whatsappRequest)return;
+ const version=sessionVersion,request={};whatsappRequest=request;
+ const current=()=>version===sessionVersion&&whatsappRequest===request&&authenticated();
+ for(const id of whatsappControlIds)$(id).disabled=true;
+ if(whatsappAvailable)$('whatsappMessage').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
+ try{
+  const path='/api/account/whatsapp';
+  let result;
+  if(action==='start'){
+   result=await api(path+'/start',{method:'POST'});
+   if(!current())return;
+   if(!result.available){setWhatsappAvailability(false);return;}
+   const {challenge,phoneNumber,expiresAt}=result;
+   if(typeof challenge!=='string'||!/^[a-f0-9]{16}$/.test(challenge)||typeof phoneNumber!=='string'||!/^\+[1-9]\d{7,14}$/.test(phoneNumber))throw Error('Unable to open the WhatsApp link. Try again.');
+   const command='!link '+challenge,expiry=new Date(expiresAt);
+   whatsappLink={expiresAt:+expiry};
+   $('whatsappLinkMessage').textContent=command;
+   $('whatsappOpenChat').href='https://wa.me/'+phoneNumber.slice(1)+'?text='+encodeURIComponent(command);
+   $('whatsappExpiry').textContent=Number.isFinite(+expiry)?'Expires '+expiry.toLocaleString():'';
+   result={available:true,linked:false,linking:'waiting'};
+  }else if(action==='confirm')result=await api(path+'/confirm',{method:'POST'});
+  else result=await api(path,{method:action});
+  if(current())whatsappStatus(result);
+ }catch(error){
+  if(current()){
+   if(error.status===404)setWhatsappAvailability(false);
+   else if(whatsappAvailable)$('whatsappMessage').textContent=error.message;
+  }
+ }finally{
+  if(current()){whatsappRequest=null;for(const id of whatsappControlIds)$(id).disabled=false;}
+ }
+}
+function closeWhatsappAdmin(){
+ whatsappAdminRevision++;
+ $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
+ for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage'])$(id).textContent='';
+ $('whatsappAdminButton').disabled=false;
+}
+async function openWhatsappAdmin(){
+ const button=$('whatsappAdminButton'),status=$('whatsappAdminStatus');
+ if(!authenticated()||!state.admin||!whatsappAvailable||button.disabled)return;
+ const version=sessionVersion,revision=++whatsappAdminRevision;
+ const current=()=>version===sessionVersion&&revision===whatsappAdminRevision&&state.admin&&authenticated()&&!$('whatsappAdminPanel').hidden;
+ button.disabled=true;
+ $('whatsappAdminDetails').hidden=true;status.textContent='Loading.';
+ try{
+  const result=await api('/api/admin/whatsapp');
+  if(!current())return;
+  if(!result.available){setWhatsappAvailability(false);return;}
+  status.textContent='';
+  $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
+  $('whatsappAdminLinked').textContent=String(result.linked??0);
+  $('whatsappAdminMonth').textContent=result.month||'Current month';
+  $('whatsappAdminUsage').textContent=String(result.attempted??0)+' / '+String(result.limit??1000);
+  $('whatsappAdminDetails').hidden=false;
+ }catch(error){if(current())status.textContent=error.message;}
+ finally{if(current())button.disabled=false;}
+}
+$('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start'));
+$('whatsappCheck').addEventListener('click',()=>void whatsappSettings());
+$('whatsappConfirm').addEventListener('click',()=>void whatsappSettings('confirm'));
+$('whatsappDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your WhatsApp account?'))void whatsappSettings('DELETE');});
+$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();resetSettingsSections();});
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;

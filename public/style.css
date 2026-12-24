@@ -1602,8 +1602,8 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-fields label{display:grid;gap:7px;min-width:0;font-size:var(--control-font);font-weight:600;color:var(--portal-text)}
 .settings-fields label :is(select,input:not([type=checkbox])){width:100%;min-width:0}
 .settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-start;padding-top:4px}
-.settings-actions p,.settings-fields p,#discordAdminStatus{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-.settings-actions p:empty,#discordAdminStatus:empty{display:none}
+.settings-actions p,.settings-fields p,#discordAdminStatus,#whatsappAdminStatus{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.settings-actions p:empty,#discordAdminStatus:empty,#whatsappAdminStatus:empty{display:none}
 .settings-links{display:grid;gap:0;border:1px solid var(--portal-line);border-radius:11px;overflow:hidden}
 #settingsDialog .settings-link{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:49px;margin:0;padding:12px 16px;border:0;border-radius:0;background:transparent;color:var(--portal-text);font-size:var(--control-font);font-weight:600;text-align:left;text-decoration:none}
 #settingsDialog .settings-link+.settings-link{border-top:1px solid var(--portal-line)}
@@ -1613,6 +1613,15 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-provider{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;border:1px solid var(--portal-line);border-radius:12px;padding:17px}
 .settings-provider-name{display:flex;align-items:center;gap:13px;flex:1 1 220px;min-width:0}
 .settings-provider-icon{flex:none;color:#5865f2}
+.settings-provider-icon.whatsapp-icon{color:#148a53}
+:root[data-theme="dark"] .settings-provider-icon.whatsapp-icon{color:#38c986}
+.whatsapp-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.whatsapp-link-details{flex-basis:100%;display:grid;gap:10px;border-top:1px solid var(--portal-line);padding-top:12px;min-width:0}
+.whatsapp-link-details code{display:block;max-width:100%;overflow-wrap:anywhere;background:var(--portal-bg);padding:10px 12px;border-radius:6px}
+.whatsapp-admin-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px;margin:0}
+.whatsapp-admin-stats div{min-width:0;border-bottom:1px solid var(--portal-line);padding-bottom:12px}
+.whatsapp-admin-stats dt{font-size:13px;color:var(--portal-muted);margin-bottom:5px}
+.whatsapp-admin-stats dd{margin:0;font-weight:650;overflow-wrap:anywhere}
 .settings-provider h4{font-size:16px;margin:0 0 4px;font-weight:700;line-height:1.3}
 .settings-provider p{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 .discord-admin{gap:20px}
@@ -1637,6 +1646,8 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
  .settings-actions .primary{min-height:44px}
  .settings-provider{padding:14px}
  .settings-provider-name{flex-basis:100%}
+ .whatsapp-actions{justify-content:flex-start}
+ .whatsapp-admin-stats{grid-template-columns:1fr;gap:12px}
 }
 
 .sign-in-service-status{align-self:center;margin-top:0;text-decoration:underline;animation:sign-in-status-reveal .25s ease-out}
