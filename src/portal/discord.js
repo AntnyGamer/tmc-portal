@@ -38,6 +38,7 @@ const schema=`
 const origin='https://portal.themoralcoalition.org';
 const redirect=origin+'/settings';
 const {discordRequest,syncCommands,snowflake}=require('./discord-api');
+const {guildMetadata}=require('./discord-role-eligibility');
 const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings}=require('./bot-commands');
 const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -291,29 +292,6 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   });
   res.json({settings:next});
  });
-}
-// Allow non-administrative participation and creation of a member's own content.
-// Management, moderation, audit/analytics, and unknown permission bits remain blocked.
-const participationPermissions=[0,6,8,9,10,11,12,14,15,16,17,18,20,21,25,26,31,32,35,36,37,38,39,42,43,44,45,46,48,49,50]
- .reduce((mask,bit)=>mask|(1n<<BigInt(bit)),0n);
-const participationOnly=value=>typeof value==='string'&&/^\d+$/.test(value)&&(BigInt(value)&~participationPermissions)===0n;
-function roleEligibility(role,channels,guild,botPosition){
- const reasons=[];
- if(!snowflake(role?.id)||role.id===guild)return {eligible:false,reason:'Default server role cannot be assigned.'};
- if(role.managed)reasons.push('Managed by Discord or another integration');
- if(!Number.isInteger(botPosition)||!Number.isInteger(role.position))reasons.push('Role hierarchy could not be verified');
- else if(role.position>=botPosition)reasons.push('At or above the bot’s highest role');
- if(!participationOnly(role.permissions))reasons.push('Has restricted server permissions');
- if(!channels.every(channel=>(channel.permission_overwrites||[]).every(overwrite=>
-  overwrite.type!==0||overwrite.id!==role.id||participationOnly(overwrite.allow))))reasons.push('Has restricted permissions in a channel');
- return {eligible:!reasons.length,reason:reasons.join('; ')};
-}
-async function guildMetadata(request,config){
- const guild='/guilds/'+config.guild;
- const [channels,roles,bot]=await Promise.all([request(guild+'/channels'),request(guild+'/roles'),request(guild+'/members/'+config.application)]);
- if(!Array.isArray(channels)||!Array.isArray(roles)||!Array.isArray(bot?.roles))throw Error('Discord guild metadata is unavailable.');
- const botPosition=Math.max(0,...roles.filter(role=>bot.roles.includes(role.id)).map(role=>role.position));
- return {channels,roles:roles.filter(role=>role.id!==config.guild).sort((a,b)=>b.position-a.position||a.name.localeCompare(b.name)).map(role=>({...role,...roleEligibility(role,channels,config.guild,botPosition)}))};
 }
 function desiredRoles(person,config){
  if(!person?.is_active||!person.has_password)return [];

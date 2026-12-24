@@ -1086,7 +1086,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .portal-mobile-nav .portal-nav-item svg{width:21px;height:21px}
  .portal-mobile-nav .portal-nav-item[aria-current=page]{background:var(--portal-soft);color:var(--portal-accent);font-weight:750}
  #app[data-page=home] #memberDashboard{margin:0 0 16px}
- #app .hub-hero{align-items:flex-start;gap:9px;flex-wrap:wrap}
+ #app .hub-hero{align-items:center;gap:9px;flex-wrap:wrap}
  #app .hub-hero .hub-card-button{font-size:var(--control-font-sm);min-height:var(--control-height)}
  #app .hub-home-grid{grid-template-columns:1fr;gap:12px}
  #app .hub-home-grid section[aria-labelledby=hubUpdatesHeading]{order:-1}
