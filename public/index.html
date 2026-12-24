@@ -501,6 +501,20 @@
     </section>
     <section id="dataSettings" class="settings-section" aria-labelledby="dataSettingsTitle" hidden>
      <header class="settings-section-heading"><h3 id="dataSettingsTitle">Data &amp; reports</h3><p>Export portal data for authorized administrative use.</p></header>
+     <form id="reportExportForm" class="settings-fields">
+      <label>Report<select id="reportExportType">
+       <option value="roster">Member roster</option>
+       <option value="volunteer-hours">Volunteer hours</option>
+       <option value="event-attendance">Event attendance</option>
+       <option value="task-completion">Task completion</option>
+      </select></label>
+      <div id="reportExportDates" class="settings-field-grid" hidden>
+       <label>From (optional)<input type="date" id="reportExportFrom" disabled min="1900-01-01" max="9999-12-31"></label>
+       <label>To (optional)<input type="date" id="reportExportTo" disabled min="1900-01-01" max="9999-12-31"></label>
+      </div>
+      <p id="reportExportHint" class="muted">Current accounts and membership details.</p>
+      <div class="settings-actions"><button id="reportExportDownload" type="submit" class="primary">Download CSV</button><p id="reportExportMessage" class="muted" role="status"></p></div>
+     </form>
      <div class="settings-links"><a id="downloadBackup" class="settings-link hidden">Download data backup</a></div>
     </section>
    </div>

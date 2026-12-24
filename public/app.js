@@ -553,6 +553,7 @@ function clearPrivateData(){
  setTaskEditorBusy(false);$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('downloadBackup').removeAttribute('href');
+ resetReportExport();
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('settingsLandingPage').replaceChildren(new Option('Home','home'));
@@ -611,7 +612,7 @@ async function lockPortal(){
  })();
  return lockRequest;
 }
-async function api(path,{timeoutMs=15000,...options}={}){
+async function api(path,{timeoutMs=15000,csv=false,...options}={}){
  if(lockPending&&path!=='/api/lock')throw Error('Please retry sign out before signing in.');
  const version=sessionVersion,controller=new AbortController();
  let timedOut=false;
@@ -625,7 +626,10 @@ async function api(path,{timeoutMs=15000,...options}={}){
   const r=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',headers,signal:controller.signal});
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
   let data={};
-  if(r.status!==204){
+  if(csv&&r.ok){
+   if(!/^text\/csv(?:;|$)/i.test(r.headers.get('content-type')||''))throw Error('Unexpected report response. Please try again.');
+   data=await r.blob();
+  }else if(r.status!==204){
    if(!/application\/(?:[\w.+-]+\+)?json\b/i.test(r.headers.get('content-type')||''))throw Error('Unexpected server response. Refresh the page and try again.');
    try{data=await r.json();}catch{throw Error('Invalid server response. Refresh the page and try again.');}
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
@@ -2500,6 +2504,57 @@ $('openSettings').addEventListener('click',async()=>{
  populateLandingPages();
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
  $('settingsSave').disabled=!result;
+});
+const reportHints={
+ roster:'Current accounts and membership details.',
+ 'volunteer-hours':'Verified volunteer time by verification date (Eastern time).',
+ 'event-attendance':'Recorded member and guest attendance by event date (Eastern time).',
+ 'task-completion':'Completed assignments and finished recurring cycles by completion date (Eastern time).'
+};
+function setReportExportBusy(busy){
+ const roster=$('reportExportType').value==='roster';
+ $('reportExportType').disabled=$('reportExportDownload').disabled=busy;
+ $('reportExportFrom').disabled=$('reportExportTo').disabled=busy||roster;
+}
+function updateReportExport(){
+ const type=$('reportExportType').value;
+ $('reportExportDates').hidden=type==='roster';
+ $('reportExportHint').textContent=reportHints[type]||'';
+ $('reportExportMessage').textContent='';
+ setReportExportBusy(false);
+}
+function resetReportExport(){
+ $('reportExportForm').reset();
+ updateReportExport();
+}
+$('reportExportType').addEventListener('change',updateReportExport);
+$('reportExportForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=$('reportExportDownload'),message=$('reportExportMessage');
+ if(!authenticated()||!canDo('reports')||button.disabled)return;
+ const type=$('reportExportType').value,version=sessionVersion;
+ if(!Object.hasOwn(reportHints,type))return;
+ const query=new URLSearchParams({report:type});
+ if(type!=='roster'){
+  const from=$('reportExportFrom').value,to=$('reportExportTo').value;
+  if(from&&to&&from>to){message.textContent='The end date must not precede the start date.';return;}
+  if(from)query.set('from',from);
+  if(to)query.set('to',to);
+ }
+ setReportExportBusy(true);message.textContent='Preparing report.';
+ try{
+  const blob=await api('/api/admin/reports.csv?'+query.toString(),{csv:true,headers:{Accept:'text/csv'}});
+  if(version!==sessionVersion||!canDo('reports'))return;
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  try{
+   link.href=url;link.download='tmc-'+type+'.csv';document.body.append(link);link.click();
+  }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  message.textContent='Download started.';
+ }catch(error){
+  if(version===sessionVersion)message.textContent=error.message;
+ }finally{
+  if(version===sessionVersion)setReportExportBusy(false);
+ }
 });
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();

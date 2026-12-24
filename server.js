@@ -22,6 +22,7 @@ const {registerWebsiteManagement}=require('./src/portal/website-management');
 const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
 const {registerSubscribers}=require('./src/portal/subscriber-management');
+const {registerReportExports}=require('./src/portal/report-exports');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
 const {schema:NEWSLETTER_SIGNUP_SCHEMA,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
@@ -1620,6 +1621,7 @@ app.delete('/api/push/subscription',session,requireMember,async(req,res)=>{
  res.json({ok:true});
 });
 
+registerReportExports(app,{pool,access:[session,requireMember,requirePermission('reports')]});
 app.get('/api/admin/export',session,requireMember,requirePermission('reports'),async(req,res)=>{
  const snapshot=await withTransaction(pool,async client=>{
   const auth=await client.query('SELECT is_admin,credential_version,extra_permissions FROM people WHERE id=$1',[req.user.personId]);
