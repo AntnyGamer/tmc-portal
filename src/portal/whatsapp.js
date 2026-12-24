@@ -98,7 +98,7 @@ function inboundMessages(payload,config,now){
     if(!(phone&&config.phones.has(phone))&&!(bsuid&&config.senders.has(bsuid)))continue;
     const identity=bsuid?'bsuid:'+bsuid:phone?'phone:'+phone:null;
     if(!identity)continue;
-    const address=bsuid?{recipient:bsuid}:{to:phone};
+    const address=phone&&config.phones.has(phone)?{to:phone}:{recipient:bsuid};
     if(!found.has(message.id))found.set(message.id,{id:message.id,stamp,name,arg,senderKey:createHmac('sha256',config.secret).update(identity).digest('hex'),senderHint:phone?'Phone ending '+phone.slice(-4):null,address});
    }
   }
