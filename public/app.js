@@ -2463,7 +2463,7 @@ function renderBotIntegration(platform,active,result){
  active.status=status;
  toggle.hidden=!status.configured;
  toggle.title=status.enabled?'Pause bot':'Resume bot';toggle.setAttribute('aria-label',toggle.title);
- toggle.querySelector('path').setAttribute('d',status.enabled?'M9 5v14M15 5v14':'m9 5 11 7-11 7z');
+ toggle.querySelector('path').setAttribute('d',status.enabled?'M9 5v14M15 5v14':'m8 5 11 7-11 7z');
  message.textContent=status.configured&&!status.enabled&&platform==='discord'?'Commands and scheduled posts paused; role sync continues.':'';
  if(platform==='discord'){$('discordSyncCommands').hidden=$('discordSyncHint').hidden=!status.configured;$('discordSyncCommands').disabled=botIntegrationViews.discord.sync?.version===sessionVersion;}
 }
@@ -2912,7 +2912,7 @@ async function requestBaileysAdmin(action='GET',value){
  view.busy=true;syncBaileysControls(view);
  const status=$('baileysAdminStatus'),message=$('baileysGroupsMessage');
  if(action==='groups')message.textContent='Saving groups.';
- else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading.':action==='connect'?'Connecting.':action==='disable'?'Disabling.':'Forgetting link.';
+ else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading.':action==='connect'?'Connecting.':action==='disable'?'Disabling.':'Revoking link.';
  try{
   if(baileysAdminPending?.version===view.version)await baileysAdminPending.promise.catch(()=>{});
   if(!currentBaileysView(view))return;
@@ -2926,7 +2926,7 @@ async function requestBaileysAdmin(action='GET',value){
   renderBaileysStatus(view,result);
   if(action==='groups')message.textContent='Groups saved.';
   else message.textContent='';
-  if(action==='forget')status.textContent='Connection forgotten. Remove the linked device on the phone if it still appears.';
+  if(action==='forget')status.textContent='Link revoked. Remove the linked device on the phone if it still appears.';
  }catch(error){
   if(currentBaileysView(view)){
    if(action==='groups')message.textContent=error.message;
@@ -2964,7 +2964,7 @@ $('baileysAdminCopy').addEventListener('click',async()=>{
 });
 $('baileysAdminDisable').addEventListener('click',()=>void requestBaileysAdmin('disable'));
 $('baileysAdminForget').addEventListener('click',()=>{
- if(confirm('Forget this linked device, approved groups and member links? You and members will need to reconnect. Remove the device on the phone if it still appears.'))void requestBaileysAdmin('forget');
+ if(confirm('Revoke this linked device and clear approved groups and member links? You and members will need to reconnect. Remove the device on the phone if it still appears.'))void requestBaileysAdmin('forget');
 });
 $('baileysGroupList').addEventListener('change',()=>{
  if(!baileysAdminView)return;

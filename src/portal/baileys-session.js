@@ -242,7 +242,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    if(stopped||lease!==db){await release();return;}
    if(!paired(state.creds)){
     if(config.account||!explicit||!request){
-     await pairingFailed(config.account?'Stored credentials are incomplete. Forget the connection and pair again.':'Enter a phone number to obtain a pairing code.');return;
+     await pairingFailed(config.account?'Stored credentials are incomplete. Revoke the link and pair again.':'Enter a phone number to obtain a pairing code.');return;
     }
     // Never reuse an abandoned, unverified registration or its Signal keys.
     await db.query('DELETE FROM baileys_auth');
@@ -368,7 +368,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    if(current){let timeout;try{await Promise.race([current.logout(),new Promise(resolve=>{timeout=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timeout);}}
    await closeSocket();await writes;
    try{await clearConnection();}
-   catch{await release();status='needs_pairing';lastError='Unable to forget the connection. Try Forget link again.';throw problem(lastError,503);}
+   catch{await release();status='needs_pairing';lastError='Unable to revoke the connection. Try Revoke link again.';throw problem(lastError,503);}
    config={...emptyConfig};await release();status='disabled';lastError=null;
    return manager.getStatus();
   });},
