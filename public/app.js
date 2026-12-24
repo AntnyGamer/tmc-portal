@@ -1025,7 +1025,7 @@ function render(){
  if(!state.admin&&!$('discordAdminSection').hidden)closeDiscordAdmin();
  $('discordAdminSection').hidden=!state.admin;$('dataSettingsSection').hidden=!reports;
  if(!state.admin&&!$('whatsappAdminSection').hidden)closeWhatsappAdmin();
- $('whatsappAdminSection').hidden=!state.admin||!whatsappAvailable;
+ $('whatsappAdminSection').hidden=!state.admin;
  if($('settingsDialog').querySelector('[data-settings-tab][aria-current=true]')?.closest('[hidden]'))resetSettingsSections();
  else syncSettingsMobileNav();
  $('areaFilterGroup').classList.toggle('hidden',!canDo('assignments')||state.mineOnly);
@@ -2438,6 +2438,10 @@ function activateSettingsTab(button){
 for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
 $('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
 const botCommandViews={discord:{},whatsapp:{}};
+function clearBotCommandSettings(platform){
+ botCommandViews[platform].view=null;
+ $(platform+'CommandList').replaceChildren();$(platform+'CommandStatus').textContent='';
+}
 function renderBotCommands(platform,commands){
  const list=$(platform+'CommandList');list.replaceChildren();
  for(const command of commands){
@@ -2608,6 +2612,7 @@ async function openDiscordAdmin(){
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
 function closeDiscordAdmin(){
+ clearBotCommandSettings('discord');
  $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
  $('discordAdmin').reset();
@@ -2648,12 +2653,7 @@ function clearWhatsappSettings(){
 function setWhatsappAvailability(available){
  whatsappAvailable=available;
  $('whatsappProvider').hidden=!available;
- $('whatsappAdminSection').hidden=!available||!state.admin;
- if(!available){
-  clearWhatsappLink();closeWhatsappAdmin();
-  if($('whatsappAdminButton').hasAttribute('aria-current'))resetSettingsSections();
- }
- syncSettingsMobileNav();
+ if(!available)clearWhatsappLink();
 }
 function whatsappStatus(result){
  const linking=result.linking,linked=result.linked===true;
@@ -2702,6 +2702,7 @@ async function whatsappSettings(action='GET'){
  }
 }
 function closeWhatsappAdmin(){
+ clearBotCommandSettings('whatsapp');
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
  for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
@@ -2709,7 +2710,7 @@ function closeWhatsappAdmin(){
 }
 async function openWhatsappAdmin(){
  const button=$('whatsappAdminButton'),status=$('whatsappAdminStatus');
- if(!authenticated()||!state.admin||!whatsappAvailable||button.disabled)return;
+ if(!authenticated()||!state.admin||button.disabled)return;
  const version=sessionVersion,revision=++whatsappAdminRevision;
  const current=()=>version===sessionVersion&&revision===whatsappAdminRevision&&state.admin&&authenticated()&&!$('whatsappAdminPanel').hidden;
  button.disabled=true;
@@ -2717,7 +2718,7 @@ async function openWhatsappAdmin(){
  try{
   const result=await api('/api/admin/whatsapp');
   if(!current())return;
-  if(!result.available){setWhatsappAvailability(false);return;}
+  if(!result.available){status.textContent='WhatsApp is disabled or not configured.';return;}
   const connectionStatus={configured:'Configured; waiting for a command.',received:'Command received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
   status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';

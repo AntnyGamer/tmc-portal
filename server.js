@@ -1156,6 +1156,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
+  if(passwordHash||previous.is_admin!==isAdmin||previous.portal_type!==portalType)await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
   if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
   if(membership)await saveMembershipDetails(client,id,membership,req.user,recordActivity);
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
