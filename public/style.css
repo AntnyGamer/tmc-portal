@@ -1624,8 +1624,9 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 #settingsDialog .settings-links:not(:has(>:not([hidden],.hidden))){display:none}
 #settingsDialog :is(.primary,.small-btn){min-height:40px}
 #settingsDialog .settings-link{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:46px;margin:0;padding:10px 14px;border:0;border-radius:0;background:transparent;color:var(--portal-text);font-size:var(--control-font);font-weight:600;text-align:left;text-decoration:none}
+#settingsDialog .settings-link>svg{flex:none;color:var(--portal-muted)}
 #settingsDialog .settings-link+.settings-link{border-top:1px solid var(--portal-line)}
-#settingsDialog .settings-link::after{content:'';width:7px;height:7px;flex:none;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg);margin-right:3px;color:var(--portal-muted)}
+#settingsDialog .settings-link:not(:has(>svg))::after{content:'';width:7px;height:7px;flex:none;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg);margin-right:3px;color:var(--portal-muted)}
 #settingsDialog .settings-link:where(:not(:disabled)):is(:hover,:focus-visible){color:var(--portal-accent);background:var(--portal-soft)}
 .settings-disclosure{display:block;min-width:0}
 .settings-disclosure>summary{list-style:none;cursor:pointer;box-sizing:border-box}

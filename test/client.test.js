@@ -1774,6 +1774,8 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
+ assert.equal(p.$('downloadBackup').textContent,'Download portal backup');
+ assert.equal(p.$('downloadBackup').querySelector('svg path')?.getAttribute('d'),'M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4');
  assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();
@@ -5990,6 +5992,7 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  assert.equal(p.$('baileysAdminPairForm').hidden,false);
  assert.equal(p.$('baileysAdminQr'),null);
  assert.equal(p.$('baileysAdminConnect').hidden,true);
+ assert.equal(p.$('baileysAdminForget').textContent,'Revoke link');
  p.$('baileysAdminPhone').value='+abc';
  p.$('baileysAdminPairForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  assert.match(p.$('baileysAdminError').textContent,/valid WhatsApp number/);
