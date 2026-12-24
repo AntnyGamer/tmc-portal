@@ -3,7 +3,7 @@ const express=require('express');
 const {createHmac,randomBytes}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
-const {sharedCommand,platformCommands,enabledCommands}=require('./bot-commands');
+const {sharedCommand,platformCommands,enabledCommands,lockBotMemberSession}=require('./bot-commands');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS baileys_links (
@@ -77,10 +77,6 @@ function parseMessage(message,connectedAt,now){
  if(arg&&(name!=='link'||group))return null;
  return {key,chat,group,name,arg,stamp};
 }
-async function activeSession(db,user){
- const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[user.personId,user.version,user.sid]);
- if(!person)throw problem('Please sign in again.',401);
-}
 async function linkedPerson(db,accountKey,senderKey){
  if(!senderKey)return null;
  return (await db.query('SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM baileys_links l JOIN people p ON p.id=l.person_id WHERE l.account_key=$1 AND l.sender_key=$2 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version',[accountKey,senderKey])).rows[0]||null;
@@ -141,7 +137,7 @@ function createBaileysCommandHandler({getPool,signingKey,manager}){
     const person=personalCommands.has(msg.name)||msg.name==='link'?await linkedPerson(db,accountKey,senderKey):null;
     const names=await enabledCommands(db,'whatsapp');
     const text=await command(db,accountKey,senderKey,identity.hint,msg,signingKey,person,names);
-    if(!text||!manager.isCurrent(sock)||Date.now()-msg.stamp>freshMs||msg.group&&!await manager.isApprovedGroup(msg.chat))continue;
+    if(!text||!manager.isCurrent(sock)||Date.now()-msg.stamp>freshMs)continue;
     if(person&&personalCommands.has(msg.name)){
      const current=await linkedPerson(db,accountKey,senderKey);
      if(!current||String(current.id)!==String(person.id)||current.credential_version!==person.credential_version)continue;
@@ -181,7 +177,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
   const challenge=randomBytes(8).toString('hex');
   const expiresAt=await withTransaction(getPool(),async db=>{
    await lockConnection(db,ctx);
-   await activeSession(db,req.user);
+   await lockBotMemberSession(db,req.user);
    await db.query('DELETE FROM baileys_links WHERE person_id=$1 AND (account_key<>$2 OR credential_version<>$3)',[req.user.personId,ctx.accountKey,req.user.version]);
    if((await db.query('SELECT 1 FROM baileys_links WHERE person_id=$1',[req.user.personId])).rows.length)throw problem('Your WhatsApp account is already connected. Disconnect it first.',409);
    await db.query('DELETE FROM baileys_link_challenges WHERE person_id=$1 OR expires_at<=NOW()',[req.user.personId]);
@@ -196,7 +192,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
   try{
    await withTransaction(getPool(),async db=>{
     await lockConnection(db,ctx);
-    await activeSession(db,req.user);
+    await lockBotMemberSession(db,req.user);
     const {rows:[challenge]}=await db.query('DELETE FROM baileys_link_challenges WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND account_key=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key',[req.user.personId,req.user.sid,req.user.version,ctx.accountKey]);
     if(!challenge)throw problem('Send the linking code privately from WhatsApp first, or request a new code.',400);
     await db.query('DELETE FROM baileys_links l USING people p WHERE l.person_id=p.id AND l.account_key=$1 AND l.sender_key=$2 AND (NOT p.is_active OR p.password_hash IS NULL OR p.credential_version<>l.credential_version)',[ctx.accountKey,challenge.sender_key]);
@@ -207,7 +203,7 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
  });
  app.delete('/api/account/baileys',session,requireMember,async(req,res)=>{
   await withTransaction(getPool(),async db=>{
-   await activeSession(db,req.user);
+   await lockBotMemberSession(db,req.user);
    await db.query('DELETE FROM baileys_link_challenges WHERE person_id=$1',[req.user.personId]);
    await db.query('DELETE FROM baileys_links WHERE person_id=$1',[req.user.personId]);
   });

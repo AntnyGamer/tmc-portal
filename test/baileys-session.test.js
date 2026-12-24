@@ -91,3 +91,36 @@ test('an abandoned code expires without a replacement or persisted secret',async
  await until(async()=>(await f.status()).status==='needs_pairing');
  assert.equal((await f.status()).pairingCode,null);assert.match((await f.status()).lastError,/expired/);assert.equal(f.sockets.length,1);assert.equal(f.auth.size,0);
 });
+
+test('all bot transports share the current member-session lock',async()=>{
+ const {lockBotMemberSession}=require('../src/portal/bot-commands');
+ const db={query:async(sql,args)=>{
+  assert.match(sql,/p\.credential_version=\$2/);
+  assert.match(sql,/s\.expires_at>NOW\(\) FOR UPDATE OF p,s$/);
+  assert.deepEqual(args,[actor.personId,actor.version,actor.sid]);
+  return {rows:[{id:actor.personId}]};
+ }};
+ assert.deepEqual(await lockBotMemberSession(db,actor),{id:actor.personId});
+ await assert.rejects(lockBotMemberSession({query:async()=>({rows:[]})},actor),/Please sign in again/);
+});
+
+test('group replies avoid a redundant database check but still require final group approval',async()=>{
+ const {createBaileysCommandHandler}=require('../src/portal/baileys-commands');
+ for(const revoke of [false,true]){
+  let checks=0,sends=0;
+  const manager={isCurrent:()=>true,accountId:()=> '15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,
+   isApprovedGroup:async()=>++checks<3||!revoke};
+  const db={query:async sql=>{
+   if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
+   if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
+   if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
+   throw Error('Unexpected command query: '+sql);
+  }};
+  const sock={async sendMessage(chat,{text}){assert.equal(chat,'123456@g.us');assert.match(text,/portal link/);sends++;}};
+  await createBaileysCommandHandler({getPool:()=>db,signingKey:'synthetic',manager})(sock,{type:'notify',messages:[{
+   key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'message123'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!portal'}
+  }]});
+  assert.equal(checks,3);
+  assert.equal(sends,revoke?0:1);
+ }
+});

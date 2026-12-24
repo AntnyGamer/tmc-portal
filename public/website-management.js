@@ -477,7 +477,7 @@ function presetDates(preset){
  return null;
 }
 function csvField(value){
- const text=String(value??'').replace(/^([\s\uFEFF]*[=+@-]|[\r\n\t])/u,"'$1");
+ const text=String(value??'').replace(/^([\s\uFEFF]*[=+@\uFF1D\uFF0B\uFF20\uFF0D-]|[\r\n\t])/u,"'$1");
  return '"'+text.replaceAll('"','""')+'"';
 }
 function summarizeConversions(report,dimensionIndex=0){

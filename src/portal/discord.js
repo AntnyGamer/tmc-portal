@@ -39,7 +39,7 @@ const origin='https://portal.themoralcoalition.org';
 const redirect=origin+'/settings';
 const {discordRequest,syncCommands,snowflake}=require('./discord-api');
 const {guildMetadata,guildRoles}=require('./discord-role-eligibility');
-const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings}=require('./bot-commands');
+const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
 const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const commands=Object.entries(commandDescriptions).map(([name,description])=>({name,description,type:1}));
@@ -231,8 +231,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }
   try{
    await withTransaction(getPool(),async db=>{
-    const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
-    if(!person)throw problem('Please sign in again.',401);
+    const person=await lockBotMemberSession(db,req.user);
     await requireIntegrationEnabled(db,'discord');
     const consumed=await db.query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
     if(!consumed.rowCount)throw problem('Your Discord connection request expired. Please try connecting again.');

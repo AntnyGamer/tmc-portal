@@ -4,7 +4,7 @@ const {createHash,createHmac,randomBytes,timingSafeEqual}=require('node:crypto')
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
 const {integrationEnabled,requireIntegrationEnabled}=require('./bot-integration-controls');
-const {sharedCommand,platformCommands,enabledCommands,registerCommandSettings}=require('./bot-commands');
+const {sharedCommand,platformCommands,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS whatsapp_links (
@@ -208,11 +208,6 @@ async function processMessage(db,config,message,fetcher,clock){
  await recordReplyOutcome(db,config.phoneId,{kind:'http',status,code,subcode});
  console.error('WhatsApp reply failed:',status,code??'',subcode??'');
 }
-async function activeSession(db,user,lock='SHARE'){
- const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR '+lock+' OF p,s',[user.personId,user.version,user.sid]);
- if(!person)throw problem('Please sign in again.',401);
- return person;
-}
 async function accountStatus(db,config,user){
  const {rows:[row]}=await db.query('SELECT EXISTS(SELECT 1 FROM whatsapp_links l WHERE l.person_id=$1 AND l.phone_number_id=$2 AND l.credential_version=$3) AS linked,c.sender_key IS NOT NULL AS confirmed,c.expires_at,c.sender_hint FROM (SELECT 1) seed LEFT JOIN whatsapp_link_challenges c ON c.person_id=$1 AND c.session_id=$4 AND c.phone_number_id=$2 AND c.credential_version=$3 AND c.expires_at>NOW()',[user.personId,config.phoneId,user.version,user.sid]);
  const enabled=await integrationEnabled(db,'whatsapp');
@@ -259,7 +254,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   const challenge=randomBytes(8).toString('hex');
   await requireIntegrationEnabled(getPool(),'whatsapp');
   const expiresAt=await withTransaction(getPool(),async db=>{
-   await activeSession(db,req.user,'UPDATE');
+   await lockBotMemberSession(db,req.user);
    await requireIntegrationEnabled(db,'whatsapp');
    await db.query('DELETE FROM whatsapp_links WHERE person_id=$1 AND (phone_number_id<>$2 OR credential_version<>$3)',[req.user.personId,config.phoneId,req.user.version]);
    const {rows}=await db.query('SELECT 1 FROM whatsapp_links WHERE person_id=$1',[req.user.personId]);
@@ -273,7 +268,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
  app.post('/api/account/whatsapp/confirm',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
   try{
    await withTransaction(getPool(),async db=>{
-    await activeSession(db,req.user,'UPDATE');
+    await lockBotMemberSession(db,req.user);
     await requireIntegrationEnabled(db,'whatsapp');
     const {rows:[challenge]}=await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND phone_number_id=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key',[req.user.personId,req.user.sid,req.user.version,config.phoneId]);
     if(!challenge)throw problem('Please send the linking code from WhatsApp before confirming, or request a new code.',400);
@@ -286,7 +281,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
  });
  app.delete('/api/account/whatsapp',session,requireMember,async(req,res)=>{
   await withTransaction(getPool(),async db=>{
-   await activeSession(db,req.user,'UPDATE');
+   await lockBotMemberSession(db,req.user);
    await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1',[req.user.personId]);
    await db.query('DELETE FROM whatsapp_links WHERE person_id=$1',[req.user.personId]);
   });
