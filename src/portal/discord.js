@@ -37,7 +37,7 @@ const schema=`
 const origin='https://portal.themoralcoalition.org';
 const redirect=origin+'/settings';
 const {discordRequest,syncCommands,snowflake}=require('./discord-api');
-const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain}=require('./bot-commands');
+const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings}=require('./bot-commands');
 const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const commands=Object.entries(commandDescriptions).map(([name,description])=>({name,description,type:1}));
@@ -105,10 +105,11 @@ async function answerTrivia(db,id,customId,now){
  return content(!result.rowCount?'Already answered.':right?'Correct! +1 point.':'Not quite. The answer is '+answers[correct]+'.');
 }
 const personalCommands=new Set(['profile','events','tasks','volunteer']);
-const databaseCommands=new Set([...personalCommands,'link','stats','unlink','trivia','leaderboard']);
-function needsDatabase(i){return i.type===3||databaseCommands.has(i.data?.name);}
 async function command(db,i,now=new Date(),fetcher=fetch){
- const id=i.member.user.id,name=i.data?.name;
+ const id=i.member.user.id,name=i.type===3?'trivia':i.data?.name;
+ const availableNames=await enabledCommands(db,'discord');
+ if(!Object.hasOwn(commandDescriptions,name))return content('Unknown command. Try /help.');
+ if(!availableNames.includes(name))return content('This command is disabled. Try /help.');
  if(i.type===3)return answerTrivia(db,id,i.data?.custom_id,now);
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
@@ -128,7 +129,7 @@ async function command(db,i,now=new Date(),fetcher=fetch){
   return content(removed?'Discord disconnected. Membership roles will be removed shortly.':'Your account is not connected or was already disconnected.');
  }
  const person=personalCommands.has(name)||name==='link'?await linkedPerson(db,id):null;
- const result=await sharedCommand(db,{name,now,person,linkUrl:redirect+'?discord=connect',commandPrefix:'/',dateText:dateTag,fetcher});
+ const result=await sharedCommand(db,{name,now,person,linkUrl:redirect+'?discord=connect',commandPrefix:'/',dateText:dateTag,availableNames,fetcher});
  return result?content(result.message,result.links.flatMap(link=>button(link.label,link.url))):content('Unknown command. Try /help.');
 }
 function limitWork(work,ms,fallback){
@@ -147,6 +148,7 @@ async function completeDeferred(request,application,token,result){
  }
 }
 function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,config=configuration(),fetcher=fetch}){
+ registerCommandSettings(app,{platform:'discord',getPool,session,requireMember,requireAdmin});
  app.get('/api/account/discord',session,requireMember,async(req,res)=>{
   if(!config)return res.json({available:false,linked:false});
   const {rows}=await getPool().query('SELECT 1 FROM discord_links WHERE person_id=$1',[req.user.personId]);
@@ -167,7 +169,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   let entry=recent.get(interactionKey);
   if(!entry){
    const work=(async()=>{
-    try{const db=needsDatabase(i)?(await initDb(),getPool()):null;return await command(db,i,new Date(receivedAt),fetcher);}
+    try{await initDb();return await command(getPool(),i,new Date(receivedAt),fetcher);}
     catch(error){console.error('Discord command failed:',error.code||error.name);return content('Discord is temporarily unavailable. Try again shortly.');}
    })();
    entry={expires:receivedAt+300000,work:limitWork(work,20000,content('This command took too long. Try again shortly.'))};

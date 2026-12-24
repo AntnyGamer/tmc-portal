@@ -2,6 +2,7 @@
 const express = require('express');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp}=require('./src/portal/whatsapp');
+const {commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -21,6 +22,7 @@ const {registerWebsiteManagement}=require('./src/portal/website-management');
 const {registerNewsletterExclusions}=require('./src/portal/resend-newsletter');
 const {schema:CAMPAIGN_SCHEMA,registerCampaigns,registerCampaignUnsubscribe,startCampaignDelivery}=require('./src/portal/email-campaigns');
 const {registerSubscribers}=require('./src/portal/subscriber-management');
+const {registerReportExports}=require('./src/portal/report-exports');
 const {registerWebsiteAnalytics}=require('./src/portal/website-analytics');
 const {schema:NEWSLETTER_SIGNUP_SCHEMA,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification}=require('./src/portal/newsletter-signup');
 const {registerPublicEvents,startPublicEventDelivery}=require('./src/portal/public-event-registration');
@@ -172,12 +174,19 @@ function unsign(token){try{
  if(!/^[0-9]+$/.test(String(p.personId))||!Number.isSafeInteger(p.version))return null;
  return p;
 }catch{return null;}}
+function sessionDevice(req){
+ const agent=(req.get('User-Agent')||'').slice(0,512);
+ const browser=/Edg(?:e|A|iOS)?\//i.test(agent)?'Edge':/OPR\/|OPiOS\//i.test(agent)?'Opera':/SamsungBrowser\//i.test(agent)?'Samsung Internet':/Firefox\/|FxiOS\//i.test(agent)?'Firefox':/Chrome\/|CriOS\//i.test(agent)?'Chrome':/Safari\//i.test(agent)?'Safari':'Unknown browser';
+ const device=/Android/i.test(agent)?'Android':/iPhone|iPad|iPod/i.test(agent)?'iOS':/Windows/i.test(agent)?'Windows':/CrOS/i.test(agent)?'ChromeOS':/Macintosh|Mac OS X/i.test(agent)?'macOS':/Linux/i.test(agent)?'Linux':'Unknown device';
+ return browser+' on '+device;
+}
+function sessionReference(id){return crypto.createHmac('sha256',SESSION_KEY).update('portal-session-reference:'+id).digest('hex');}
 async function setSession(req,res,person){
  const payload={level:person.is_admin?'admin':'member',exp:Date.now()+PERSONAL_SESSION_DURATION,
   sid:crypto.randomBytes(32).toString('hex'),personId:person.id,version:person.credential_version,gateType:person.portal_type};
  await pool.query(`WITH previous AS (DELETE FROM portal_sessions WHERE id=$1)
- INSERT INTO portal_sessions(id,person_id,expires_at) VALUES($2,$3,$4)`,
- [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp)]);
+ INSERT INTO portal_sessions(id,person_id,expires_at,device_label,last_active_at) VALUES($2,$3,$4,$5,NOW())`,
+ [currentUser(req)?.sid||null,payload.sid,person.id,new Date(payload.exp),sessionDevice(req)]);
  writeSessionCookie(res,payload);
  await recordPortalVisit(pool,person.id).catch(error=>console.error('Portal activity update failed:',error.code||error.name));
 }
@@ -447,6 +456,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${DISCORD_SCHEMA}
  ${WHATSAPP_SCHEMA}
+ ${BOT_COMMAND_SCHEMA}
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}
@@ -462,8 +472,12 @@ async function initializeDatabase(){await pool.query(`
  CREATE TABLE IF NOT EXISTS portal_sessions (
   id VARCHAR(64) PRIMARY KEY,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
-  expires_at TIMESTAMPTZ NOT NULL
+  expires_at TIMESTAMPTZ NOT NULL,
+  device_label VARCHAR(80),
+  last_active_at TIMESTAMPTZ
  );
+ ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS device_label VARCHAR(80);
+ ALTER TABLE portal_sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
  CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
  `);
 }
@@ -481,8 +495,9 @@ async function session(req,res,next){
    const newExpiry=Date.now()+PERSONAL_SESSION_DURATION;
    // Renew at most hourly during normal use. Keep the same database row so sign-out still revokes every copy.
    if(u.exp<=newExpiry-HOUR){
-    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2)
-     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry)]);
+    const {rows:[renewed]}=await pool.query(`UPDATE portal_sessions SET expires_at=GREATEST(expires_at,$2),
+     device_label=COALESCE(device_label,$3),last_active_at=NOW()
+     WHERE id=$1 AND expires_at>NOW() RETURNING expires_at`,[u.sid,new Date(newExpiry),sessionDevice(req)]);
     if(!renewed){clearSession(res);req.user=null;return next();}
     u.exp=renewed.expires_at.getTime();
     writeSessionCookie(res,u);
@@ -723,7 +738,7 @@ app.post('/api/member',throttle('member'),ensureDatabase,async(req,res)=>{
 });
 const DEFAULT_UI_PREFERENCES=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
 const VALID_UI_PREFERENCES=Object.freeze({
- appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso']
+ appearance:['light','dark','system'],timeFormat:['12h','24h'],dateFormat:['short','mdy','dmy','iso'],landingPage:["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"]
 });
 function validDisplayZone(value){
  if(value==='auto')return true;
@@ -733,13 +748,15 @@ function validDisplayZone(value){
 function validUiPreference(key,value){return key==='timeZone'?validDisplayZone(value):VALID_UI_PREFERENCES[key]?.includes(value);}
 function normalizedPreferences(value){
  const raw=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
- return Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
+ const normalized=Object.fromEntries(Object.entries(DEFAULT_UI_PREFERENCES).map(([key,fallback])=>
   [key,validUiPreference(key,raw[key])?raw[key]:fallback]));
+ if(raw.landingPage!=='home'&&validUiPreference('landingPage',raw.landingPage))normalized.landingPage=raw.landingPage;
+ return normalized;
 }
 function validPreferencePatch(value){
  return value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(DEFAULT_UI_PREFERENCES).every(key=>Object.hasOwn(value,key))&&
-  Object.keys(value).every(key=>Object.hasOwn(DEFAULT_UI_PREFERENCES,key)&&validUiPreference(key,value[key]));
+  Object.keys(value).every(key=>(Object.hasOwn(DEFAULT_UI_PREFERENCES,key)||key==='landingPage')&&validUiPreference(key,value[key]));
 }
 app.get('/api/settings',session,requireMember,async(req,res)=>{
  const {rows}=await pool.query('SELECT ui_preferences FROM people WHERE id=$1',[req.user.personId]);
@@ -749,7 +766,7 @@ app.get('/api/settings',session,requireMember,async(req,res)=>{
  res.json({preferences:normalizedPreferences(preferences),...(portalTourSteps.has(portalTour)?{portalTour}:{})});
 });
 app.patch('/api/settings',session,requireMember,async(req,res)=>{
- if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose a valid appearance, time format, date format, and time zone.'});
+ if(!validPreferencePatch(req.body))return res.status(400).json({error:'Choose valid display preferences and a landing page.'});
  const {rows}=await pool.query('UPDATE people SET ui_preferences=(CASE WHEN jsonb_typeof(ui_preferences)=\'object\' THEN ui_preferences ELSE \'{}\'::jsonb END)||$2::jsonb WHERE id=$1 AND is_active=TRUE AND credential_version=$3 RETURNING ui_preferences',
   [req.user.personId,JSON.stringify(req.body),req.user.version]);
  if(!rows.length)return res.status(401).json({error:'Session expired.'});
@@ -767,6 +784,31 @@ app.patch('/api/settings/tour',session,requireMember,async(req,res)=>{
  [req.user.personId,step,req.user.version]);
  if(!account)return res.status(401).json({error:'Session expired.'});
  res.json(account);
+});
+app.get('/api/account/sessions',session,requireMember,async(req,res)=>{
+ const {rows}=await pool.query(`SELECT id,device_label,last_active_at,expires_at FROM portal_sessions
+  WHERE person_id=$1 AND expires_at>NOW() ORDER BY (id=$2) DESC,expires_at DESC,id`,[req.user.personId,req.user.sid]);
+ if(!rows.some(row=>row.id===req.user.sid))return res.status(401).json({error:'Session expired.'});
+ res.json({sessions:rows.map(row=>{
+  const current=row.id===req.user.sid;
+  return {reference:current?null:sessionReference(row.id),current,device:row.device_label||(current?sessionDevice(req):'Unknown device'),
+   last_active_at:row.last_active_at||new Date(new Date(row.expires_at).getTime()-PERSONAL_SESSION_DURATION)};
+ })});
+});
+app.delete('/api/account/sessions/others',session,requireMember,async(req,res)=>{
+ const {rowCount}=await pool.query(`DELETE FROM portal_sessions WHERE person_id=$1 AND id<>$2 AND expires_at>NOW()
+  AND EXISTS(SELECT 1 FROM portal_sessions current_session WHERE current_session.id=$2 AND current_session.person_id=$1 AND current_session.expires_at>NOW())`,[req.user.personId,req.user.sid]);
+ res.json({revoked:rowCount});
+});
+app.delete('/api/account/sessions/:reference',session,requireMember,async(req,res)=>{
+ if(!/^[a-f0-9]{64}$/.test(req.params.reference))return res.status(400).json({error:'Invalid session reference.'});
+ const {rows}=await pool.query('SELECT id FROM portal_sessions WHERE person_id=$1 AND id<>$2 AND expires_at>NOW()',[req.user.personId,req.user.sid]);
+ const target=rows.find(row=>sessionReference(row.id)===req.params.reference);
+ if(!target)return res.status(404).json({error:'Session not found.'});
+ const {rowCount}=await pool.query(`DELETE FROM portal_sessions WHERE person_id=$1 AND id=$2 AND id<>$3 AND expires_at>NOW()
+  AND EXISTS(SELECT 1 FROM portal_sessions current_session WHERE current_session.id=$3 AND current_session.person_id=$1 AND current_session.expires_at>NOW())`,[req.user.personId,target.id,req.user.sid]);
+ if(!rowCount)return res.status(404).json({error:'Session not found.'});
+ res.json({revoked:rowCount});
 });
 app.post('/api/account/password',session,requireMember,throttle('password-change'),async(req,res)=>{
  const {currentPassword,newPassword}=req.body||{};
@@ -1115,6 +1157,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
+  if(passwordHash||previous.is_admin!==isAdmin||previous.portal_type!==portalType)await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
   if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
   if(membership)await saveMembershipDetails(client,id,membership,req.user,recordActivity);
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
@@ -1578,6 +1621,7 @@ app.delete('/api/push/subscription',session,requireMember,async(req,res)=>{
  res.json({ok:true});
 });
 
+registerReportExports(app,{pool,access:[session,requireMember,requirePermission('reports')]});
 app.get('/api/admin/export',session,requireMember,requirePermission('reports'),async(req,res)=>{
  const snapshot=await withTransaction(pool,async client=>{
   const auth=await client.query('SELECT is_admin,credential_version,extra_permissions FROM people WHERE id=$1',[req.user.personId]);

@@ -20,7 +20,7 @@ async function subscribers(pool,{status,search,offset,sort},limit){
   ORDER BY ${order[sort]} LIMIT $3 OFFSET $4`,[status,search,limit,offset])).rows;
 }
 function csvField(value){
- const text=String(value instanceof Date?value.toISOString():value??'').replace(/^([\s\uFEFF]*[=+@-]|[\r\n\t])/u,"'$1");
+ const text=String(value instanceof Date?value.toISOString():value??'').replace(/^([\s\uFEFF]*[=+@\uFF1D\uFF0B\uFF20\uFF0D-]|[\r\n\t])/u,"'$1");
  return '"'+text.replaceAll('"','""')+'"';
 }
 

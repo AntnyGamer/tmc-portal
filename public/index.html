@@ -12,10 +12,10 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.b48aa5b5734d.css">
- <script defer src="/assets/app.7a63a5d5a5de.js"></script>
+ <link rel="stylesheet" href="/assets/style.2907af50264b.css">
+ <script defer src="/assets/app.9c1fdfc41b86.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
- <script defer src="/member-hub.js?v=dea45937a58e"></script>
+ <script defer src="/member-hub.js?v=68b3eb919889"></script>
  <script defer src="/website-management.js?v=78a0b77d95f6"></script>
 </head>
 <body>
@@ -386,7 +386,7 @@
    </nav>
    <div class="settings-content">
     <section id="displayPreferences" class="settings-section" aria-labelledby="displayPreferencesTitle">
-     <header class="settings-section-heading"><h3 id="displayPreferencesTitle">Appearance &amp; formats</h3><p>Customize how the portal looks and displays dates and times.</p></header>
+     <header class="settings-section-heading"><h3 id="displayPreferencesTitle">Appearance &amp; formats</h3><p>Customize how the portal looks and where it opens.</p></header>
      <form id="settingsForm" class="settings-fields" aria-labelledby="displayPreferencesTitle">
       <div class="settings-field-grid">
        <label>Theme<select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select></label>
@@ -398,6 +398,7 @@
         <option value="dmy">15/11/2026 (day/month/year)</option>
         <option value="iso">2026-11-15 (year-month-day)</option>
        </select></label>
+       <label>Default landing page<select id="settingsLandingPage"><option value="home">Home</option></select></label>
       </div>
       <div class="settings-actions"><button id="settingsSave" type="submit" class="primary">Save preferences</button><p id="settingsMessage" class="muted" role="status"></p></div>
      </form>
@@ -436,6 +437,12 @@
     </section>
     <section id="securitySettings" class="settings-section" aria-labelledby="securitySettingsTitle" hidden>
      <header class="settings-section-heading"><h3 id="securitySettingsTitle">Account &amp; security</h3><p>Manage your sign-in and member account.</p></header>
+     <section class="settings-sessions" aria-labelledby="activeSessionsTitle">
+      <div class="settings-sessions-heading"><h4 id="activeSessionsTitle">Active sessions</h4><button id="signOutOtherSessions" class="small-btn" type="button" hidden>Sign out all others</button></div>
+      <p class="muted">Activity updates about hourly while the portal is open.</p>
+      <p id="accountSessionsMessage" class="muted" role="status"></p>
+      <ul id="accountSessionsList" class="settings-session-list"></ul>
+     </section>
      <div class="settings-links">
       <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
       <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
@@ -471,9 +478,10 @@
       </fieldset>
       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
      </form>
+     <section class="bot-command-settings" aria-labelledby="discordCommandHeading"><h4 id="discordCommandHeading">Bot commands</h4><p class="muted">Turn commands on or off. Link, unlink and help always stay available.</p><div id="discordCommandList" class="bot-command-list"></div><p id="discordCommandStatus" class="muted" role="status"></p></section>
     </section>
     <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
-     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor the connection and monthly reply allowance.</p></header>
+     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor activity, reply history and the monthly allowance.</p></header>
      <p id="whatsappAdminStatus" class="muted" role="status"></p>
      <div id="whatsappAdminDetails" class="settings-fields" hidden>
       <dl class="whatsapp-admin-stats">
@@ -481,12 +489,32 @@
        <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
        <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
        <div><dt>Service replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+       <div><dt>Last message received</dt><dd id="whatsappAdminReceivedAt"></dd></div>
+       <div><dt>Last accepted reply</dt><dd id="whatsappAdminRepliedAt"></dd></div>
+       <div><dt>Messages received (total)</dt><dd id="whatsappAdminReceived"></dd></div>
+       <div><dt>Accepted / failed replies (total)</dt><dd id="whatsappAdminReplies"></dd></div>
       </dl>
-      <p class="muted">Only replies to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>
+      <div><p><strong>Recent reply errors</strong></p><ul id="whatsappAdminErrors" class="muted"></ul></div>
+      <p class="muted">Reply counts reflect API acceptance, not delivery. Only replies to member-initiated commands within 24 hours are allowed. Paid templates and unsolicited messages are disabled.</p>
      </div>
+     <section class="bot-command-settings" aria-labelledby="whatsappCommandHeading"><h4 id="whatsappCommandHeading">Bot commands</h4><p class="muted">Turn commands on or off. Link, unlink, stop and help always stay available.</p><div id="whatsappCommandList" class="bot-command-list"></div><p id="whatsappCommandStatus" class="muted" role="status"></p></section>
     </section>
     <section id="dataSettings" class="settings-section" aria-labelledby="dataSettingsTitle" hidden>
      <header class="settings-section-heading"><h3 id="dataSettingsTitle">Data &amp; reports</h3><p>Export portal data for authorized administrative use.</p></header>
+     <form id="reportExportForm" class="settings-fields">
+      <label>Report<select id="reportExportType">
+       <option value="roster">Member roster</option>
+       <option value="volunteer-hours">Volunteer hours</option>
+       <option value="event-attendance">Event attendance</option>
+       <option value="task-completion">Task completion</option>
+      </select></label>
+      <div id="reportExportDates" class="settings-field-grid" hidden>
+       <label>From (optional)<input type="date" id="reportExportFrom" disabled min="1900-01-01" max="9999-12-31"></label>
+       <label>To (optional)<input type="date" id="reportExportTo" disabled min="1900-01-01" max="9999-12-31"></label>
+      </div>
+      <p id="reportExportHint" class="muted">Current accounts and membership details.</p>
+      <div class="settings-actions"><button id="reportExportDownload" type="submit" class="primary">Download CSV</button><p id="reportExportMessage" class="muted" role="status"></p></div>
+     </form>
      <div class="settings-links"><a id="downloadBackup" class="settings-link hidden">Download data backup</a></div>
     </section>
    </div>

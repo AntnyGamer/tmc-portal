@@ -25,6 +25,7 @@ const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
 const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
@@ -51,7 +52,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   if(url.href!==location.href){
    const sameEntry=hash===location.hash;
    const canonicalizing=sameEntry&&(hash||url.pathname+'/'===location.pathname)||hash&&/^#(?:notice|hub-notice)-[1-9][0-9]{0,17}$/.test(location.hash);
-   history[replace||canonicalizing||(tourNavigating&&tourReplaceHistory)?'replaceState':'pushState'](null,'',url);
+   history[replace||restoringInitialRoute||canonicalizing||(tourNavigating&&tourReplaceHistory)?'replaceState':'pushState'](null,'',url);
    if(tourNavigating)tourReplaceHistory=true;
   }
   window.TMCHub?.rememberHash();window.TMCContent?.rememberHash();
@@ -146,6 +147,14 @@ for(const panel of portalPanels){
   if(panel.dataset.activePage===$('app').dataset.page){delete panel.dataset.activePage;navigatePortal('home');}
  });
 }
+function availableLandingPages(){
+ return landingPages.filter(page=>portalLinks.has(page)&&!portalLinks.get(page).hidden);
+}
+function populateLandingPages(){
+ const select=$('settingsLandingPage'),pages=availableLandingPages();
+ select.replaceChildren(...pages.map(page=>new Option(portalPages[page],page)));
+ select.value=pages.includes(displaySettings.landingPage)?displaySettings.landingPage:'home';
+}
 function restorePortalRoute(){
  if(!authenticated()||!overviewLoaded)return;
  if($('portalTourDialog').open||!$('tourResume').hidden)closePortalTour(false,false);
@@ -220,7 +229,7 @@ function signInControls(){
 }
 let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0,emailStatusRequest=null;
-const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'});
+const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto',landingPage:'home'});
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
 const formatNumber=value=>numberFormatter.format(Number(value));
@@ -544,8 +553,11 @@ function clearPrivateData(){
  setTaskEditorBusy(false);$('progressForm').querySelector('button[type=submit]').disabled=false;
  $('archiveToggle').open=false;$('activityToggle').open=false;$('trashToggle').open=false;
  $('downloadBackup').removeAttribute('href');
+ resetReportExport();
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
+ $('settingsLandingPage').replaceChildren(new Option('Home','home'));
+ clearAccountSessions();
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
  closeDiscordSettings();closeDiscordAdmin();clearWhatsappSettings();
  $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('whatsappAdminSection').hidden=$('dataSettingsSection').hidden=true;
@@ -600,7 +612,7 @@ async function lockPortal(){
  })();
  return lockRequest;
 }
-async function api(path,{timeoutMs=15000,...options}={}){
+async function api(path,{timeoutMs=15000,csv=false,...options}={}){
  if(lockPending&&path!=='/api/lock')throw Error('Please retry sign out before signing in.');
  const version=sessionVersion,controller=new AbortController();
  let timedOut=false;
@@ -614,7 +626,10 @@ async function api(path,{timeoutMs=15000,...options}={}){
   const r=await fetch(path,{...options,credentials:'same-origin',cache:'no-store',headers,signal:controller.signal});
   if(version!==sessionVersion&&path!=='/api/lock')throw Error('Session changed. Please sign in again.');
   let data={};
-  if(r.status!==204){
+  if(csv&&r.ok){
+   if(!/^text\/csv(?:;|$)/i.test(r.headers.get('content-type')||''))throw Error('Unexpected report response. Please try again.');
+   data=await r.blob();
+  }else if(r.status!==204){
    if(!/application\/(?:[\w.+-]+\+)?json\b/i.test(r.headers.get('content-type')||''))throw Error('Unexpected server response. Refresh the page and try again.');
    try{data=await r.json();}catch{throw Error('Invalid server response. Refresh the page and try again.');}
    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid server response. Refresh the page and try again.');
@@ -760,7 +775,8 @@ function reload(options){
  return pending;
 }
 async function loadOverview({background=false}={}){
- const version=sessionVersion,revision=++overviewRevision;
+ const version=sessionVersion,revision=++overviewRevision,initialNavigation=portalNavigationRevision;
+ const initialHome=location.pathname==='/'&&!location.search&&!location.hash;
  let d;
  try{
   d=await api('/api/overview?active=1');
@@ -806,7 +822,20 @@ async function loadOverview({background=false}={}){
   restoringInitialRoute=true;
   try{restorePortalRoute();}finally{restoringInitialRoute=false;}
  }
- if(!background){void loadAccountSettings();refreshNotifications();refreshEmailStatus();maybePromptEmail();}
+ if(!background){
+  const navRevision=portalNavigationRevision;
+  const useLandingPage=firstOverview&&initialHome&&initialNavigation===navRevision&&!window.TMCHub?.hasEntryLink()&&$('app').dataset.page==='home';
+  void loadAccountSettings().then(settings=>{
+   if(!useLandingPage||version!==sessionVersion||navRevision!==portalNavigationRevision||!authenticated()||
+    location.pathname!=='/'||location.search||location.hash||document.querySelector(portalModalSelector))return;
+   const page=settings?.landingPage;
+   if(page!=='home'&&availableLandingPages().includes(page)){
+    restoringInitialRoute=true;
+    try{portalLinks.get(page).click();}finally{restoringInitialRoute=false;}
+   }
+  });
+  refreshNotifications();refreshEmailStatus();maybePromptEmail();
+ }
 }
 function toggleNotifications(open){if($('app').dataset.page==='notifications')open=true;const panel=$('notificationsPanel');if(!open&&panel.contains(document.activeElement))$('notificationsButton').focus();panel.classList.toggle('hidden',!open);$('notificationsButton').setAttribute('aria-expanded',String(open));}
 function notificationMessage(item){
@@ -1001,7 +1030,7 @@ function render(){
  if(!state.admin&&!$('discordAdminSection').hidden)closeDiscordAdmin();
  $('discordAdminSection').hidden=!state.admin;$('dataSettingsSection').hidden=!reports;
  if(!state.admin&&!$('whatsappAdminSection').hidden)closeWhatsappAdmin();
- $('whatsappAdminSection').hidden=!state.admin||!whatsappAvailable;
+ $('whatsappAdminSection').hidden=!state.admin;
  if($('settingsDialog').querySelector('[data-settings-tab][aria-current=true]')?.closest('[hidden]'))resetSettingsSections();
  else syncSettingsMobileNav();
  $('areaFilterGroup').classList.toggle('hidden',!canDo('assignments')||state.mineOnly);
@@ -2332,6 +2361,7 @@ function syncSettingsMobileNav(){
 function selectSettingsSection(selected){
  if(!selected||selected.closest('[hidden]'))return;
  const previous=[...settingsTabs].find(button=>button.hasAttribute('aria-current'));
+ if(previous?.getAttribute('aria-controls')==='securitySettings'&&selected!==previous)clearAccountSessions();
  if(previous===$('discordAdminButton')&&selected!==previous)closeDiscordAdmin();
  if(previous===$('whatsappAdminButton')&&selected!==previous)closeWhatsappAdmin();
  for(const button of settingsTabs){
@@ -2342,15 +2372,118 @@ function selectSettingsSection(selected){
  }
  syncSettingsMobileNav();
 }
+let accountSessionsRequest=null;
+function clearAccountSessions(){
+ accountSessionsRequest=null;
+ $('accountSessionsList').replaceChildren();
+ $('accountSessionsMessage').textContent='';
+ $('signOutOtherSessions').hidden=true;
+}
+function renderAccountSessions(items){
+ const fragment=document.createDocumentFragment();
+ for(const item of items){
+  const row=document.createElement('li'),summary=document.createElement('div'),title=document.createElement('strong'),activity=document.createElement('span');
+  title.textContent=item.device;
+  activity.textContent=item.last_active_at?'Last active '+dateTimeString(item.last_active_at):'Activity unavailable';
+  summary.append(title,activity);row.append(summary);
+  if(item.current){
+   const badge=document.createElement('span');badge.className='settings-session-current';badge.textContent='This device';row.append(badge);
+  }else{
+   const button=document.createElement('button');button.type='button';button.className='small-btn';button.textContent='Sign out';
+   button.setAttribute('aria-label','Sign out '+item.device);button.dataset.sessionReference=item.reference;row.append(button);
+  }
+  fragment.append(row);
+ }
+ $('accountSessionsList').replaceChildren(fragment);
+ $('signOutOtherSessions').hidden=!items.some(item=>!item.current);
+}
+async function loadAccountSessions(reference=null){
+ if(!authenticated()||accountSessionsRequest)return;
+ const request={},version=sessionVersion;
+ accountSessionsRequest=request;
+ const active=()=>accountSessionsRequest===request&&version===sessionVersion;
+ const message=$('accountSessionsMessage');
+ for(const button of $('securitySettings').querySelectorAll('#accountSessionsList button,#signOutOtherSessions'))button.disabled=true;
+ message.textContent=reference?'Signing out...':'Loading sessions.';
+ let revoked=false;
+ try{
+  if(reference){await api('/api/account/sessions/'+encodeURIComponent(reference),{method:'DELETE'});revoked=true;}
+  const result=await api('/api/account/sessions');
+  if(!active())return;
+  renderAccountSessions(result.sessions);
+  message.textContent=reference?(reference==='others'?'Other sessions signed out.':'Session signed out.'):'';
+ }catch(error){
+  if(active()){
+   if(revoked){$('accountSessionsList').replaceChildren();$('signOutOtherSessions').hidden=true;}
+   message.textContent=error.message;
+  }
+ }finally{
+  if(active()){
+   accountSessionsRequest=null;
+   for(const button of $('securitySettings').querySelectorAll('#accountSessionsList button,#signOutOtherSessions'))button.disabled=false;
+  }
+ }
+}
+$('accountSessionsList').addEventListener('click',event=>{
+ const button=event.target.closest('[data-session-reference]');
+ if(button&&!button.disabled&&confirm('Sign out this session?'))void loadAccountSessions(button.dataset.sessionReference);
+});
+$('signOutOtherSessions').addEventListener('click',()=>{
+ if(!$('signOutOtherSessions').disabled&&confirm('Sign out all other sessions? This device will stay signed in.'))void loadAccountSessions('others');
+});
+
 function activateSettingsTab(button){
  if(!authenticated()||!button||button.closest('[hidden]'))return;
  selectSettingsSection(button);
  if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();}
- if(button===$('discordAdminButton'))void openDiscordAdmin();
- if(button===$('whatsappAdminButton'))void openWhatsappAdmin();
+ if(button.getAttribute('aria-controls')==='securitySettings')void loadAccountSessions();
+ if(button===$('discordAdminButton')){void openDiscordAdmin();void openBotCommandSettings('discord');}
+ if(button===$('whatsappAdminButton')){void openWhatsappAdmin();void openBotCommandSettings('whatsapp');}
 }
 for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
 $('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
+const botCommandViews={discord:{},whatsapp:{}};
+function clearBotCommandSettings(platform){
+ botCommandViews[platform].view=null;
+ $(platform+'CommandList').replaceChildren();$(platform+'CommandStatus').textContent='';
+}
+function renderBotCommands(platform,commands){
+ const list=$(platform+'CommandList');list.replaceChildren();
+ for(const command of commands){
+  if(command.required)continue;
+  const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span'),description=document.createElement('small');
+  label.className='bot-command-option';input.type='checkbox';input.checked=command.enabled;input.dataset.command=command.name;
+  text.textContent=(platform==='discord'?'/':'!')+command.name;description.textContent=command.description;text.append(description);label.append(input,text);list.append(label);
+ }
+}
+function botCommandCurrent(platform,view,version){return version===sessionVersion&&botCommandViews[platform].view===view&&state.admin&&authenticated()&&!$(platform+'AdminPanel').hidden;}
+async function openBotCommandSettings(platform){
+ const settings=botCommandViews[platform],version=sessionVersion,view={};settings.view=view;
+ const list=$(platform+'CommandList'),status=$(platform+'CommandStatus');list.replaceChildren();status.textContent='Loading commands.';
+ try{
+  if(settings.pending)await settings.pending;
+  if(!botCommandCurrent(platform,view,version))return;
+  const result=await api('/api/admin/'+platform+'/commands');
+  if(!botCommandCurrent(platform,view,version))return;
+  renderBotCommands(platform,result.commands);status.textContent='';
+ }catch(error){if(botCommandCurrent(platform,view,version))status.textContent=error.message;}
+}
+for(const platform of ['discord','whatsapp'])$(platform+'CommandList').addEventListener('change',async event=>{
+ const input=event.target,settings=botCommandViews[platform],view=settings.view,version=sessionVersion,list=event.currentTarget,status=$(platform+'CommandStatus');
+ if(!input.dataset.command||settings.pending||!botCommandCurrent(platform,view,version))return;
+ const name=input.dataset.command,enabled=input.checked,focused=document.activeElement===input;
+ for(const field of list.querySelectorAll('input'))field.disabled=true;
+ status.textContent='Saving.';
+ try{
+  const request=api('/api/admin/'+platform+'/commands',{method:'PATCH',body:JSON.stringify({name,enabled})});
+  settings.pending=request.then(()=>{},()=>{});
+  const result=await request;
+  if(!botCommandCurrent(platform,view,version))return;
+  renderBotCommands(platform,result.commands);status.textContent='Saved.';
+  if(focused)[...list.querySelectorAll('input')].find(field=>field.dataset.command===name)?.focus({preventScroll:true});
+ }catch(error){if(botCommandCurrent(platform,view,version)){input.checked=!enabled;status.textContent=error.message;}}
+ finally{settings.pending=null;if(botCommandCurrent(platform,view,version))for(const field of list.querySelectorAll('input'))field.disabled=false;}
+});
 function resetSettingsSections(){
  selectSettingsSection(settingsTabs[0]);
 }
@@ -2359,6 +2492,7 @@ $('openSettings').addEventListener('click',async()=>{
  if(!authenticated())return;
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
+ populateLandingPages();
  const version=sessionVersion;
  if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
  void whatsappSettings();
@@ -2368,13 +2502,67 @@ $('openSettings').addEventListener('click',async()=>{
  populateSettingsTimeZones(displaySettings.timeZone);
  $('settingsTimeFormat').value=displaySettings.timeFormat;
  $('settingsDateFormat').value=displaySettings.dateFormat;
+ populateLandingPages();
  $('settingsMessage').textContent=result?'':'Unable to load settings. Try reopening settings.';
  $('settingsSave').disabled=!result;
+});
+const reportHints={
+ roster:'Current accounts and membership details.',
+ 'volunteer-hours':'Verified volunteer time by verification date (Eastern time).',
+ 'event-attendance':'Recorded member and guest attendance by event date (Eastern time).',
+ 'task-completion':'Completed assignments and finished recurring cycles by completion date (Eastern time).'
+};
+function setReportExportBusy(busy){
+ const roster=$('reportExportType').value==='roster';
+ $('reportExportType').disabled=$('reportExportDownload').disabled=busy;
+ $('reportExportFrom').disabled=$('reportExportTo').disabled=busy||roster;
+}
+function updateReportExport(){
+ const type=$('reportExportType').value;
+ $('reportExportDates').hidden=type==='roster';
+ $('reportExportHint').textContent=reportHints[type]||'';
+ $('reportExportMessage').textContent='';
+ setReportExportBusy(false);
+}
+function resetReportExport(){
+ $('reportExportForm').reset();
+ updateReportExport();
+}
+$('reportExportType').addEventListener('change',updateReportExport);
+$('reportExportForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const button=$('reportExportDownload'),message=$('reportExportMessage');
+ if(!authenticated()||!canDo('reports')||button.disabled)return;
+ const type=$('reportExportType').value,version=sessionVersion;
+ if(!Object.hasOwn(reportHints,type))return;
+ const query=new URLSearchParams({report:type});
+ if(type!=='roster'){
+  const from=$('reportExportFrom').value,to=$('reportExportTo').value;
+  if(from&&to&&from>to){message.textContent='The end date must not precede the start date.';return;}
+  if(from)query.set('from',from);
+  if(to)query.set('to',to);
+ }
+ setReportExportBusy(true);message.textContent='Preparing report.';
+ try{
+  const blob=await api('/api/admin/reports.csv?'+query.toString(),{csv:true,headers:{Accept:'text/csv'}});
+  if(version!==sessionVersion||!canDo('reports'))return;
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  try{
+   link.href=url;link.download='tmc-'+type+'.csv';document.body.append(link);link.click();
+  }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  message.textContent='Download started.';
+ }catch(error){
+  if(version===sessionVersion)message.textContent=error.message;
+ }finally{
+  if(version===sessionVersion)setReportExportBusy(false);
+ }
 });
 $('settingsForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('settingsSave').disabled)return;
  const next={appearance:$('settingsAppearance').value,timeFormat:$('settingsTimeFormat').value,dateFormat:$('settingsDateFormat').value,timeZone:$('settingsTimeZone').value};
+ const landingPage=$('settingsLandingPage').value;
+ if(landingPage!==displaySettings.landingPage&&availableLandingPages().includes(landingPage))next.landingPage=landingPage;
  const version=sessionVersion,button=$('settingsSave');button.disabled=true;$('settingsMessage').textContent='Saving settings…';
  try{
   const pending=api('/api/settings',{method:'PATCH',body:JSON.stringify(next)});
@@ -2480,6 +2668,7 @@ async function openDiscordAdmin(){
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
 function closeDiscordAdmin(){
+ clearBotCommandSettings('discord');
  $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
  $('discordAdmin').reset();
@@ -2520,12 +2709,7 @@ function clearWhatsappSettings(){
 function setWhatsappAvailability(available){
  whatsappAvailable=available;
  $('whatsappProvider').hidden=!available;
- $('whatsappAdminSection').hidden=!available||!state.admin;
- if(!available){
-  clearWhatsappLink();closeWhatsappAdmin();
-  if($('whatsappAdminButton').hasAttribute('aria-current'))resetSettingsSections();
- }
- syncSettingsMobileNav();
+ if(!available)clearWhatsappLink();
 }
 function whatsappStatus(result){
  const linking=result.linking,linked=result.linked===true;
@@ -2574,14 +2758,15 @@ async function whatsappSettings(action='GET'){
  }
 }
 function closeWhatsappAdmin(){
+ clearBotCommandSettings('whatsapp');
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
- for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage'])$(id).textContent='';
+ for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
  $('whatsappAdminButton').disabled=false;
 }
 async function openWhatsappAdmin(){
  const button=$('whatsappAdminButton'),status=$('whatsappAdminStatus');
- if(!authenticated()||!state.admin||!whatsappAvailable||button.disabled)return;
+ if(!authenticated()||!state.admin||button.disabled)return;
  const version=sessionVersion,revision=++whatsappAdminRevision;
  const current=()=>version===sessionVersion&&revision===whatsappAdminRevision&&state.admin&&authenticated()&&!$('whatsappAdminPanel').hidden;
  button.disabled=true;
@@ -2589,12 +2774,26 @@ async function openWhatsappAdmin(){
  try{
   const result=await api('/api/admin/whatsapp');
   if(!current())return;
-  if(!result.available){setWhatsappAvailability(false);return;}
-  status.textContent='';
+  if(!result.available){status.textContent='WhatsApp is disabled or not configured.';return;}
+  const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
+  status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';
   $('whatsappAdminUsage').textContent=String(result.attempted??0)+' / '+String(result.limit??1000);
+  $('whatsappAdminReceivedAt').textContent=result.lastReceivedAt?dateTimeString(result.lastReceivedAt):'Not recorded';
+  $('whatsappAdminRepliedAt').textContent=result.lastSuccessfulReplyAt?dateTimeString(result.lastSuccessfulReplyAt):'Not recorded';
+  $('whatsappAdminReceived').textContent=String(result.received??0);
+  $('whatsappAdminReplies').textContent=String(result.succeeded??0)+' / '+String(result.failed??0);
+  const errors=Array.isArray(result.recentErrors)?result.recentErrors.slice(0,10):[];
+  const items=errors.map(error=>{
+   const li=document.createElement('li');
+   const details=error.kind==='http'?[Number.isInteger(error.status)?'HTTP '+error.status:'HTTP error',Number.isInteger(error.code)?'Code '+error.code:null,Number.isInteger(error.subcode)?'Subcode '+error.subcode:null].filter(Boolean).join(' · '):error.kind==='timeout'?'Request timed out':'Network error';
+   li.textContent=details+(error.at?' — '+dateTimeString(error.at):'');
+   return li;
+  });
+  if(!items.length){const li=document.createElement('li');li.textContent='No errors recorded.';items.push(li);}
+  $('whatsappAdminErrors').replaceChildren(...items);
   $('whatsappAdminDetails').hidden=false;
  }catch(error){if(current())status.textContent=error.message;}
  finally{if(current())button.disabled=false;}
@@ -2603,7 +2802,7 @@ $('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start')
 $('whatsappCheck').addEventListener('click',()=>void whatsappSettings());
 $('whatsappConfirm').addEventListener('click',()=>void whatsappSettings('confirm'));
 $('whatsappDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your WhatsApp account?'))void whatsappSettings('DELETE');});
-$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();resetSettingsSections();});
+$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();clearAccountSessions();resetSettingsSections();});
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;
