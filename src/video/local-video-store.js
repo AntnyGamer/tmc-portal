@@ -1,4 +1,5 @@
 'use strict';
+const {unavailableError:unavailable}=require('../http-error');
 const {mkdtemp,stat,statfs,rename,rm,open}=require('node:fs/promises');
 const {rmSync}=require('node:fs');
 const {createHash}=require('node:crypto');
@@ -12,7 +13,6 @@ const {MAX_PREVIEW_BYTES}=require('./video-preparation');
 const PREFIX='.tmc-local-video-';
 const ABANDONED_VIDEO_PATTERN=/^\.tmc-local-video-([1-9][0-9]*)-[a-zA-Z0-9]{6}$/;
 const MAX_POSTER_BYTES=2*1024**2;
-function unavailable(message,status=503){return Object.assign(Error(message),{status});}
 // One process-private directory, never under public/ or addressed by user input.
 // Files are indexed by original checksum and scope, not by client-supplied paths.
 function createLocalVideoStore(){

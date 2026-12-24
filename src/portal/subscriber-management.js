@@ -1,8 +1,8 @@
 'use strict';
+const {httpError:bad}=require('../http-error');
 
 const order={newest:'recorded_at DESC,email',oldest:'recorded_at,email',email:'email'};
 const statuses=['subscribed','unsubscribed','suppressed'];
-const bad=(message,status=400)=>Object.assign(Error(message),{status});
 
 function subscriberFilters(query){
  const status=query.status??'';

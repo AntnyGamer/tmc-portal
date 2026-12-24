@@ -1,4 +1,5 @@
 'use strict';
+const {httpError:uploadError}=require('../http-error');
 const {allowed}=require('../portal/permissions');
 const {createWriteStream}=require('node:fs');
 const {mkdtemp,rm}=require('node:fs/promises');
@@ -32,7 +33,6 @@ function uploadPolicy(user){
  if(user.gateType==='leadership')return {maxBytes:LEADERSHIP_UPLOAD_BYTES,videoOnly:true};
  return user.otherLabel==='volunteer'?null:{maxBytes:MEMBER_UPLOAD_BYTES,videoOnly:true};
 }
-function uploadError(message,status){return Object.assign(Error(message),{status});}
 function checkUploadSize(size,maxBytes){
  if(size>maxBytes)throw uploadError(`Choose a file up to ${maxBytes/1024**2} MB.`,413);
  if(!Number.isSafeInteger(size)||size<1)throw uploadError('Select a nonempty file to upload.',400);

@@ -1,4 +1,5 @@
 'use strict';
+const {httpError:bad}=require('../http-error');
 const {permissionSql}=require('./permissions');
 
 const {createHash,randomUUID}=require('node:crypto');
@@ -32,7 +33,6 @@ const schema=`
 
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_RECIPIENTS=1000;
-const bad=(message,status=400)=>Object.assign(Error(message),{status});
 const campaignEnabled=env=>productionMain(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_CAMPAIGN_POSTAL_ADDRESS&&/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(env.TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET??''));
 const address=(value,type)=>{

@@ -978,7 +978,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-application-fields .hub-application-field{display:grid;gap:2px;min-width:0}
 .hub-application-fields dt{font-size:11px;font-weight:650;color:var(--portal-muted)}
 .hub-application-fields dd{margin:0;font-size:13px;color:var(--portal-text);overflow-wrap:anywhere;white-space:pre-wrap}
-.hub-roster-meta>.icon-control{flex:none}
 .hub-roster-group:has(.hub-roster-meta>.icon-control) .hub-roster-heading>span:last-child{padding-inline-end:52px}
 .hub-roster-list ul{list-style:none;margin:0;padding:0}
 .hub-roster-row:not([hidden])~.hub-roster-row:not([hidden]){border-top:1px solid var(--portal-line)}
@@ -1086,7 +1085,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .portal-mobile-nav .portal-nav-item svg{width:21px;height:21px}
  .portal-mobile-nav .portal-nav-item[aria-current=page]{background:var(--portal-soft);color:var(--portal-accent);font-weight:750}
  #app[data-page=home] #memberDashboard{margin:0 0 16px}
- #app .hub-hero{align-items:flex-start;gap:9px;flex-wrap:wrap}
+ #app .hub-hero{align-items:center;gap:9px;flex-wrap:wrap}
  #app .hub-hero .hub-card-button{font-size:var(--control-font-sm);min-height:var(--control-height)}
  #app .hub-home-grid{grid-template-columns:1fr;gap:12px}
  #app .hub-home-grid section[aria-labelledby=hubUpdatesHeading]{order:-1}
@@ -1573,7 +1572,6 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 :root[data-theme="dark"] .hub-rsvp-feedback{color:#ffa9b5}
 .hub-referral-code{box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%;padding:9px 10px;border:1px solid var(--portal-line);border-radius:9px;background:var(--portal-surface)}
 .hub-referral-code .hub-code{margin:0;min-width:0;line-height:1.2}
-.hub-referral-code .icon-control{flex:none}
 @media(max-width:440px){
  .admin-member-dashboard .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:#fff;flex-wrap:wrap}
  .admin-member-actions>button{flex:1 1 auto}
@@ -1598,7 +1596,6 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-heading-actions{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .settings-heading-actions>div{min-width:0}
 .settings-heading-actions p:not(:empty){margin-top:4px}
-#whatsappAdminRefresh{flex:none}
 .settings-section-heading h3{font-size:21px;font-weight:700;letter-spacing:-.025em;line-height:1.3;margin:0;color:var(--portal-text)}
 .settings-section-heading p{margin:0;color:var(--portal-muted);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
 .settings-section-heading p:empty{display:none}
@@ -1630,6 +1627,11 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 #settingsDialog .settings-link+.settings-link{border-top:1px solid var(--portal-line)}
 #settingsDialog .settings-link::after{content:'';width:7px;height:7px;flex:none;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg);margin-right:3px;color:var(--portal-muted)}
 #settingsDialog .settings-link:where(:not(:disabled)):is(:hover,:focus-visible){color:var(--portal-accent);background:var(--portal-soft)}
+.settings-disclosure{display:block;min-width:0}
+.settings-disclosure>summary{list-style:none;cursor:pointer;box-sizing:border-box}
+.settings-disclosure>summary::-webkit-details-marker{display:none}
+#settingsDialog .settings-disclosure[open]>summary::after{transform:rotate(135deg)}
+.settings-disclosure[open]>.settings-field-grid{padding:12px 14px;border-top:1px solid var(--portal-line)}
 #settingsDialog :is(.settings-link,.small-btn).settings-danger{color:var(--status-neg)}
 .settings-provider{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--portal-line);border-radius:12px;padding:14px}
 .settings-provider-name{display:flex;align-items:center;gap:11px;flex:1 1 220px;min-width:0}

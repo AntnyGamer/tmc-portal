@@ -1,4 +1,5 @@
 'use strict';
+const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
 const {Readable,addAbortSignal}=require('node:stream');
 const {MAX_PDF_BYTES}=require('./pdf-thumbnail');
@@ -39,7 +40,6 @@ const NATIVE_TYPES=new Set([
  'application/vnd.google-apps.presentation',
  'application/vnd.google-apps.drawing'
 ]);
-function failure(message,status=503){return Object.assign(Error(message),{status});}
 function driveConnectionFailure(error){
  // Log only fixed categories; upstream error messages may include tokens or private file data.
  const googleCode=error?.response?.data?.error;

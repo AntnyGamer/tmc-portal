@@ -2728,8 +2728,6 @@ async function openDiscordAdmin(){
    else field.value=value;
   }
   $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
-  const eligible=result.roles.filter(role=>role.eligible!==false).length;
-  $('discordRoleHelp').textContent=eligible<2?'Create ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose roles below the bot without management permissions. Unavailable roles show why.';
   form.hidden=false;
  }catch(error){
   if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord is not configured. Set up the bot and OAuth connection on the server.':error.message;

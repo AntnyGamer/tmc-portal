@@ -1,11 +1,11 @@
 'use strict';
+const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
 const {UserRefreshClient,JWT}=require('google-auth-library');
 // Fixed existing spreadsheet. No caller can select a different file or Google URL.
 const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
 const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
 const PAGE_SIZE=25;
-function failure(message,status=503){return Object.assign(Error(message),{status});}
 function columnName(index){let result='';for(let i=index;i>0;i=Math.floor((i-1)/26))result=String.fromCharCode(65+(i-1)%26)+result;return result;}
 function sheetRange(sheet,range){
  const escapedTitle=sheet.title.replaceAll("'", "''");

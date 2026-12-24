@@ -1,4 +1,5 @@
 'use strict';
+const {httpError:problem}=require('../http-error');
 const {allowed}=require('./permissions');
 const {withTransaction}=require('../data/transaction');
 
@@ -12,10 +13,6 @@ const managerRoles = {
  membership: [...sharedManagerRoles, 'Chief Membership Officer', 'Membership Director'],
  engagement: [...sharedManagerRoles, 'Chief Communications Officer', 'Communications Director']
 };
-
-function problem(message, status = 400) {
- return Object.assign(new Error(message), {status});
-}
 
 function requiredId(value, safeId) {
  const id = safeId(value);

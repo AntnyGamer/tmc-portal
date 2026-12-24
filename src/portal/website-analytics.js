@@ -221,4 +221,4 @@ function registerWebsiteAnalytics(app,{access,env=process.env,client=clientFor(e
  });
 }
 
-module.exports={registerWebsiteAnalytics,reportDates,buildReport,buildRealtimeReport};
+module.exports={registerWebsiteAnalytics,reportDates,buildReport};
