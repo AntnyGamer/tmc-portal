@@ -3,6 +3,7 @@ const express=require('express');
 const {createHash,createHmac,randomBytes,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
+const {integrationEnabled,requireIntegrationEnabled}=require('./bot-integration-controls');
 const {sharedCommand,platformCommands,enabledCommands,registerCommandSettings}=require('./bot-commands');
 
 const schema=`
@@ -159,6 +160,7 @@ async function command(db,config,message,now,fetcher,person,availableNames){
 async function reserveReply(db,config,message,now,person){
  if(!serviceWindow(message.stamp,+now))return false;
  return withTransaction(db,async tx=>{
+  if(!await integrationEnabled(tx,'whatsapp'))return false;
   if(person&&personalCommands.has(message.name)){
    const {rows}=await tx.query('SELECT 1 FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND l.sender_key=$2 AND p.id=$3 AND p.credential_version=$4 AND l.credential_version=p.credential_version AND p.is_active AND p.password_hash IS NOT NULL FOR SHARE OF p,l',[config.phoneId,message.senderKey,person.id,person.credential_version]);
    if(!rows.length)return false;
@@ -178,7 +180,7 @@ async function recordReplyOutcome(db,phoneId,error=null){
  }catch(error){console.error('WhatsApp diagnostics storage failed:',error.code||error.name);}
 }
 async function processMessage(db,config,message,fetcher,clock){
- if(!serviceWindow(message.stamp,clock()))return;
+ if(!serviceWindow(message.stamp,clock())||!await integrationEnabled(db,'whatsapp'))return;
  const availableNames=await enabledCommands(db,'whatsapp');
  const person=availableNames.includes(message.name)&&(personalCommands.has(message.name)||message.name==='link')?await linkedPerson(db,config,message.senderKey):null;
  const messageText=await command(db,config,message,new Date(clock()),fetcher,person,availableNames);
@@ -186,7 +188,7 @@ async function processMessage(db,config,message,fetcher,clock){
  if(!messageText||!await reserveReply(db,config,message,reservedAt,person))return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
  const sendingAt=new Date(clock());
- if(!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt))return;
+ if(!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt)||!await integrationEnabled(db,'whatsapp'))return;
  let response;
  try{
   response=await fetcher('https://graph.facebook.com/'+config.version+'/'+config.phoneId+'/messages',{
@@ -212,7 +214,8 @@ async function activeSession(db,user,lock='SHARE'){
 }
 async function accountStatus(db,config,user){
  const {rows:[row]}=await db.query('SELECT EXISTS(SELECT 1 FROM whatsapp_links l WHERE l.person_id=$1 AND l.phone_number_id=$2 AND l.credential_version=$3) AS linked,c.sender_key IS NOT NULL AS confirmed,c.expires_at,c.sender_hint FROM (SELECT 1) seed LEFT JOIN whatsapp_link_challenges c ON c.person_id=$1 AND c.session_id=$4 AND c.phone_number_id=$2 AND c.credential_version=$3 AND c.expires_at>NOW()',[user.personId,config.phoneId,user.version,user.sid]);
- return {available:true,linked:row.linked,linking:row.linked||!row.expires_at?null:row.confirmed?'confirm':'waiting',expiresAt:row.linked?null:row.expires_at,senderHint:row.linked?null:row.sender_hint};
+ const enabled=await integrationEnabled(db,'whatsapp');
+ return {available:true,enabled,linked:row.linked,linking:!enabled||row.linked||!row.expires_at?null:row.confirmed?'confirm':'waiting',expiresAt:!enabled||row.linked?null:row.expires_at,senderHint:!enabled||row.linked?null:row.sender_hint};
 }
 function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb,config=configuration(),fetcher=fetch,clock=Date.now}){
  registerCommandSettings(app,{platform:'whatsapp',getPool,session,requireMember,requireAdmin});
@@ -226,8 +229,9 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   const {rows:[row]}=await getPool().query('SELECT COALESCE((SELECT attempted FROM whatsapp_reply_budget WHERE phone_number_id=$1 AND month=$2),0) AS attempted,(SELECT count(*)::int FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version) AS linked,d.received,d.succeeded,d.failed,d.last_received_at,d.last_success_at,d.last_reply_status,d.recent_errors FROM (SELECT 1) seed LEFT JOIN whatsapp_diagnostics d ON d.phone_number_id=$1',[config.phoneId,month]);
   const recentErrors=row.recent_errors||[];
   // Configuration does not prove that Meta is reachable; report only observed activity.
-  const connection=row.last_reply_status||(row.last_received_at?'received':'configured');
-  res.json({available:true,connection,phoneNumber:config.phoneNumber,month:month.slice(0,7),attempted:row.attempted,limit:replyLimit,linked:row.linked,received:Number(row.received||0),succeeded:Number(row.succeeded||0),failed:Number(row.failed||0),lastReceivedAt:row.last_received_at||null,lastSuccessfulReplyAt:row.last_success_at||null,recentErrors});
+  const enabled=await integrationEnabled(getPool(),'whatsapp');
+  const connection=!enabled?'paused':row.last_reply_status||(row.last_received_at?'received':'configured');
+  res.json({available:true,enabled,connection,phoneNumber:config.phoneNumber,month:month.slice(0,7),attempted:row.attempted,limit:replyLimit,linked:row.linked,received:Number(row.received||0),succeeded:Number(row.succeeded||0),failed:Number(row.failed||0),lastReceivedAt:row.last_received_at||null,lastSuccessfulReplyAt:row.last_success_at||null,recentErrors});
  });
  if(!config)return;
  app.get('/whatsapp/webhook',(req,res)=>{
@@ -252,8 +256,10 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
  });
  app.post('/api/account/whatsapp/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
   const challenge=randomBytes(8).toString('hex');
+  await requireIntegrationEnabled(getPool(),'whatsapp');
   const expiresAt=await withTransaction(getPool(),async db=>{
    await activeSession(db,req.user,'UPDATE');
+   await requireIntegrationEnabled(db,'whatsapp');
    await db.query('DELETE FROM whatsapp_links WHERE person_id=$1 AND (phone_number_id<>$2 OR credential_version<>$3)',[req.user.personId,config.phoneId,req.user.version]);
    const {rows}=await db.query('SELECT 1 FROM whatsapp_links WHERE person_id=$1',[req.user.personId]);
    if(rows.length)throw problem('Your WhatsApp account is already connected. Disconnect it before connecting another.',409);
@@ -267,6 +273,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   try{
    await withTransaction(getPool(),async db=>{
     await activeSession(db,req.user,'UPDATE');
+    await requireIntegrationEnabled(db,'whatsapp');
     const {rows:[challenge]}=await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND phone_number_id=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key',[req.user.personId,req.user.sid,req.user.version,config.phoneId]);
     if(!challenge)throw problem('Please send the linking code from WhatsApp before confirming, or request a new code.',400);
     // Recover only obsolete links; never take a sender from another active, credential-valid account.
@@ -282,7 +289,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
    await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1',[req.user.personId]);
    await db.query('DELETE FROM whatsapp_links WHERE person_id=$1',[req.user.personId]);
   });
-  res.json({available:true,linked:false,linking:null});
+  res.json({available:true,enabled:await integrationEnabled(getPool(),'whatsapp'),linked:false,linking:null});
  });
 }
-module.exports={schema,registerWhatsApp};
+module.exports={schema,registerWhatsApp,configuration};
