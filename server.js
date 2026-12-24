@@ -1,6 +1,7 @@
 'use strict';
 const express = require('express');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord}=require('./src/portal/discord');
+const {schema:WHATSAPP_SCHEMA,registerWhatsApp}=require('./src/portal/whatsapp');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -86,6 +87,7 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
  return pool;
 }});
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:isPreview()?null:undefined});
+registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:isPreview()?null:undefined});
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -444,6 +446,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${DISCORD_SCHEMA}
+ ${WHATSAPP_SCHEMA}
  ${FEATURES_SCHEMA}
  ${RESOURCE_RECENCY_SCHEMA}
  ${MEMBER_HUB_SCHEMA}

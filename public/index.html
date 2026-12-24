@@ -12,8 +12,8 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.c7124938b69d.css">
- <script defer src="/assets/app.060c7da85507.js"></script>
+ <link rel="stylesheet" href="/assets/style.b48aa5b5734d.css">
+ <script defer src="/assets/app.7a63a5d5a5de.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=dea45937a58e"></script>
  <script defer src="/website-management.js?v=78a0b77d95f6"></script>
@@ -367,97 +367,131 @@
  <dialog id="settingsDialog" data-portal-panel class="modal portal-panel" aria-labelledby="settingsHeading">
   <div class="dialog-heading"><h2 id="settingsHeading">Settings</h2></div>
   <div class="settings-layout">
-   <section class="settings-category" aria-labelledby="personalSettingsTitle">
-    <h3 id="personalSettingsTitle">Personal settings</h3>
-    <div class="settings-group">
-     <h4 id="displayPreferencesTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="true" aria-controls="displayPreferences">Appearance &amp; formats</button></h4>
-     <form id="settingsForm" class="settings-fields" aria-labelledby="displayPreferencesTitle">
-      <div id="displayPreferences" class="settings-body">
-       <div class="settings-field-grid">
-        <label>Theme<select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select></label>
-        <label>Time zone<select id="settingsTimeZone"><option value="auto">Use device time zone</option><option value="UTC">UTC</option></select></label>
-        <label>Time display<select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour (13:30)</option></select></label>
-        <label>Date display<select id="settingsDateFormat">
-         <option value="short">Nov 15, 2026 (default)</option>
-         <option value="mdy">11/15/2026 (month/day/year)</option>
-         <option value="dmy">15/11/2026 (day/month/year)</option>
-         <option value="iso">2026-11-15 (year-month-day)</option>
-        </select></label>
-       </div>
-       <div class="settings-actions"><button id="settingsSave" type="submit" class="primary">Save preferences</button><p id="settingsMessage" class="muted" role="status"></p></div>
-      </div>
-     </form>
+   <div class="settings-mobile-nav"><label for="settingsMobileSection">Settings section</label><select id="settingsMobileSection"></select></div>
+   <nav class="settings-nav" aria-label="Settings categories">
+    <div class="settings-nav-group">
+     <h3>Personal</h3>
+     <button type="button" class="settings-nav-item" data-settings-tab aria-current="true" aria-controls="displayPreferences">Appearance</button>
+     <button type="button" class="settings-nav-item" data-settings-tab aria-controls="notificationSettings">Notifications</button>
+     <button id="discordSettingsButton" type="button" class="settings-nav-item" data-settings-tab aria-controls="discordSettings">Connected accounts</button>
+     <button type="button" class="settings-nav-item" data-settings-tab aria-controls="securitySettings">Account &amp; security</button>
+     <button type="button" class="settings-nav-item" data-settings-tab aria-controls="helpSettings">Device &amp; help</button>
     </div>
-    <div class="settings-group">
-     <h4 id="notificationsSettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="notificationSettings">Notifications</button></h4>
-     <div id="notificationSettings" class="settings-body settings-links" hidden>
+    <div id="settingsAdmin" class="settings-nav-group" hidden>
+     <h3>Administration</h3>
+     <div id="discordAdminSection" hidden><button id="discordAdminButton" type="button" class="settings-nav-item" data-settings-tab aria-controls="discordAdminPanel">Discord server</button></div>
+     <div id="whatsappAdminSection" hidden><button id="whatsappAdminButton" type="button" class="settings-nav-item" data-settings-tab aria-controls="whatsappAdminPanel">WhatsApp bot</button></div>
+     <div id="dataSettingsSection" hidden><button type="button" class="settings-nav-item" data-settings-tab aria-controls="dataSettings">Data &amp; reports</button></div>
+    </div>
+   </nav>
+   <div class="settings-content">
+    <section id="displayPreferences" class="settings-section" aria-labelledby="displayPreferencesTitle">
+     <header class="settings-section-heading"><h3 id="displayPreferencesTitle">Appearance &amp; formats</h3><p>Customize how the portal looks and displays dates and times.</p></header>
+     <form id="settingsForm" class="settings-fields" aria-labelledby="displayPreferencesTitle">
+      <div class="settings-field-grid">
+       <label>Theme<select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select></label>
+       <label>Time zone<select id="settingsTimeZone"><option value="auto">Use device time zone</option><option value="UTC">UTC</option></select></label>
+       <label>Time display<select id="settingsTimeFormat"><option value="12h">12-hour (1:30 PM)</option><option value="24h">24-hour (13:30)</option></select></label>
+       <label>Date display<select id="settingsDateFormat">
+        <option value="short">Nov 15, 2026 (default)</option>
+        <option value="mdy">11/15/2026 (month/day/year)</option>
+        <option value="dmy">15/11/2026 (day/month/year)</option>
+        <option value="iso">2026-11-15 (year-month-day)</option>
+       </select></label>
+      </div>
+      <div class="settings-actions"><button id="settingsSave" type="submit" class="primary">Save preferences</button><p id="settingsMessage" class="muted" role="status"></p></div>
+     </form>
+    </section>
+    <section id="notificationSettings" class="settings-section" aria-labelledby="notificationsSettingsTitle" hidden>
+     <header class="settings-section-heading"><h3 id="notificationsSettingsTitle">Notifications</h3><p>Manage the alerts you receive from the portal.</p></header>
+     <div class="settings-links">
       <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
       <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
      </div>
-    </div>
-    <div class="settings-group">
-     <h4><button id="discordSettingsButton" type="button" class="settings-toggle" aria-expanded="false" aria-controls="discordSettings">Connected accounts</button></h4>
-     <div id="discordSettings" class="settings-body" hidden>
-      <div class="settings-provider">
-       <div><h5>Discord</h5><p id="discordMessage" class="muted" role="status"></p></div>
-       <button id="discordConnect" type="button" class="primary" hidden>Connect Discord</button>
-       <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+    </section>
+    <section id="discordSettings" class="settings-section" aria-labelledby="discordSettingsTitle" hidden>
+     <header class="settings-section-heading"><h3 id="discordSettingsTitle">Connected accounts</h3><p>Link your personal account to external services.</p></header>
+     <div class="settings-provider">
+      <div class="settings-provider-name"><svg class="settings-provider-icon" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M19.7 5.2a18 18 0 0 0-4.4-1.4l-.5 1.1a16 16 0 0 0-5.6 0l-.5-1.1a18 18 0 0 0-4.4 1.4C1.6 9.2.9 13.1 1.3 17a18 18 0 0 0 5.4 2.8l1.1-1.8-1.6-.8.4-.3a13 13 0 0 0 10.8 0l.4.3-1.6.8 1.1 1.8a18 18 0 0 0 5.4-2.8c.5-4.5-.8-8.4-3-11.8ZM8.5 14.7c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm7 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg><div><h4>Discord</h4><p id="discordMessage" class="muted" role="status"></p></div></div>
+      <button id="discordConnect" type="button" class="primary" hidden>Connect Discord</button>
+      <button id="discordDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+     </div>
+     <div id="whatsappProvider" class="settings-provider whatsapp-provider" hidden>
+      <div class="settings-provider-name">
+       <svg width="32" height="32" class="settings-provider-icon whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a9.9 9.9 0 0 0-8.6 14.9L2 22l5.2-1.4A10 10 0 1 0 12 2Zm0 18a8.1 8.1 0 0 1-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.1 8.1 0 1 1 12 20Z"/><path d="M9.2 7.1c-.2-.5-.4-.5-.7-.5h-.6c-.3 0-.6.1-.9.4-.3.3-1 1-1 2.3 0 1.4 1 2.7 1.1 2.9.1.2 2 3.1 4.9 4.2.7.3 1.3.4 1.7.5.7.2 1.3.1 1.8-.1.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2-.1-.2-.4-.3-.7-.4l-1.7-.8c-.3-.1-.5-.2-.7.1l-.8 1c-.1.2-.4.2-.6.1a7 7 0 0 1-2-1.3 7.5 7.5 0 0 1-1.4-1.7c-.2-.3 0-.4.1-.5l.4-.5.2-.4c.1-.2 0-.3 0-.5l-.8-1.9Z"/></svg>
+       <div><h4>WhatsApp</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
+      </div>
+      <div class="whatsapp-actions">
+       <button id="whatsappConnect" type="button" class="primary" hidden>Connect WhatsApp</button>
+       <button id="whatsappCheck" type="button" class="small-btn" hidden>Check status</button>
+       <button id="whatsappConfirm" type="button" class="primary" hidden>Confirm link</button>
+       <button id="whatsappDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+      </div>
+      <div id="whatsappLinkDetails" class="whatsapp-link-details" hidden>
+       <p>Send this exact message to the bot, then return here to check your link.</p>
+       <code id="whatsappLinkMessage"></code>
+       <div class="settings-actions"><a id="whatsappOpenChat" class="primary" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open WhatsApp</a><p id="whatsappExpiry" class="muted"></p></div>
       </div>
      </div>
-    </div>
-    <div class="settings-group">
-     <h4 id="securitySettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="securitySettings">Account &amp; security</button></h4>
-     <div id="securitySettings" class="settings-body settings-links" hidden>
+    </section>
+    <section id="securitySettings" class="settings-section" aria-labelledby="securitySettingsTitle" hidden>
+     <header class="settings-section-heading"><h3 id="securitySettingsTitle">Account &amp; security</h3><p>Manage your sign-in and member account.</p></header>
+     <div class="settings-links">
       <button id="changePasswordButton" type="button" class="settings-link">Change password</button>
       <button id="deactivateAccount" type="button" class="settings-link settings-danger">Deactivate my account</button>
      </div>
-    </div>
-    <div class="settings-group">
-     <h4 id="helpSettingsTitle"><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="helpSettings">Device &amp; help</button></h4>
-     <div id="helpSettings" class="settings-body settings-links" hidden>
+    </section>
+    <section id="helpSettings" class="settings-section" aria-labelledby="helpSettingsTitle" hidden>
+     <header class="settings-section-heading"><h3 id="helpSettingsTitle">Device &amp; help</h3><p>Get the portal on your device or find assistance.</p></header>
+     <div class="settings-links">
       <button id="installHomeButton" type="button" class="settings-link">Add to home screen</button>
       <button type="button" class="settings-link" data-portal-tour>Start tour</button>
       <a class="settings-link" href="mailto:themoralcoalition@gmail.com">Email member support</a>
       <a class="settings-link" href="/roles">Leadership roles</a>
      </div>
-    </div>
-   </section>
-   <section id="settingsAdmin" class="settings-category" aria-labelledby="adminSettingsTitle" hidden>
-    <h3 id="adminSettingsTitle">Administration</h3>
-    <div id="discordAdminSection" class="settings-group" hidden>
-     <h4><button id="discordAdminButton" type="button" class="settings-toggle" aria-expanded="false" aria-controls="discordAdminPanel">Discord server</button></h4>
-     <div id="discordAdminPanel" class="settings-body" hidden>
-      <p id="discordAdminStatus" class="muted" role="status"></p>
-      <form id="discordAdmin" class="settings-fields discord-admin" hidden>
-       <p id="discordCounts" class="muted"></p>
-       <fieldset>
-        <legend>Daily verses</legend>
-        <label class="settings-check"><input type="checkbox" name="verseEnabled"> Post a daily Bible verse</label>
-        <div class="settings-field-grid"><label>Channel<select name="verseChannel"></select></label><label>Posting time (Eastern)<input type="time" name="verseTime" required></label></div>
-       </fieldset>
-       <fieldset>
-        <legend>Events</legend>
-        <label class="settings-check"><input type="checkbox" name="eventsEnabled"> Public event announcements</label>
-        <label class="settings-check"><input type="checkbox" name="remindersEnabled"> Event reminders</label>
-        <label>Channel<select name="eventsChannel"></select></label>
-       </fieldset>
-       <fieldset>
-        <legend>Membership roles</legend>
-        <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
-        <p class="muted">Choose distinct dedicated roles below the bot, without management permissions.</p>
-       </fieldset>
-       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
-      </form>
+    </section>
+    <section id="discordAdminPanel" class="settings-section" aria-labelledby="discordAdminHeading" hidden>
+     <header class="settings-section-heading"><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p></header>
+     <p id="discordAdminStatus" class="muted" role="status"></p>
+     <form id="discordAdmin" class="settings-fields discord-admin" hidden>
+      <fieldset>
+       <legend>Daily verses</legend>
+       <label class="settings-check"><input type="checkbox" name="verseEnabled"> Post a daily Bible verse</label>
+       <div class="settings-field-grid"><label>Channel<select name="verseChannel"></select></label><label>Posting time (Eastern)<input type="time" name="verseTime" required></label></div>
+      </fieldset>
+      <fieldset>
+       <legend>Events</legend>
+       <div class="settings-inline-checks"><label class="settings-check"><input type="checkbox" name="eventsEnabled"> Public event announcements</label><label class="settings-check"><input type="checkbox" name="remindersEnabled"> Event reminders</label></div>
+       <label>Channel<select name="eventsChannel"></select></label>
+      </fieldset>
+      <fieldset>
+       <legend>Membership roles</legend>
+       <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
+       <p id="discordRoleHelp" class="muted">Choose two distinct roles below the bot's highest role, without management permissions. Unavailable roles show the reason in the list.</p>
+      </fieldset>
+      <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
+     </form>
+    </section>
+    <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
+     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor the connection and monthly reply allowance.</p></header>
+     <p id="whatsappAdminStatus" class="muted" role="status"></p>
+     <div id="whatsappAdminDetails" class="settings-fields" hidden>
+      <dl class="whatsapp-admin-stats">
+       <div><dt>Bot number</dt><dd id="whatsappAdminNumber"></dd></div>
+       <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
+       <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
+       <div><dt>Service replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+      </dl>
+      <p class="muted">Only replies to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>
      </div>
-    </div>
-    <div id="dataSettingsSection" class="settings-group" hidden>
-     <h4><button type="button" class="settings-toggle" data-settings-toggle aria-expanded="false" aria-controls="dataSettings">Data &amp; reports</button></h4>
-     <div id="dataSettings" class="settings-body settings-links" hidden><a id="downloadBackup" class="settings-link hidden">Download data backup</a></div>
-    </div>
-   </section>
+    </section>
+    <section id="dataSettings" class="settings-section" aria-labelledby="dataSettingsTitle" hidden>
+     <header class="settings-section-heading"><h3 id="dataSettingsTitle">Data &amp; reports</h3><p>Export portal data for authorized administrative use.</p></header>
+     <div class="settings-links"><a id="downloadBackup" class="settings-link hidden">Download data backup</a></div>
+    </section>
+   </div>
   </div>
  </dialog>
-
 
  <dialog id="websiteManagementPanel" data-portal-panel class="modal portal-panel hub-dialog" aria-labelledby="websiteManagementTitle">
   <div class="dialog-heading"><h2 id="websiteManagementTitle">Website management</h2></div>
