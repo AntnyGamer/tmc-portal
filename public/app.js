@@ -2774,7 +2774,7 @@ async function openWhatsappAdmin(){
   const result=await api('/api/admin/whatsapp');
   if(!current())return;
   if(!result.available){status.textContent='WhatsApp is disabled or not configured.';return;}
-  const connectionStatus={configured:'Configured; waiting for a command.',received:'Command received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
+  const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
   status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);

@@ -95,13 +95,13 @@ function inboundMessages(payload,config,now){
    const value=change?.value;
    if(change?.field!=='messages'||value?.messaging_product!=='whatsapp'||value?.metadata?.phone_number_id!==config.phoneId||!Array.isArray(value.messages))continue;
    for(const message of value.messages){
-    if(message?.type!=='text'||!validMessageId(message.id)||typeof message.timestamp!=='string'||!/^\d{1,12}$/.test(message.timestamp))continue;
+    if(!validMessageId(message?.id)||typeof message.timestamp!=='string'||!/^\d{1,12}$/.test(message.timestamp))continue;
     const stamp=Number(message.timestamp)*1000;
-    if(!serviceWindow(stamp,now)||typeof message.text?.body!=='string'||message.text.body.length>300)continue;
-    const match=/^!([a-z]+)(?:\s+([A-Za-z0-9]+))?$/i.exec(message.text.body.trim());
-    if(!match)continue;
-    const name=match[1].toLowerCase(),arg=match[2]?.toLowerCase();
-    if((name!=='link'&&arg)||(arg&&!/^[a-f0-9]{16}$/.test(arg)))continue;
+    if(!serviceWindow(stamp,now))continue;
+    const body=message.type==='text'&&typeof message.text?.body==='string'&&message.text.body.length<=300?message.text.body.trim():'';
+    const match=/^!([a-z]+)(?:\s+([A-Za-z0-9]+))?$/i.exec(body);
+    const name=match?.[1].toLowerCase()||null,arg=match?.[2]?.toLowerCase();
+    const isCommand=!!name&&!(name!=='link'&&arg)&&(!arg||/^[a-f0-9]{16}$/.test(arg));
     const phone=validPhone(message.from)?message.from:null,bsuid=validBSUID(message.from_user_id)?message.from_user_id:null;
     if(message.from_user_id!==undefined&&!bsuid)continue;
     // A dedicated test-recipient allowlist also prevents billing if this is accidentally configured with a live number.
@@ -109,7 +109,7 @@ function inboundMessages(payload,config,now){
     const identity=bsuid?'bsuid:'+bsuid:phone?'phone:'+phone:null;
     if(!identity)continue;
     const address=phone&&config.phones.has(phone)?{to:phone}:{recipient:bsuid};
-    if(!found.has(message.id))found.set(message.id,{id:message.id,stamp,name,arg,senderKey:createHmac('sha256',config.secret).update(identity).digest('hex'),senderHint:phone?'Phone ending '+phone.slice(-4):null,address});
+    if(!found.has(message.id))found.set(message.id,{id:message.id,stamp,name:isCommand?name:null,arg:isCommand?arg:undefined,senderKey:createHmac('sha256',config.secret).update(identity).digest('hex'),senderHint:phone?'Phone ending '+phone.slice(-4):null,address});
    }
   }
  }
@@ -245,6 +245,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   catch(error){console.error('WhatsApp webhook storage failed:',error.code||error.name);return res.sendStatus(503);}
   res.sendStatus(200);
   for(const message of claimed){
+   if(!message.name)continue;
    try{await processMessage(db,config,message,fetcher,clock);}
    catch(error){console.error('WhatsApp command failed:',error.code||error.name);}
   }
