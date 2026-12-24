@@ -12,8 +12,8 @@
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.2907af50264b.css">
- <script defer src="/assets/app.9c1fdfc41b86.js"></script>
+ <link rel="stylesheet" href="/assets/style.606e8c5cbbf9.css">
+ <script defer src="/assets/app.adf370cf65aa.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=68b3eb919889"></script>
  <script defer src="/website-management.js?v=78a0b77d95f6"></script>
@@ -386,7 +386,7 @@
    </nav>
    <div class="settings-content">
     <section id="displayPreferences" class="settings-section" aria-labelledby="displayPreferencesTitle">
-     <header class="settings-section-heading"><h3 id="displayPreferencesTitle">Appearance &amp; formats</h3><p>Customize how the portal looks and where it opens.</p></header>
+     <header class="settings-section-heading"><h3 id="displayPreferencesTitle">Appearance &amp; formats</h3></header>
      <form id="settingsForm" class="settings-fields" aria-labelledby="displayPreferencesTitle">
       <div class="settings-field-grid">
        <label>Theme<select id="settingsAppearance"><option value="light">Light mode</option><option value="dark">Dark mode</option><option value="system">System default</option></select></label>
@@ -404,14 +404,14 @@
      </form>
     </section>
     <section id="notificationSettings" class="settings-section" aria-labelledby="notificationsSettingsTitle" hidden>
-     <header class="settings-section-heading"><h3 id="notificationsSettingsTitle">Notifications</h3><p>Manage the alerts you receive from the portal.</p></header>
+     <header class="settings-section-heading"><h3 id="notificationsSettingsTitle">Notifications</h3></header>
      <div class="settings-links">
       <button id="emailSettingsButton" type="button" class="settings-link">Email alerts</button>
       <button id="pushSettingsButton" type="button" class="settings-link">Push notifications</button>
      </div>
     </section>
     <section id="discordSettings" class="settings-section" aria-labelledby="discordSettingsTitle" hidden>
-     <header class="settings-section-heading"><h3 id="discordSettingsTitle">Connected accounts</h3><p>Link your personal account to external services.</p></header>
+     <header class="settings-section-heading"><h3 id="discordSettingsTitle">Connected accounts</h3></header>
      <div class="settings-provider">
       <div class="settings-provider-name"><svg class="settings-provider-icon" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M19.7 5.2a18 18 0 0 0-4.4-1.4l-.5 1.1a16 16 0 0 0-5.6 0l-.5-1.1a18 18 0 0 0-4.4 1.4C1.6 9.2.9 13.1 1.3 17a18 18 0 0 0 5.4 2.8l1.1-1.8-1.6-.8.4-.3a13 13 0 0 0 10.8 0l.4.3-1.6.8 1.1 1.8a18 18 0 0 0 5.4-2.8c.5-4.5-.8-8.4-3-11.8ZM8.5 14.7c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm7 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg><div><h4>Discord</h4><p id="discordMessage" class="muted" role="status"></p></div></div>
       <button id="discordConnect" type="button" class="primary" hidden>Connect Discord</button>
@@ -420,10 +420,10 @@
      <div id="whatsappProvider" class="settings-provider whatsapp-provider" hidden>
       <div class="settings-provider-name">
        <svg width="32" height="32" class="settings-provider-icon whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a9.9 9.9 0 0 0-8.6 14.9L2 22l5.2-1.4A10 10 0 1 0 12 2Zm0 18a8.1 8.1 0 0 1-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.1 8.1 0 1 1 12 20Z"/><path d="M9.2 7.1c-.2-.5-.4-.5-.7-.5h-.6c-.3 0-.6.1-.9.4-.3.3-1 1-1 2.3 0 1.4 1 2.7 1.1 2.9.1.2 2 3.1 4.9 4.2.7.3 1.3.4 1.7.5.7.2 1.3.1 1.8-.1.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2-.1-.2-.4-.3-.7-.4l-1.7-.8c-.3-.1-.5-.2-.7.1l-.8 1c-.1.2-.4.2-.6.1a7 7 0 0 1-2-1.3 7.5 7.5 0 0 1-1.4-1.7c-.2-.3 0-.4.1-.5l.4-.5.2-.4c.1-.2 0-.3 0-.5l-.8-1.9Z"/></svg>
-       <div><h4>WhatsApp</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
+       <div><h4>WhatsApp Cloud API (test)</h4><p id="whatsappMessage" class="muted" role="status"></p></div>
       </div>
       <div class="whatsapp-actions">
-       <button id="whatsappConnect" type="button" class="primary" hidden>Connect WhatsApp</button>
+       <button id="whatsappConnect" type="button" class="primary" hidden>Connect</button>
        <button id="whatsappCheck" type="button" class="small-btn" hidden>Check status</button>
        <button id="whatsappConfirm" type="button" class="primary" hidden>Confirm link</button>
        <button id="whatsappDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
@@ -434,9 +434,26 @@
        <div class="settings-actions"><a id="whatsappOpenChat" class="primary" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open WhatsApp</a><p id="whatsappExpiry" class="muted"></p></div>
       </div>
      </div>
+     <div id="baileysProvider" class="settings-provider whatsapp-provider" hidden>
+      <div class="settings-provider-name">
+       <svg width="32" height="32" class="settings-provider-icon whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a9.9 9.9 0 0 0-8.6 14.9L2 22l5.2-1.4A10 10 0 1 0 12 2Zm0 18a8.1 8.1 0 0 1-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.1 8.1 0 1 1 12 20Z"/><path d="M9.2 7.1c-.2-.5-.4-.5-.7-.5h-.6c-.3 0-.6.1-.9.4-.3.3-1 1-1 2.3 0 1.4 1 2.7 1.1 2.9.1.2 2 3.1 4.9 4.2.7.3 1.3.4 1.7.5.7.2 1.3.1 1.8-.1.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2-.1-.2-.4-.3-.7-.4l-1.7-.8c-.3-.1-.5-.2-.7.1l-.8 1c-.1.2-.4.2-.6.1a7 7 0 0 1-2-1.3 7.5 7.5 0 0 1-1.4-1.7c-.2-.3 0-.4.1-.5l.4-.5.2-.4c.1-.2 0-.3 0-.5l-.8-1.9Z"/></svg>
+       <div><h4>WhatsApp linked device</h4><p id="baileysMessage" class="muted" role="status"></p></div>
+      </div>
+      <div class="whatsapp-actions">
+       <button id="baileysConnect" type="button" class="primary" hidden>Connect</button>
+       <button id="baileysCheck" type="button" class="small-btn" hidden>Check status</button>
+       <button id="baileysConfirm" type="button" class="primary" hidden>Confirm link</button>
+       <button id="baileysDisconnect" type="button" class="small-btn" hidden>Disconnect</button>
+      </div>
+      <div id="baileysLinkDetails" class="whatsapp-link-details" hidden>
+       <p>Send this code only in a private chat with the bot. Never share it in a group.</p>
+       <code id="baileysLinkMessage"></code>
+       <div class="settings-actions"><a id="baileysOpenChat" class="primary" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open WhatsApp</a><p id="baileysExpiry" class="muted"></p></div>
+      </div>
+     </div>
     </section>
     <section id="securitySettings" class="settings-section" aria-labelledby="securitySettingsTitle" hidden>
-     <header class="settings-section-heading"><h3 id="securitySettingsTitle">Account &amp; security</h3><p>Manage your sign-in and member account.</p></header>
+     <header class="settings-section-heading"><h3 id="securitySettingsTitle">Account &amp; security</h3></header>
      <section class="settings-sessions" aria-labelledby="activeSessionsTitle">
       <div class="settings-sessions-heading"><h4 id="activeSessionsTitle">Active sessions</h4><button id="signOutOtherSessions" class="small-btn" type="button" hidden>Sign out all others</button></div>
       <p class="muted">Activity updates about hourly while the portal is open.</p>
@@ -449,7 +466,7 @@
      </div>
     </section>
     <section id="helpSettings" class="settings-section" aria-labelledby="helpSettingsTitle" hidden>
-     <header class="settings-section-heading"><h3 id="helpSettingsTitle">Device &amp; help</h3><p>Get the portal on your device or find assistance.</p></header>
+     <header class="settings-section-heading"><h3 id="helpSettingsTitle">Device &amp; help</h3></header>
      <div class="settings-links">
       <button id="installHomeButton" type="button" class="settings-link">Add to home screen</button>
       <button type="button" class="settings-link" data-portal-tour>Start tour</button>
@@ -458,7 +475,7 @@
      </div>
     </section>
     <section id="discordAdminPanel" class="settings-section" aria-labelledby="discordAdminHeading" hidden>
-     <header class="settings-section-heading"><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p></header>
+     <header class="settings-section-heading settings-heading-actions"><div><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p><p id="discordIntegrationStatus" class="muted" role="status"></p></div><button id="discordIntegrationToggle" class="small-btn" type="button" hidden>Pause bot</button></header>
      <p id="discordAdminStatus" class="muted" role="status"></p>
      <form id="discordAdmin" class="settings-fields discord-admin" hidden>
       <fieldset>
@@ -474,33 +491,44 @@
       <fieldset>
        <legend>Membership roles</legend>
        <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
-       <p id="discordRoleHelp" class="muted">Choose two distinct roles below the bot's highest role, without management permissions. Unavailable roles show the reason in the list.</p>
+       <p id="discordRoleHelp" class="muted">Choose two distinct roles below the bot, without management permissions.</p>
       </fieldset>
       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
      </form>
-     <section class="bot-command-settings" aria-labelledby="discordCommandHeading"><h4 id="discordCommandHeading">Bot commands</h4><p class="muted">Turn commands on or off. Link, unlink and help always stay available.</p><div id="discordCommandList" class="bot-command-list"></div><p id="discordCommandStatus" class="muted" role="status"></p></section>
+     <section class="bot-command-settings" aria-labelledby="discordCommandHeading"><div class="settings-heading-actions"><h4 id="discordCommandHeading">Bot commands</h4><button id="discordSyncCommands" class="small-btn" type="button" hidden>Sync commands</button></div><p class="muted">Link, unlink and help stay enabled. <span id="discordSyncHint" hidden>Sync if Discord's command list is outdated.</span></p><p id="discordSyncMessage" class="muted" role="status"></p><div id="discordCommandList" class="bot-command-list"></div><p id="discordCommandStatus" class="muted" role="status"></p></section>
     </section>
     <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
-     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor activity, reply history and the monthly allowance.</p></header>
-     <p id="whatsappAdminStatus" class="muted" role="status"></p>
-     <div id="whatsappAdminDetails" class="settings-fields" hidden>
+     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3></header>
+     <section class="bot-integration" aria-labelledby="baileysAdminHeading">
+      <header class="settings-heading-actions"><div><h4 id="baileysAdminHeading">Linked device</h4><p id="baileysAdminStatus" class="muted" role="status"></p></div><button id="baileysAdminRefresh" type="button" class="small-btn">Refresh</button></header>
+      <p class="muted">Unofficial WhatsApp integration. Use a dedicated number only; account restrictions are possible.</p>
+      <p id="baileysAdminAccount" class="muted"></p>
+      <div id="baileysAdminActions" class="settings-actions" hidden><button id="baileysAdminConnect" type="button" class="primary" hidden>Connect</button><button id="baileysAdminDisable" type="button" class="small-btn" hidden>Disable</button><button id="baileysAdminForget" type="button" class="small-btn settings-danger" hidden>Forget link</button></div>
+      <div id="baileysAdminPairing" class="bot-pairing" hidden><img id="baileysAdminQr" width="208" height="208" alt="WhatsApp pairing QR code"><p>In WhatsApp on the dedicated number, open <strong>Linked devices</strong>, choose <strong>Link a device</strong> and scan this code.</p><p class="muted">This code refreshes automatically. Do not share it.</p></div>
+      <p id="baileysAdminError" class="muted" role="status"></p>
+      <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Only selected groups receive replies. Personal replies are visible to everyone in the group; link accounts privately with the bot.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
+     </section>
+     <section class="bot-integration" aria-labelledby="whatsappCloudHeading">
+      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">Cloud API (test only)</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn">Refresh</button><button id="whatsappIntegrationToggle" type="button" class="small-btn" hidden>Pause bot</button></div></header>
+      <details id="whatsappAdminDetails" class="bot-details" hidden><summary>Usage and reply history</summary><div class="settings-fields">
       <dl class="whatsapp-admin-stats">
        <div><dt>Bot number</dt><dd id="whatsappAdminNumber"></dd></div>
        <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
        <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
-       <div><dt>Service replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+       <div><dt>Monthly replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
        <div><dt>Last message received</dt><dd id="whatsappAdminReceivedAt"></dd></div>
        <div><dt>Last accepted reply</dt><dd id="whatsappAdminRepliedAt"></dd></div>
-       <div><dt>Messages received (total)</dt><dd id="whatsappAdminReceived"></dd></div>
-       <div><dt>Accepted / failed replies (total)</dt><dd id="whatsappAdminReplies"></dd></div>
+       <div><dt>Total messages received</dt><dd id="whatsappAdminReceived"></dd></div>
+       <div><dt>Total accepted / failed replies</dt><dd id="whatsappAdminReplies"></dd></div>
       </dl>
-      <div><p><strong>Recent reply errors</strong></p><ul id="whatsappAdminErrors" class="muted"></ul></div>
-      <p class="muted">Reply counts reflect API acceptance, not delivery. Only replies to member-initiated commands within 24 hours are allowed. Paid templates and unsolicited messages are disabled.</p>
-     </div>
-     <section class="bot-command-settings" aria-labelledby="whatsappCommandHeading"><h4 id="whatsappCommandHeading">Bot commands</h4><p class="muted">Turn commands on or off. Link, unlink, stop and help always stay available.</p><div id="whatsappCommandList" class="bot-command-list"></div><p id="whatsappCommandStatus" class="muted" role="status"></p></section>
+      <div class="settings-reply-errors"><h4>Recent reply errors</h4><ul id="whatsappAdminErrors" class="muted"></ul></div>
+      <p class="muted">Acceptance does not mean delivery. Replies are limited to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>
+      </div></details>
+     </section>
+     <section class="bot-command-settings" aria-labelledby="whatsappCommandHeading"><h4 id="whatsappCommandHeading">Bot commands</h4><p class="muted">Shared by both WhatsApp connections. Link, unlink, stop and help stay enabled.</p><div id="whatsappCommandList" class="bot-command-list"></div><p id="whatsappCommandStatus" class="muted" role="status"></p></section>
     </section>
     <section id="dataSettings" class="settings-section" aria-labelledby="dataSettingsTitle" hidden>
-     <header class="settings-section-heading"><h3 id="dataSettingsTitle">Data &amp; reports</h3><p>Export portal data for authorized administrative use.</p></header>
+     <header class="settings-section-heading"><h3 id="dataSettingsTitle">Data &amp; reports</h3></header>
      <form id="reportExportForm" class="settings-fields">
       <label>Report<select id="reportExportType">
        <option value="roster">Member roster</option>

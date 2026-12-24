@@ -1,5 +1,7 @@
 # WhatsApp Cloud API integration
 
+For the optional unofficial group-chat connection, see [WhatsApp linked-device bot](whatsapp-linked-device.md). It is separate from the official integration described here.
+
 The portal supports an optional, test-only Meta Cloud API adapter in `src/portal/whatsapp.js`. It uses the existing portal HTTPS service, PostgreSQL database, and shared commands in `bot-commands.js`. Discord's adapter and functionality remain separate.
 
 ## Cost and scope
@@ -42,6 +44,7 @@ TMC's 501(c)(3) status does not by itself establish Meta's nonprofit pricing app
 - A random single-use linking code expires after 10 minutes and is bound to the active authenticated portal session and credential version. Receipt of the code by a signed WhatsApp conversation is not enough on its own: the portal must explicitly confirm. The association is unique, requires an active credential-valid account, and can be removed from either side. A phone number alone never links the account.
 - Replies reuse the shared executor with a `!` prefix and a WhatsApp-specific list of supported commands. `!help` includes human support and disconnect instructions. Discord-specific trivia and role operations are not available on WhatsApp. `!profile`, `!tasks`, `!events`, and `!volunteer` require a linked, active member account; the association and credential version are rechecked before reserving a private reply.
 - A PostgreSQL transaction reserves one outbound attempt per inbound ID and atomically increments a per-number/month counter only below the cap. The 24-hour service window and billing month are rechecked before sending. An HTTP error, timeout or unknown delivery consumes the reserved attempt; no automatic resend. Inbound claim records are pruned only after two days, longer than the accepted message age. No body or token is logged.
+- Administrators can pause or resume official Cloud API replies and linking in Settings without changing protected credentials, and linked accounts can still disconnect.
 - No endpoint calls Meta unless enabled with explicit protected test configuration; the portal and Discord remain functional when disabled. No separate hosting or dependencies.
 
 - Administration → WhatsApp bot reports configuration and observed activity rather than probing Meta. Signed, fresh messages from allowed test recipients are counted even when they are not commands; only valid commands are executed or replied to. Counts and last received/accepted reply timestamps are stored per configured phone-number ID and survive restarts; duplicate deliveries do not increase counts. Counts start when diagnostics are deployed, without reconstructing previous attempts. Reply success means Meta accepted the API request, not that the recipient received it. The newest 10 reply failures retain only timestamps, HTTP status and numeric Meta codes/subcodes, or fixed timeout/network categories. The monthly cap includes reserved attempts even when completion cannot be observed; no retries or paid/unsolicited messages are introduced by diagnostics.

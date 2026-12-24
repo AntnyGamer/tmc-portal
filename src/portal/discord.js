@@ -3,6 +3,7 @@ const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
 const express=require('express');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
+const {integrationEnabled,requireIntegrationEnabled}=require('./bot-integration-controls');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS discord_links (
@@ -42,6 +43,11 @@ const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const commands=Object.entries(commandDescriptions).map(([name,description])=>({name,description,type:1}));
 const cooldowns={};
+let commandSync=null;
+function syncDiscordCommands(config,request){
+ if(!commandSync)commandSync=syncCommands(config,commands,request).finally(()=>{commandSync=null;});
+ return commandSync;
+}
 const questions=[
  ['Bible: How many books are in the New Testament?',['27','39','46'],0],
  ['History: Who wrote The Republic?',['Aristotle','Plato','Socrates'],1],
@@ -93,28 +99,28 @@ async function trivia(db,id,round,now){
  const {rows:[row]}=await db.query('SELECT question,round_id,correct FROM discord_trivia WHERE discord_id=$1 AND day=$2',[id,day]);
  if(row.correct!==null)return content('You already answered today’s question. Try again tomorrow.');
  const [question,answers]=questions[row.question];
- return content(question,[{type:1,components:answers.map((answer,index)=>({type:2,style:2,label:answer,custom_id:'quiz:'+row.round_id+':'+index}))}]);
+ return content('Daily trivia:\n'+question,[{type:1,components:answers.map((answer,index)=>({type:2,style:2,label:answer,custom_id:'quiz:'+row.round_id+':'+index}))}]);
 }
 async function answerTrivia(db,id,customId,now){
  const match=/^quiz:([1-9]\d{16,19}):([0-2])$/.exec(customId||'');
- if(!match)return content('That question is no longer available.');
+ if(!match)return content('That trivia question is no longer available. Try /trivia for today\'s question.');
  const {rows:[row]}=await db.query('SELECT question FROM discord_trivia WHERE discord_id=$1 AND day=$2 AND round_id=$3 AND correct IS NULL',[id,dayOf(now),match[1]]);
- if(!row)return content('This question has expired or already been answered.');
+ if(!row)return content('This question has expired or you\'ve already answered it. Try /trivia.');
  const [,answers,correct]=questions[row.question],right=Number(match[2])===correct;
  const result=await db.query('UPDATE discord_trivia SET correct=$4 WHERE discord_id=$1 AND day=$2 AND round_id=$3 AND correct IS NULL',[id,dayOf(now),match[1],right]);
- return content(!result.rowCount?'Already answered.':right?'Correct! +1 point.':'Not quite. The answer is '+answers[correct]+'.');
+ return content(!result.rowCount?'You\'ve already answered this question.':right?'Correct! You earned 1 point.':'Good try! The correct answer is '+answers[correct]+'.');
 }
 const personalCommands=new Set(['profile','events','tasks','volunteer']);
 async function command(db,i,now=new Date(),fetcher=fetch){
  const id=i.member.user.id,name=i.type===3?'trivia':i.data?.name;
  const availableNames=await enabledCommands(db,'discord');
- if(!Object.hasOwn(commandDescriptions,name))return content('Unknown command. Try /help.');
- if(!availableNames.includes(name))return content('This command is disabled. Try /help.');
+ if(!Object.hasOwn(commandDescriptions,name))return content('I don\'t recognize that command. Use /help to see what\'s available.');
+ if(!availableNames.includes(name))return content('That command is currently disabled. Use /help for available commands.');
  if(i.type===3)return answerTrivia(db,id,i.data?.custom_id,now);
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
   const {rows}=await db.query('SELECT discord_id,count(*)::int AS score FROM discord_trivia WHERE correct GROUP BY discord_id ORDER BY score DESC,discord_id LIMIT 10');
-  return content(rows.length?'**Trivia leaderboard**\n'+rows.map((row,index)=>(index+1)+'. <@'+row.discord_id+'> — '+row.score).join('\n'):'No scores yet. Try /trivia!');
+  return content(rows.length?'**Trivia leaderboard:**\n'+rows.map((row,index)=>(index+1)+'. <@'+row.discord_id+'> — '+row.score).join('\n'):'No trivia scores yet. Be the first! Try /trivia.');
  }
  if(name==='unlink'){
   let removed=false;
@@ -126,11 +132,11 @@ async function command(db,i,now=new Date(),fetcher=fetch){
     removed=!!result.rowCount;
    }
   });
-  return content(removed?'Discord disconnected. Membership roles will be removed shortly.':'Your account is not connected or was already disconnected.');
+  return content(removed?'Your Discord account is disconnected. Your TMC-assigned roles will be removed shortly.':'Your Discord account isn\'t currently connected.');
  }
  const person=personalCommands.has(name)||name==='link'?await linkedPerson(db,id):null;
  const result=await sharedCommand(db,{name,now,person,linkUrl:redirect+'?discord=connect',commandPrefix:'/',dateText:dateTag,availableNames,fetcher});
- return result?content(result.message,result.links.flatMap(link=>button(link.label,link.url))):content('Unknown command. Try /help.');
+ return result?content(result.message,result.links.flatMap(link=>button(link.label,link.url))):content('I don\'t recognize that command. Use /help to see what\'s available.');
 }
 function limitWork(work,ms,fallback){
  let timer;
@@ -152,7 +158,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
  app.get('/api/account/discord',session,requireMember,async(req,res)=>{
   if(!config)return res.json({available:false,linked:false});
   const {rows}=await getPool().query('SELECT 1 FROM discord_links WHERE person_id=$1',[req.user.personId]);
-  res.json({available:true,linked:!!rows.length});
+  res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),linked:!!rows.length});
  });
  if(!config)return;
  const request=discordRequest(config,fetcher,{cooldowns}),guild='/guilds/'+config.guild,recent=new Map();
@@ -169,10 +175,10 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   let entry=recent.get(interactionKey);
   if(!entry){
    const work=(async()=>{
-    try{await initDb();return await command(getPool(),i,new Date(receivedAt),fetcher);}
-    catch(error){console.error('Discord command failed:',error.code||error.name);return content('Discord is temporarily unavailable. Try again shortly.');}
+    try{await initDb();if(!await integrationEnabled(getPool(),'discord'))return content('The Discord bot is paused. Please try again later.');return await command(getPool(),i,new Date(receivedAt),fetcher);}
+    catch(error){console.error('Discord command failed:',error.code||error.name);return content('I couldn\'t complete that command right now. Please try again shortly.');}
    })();
-   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('This command took too long. Try again shortly.'))};
+   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('That command is taking longer than expected. Please try again shortly.'))};
    recent.set(interactionKey,entry);
    if(recent.size>500)recent.delete(recent.keys().next().value);
   }
@@ -184,10 +190,11 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   });
   res.json({type:5,data:{flags:64}});
   if(!await acknowledged)return;
-  try{await completeDeferred(request,config.application,i.token,await entry.work);}
+  try{const result=await entry.work;await completeDeferred(request,config.application,i.token,await integrationEnabled(getPool(),'discord')?result:content('The Discord bot is paused. Please try again later.'));}
   catch(error){console.error('Discord response failed:',error.status||error.name,error.discordCode||'',Date.now()-receivedAt+'ms');}
  });
  app.post('/api/account/discord/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
+  await requireIntegrationEnabled(getPool(),'discord');
   const state=randomBytes(32).toString('hex');
   await getPool().query('DELETE FROM discord_oauth_states WHERE expires_at<=NOW() OR session_id=$1',[req.user.sid]);
   await getPool().query("INSERT INTO discord_oauth_states VALUES($1,$2,NOW()+INTERVAL '10 minutes')",[hash(state),req.user.sid]);
@@ -195,11 +202,12 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   res.json({url:'https://discord.com/oauth2/authorize?'+params});
  });
  app.post('/api/account/discord/finish',express.json({limit:'4kb'}),session,requireMember,async(req,res)=>{
+  await requireIntegrationEnabled(getPool(),'discord');
   const {state,code}=req.body||{};
-  if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||typeof code!=='string'||!code||code.length>512)throw problem('Invalid Discord authorization.');
+  if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||typeof code!=='string'||!code||code.length>512)throw problem('That Discord connection request is invalid. Please start again.');
   const digest=hash(state);
   const pending=await getPool().query('SELECT 1 FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
-  if(!pending.rows.length)throw problem('Discord authorization expired. Connect again.');
+  if(!pending.rows.length)throw problem('Your Discord connection request expired. Please try connecting again.');
   let user,member;
   try{
    const tokenResponse=await fetcher(apiOrigin+'/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:config.application,client_secret:config.secret,grant_type:'authorization_code',code,redirect_uri:redirect}),redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -212,23 +220,24 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }catch(error){
    console.error('Discord authorization failed:',error.status||error.name,error.discordCode||'');
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   throw problem('Discord authorization failed. Connect again.',503);
+   throw problem('I couldn\'t verify your Discord account right now. Please try connecting again.',503);
   }
   if(!member||!Array.isArray(member.roles)||member.pending||user.bot||member.user?.bot||member.user&&member.user.id!==user.id){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   throw problem('Join the official TMC Discord server and complete its membership screening first.',403);
+   throw problem('Please join the official TMC Discord server and complete its membership screening before connecting your account.',403);
   }
   try{
    await withTransaction(getPool(),async db=>{
     const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
     if(!person)throw problem('Please sign in again.',401);
+    await requireIntegrationEnabled(db,'discord');
     const consumed=await db.query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
-    if(!consumed.rowCount)throw problem('Discord authorization expired. Connect again.');
+    if(!consumed.rowCount)throw problem('Your Discord connection request expired. Please try connecting again.');
     await db.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[user.id,person.id]);
    });
   }catch(error){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   if(error.code==='23505')throw problem('An account is already connected or is being disconnected. Try again after disconnecting.',409);
+   if(error.code==='23505')throw problem('An account is already connected or being disconnected. Try again once it has been disconnected.',409);
    throw error;
   }
   res.json({available:true,linked:true});
@@ -239,7 +248,13 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    await db.query('DELETE FROM discord_oauth_states WHERE session_id IN (SELECT id FROM portal_sessions WHERE person_id=$1)',[req.user.personId]);
    await db.query('UPDATE discord_links SET person_id=NULL,checked_at=NULL WHERE person_id=$1',[req.user.personId]);
   });
-  res.json({available:true,linked:false});
+  res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),linked:false});
+ });
+ app.post('/api/admin/discord/sync-commands',session,requireMember,requireAdmin,async(req,res)=>{
+  const {rows:[actor]}=await getPool().query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()',[req.user.personId,req.user.version,req.user.sid]);
+  if(!actor)throw problem('Administrator access required.',403);
+  try{res.json(await syncDiscordCommands(config,request));}
+  catch(error){console.error('Discord command synchronization failed:',error.status||error.name);throw problem('Unable to synchronize commands. Check the Discord setup and try again.',503);}
  });
  app.get('/api/admin/discord',session,requireMember,requireAdmin,async(req,res)=>{
   const [{rows:[count]},configSettings]=await Promise.all([getPool().query('SELECT count(person_id)::int AS linked,count(*) FILTER(WHERE person_id IS NULL)::int AS disconnecting FROM discord_links'),settings(getPool())]);
@@ -249,7 +264,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    channels=metadata.channels.filter(row=>[0,5].includes(row.type)).map(({id,name})=>({id,name}));
    roles=metadata.roles.map(({id,name,eligible,reason})=>({id,name,eligible,reason}));
   }catch{online=false;}
-  res.json({available:true,online,...count,settings:configSettings,channels,roles});
+  res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),online,...count,settings:configSettings,channels,roles});
  });
  app.patch('/api/admin/discord',express.json({limit:'4kb'}),session,requireMember,requireAdmin,async(req,res)=>{
   const next=validatedConfig(req.body);
@@ -339,8 +354,10 @@ async function syncRoles(db,request,config,preferences){
  }
 }
 async function postOnce(db,request,channel,key,message){
+ if(!await integrationEnabled(db,'discord'))return;
  const claim=await db.query('INSERT INTO discord_deliveries(key) VALUES($1) ON CONFLICT DO NOTHING',[key]);
  if(!claim.rowCount)return;
+ if(!await integrationEnabled(db,'discord')){await db.query('DELETE FROM discord_deliveries WHERE key=$1',[key]);return;}
  try{await request('/channels/'+channel+'/messages',{method:'POST',body:{...content(message),nonce:hash(key).slice(0,24),enforce_nonce:true}});}
  catch(error){
   // A definite rejection can be retried. Ambiguous delivery must not be duplicated after a restart.
@@ -349,18 +366,19 @@ async function postOnce(db,request,channel,key,message){
  }
 }
 async function tick(db,request,config,now=new Date()){
+ const enabled=await integrationEnabled(db,'discord');
  const prefs=await settings(db),day=dayOf(now);
  await db.query('DELETE FROM discord_oauth_states WHERE expires_at<=NOW()');
  await db.query("DELETE FROM discord_deliveries WHERE key LIKE 'unlink:%' AND claimed_at<NOW()-INTERVAL '1 day'");
- if(prefs.verseEnabled&&localTime(now).slice(11,16)>=prefs.verseTime){
+ if(enabled&&prefs.verseEnabled&&localTime(now).slice(11,16)>=prefs.verseTime){
   try{await postOnce(db,request,prefs.verseChannel,'verse:'+day,verse(now));}catch(error){console.error('Discord verse delivery failed:',error.status||error.name);}
  }
- if(prefs.eventsEnabled||prefs.remindersEnabled){
+ if(enabled&&(prefs.eventsEnabled||prefs.remindersEnabled)){
   try{
    // Exclude claimed deliveries before limiting the batch so already-posted events cannot starve new ones.
-   const {rows}=await db.query("SELECT a.title,a.starts_at,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,'Upcoming event: ',$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'Event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day')) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
+   const {rows}=await db.query("SELECT a.title,a.starts_at,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,'Upcoming TMC event: ',$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'TMC event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day')) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
    for(const event of rows){
-    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+'\n'+origin+'/events');
+    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+'\nView event details: '+origin+'/events');
    }
   }catch(error){console.error('Discord event delivery failed:',error.status||error.code||error.name);}
  }
@@ -369,7 +387,7 @@ async function tick(db,request,config,now=new Date()){
 function startDiscord(db,config=configuration()){
  if(!config)return ()=>{};
  const request=discordRequest(config,fetch,{cooldowns});
- if(process.env.DISCORD_SYNC_COMMANDS_ON_START==='true')void syncCommands(config,commands,request).then(result=>console.log('Discord commands:',result.changed?'synchronized':'up to date',result.count)).catch(error=>console.error('Discord command synchronization failed:',error.status||error.name));
+ if(process.env.DISCORD_SYNC_COMMANDS_ON_START==='true')void integrationEnabled(db,'discord').then(enabled=>enabled?syncDiscordCommands(config,request):null).then(result=>{if(result)console.log('Discord commands:',result.changed?'synchronized':'up to date',result.count);}).catch(error=>console.error('Discord command synchronization failed:',error.status||error.name));
  let running=false,stopped=false;
  const run=async()=>{
   if(running||stopped)return;
@@ -382,4 +400,4 @@ function startDiscord(db,config=configuration()){
  void run();
  return ()=>{stopped=true;clearInterval(timer);};
 }
-module.exports={schema,commands,registerDiscord,startDiscord};
+module.exports={schema,commands,registerDiscord,startDiscord,configuration};

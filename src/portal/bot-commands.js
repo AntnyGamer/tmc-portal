@@ -97,7 +97,7 @@ const dayOf=now=>localTime(now).slice(0,10);
 const dayIndex=now=>Math.floor(Date.parse(dayOf(now)+'T00:00:00Z')/86400000);
 function verse(now=new Date()){
  const [reference,words]=verses[dayIndex(now)%verses.length];
- return '"'+words+'"\n- '+reference+' (KJV)';
+ return 'Verse of the day:\n"'+words+'"\n- '+reference+' (KJV)';
 }
 const plain=(value,max=180)=>String(value??'').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@*_~|<>\x60\\\[\]()]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
 const dateTextDefault=value=>easternDate.format(new Date(value))+' ET';
@@ -131,7 +131,7 @@ async function history(now,fetcher){
    return result('This day in history — '+readableDate+'\n'+event.year+': '+excerpt+'\nSource: Wikipedia contributors (CC BY-SA).',link('Read more on Wikipedia',source));
   }catch{
    record.expires=Date.now()+60_000;
-   return result('This day in history — '+readableDate+'\nHistorical facts are temporarily unavailable. Explore today’s historical events on Wikipedia.',link('This day in history',source));
+   return result('This day in history — '+readableDate+'\nCouldn\'t load today\'s fact. Explore the date on Wikipedia instead.',link('This day in history',source));
   }
  })();
  historyCache.set(fetcher,record);
@@ -141,15 +141,15 @@ async function history(now,fetcher){
 async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+'/settings',commandPrefix='/',dateText=dateTextDefault,availableNames=Object.keys(commandDescriptions),fetcher=fetch}){
  switch(name){
  case 'link':return person
-  ?result('Your TMC account is already connected.',link('Portal settings',origin+'/settings'))
-  :result('Connect your TMC account to access your member information.',link('Connect account',linkUrl));
- case 'portal':return result('Open the TMC portal.',link('Open portal',origin));
- case 'recruit':return result('Invite someone to join The Moral Coalition.',link('Apply to join','https://www.themoralcoalition.org/apply'));
- case 'donate':return result('Support The Moral Coalition.',link('Donate','https://www.gofundme.com/f/support-the-moral-coalitions-mission'));
+  ?result('You\'re already connected! Manage your account in Settings.',link('Portal settings',origin+'/settings'))
+  :result('Connect your TMC account to see your assignments, upcoming events and more.',link('Connect account',linkUrl));
+ case 'portal':return result('Here\'s your TMC portal link:',link('Open portal',origin));
+ case 'recruit':return result('Know someone who would like to join TMC? Share our membership application!',link('Apply to join','https://www.themoralcoalition.org/apply'));
+ case 'donate':return result('Support TMC\'s mission through our fundraiser!',link('Donate','https://www.gofundme.com/f/support-the-moral-coalitions-mission'));
  case 'verse':return result(verse(now));
- case 'prayer':return result('Prayer of the day\n'+prayers[dayIndex(now)%prayers.length]);
+ case 'prayer':return result('Prayer of the day:\n'+prayers[dayIndex(now)%prayers.length]);
  case 'history':return history(now,fetcher);
- case 'help':return result('TMC commands\n'+Object.entries(commandDescriptions).filter(([key])=>availableNames.includes(key)).map(([key,description])=>commandPrefix+key+' — '+description).join('\n'));
+ case 'help':return result('TMC commands:\n'+Object.entries(commandDescriptions).filter(([key])=>availableNames.includes(key)).map(([key,description])=>commandPrefix+key+' — '+description).join('\n'));
  case 'stats':{
   const {rows:[row]}=await db.query("SELECT count(*)::int AS members FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member')");
   return result('Active TMC members: '+row.members);
@@ -161,18 +161,18 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  default:return null;
  }
  // Only the adapter may resolve an authenticated, active linked portal identity.
- if(!person)return result('Connect your TMC account first with '+commandPrefix+'link.');
- if(name==='profile')return result(plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label)||'Member'),link('View portal',origin));
+ if(!person)return result('To use this command, connect your TMC account with '+commandPrefix+'link.');
+ if(name==='profile')return result('Your TMC profile:\n'+plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label).replace(/^./,letter=>letter.toUpperCase())||'Member'),link('View portal',origin));
  if(name==='tasks'){
   const {rows}=await db.query("SELECT title,due_at,due_date::text AS due_date FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
-  return result(rows.length?'Your current assignments\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'No current assignments.',link('View assignments',origin+'/assignments'));
+  return result(rows.length?'Your current assignments:\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'You\'re all caught up with your assignments!',link('View assignments',origin+'/assignments'));
  }
  if(name==='events'){
   const {rows}=await db.query("SELECT title,starts_at FROM hub_activities WHERE kind='event' AND review_status='approved' AND archived_at IS NULL AND starts_at>NOW() AND audience IN ('all',$1) ORDER BY starts_at,id LIMIT 8",[person.portal_type]);
-  return result(rows.length?'Upcoming events\n'+rows.map(row=>'• '+plain(row.title)+' — '+dateText(row.starts_at)).join('\n'):'No upcoming events.',link('View events',origin+'/events'));
+  return result(rows.length?'Upcoming events:\n'+rows.map(row=>'• '+plain(row.title)+' — '+dateText(row.starts_at)).join('\n'):'No upcoming events right now. Check back soon!',link('View events',origin+'/events'));
  }
  const {rows}=await db.query("SELECT title,deadline FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND audience IN ('all',$1) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type]);
- return result(rows.length?'Volunteer opportunities\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No current volunteer opportunities.',link('View opportunities',origin+'/opportunities'));
+ return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
 module.exports={commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};
