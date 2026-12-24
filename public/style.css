@@ -1492,7 +1492,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 .person-actions{flex-wrap:wrap;justify-content:flex-end}
 .assignment-collapse{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.assignment-collapse[aria-expanded="true"] .ui-arrow{transform:rotate(90deg)}
+.assignment-collapse .ui-arrow{transform:rotate(90deg)}
+.assignment-collapse[aria-expanded="true"] .ui-arrow{transform:rotate(-90deg)}
 @media(pointer:coarse){.assignment-collapse{min-height:44px}}
 @media(max-width:520px){
  .person-head{flex-wrap:wrap}
