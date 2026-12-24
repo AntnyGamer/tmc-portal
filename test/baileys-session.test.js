@@ -1,0 +1,126 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {EventEmitter}=require('node:events');
+const {createBaileysManager}=require('../src/portal/baileys-session');
+const actor={sid:'admin-session',personId:'1',version:1};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+async function until(fn){
+ for(let i=0;i<100;i++){const result=await fn();if(result)return result;await new Promise(resolve=>setTimeout(resolve,5));}
+ assert.fail('Timed out waiting for connection state');
+}
+function fixture(t,{refuse=false,timeout=120000}={}){
+ const config={enabled:false,account:null,approved:[]},auth=new Map(),sockets=[];
+ let keysCreated=0,requested=[];
+ const db={async query(sql,args=[]){
+  if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
+  if(sql.includes('pg_advisory_unlock'))return {rows:[{}]};
+  if(sql.includes('FROM people p JOIN portal_sessions'))return {rows:args[0]==='1'?[{}]:[]};
+  if(sql.startsWith('SELECT enabled,account,approved'))return {rows:[{...config}]};
+  if(sql.startsWith('SELECT encrypted'))return {rows:auth.has(args[0])?[{encrypted:auth.get(args[0])}]:[]};
+  if(sql==='DELETE FROM baileys_auth'){auth.clear();return {rows:[]};}
+  if(sql.startsWith('WITH removed AS (DELETE FROM baileys_auth WHERE')){for(const id of args[0])auth.delete(id);for(let i=0;i<args[1].length;i++)auth.set(args[1][i],args[2][i]);return {rows:[]};}
+  if(sql.startsWith('UPDATE baileys_settings SET enabled=')){config.enabled=sql.includes('TRUE');return {rows:[]};}
+  if(sql.startsWith('UPDATE baileys_settings SET account=')){config.account=args[0];config.approved=[];return {rows:[]};}
+  throw Error('Unexpected query: '+sql);
+ },release(){}};
+ const pool={query:db.query,connect:async()=>db};
+ const lib={BufferJSON:{replacer:(_k,v)=>v,reviver:(_k,v)=>v},initAuthCreds:()=>({registered:false,nonce:++keysCreated}),default(options){
+  const ev=new EventEmitter(),socket={ev,options,ended:false,connect(){},end(){this.ended=true;},async groupFetchAllParticipating(){return {};},
+   async requestPairingCode(phone){requested.push(phone);Object.assign(options.auth.creds,{me:{id:phone+'@s.whatsapp.net'},pairingCode:'ABC12345'});ev.emit('creds.update',options.auth.creds);if(refuse)throw {output:{statusCode:429}};return 'ABC12345';}};
+  sockets.push(socket);return socket;
+ }};
+ const manager=createBaileysManager({getPool:()=>pool,initDb:async()=>{},signingKey:'test-secret',loadBaileys:async()=>lib,pairingTimeoutMs:timeout});
+ t.after(()=>manager.stop());
+ const status=()=>manager.getStatus({actor});
+ const ready=socket=>socket.ev.emit('connection.update',{qr:'internal-registration-ready'});
+ return {manager,status,ready,sockets,requested,config,auth};
+}
+
+test('requests one phone code after registration readiness, only the initiating session receives it',async t=>{
+ const f=fixture(t);
+ await assert.rejects(f.manager.enable(actor,'bad number'),/valid WhatsApp number/);
+ await assert.rejects(f.manager.enable({...actor,personId:'2'},'+15551234567'),/Administrator/);
+ await f.manager.enable(actor,'+1 (555) 123-4567');assert.equal(f.requested.length,0);
+ const s=f.sockets[0];f.ready(s);f.ready(s);
+ const result=await until(async()=>{const r=await f.status();return r.pairingCode&&r;});
+ assert.deepEqual(f.requested,['15551234567']);assert.equal(result.pairingCode,'ABC12345');
+ assert.equal(result.status,'pairing');assert.equal('qr' in result,false);
+ assert.equal((await f.manager.getStatus({actor:{...actor,sid:'other'}})).pairingCode,null);
+ assert.equal(f.auth.size,0,'unverified credentials must not be persisted');
+ await f.manager.disable(actor);
+ assert.equal((await f.status()).pairingCode,null);assert.equal(s.ended,true);
+});
+
+test('signed credentials survive restart-required even when registered was false',async t=>{
+ const f=fixture(t);await f.manager.enable(actor,'+15551234567');const s=f.sockets[0];f.ready(s);
+ await until(async()=>(await f.status()).pairingCode);
+ s.ev.emit('creds.update',{registered:false,me:{id:'15551234567:2@s.whatsapp.net'},account:{signature:'verified-by-library'},signalIdentities:[{identifier:'synthetic'}]});
+ s.ev.emit('connection.update',{isNewLogin:true});
+ s.ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:515}}}});
+ const next=await until(()=>f.sockets[1]);assert.equal(next.options.auth.creds.registered,true);
+ assert.equal(next.options.auth.creds.pairingCode,undefined);
+ assert.equal((await f.status()).pairingCode,null);
+ next.user={id:'15551234567:2@s.whatsapp.net',name:'Bot'};
+ next.ev.emit('connection.update',{connection:'open'});
+ await until(async()=>(await f.status()).connected);
+ assert.equal(f.config.account,'15551234567@s.whatsapp.net');
+ await f.manager.disable(actor);await f.manager.enable(actor);
+ assert.equal(f.sockets.length,3);assert.equal(f.requested.length,1);
+ assert.equal(f.sockets[2].options.auth.creds.registered,true);
+});
+
+test('early registered flag without signed identity is not treated as paired',async t=>{
+ const f=fixture(t);await f.manager.enable(actor,'+15551234567');const s=f.sockets[0];f.ready(s);
+ await until(async()=>(await f.status()).pairingCode);
+ s.ev.emit('creds.update',{registered:true});
+ s.ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:515}}}});
+ await until(async()=>(await f.status()).status==='needs_pairing');
+ assert.equal(f.sockets.length,1);assert.equal(f.auth.size,0);assert.equal(f.config.enabled,false);
+});
+
+test('code request refusal returns a sanitized reason and no code',async t=>{
+ const f=fixture(t,{refuse:true});await f.manager.enable(actor,'+15551234567');f.ready(f.sockets[0]);
+ await until(async()=>(await f.status()).status==='needs_pairing');
+ assert.match((await f.status()).lastError,/429/);assert.equal((await f.status()).pairingCode,null);assert.equal(f.config.enabled,false);
+});
+
+test('an abandoned code expires without a replacement or persisted secret',async t=>{
+ const f=fixture(t,{timeout:75});await f.manager.enable(actor,'+15551234567');f.ready(f.sockets[0]);
+ await until(async()=>(await f.status()).pairingCode);
+ await until(async()=>(await f.status()).status==='needs_pairing');
+ assert.equal((await f.status()).pairingCode,null);assert.match((await f.status()).lastError,/expired/);assert.equal(f.sockets.length,1);assert.equal(f.auth.size,0);
+});
+
+test('all bot transports share the current member-session lock',async()=>{
+ const {lockBotMemberSession}=require('../src/portal/bot-commands');
+ const db={query:async(sql,args)=>{
+  assert.match(sql,/p\.credential_version=\$2/);
+  assert.match(sql,/s\.expires_at>NOW\(\) FOR UPDATE OF p,s$/);
+  assert.deepEqual(args,[actor.personId,actor.version,actor.sid]);
+  return {rows:[{id:actor.personId}]};
+ }};
+ assert.deepEqual(await lockBotMemberSession(db,actor),{id:actor.personId});
+ await assert.rejects(lockBotMemberSession({query:async()=>({rows:[]})},actor),/Please sign in again/);
+});
+
+test('group replies avoid a redundant database check but still require final group approval',async()=>{
+ const {createBaileysCommandHandler}=require('../src/portal/baileys-commands');
+ for(const revoke of [false,true]){
+  let checks=0,sends=0;
+  const manager={isCurrent:()=>true,accountId:()=> '15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,
+   isApprovedGroup:async()=>++checks<3||!revoke};
+  const db={query:async sql=>{
+   if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
+   if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
+   if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
+   throw Error('Unexpected command query: '+sql);
+  }};
+  const sock={async sendMessage(chat,{text}){assert.equal(chat,'123456@g.us');assert.match(text,/portal link/);sends++;}};
+  await createBaileysCommandHandler({getPool:()=>db,signingKey:'synthetic',manager})(sock,{type:'notify',messages:[{
+   key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'message123'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!portal'}
+  }]});
+  assert.equal(checks,3);
+  assert.equal(sends,revoke?0:1);
+ }
+});

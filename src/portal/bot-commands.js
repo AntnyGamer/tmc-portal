@@ -28,6 +28,13 @@ async function enabledCommands(db,platform){
 function commandOptions(platform,enabled){
  return platformCommands(platform).map(name=>({name,description:commandDescriptions[name],enabled:requiredCommands.has(name)||enabled.includes(name),required:requiredCommands.has(name)}));
 }
+// Connection mutations across all bot transports must revalidate and lock
+// the current member and portal session before changing the account link.
+async function lockBotMemberSession(db,user){
+ const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[user.personId,user.version,user.sid]);
+ if(!person)throw problem('Please sign in again.',401);
+ return person;
+}
 function registerCommandSettings(app,{platform,getPool,session,requireMember,requireAdmin}){
  const path='/api/admin/'+platform+'/commands';
  app.get(path,session,requireMember,requireAdmin,async(req,res)=>{
@@ -179,4 +186,4 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
-module.exports={commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};
+module.exports={lockBotMemberSession,commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

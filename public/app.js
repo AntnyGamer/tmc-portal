@@ -2843,12 +2843,12 @@ async function whatsappSettings(action='GET',provider='whatsapp'){
 }
 
 let baileysAdminView=null,baileysAdminPending=null,baileysPoll=null;
-const baileysButtons=['baileysAdminRefresh','baileysAdminConnect','baileysAdminDisable','baileysAdminForget'];
+const baileysButtons=['baileysAdminRefresh','baileysAdminConnect','baileysAdminDisable','baileysAdminForget','baileysAdminPair','baileysAdminCopy'];
 function closeBaileysAdmin(){
  clearTimeout(baileysPoll);baileysPoll=null;baileysAdminView=null;
  for(const id of ['baileysAdminStatus','baileysAdminAccount','baileysAdminError','baileysGroupsMessage'])$(id).textContent='';
- for(const id of ['baileysAdminActions','baileysAdminPairing','baileysGroups'])$(id).hidden=true;
- $('baileysAdminQr').removeAttribute('src');
+ for(const id of ['baileysAdminActions','baileysAdminPairing','baileysAdminPairForm','baileysGroups'])$(id).hidden=true;
+ $('baileysAdminCode').textContent='';$('baileysAdminPhone').value='';
  $('baileysGroupList').replaceChildren();
  for(const id of baileysButtons)$(id).disabled=false;
  $('baileysGroupsSave').disabled=true;
@@ -2862,27 +2862,28 @@ function baileysGroupsDirty(view){
 function syncBaileysControls(view){
  const busy=Boolean(view?.busy);
  for(const id of baileysButtons)$(id).disabled=busy;
+ $('baileysAdminPhone').disabled=busy;
  for(const input of baileysGroupChecks())input.disabled=busy;
  $('baileysGroupsSave').disabled=busy||!view?.result?.connected||!baileysGroupsDirty(view);
 }
 function renderBaileysStatus(view,result){
  view.result=result;
- if(result.status==='pairing')view.pollPairing=true;
- else if(!['connecting','reconnecting'].includes(result.status))view.pollPairing=false;
  const available=result.available===true,enabled=result.enabled===true,connected=result.connected===true,hasSession=Boolean(result.hasSession??result.paired??result.account);
- const status={disabled:'Disabled. No messages are sent.',connecting:'Connecting.',pairing:'Scan the QR code to pair.',connected:'Connected.',reconnecting:'Reconnecting.',needs_pairing:'Pairing is required.',unavailable:'Linked-device integration is unavailable.'};
+ const status={disabled:'Disabled. No messages are sent.',connecting:'Connecting.',pairing:'Waiting for the pairing code to be entered in WhatsApp.',connected:'Connected.',reconnecting:'Reconnecting.',needs_pairing:'Pairing is required.',unavailable:'Linked-device integration is unavailable.'};
  $('baileysAdminStatus').textContent=!available?'Linked-device support is unavailable.':status[result.status]||'Connection status unknown.';
  const account=String(result.account||''),phone=/^([1-9]\d{7,14})@s\.whatsapp\.net$/.exec(account),label=phone?'+'+phone[1]:account.includes('@')?'':account;
  $('baileysAdminAccount').textContent=label||result.accountName?'Account: '+[result.accountName,label].filter(Boolean).join(' · '):'';
  $('baileysAdminError').textContent=result.lastError?String(result.lastError):'';
  $('baileysAdminActions').hidden=!available;
- $('baileysAdminConnect').hidden=!available||enabled&&!['needs_pairing','disabled'].includes(result.status);
- $('baileysAdminConnect').textContent=hasSession&&result.status!=='needs_pairing'?'Resume':'Connect';
+ const waiting=enabled&&['connecting','pairing','reconnecting'].includes(result.status);
+ $('baileysAdminPairForm').hidden=!available||connected||waiting||hasSession;
+ $('baileysAdminConnect').hidden=!available||!hasSession||connected||waiting||result.status==='needs_pairing';
+ if(connected)$('baileysAdminPhone').value='';
  $('baileysAdminDisable').hidden=!available||!enabled;
  $('baileysAdminForget').hidden=!available||!hasSession&&!enabled&&result.status!=='needs_pairing';
- const qr=available&&enabled&&typeof result.qr==='string'&&result.qr.length<=200000&&/^data:image\/gif;base64,[A-Za-z0-9+/]+={0,2}$/.test(result.qr)&&result.status==='pairing'?result.qr:null;
- $('baileysAdminPairing').hidden=!qr;
- if(qr)$('baileysAdminQr').src=qr;else $('baileysAdminQr').removeAttribute('src');
+ const code=available&&enabled&&result.status==='pairing'&&typeof result.pairingCode==='string'&&/^[A-Z0-9]{8}$/.test(result.pairingCode)&&Number(result.pairingExpiresAt)>Date.now()?result.pairingCode:null;
+ $('baileysAdminPairing').hidden=!code;
+ $('baileysAdminCode').textContent=code?code.slice(0,4)+'-'+code.slice(4):'';
  const groups=Array.isArray(result.groups)?result.groups.filter(group=>typeof group.id==='string'):[];
  const list=$('baileysGroupList');list.replaceChildren();
  view.approved=groups.filter(group=>group.approved).map(group=>group.id);
@@ -2904,11 +2905,11 @@ function openBaileysAdmin(){
  if(!authenticated()||!state.admin||$('whatsappAdminPanel').hidden)return;
  if(!baileysAdminView){baileysAdminView={version:sessionVersion,approved:[]};void requestBaileysAdmin();}
 }
-async function requestBaileysAdmin(action='GET',groups){
+async function requestBaileysAdmin(action='GET',value){
  const view=baileysAdminView;
  if(!view||!currentBaileysView(view)||view.busy)return;
  clearTimeout(baileysPoll);baileysPoll=null;
- view.busy=true;if(action==='connect')view.pollPairing=true;syncBaileysControls(view);
+ view.busy=true;syncBaileysControls(view);
  const status=$('baileysAdminStatus'),message=$('baileysGroupsMessage');
  if(action==='groups')message.textContent='Saving groups.';
  else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading.':action==='connect'?'Connecting.':action==='disable'?'Disabling.':'Forgetting link.';
@@ -2917,7 +2918,7 @@ async function requestBaileysAdmin(action='GET',groups){
   if(!currentBaileysView(view))return;
   const base='/api/admin/baileys';
   const endpoint=action==='refresh'?base+'?refresh=1':action==='connect'||action==='disable'||action==='groups'?base+'/'+action:base;
-  const options=action==='connect'||action==='disable'?{method:'POST'}:action==='forget'?{method:'DELETE'}:action==='groups'?{method:'PATCH',body:JSON.stringify({groups})}:undefined;
+  const options=action==='connect'?{method:'POST',body:JSON.stringify(value?{phoneNumber:value}:{})}:action==='disable'?{method:'POST'}:action==='forget'?{method:'DELETE'}:action==='groups'?{method:'PATCH',body:JSON.stringify({groups:value})}:undefined;
   const request={version:view.version,promise:api(endpoint,options)};baileysAdminPending=request;
   let result;
   try{result=await request.promise;}finally{if(baileysAdminPending===request)baileysAdminPending=null;}
@@ -2930,12 +2931,12 @@ async function requestBaileysAdmin(action='GET',groups){
   if(currentBaileysView(view)){
    if(action==='groups')message.textContent=error.message;
    else status.textContent=error.status===404?'Linked-device support is unavailable.':error.message;
-   if(action!=='groups'){$('baileysAdminPairing').hidden=true;$('baileysAdminQr').removeAttribute('src');}
+   if(action!=='groups'){$('baileysAdminPairing').hidden=true;$('baileysAdminCode').textContent='';}
   }
  }finally{
   if(currentBaileysView(view)){
    view.busy=false;syncBaileysControls(view);
-   if(view.pollPairing&&view.result?.enabled&&['connecting','pairing','reconnecting'].includes(view.result.status))
+   if(view.result?.enabled&&['connecting','pairing','reconnecting'].includes(view.result.status))
     baileysPoll=setTimeout(()=>void requestBaileysAdmin('poll'),2500);
   }
  }
@@ -2945,6 +2946,16 @@ $('baileysAdminRefresh').addEventListener('click',()=>{
  if(view&&(!baileysGroupsDirty(view)||confirm('Discard unsaved group changes and refresh?')))void requestBaileysAdmin('refresh');
 });
 $('baileysAdminConnect').addEventListener('click',()=>void requestBaileysAdmin('connect'));
+$('baileysAdminPairForm').addEventListener('submit',event=>{
+ event.preventDefault();
+ if(!$('baileysAdminPair').disabled)void requestBaileysAdmin('connect',$('baileysAdminPhone').value.trim());
+});
+$('baileysAdminCopy').addEventListener('click',async()=>{
+ const view=baileysAdminView,code=$('baileysAdminCode').textContent.replace('-','');
+ if(!view||!currentBaileysView(view)||!code||$('baileysAdminPairing').hidden)return;
+ try{await navigator.clipboard.writeText(code);}
+ catch{if(currentBaileysView(view))$('baileysAdminError').textContent='Copy the displayed code manually.';}
+});
 $('baileysAdminDisable').addEventListener('click',()=>void requestBaileysAdmin('disable'));
 $('baileysAdminForget').addEventListener('click',()=>{
  if(confirm('Forget this linked device, approved groups and member links? You and members will need to reconnect. Remove the device on the phone if it still appears.'))void requestBaileysAdmin('forget');

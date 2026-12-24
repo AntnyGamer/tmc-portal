@@ -136,10 +136,11 @@ function createServerMetrics(pool){
    const info=await statfs(os.tmpdir());
    disk={totalBytes:info.blocks*info.bsize,availableBytes:info.bavail*info.bsize};
   }catch{}
-  const now=Date.now(),cutoff=now-WEEK*MINUTE,recent=[],memory=[];
+  const now=Date.now(),cutoff=now-WEEK*MINUTE,recent=[];
+  let memoryCount=0,memoryTotal=0,memoryMin=Infinity,memoryMax=-Infinity;
   for(const item of samples)if(item.at>cutoff){
    if(item.value!==null)recent.push(item.value);
-   if(item.memory!==null)memory.push(item.memory);
+   if(item.memory!==null){memoryCount++;memoryTotal+=item.memory;memoryMin=Math.min(memoryMin,item.memory);memoryMax=Math.max(memoryMax,item.memory);}
   }
   return {
    cores:os.availableParallelism(),memoryTotalBytes:total,memoryAvailableBytes:available,
@@ -149,9 +150,9 @@ function createServerMetrics(pool){
    hostUptimeSeconds:Math.floor(os.uptime()),
    cpuPercent:lastSample,cpuP95:percentile(recent,0.95),
    cpuSampleCount:recent.length,observedMinutes:Math.min(WEEK,Math.floor((now-started)/MINUTE)),
-   memorySampleCount:memory.length,memoryMin:memory.length?Math.min(...memory):null,
-   memoryAverage:memory.length?memory.reduce((sum,value)=>sum+value,0)/memory.length:null,
-   memoryMax:memory.length?Math.max(...memory):null,
+   memorySampleCount:memoryCount,memoryMin:memoryCount?memoryMin:null,
+   memoryAverage:memoryCount?memoryTotal/memoryCount:null,
+   memoryMax:memoryCount?memoryMax:null,
    eventLoopP95Ms:delay&&delay.count?Math.round(delay.percentile(95)/1e5)/10:null,
    uptimeSeconds:Math.floor(process.uptime())
   };
