@@ -93,28 +93,28 @@ async function trivia(db,id,round,now){
  const {rows:[row]}=await db.query('SELECT question,round_id,correct FROM discord_trivia WHERE discord_id=$1 AND day=$2',[id,day]);
  if(row.correct!==null)return content('You already answered today’s question. Try again tomorrow.');
  const [question,answers]=questions[row.question];
- return content(question,[{type:1,components:answers.map((answer,index)=>({type:2,style:2,label:answer,custom_id:'quiz:'+row.round_id+':'+index}))}]);
+ return content('Daily trivia:\n'+question,[{type:1,components:answers.map((answer,index)=>({type:2,style:2,label:answer,custom_id:'quiz:'+row.round_id+':'+index}))}]);
 }
 async function answerTrivia(db,id,customId,now){
  const match=/^quiz:([1-9]\d{16,19}):([0-2])$/.exec(customId||'');
- if(!match)return content('That question is no longer available.');
+ if(!match)return content('That trivia question is no longer available. Try /trivia for today\'s question.');
  const {rows:[row]}=await db.query('SELECT question FROM discord_trivia WHERE discord_id=$1 AND day=$2 AND round_id=$3 AND correct IS NULL',[id,dayOf(now),match[1]]);
- if(!row)return content('This question has expired or already been answered.');
+ if(!row)return content('This question has expired or you\'ve already answered it. Try /trivia.');
  const [,answers,correct]=questions[row.question],right=Number(match[2])===correct;
  const result=await db.query('UPDATE discord_trivia SET correct=$4 WHERE discord_id=$1 AND day=$2 AND round_id=$3 AND correct IS NULL',[id,dayOf(now),match[1],right]);
- return content(!result.rowCount?'Already answered.':right?'Correct! +1 point.':'Not quite. The answer is '+answers[correct]+'.');
+ return content(!result.rowCount?'You\'ve already answered this question.':right?'Correct! You earned 1 point.':'Good try! The correct answer is '+answers[correct]+'.');
 }
 const personalCommands=new Set(['profile','events','tasks','volunteer']);
 async function command(db,i,now=new Date(),fetcher=fetch){
  const id=i.member.user.id,name=i.type===3?'trivia':i.data?.name;
  const availableNames=await enabledCommands(db,'discord');
- if(!Object.hasOwn(commandDescriptions,name))return content('Unknown command. Try /help.');
- if(!availableNames.includes(name))return content('This command is disabled. Try /help.');
+ if(!Object.hasOwn(commandDescriptions,name))return content('I don\'t recognize that command. Use /help to see what\'s available.');
+ if(!availableNames.includes(name))return content('That command isn\'t available right now. Use /help to see what\'s available.');
  if(i.type===3)return answerTrivia(db,id,i.data?.custom_id,now);
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
   const {rows}=await db.query('SELECT discord_id,count(*)::int AS score FROM discord_trivia WHERE correct GROUP BY discord_id ORDER BY score DESC,discord_id LIMIT 10');
-  return content(rows.length?'**Trivia leaderboard**\n'+rows.map((row,index)=>(index+1)+'. <@'+row.discord_id+'> — '+row.score).join('\n'):'No scores yet. Try /trivia!');
+  return content(rows.length?'**Trivia leaderboard:**\n'+rows.map((row,index)=>(index+1)+'. <@'+row.discord_id+'> — '+row.score).join('\n'):'No trivia scores yet. Be the first! Try /trivia.');
  }
  if(name==='unlink'){
   let removed=false;
@@ -126,11 +126,11 @@ async function command(db,i,now=new Date(),fetcher=fetch){
     removed=!!result.rowCount;
    }
   });
-  return content(removed?'Discord disconnected. Membership roles will be removed shortly.':'Your account is not connected or was already disconnected.');
+  return content(removed?'Your Discord account is disconnected. Your TMC-assigned roles will be removed shortly.':'Your Discord account isn\'t currently connected.');
  }
  const person=personalCommands.has(name)||name==='link'?await linkedPerson(db,id):null;
  const result=await sharedCommand(db,{name,now,person,linkUrl:redirect+'?discord=connect',commandPrefix:'/',dateText:dateTag,availableNames,fetcher});
- return result?content(result.message,result.links.flatMap(link=>button(link.label,link.url))):content('Unknown command. Try /help.');
+ return result?content(result.message,result.links.flatMap(link=>button(link.label,link.url))):content('I don\'t recognize that command. Use /help to see what\'s available.');
 }
 function limitWork(work,ms,fallback){
  let timer;
@@ -170,9 +170,9 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   if(!entry){
    const work=(async()=>{
     try{await initDb();return await command(getPool(),i,new Date(receivedAt),fetcher);}
-    catch(error){console.error('Discord command failed:',error.code||error.name);return content('Discord is temporarily unavailable. Try again shortly.');}
+    catch(error){console.error('Discord command failed:',error.code||error.name);return content('I couldn\'t complete that command right now. Please try again shortly.');}
    })();
-   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('This command took too long. Try again shortly.'))};
+   entry={expires:receivedAt+300000,work:limitWork(work,20000,content('That command is taking longer than expected. Please check the portal or try again shortly.'))};
    recent.set(interactionKey,entry);
    if(recent.size>500)recent.delete(recent.keys().next().value);
   }
@@ -196,10 +196,10 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
  });
  app.post('/api/account/discord/finish',express.json({limit:'4kb'}),session,requireMember,async(req,res)=>{
   const {state,code}=req.body||{};
-  if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||typeof code!=='string'||!code||code.length>512)throw problem('Invalid Discord authorization.');
+  if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||typeof code!=='string'||!code||code.length>512)throw problem('That Discord connection request is invalid. Please start again.');
   const digest=hash(state);
   const pending=await getPool().query('SELECT 1 FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
-  if(!pending.rows.length)throw problem('Discord authorization expired. Connect again.');
+  if(!pending.rows.length)throw problem('Your Discord connection request expired. Please try connecting again.');
   let user,member;
   try{
    const tokenResponse=await fetcher(apiOrigin+'/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:config.application,client_secret:config.secret,grant_type:'authorization_code',code,redirect_uri:redirect}),redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -212,23 +212,23 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }catch(error){
    console.error('Discord authorization failed:',error.status||error.name,error.discordCode||'');
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   throw problem('Discord authorization failed. Connect again.',503);
+   throw problem('I couldn\'t verify your Discord account right now. Please try connecting again.',503);
   }
   if(!member||!Array.isArray(member.roles)||member.pending||user.bot||member.user?.bot||member.user&&member.user.id!==user.id){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   throw problem('Join the official TMC Discord server and complete its membership screening first.',403);
+   throw problem('Please join the official TMC Discord server and complete its membership screening before connecting your account.',403);
   }
   try{
    await withTransaction(getPool(),async db=>{
     const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
     if(!person)throw problem('Please sign in again.',401);
     const consumed=await db.query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
-    if(!consumed.rowCount)throw problem('Discord authorization expired. Connect again.');
+    if(!consumed.rowCount)throw problem('Your Discord connection request expired. Please try connecting again.');
     await db.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[user.id,person.id]);
    });
   }catch(error){
    await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
-   if(error.code==='23505')throw problem('An account is already connected or is being disconnected. Try again after disconnecting.',409);
+   if(error.code==='23505')throw problem('An account is already connected or disconnecting. Please try again once it has been disconnected.',409);
    throw error;
   }
   res.json({available:true,linked:true});
@@ -358,9 +358,9 @@ async function tick(db,request,config,now=new Date()){
  if(prefs.eventsEnabled||prefs.remindersEnabled){
   try{
    // Exclude claimed deliveries before limiting the batch so already-posted events cannot starve new ones.
-   const {rows}=await db.query("SELECT a.title,a.starts_at,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,'Upcoming event: ',$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'Event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day')) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
+   const {rows}=await db.query("SELECT a.title,a.starts_at,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,'Upcoming TMC event: ',$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'TMC event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day')) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
    for(const event of rows){
-    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+'\n'+origin+'/events');
+    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+'\nView event details: '+origin+'/events');
    }
   }catch(error){console.error('Discord event delivery failed:',error.status||error.code||error.name);}
  }

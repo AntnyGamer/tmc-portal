@@ -129,7 +129,7 @@ async function linkedPerson(db,config,senderKey){
 }
 async function linkChallenge(db,config,message){
  const {rows}=await db.query('UPDATE whatsapp_link_challenges c SET sender_key=$1,sender_hint=$4 FROM people p,portal_sessions s WHERE c.digest=$2 AND c.phone_number_id=$3 AND c.sender_key IS NULL AND c.expires_at>NOW() AND p.id=c.person_id AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=c.credential_version AND s.id=c.session_id AND s.person_id=p.id AND s.expires_at>NOW() RETURNING c.person_id',[message.senderKey,digest(message.arg),config.phoneId,message.senderHint]);
- return rows.length?'Return to Settings in the TMC portal and confirm the connection.':'That linking code is invalid or expired. Open TMC portal Settings to start again.';
+ return rows.length?'Code received! Return to Settings in the TMC portal to confirm your connection.':'That linking code is invalid or has expired. Open Settings in the TMC portal to request a new code.';
 }
 async function unlinkSender(db,config,senderKey){
  return withTransaction(db,async tx=>{
@@ -146,14 +146,14 @@ async function unlinkSender(db,config,senderKey){
 }
 async function command(db,config,message,now,fetcher,person,availableNames){
  const name=message.name;
- if(name==='unlink'||name==='stop')return await unlinkSender(db,config,message.senderKey)?'WhatsApp disconnected.':'Your WhatsApp account is not connected.';
+ if(name==='unlink'||name==='stop')return await unlinkSender(db,config,message.senderKey)?'Your WhatsApp account is disconnected.':'Your WhatsApp account isn\'t currently connected.';
  if(name==='link'&&message.arg)return linkChallenge(db,config,message);
- if(!supportedNames.includes(name))return 'Unknown command. Send !help for available commands.';
- if(!availableNames.includes(name))return 'This command is disabled. Send !help for available commands.';
+ if(!supportedNames.includes(name))return 'I don\'t recognize that command. Send !help to see what\'s available.';
+ if(!availableNames.includes(name))return 'That command isn\'t available right now. Send !help to see what\'s available.';
  const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',availableNames,fetcher});
  if(!result)return null;
  const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
- if(name==='help')lines.push('For support: themoralcoalition@gmail.com. Send !unlink or !stop to disconnect.');
+ if(name==='help')lines.push('Need help? Email themoralcoalition@gmail.com. To disconnect, send !unlink or !stop.');
  return lines.join('\n\n').slice(0,4000);
 }
 async function reserveReply(db,config,message,now,person){
@@ -256,7 +256,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
    await activeSession(db,req.user,'UPDATE');
    await db.query('DELETE FROM whatsapp_links WHERE person_id=$1 AND (phone_number_id<>$2 OR credential_version<>$3)',[req.user.personId,config.phoneId,req.user.version]);
    const {rows}=await db.query('SELECT 1 FROM whatsapp_links WHERE person_id=$1',[req.user.personId]);
-   if(rows.length)throw problem('WhatsApp is already connected. Disconnect it first.',409);
+   if(rows.length)throw problem('Your WhatsApp account is already connected. Disconnect it before connecting another.',409);
    await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1 OR expires_at<=NOW()',[req.user.personId]);
    const {rows:[row]}=await db.query("INSERT INTO whatsapp_link_challenges(digest,person_id,session_id,credential_version,phone_number_id,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '10 minutes') RETURNING expires_at",[digest(challenge),req.user.personId,req.user.sid,req.user.version,config.phoneId]);
    return row.expires_at;
@@ -268,12 +268,12 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
    await withTransaction(getPool(),async db=>{
     await activeSession(db,req.user,'UPDATE');
     const {rows:[challenge]}=await db.query('DELETE FROM whatsapp_link_challenges WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND phone_number_id=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key',[req.user.personId,req.user.sid,req.user.version,config.phoneId]);
-    if(!challenge)throw problem('Send the linking code from WhatsApp first, or start again.',400);
+    if(!challenge)throw problem('Please send the linking code from WhatsApp before confirming, or request a new code.',400);
     // Recover only obsolete links; never take a sender from another active, credential-valid account.
     await db.query('DELETE FROM whatsapp_links l USING people p WHERE l.person_id=p.id AND l.phone_number_id=$1 AND l.sender_key=$2 AND (NOT p.is_active OR p.password_hash IS NULL OR p.credential_version<>l.credential_version)',[config.phoneId,challenge.sender_key]);
     await db.query('INSERT INTO whatsapp_links(person_id,phone_number_id,sender_key,credential_version) VALUES($1,$2,$3,$4)',[req.user.personId,config.phoneId,challenge.sender_key,req.user.version]);
    });
-  }catch(error){if(error.code==='23505')throw problem('This WhatsApp account or portal account is already connected.',409);throw error;}
+  }catch(error){if(error.code==='23505')throw problem('This WhatsApp or TMC account is already connected to another account. Disconnect it first.',409);throw error;}
   res.json({available:true,linked:true,linking:null});
  });
  app.delete('/api/account/whatsapp',session,requireMember,async(req,res)=>{
