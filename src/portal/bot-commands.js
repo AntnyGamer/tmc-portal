@@ -162,7 +162,7 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  }
  // Only the adapter may resolve an authenticated, active linked portal identity.
  if(!person)return result('To use this command, connect your TMC account with '+commandPrefix+'link.');
- if(name==='profile')return result('Your TMC profile:\n'+plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label)||'Member'),link('View portal',origin));
+ if(name==='profile')return result('Your TMC profile:\n'+plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label).replace(/^./,letter=>letter.toUpperCase())||'Member'),link('View portal',origin));
  if(name==='tasks'){
   const {rows}=await db.query("SELECT title,due_at,due_date::text AS due_date FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
   return result(rows.length?'Your current assignments:\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'You\'re all caught up with your assignments!',link('View assignments',origin+'/assignments'));

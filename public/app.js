@@ -238,7 +238,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null,discordAdminSavePending=null;
-let whatsappAvailable=false,whatsappRequest=null,whatsappLink=null,whatsappAdminRevision=0;
+let whatsappAvailable=false,whatsappRequest=null,whatsappLink=null,whatsappAdminRevision=0,whatsappAdminRequest=null;
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
@@ -2701,7 +2701,7 @@ function clearWhatsappLink(){
  $('whatsappOpenChat').removeAttribute('href');
 }
 function clearWhatsappSettings(){
- whatsappAvailable=false;whatsappRequest=null;
+ whatsappAvailable=false;whatsappRequest=null;whatsappAdminRequest=null;
  $('whatsappProvider').hidden=true;$('whatsappMessage').textContent='';
  for(const id of whatsappControlIds){$(id).hidden=true;$(id).disabled=false;}
  clearWhatsappLink();closeWhatsappAdmin();
@@ -2771,8 +2771,9 @@ async function openWhatsappAdmin(){
  const current=()=>version===sessionVersion&&revision===whatsappAdminRevision&&state.admin&&authenticated()&&!$('whatsappAdminPanel').hidden;
  button.disabled=true;
  status.textContent=details.hidden?'Loading…':'Refreshing…';
+ const request=whatsappAdminRequest?.version===version?whatsappAdminRequest:(whatsappAdminRequest={version,promise:api('/api/admin/whatsapp')});
  try{
-  const result=await api('/api/admin/whatsapp');
+  const result=await request.promise;
   if(!current())return;
   if(!result.available){details.hidden=true;status.textContent='WhatsApp is disabled or not configured.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
@@ -2796,7 +2797,10 @@ async function openWhatsappAdmin(){
   $('whatsappAdminErrors').replaceChildren(...items);
   details.hidden=false;
  }catch(error){if(current())status.textContent=(details.hidden?'':'Could not refresh. Showing last results. ')+error.message;}
- finally{if(current())button.disabled=false;}
+ finally{
+  if(whatsappAdminRequest===request)whatsappAdminRequest=null;
+  if(current())button.disabled=false;
+ }
 }
 $('whatsappAdminRefresh').addEventListener('click',()=>void openWhatsappAdmin());
 $('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start'));
