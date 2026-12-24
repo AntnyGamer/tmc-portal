@@ -2666,7 +2666,7 @@ async function whatsappSettings(action='GET'){
 function closeWhatsappAdmin(){
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
- for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage'])$(id).textContent='';
+ for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
  $('whatsappAdminButton').disabled=false;
 }
 async function openWhatsappAdmin(){
@@ -2680,11 +2680,25 @@ async function openWhatsappAdmin(){
   const result=await api('/api/admin/whatsapp');
   if(!current())return;
   if(!result.available){setWhatsappAvailability(false);return;}
-  status.textContent='';
+  const connectionStatus={configured:'Configured; waiting for a command.',received:'Command received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
+  status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';
   $('whatsappAdminUsage').textContent=String(result.attempted??0)+' / '+String(result.limit??1000);
+  $('whatsappAdminReceivedAt').textContent=result.lastReceivedAt?dateTimeString(result.lastReceivedAt):'Not recorded';
+  $('whatsappAdminRepliedAt').textContent=result.lastSuccessfulReplyAt?dateTimeString(result.lastSuccessfulReplyAt):'Not recorded';
+  $('whatsappAdminReceived').textContent=String(result.received??0);
+  $('whatsappAdminReplies').textContent=String(result.succeeded??0)+' / '+String(result.failed??0);
+  const errors=Array.isArray(result.recentErrors)?result.recentErrors.slice(0,10):[];
+  const items=errors.map(error=>{
+   const li=document.createElement('li');
+   const details=error.kind==='http'?[Number.isInteger(error.status)?'HTTP '+error.status:'HTTP error',Number.isInteger(error.code)?'Code '+error.code:null,Number.isInteger(error.subcode)?'Subcode '+error.subcode:null].filter(Boolean).join(' · '):error.kind==='timeout'?'Request timed out':'Network error';
+   li.textContent=details+(error.at?' — '+dateTimeString(error.at):'');
+   return li;
+  });
+  if(!items.length){const li=document.createElement('li');li.textContent='No errors recorded.';items.push(li);}
+  $('whatsappAdminErrors').replaceChildren(...items);
   $('whatsappAdminDetails').hidden=false;
  }catch(error){if(current())status.textContent=error.message;}
  finally{if(current())button.disabled=false;}

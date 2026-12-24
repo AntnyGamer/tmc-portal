@@ -480,7 +480,7 @@
      </form>
     </section>
     <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
-     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor the connection and monthly reply allowance.</p></header>
+     <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3><p>Monitor activity, reply history and the monthly allowance.</p></header>
      <p id="whatsappAdminStatus" class="muted" role="status"></p>
      <div id="whatsappAdminDetails" class="settings-fields" hidden>
       <dl class="whatsapp-admin-stats">
@@ -488,8 +488,13 @@
        <div><dt>Linked members</dt><dd id="whatsappAdminLinked"></dd></div>
        <div><dt>Billing month</dt><dd id="whatsappAdminMonth"></dd></div>
        <div><dt>Service replies attempted</dt><dd id="whatsappAdminUsage"></dd></div>
+       <div><dt>Last command received</dt><dd id="whatsappAdminReceivedAt"></dd></div>
+       <div><dt>Last accepted reply</dt><dd id="whatsappAdminRepliedAt"></dd></div>
+       <div><dt>Commands received (total)</dt><dd id="whatsappAdminReceived"></dd></div>
+       <div><dt>Accepted / failed replies (total)</dt><dd id="whatsappAdminReplies"></dd></div>
       </dl>
-      <p class="muted">Only replies to member-initiated commands within 24 hours. Paid templates and unsolicited messages are disabled.</p>
+      <div><p><strong>Recent reply errors</strong></p><ul id="whatsappAdminErrors" class="muted"></ul></div>
+      <p class="muted">Reply counts reflect API acceptance, not delivery. Only replies to member-initiated commands within 24 hours are allowed. Paid templates and unsolicited messages are disabled.</p>
      </div>
     </section>
     <section id="dataSettings" class="settings-section" aria-labelledby="dataSettingsTitle" hidden>
