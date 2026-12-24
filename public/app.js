@@ -546,8 +546,9 @@ function clearPrivateData(){
  emailPromptShownFor=null;emailStatusRevision++;emailStatusRequest=null;emailPendingState=null;clearTimeout(emailResendTimer);emailResendTimer=null;
  settingsPersonId=null;settingsRequest=null;settingsSavePending=null;discordAdminSavePending=null;applyDisplaySettings(DEFAULT_DISPLAY,false);
  $('discordSettingsButton').disabled=$('discordAdminButton').disabled=false;
- closeDiscordSettings();closeDiscordAdmin();resetSettingsSections();
+ closeDiscordSettings();closeDiscordAdmin();
  $('settingsAdmin').hidden=$('discordAdminSection').hidden=$('dataSettingsSection').hidden=true;
+ resetSettingsSections();
  $('discordMessage').textContent=$('discordCounts').textContent='';
 
  $('changePasswordSave').disabled=false;$('changePasswordSave').textContent='Change password';$('changePasswordButton').disabled=false;
@@ -998,6 +999,8 @@ function render(){
  $('settingsAdmin').hidden=!state.admin&&!reports;
  if(!state.admin&&!$('discordAdminSection').hidden)closeDiscordAdmin();
  $('discordAdminSection').hidden=!state.admin;$('dataSettingsSection').hidden=!reports;
+ if($('settingsDialog').querySelector('[data-settings-tab][aria-current=true]')?.closest('[hidden]'))resetSettingsSections();
+ else syncSettingsMobileNav();
  $('areaFilterGroup').classList.toggle('hidden',!canDo('assignments')||state.mineOnly);
  $('areaFilter').value=canDo('assignments')?state.peopleFilter:'all';
  overdueFilter.setAttribute('aria-pressed',String(state.overdueOnly));
@@ -2306,15 +2309,45 @@ function populateSettingsTimeZones(current){
  }
  select.value=current;
 }
-function setSettingsPanel(button,open){
- button.setAttribute('aria-expanded',String(open));
- $(button.getAttribute('aria-controls')).hidden=!open;
+const settingsTabs=$('settingsDialog').querySelectorAll('[data-settings-tab]');
+function syncSettingsMobileNav(){
+ const select=$('settingsMobileSection'),visible=[...settingsTabs].filter(button=>!button.closest('[hidden]'));
+ const signature=visible.map(button=>button.getAttribute('aria-controls')).join(',');
+ if(select.dataset.sections!==signature){
+  const personal=document.createElement('optgroup'),admin=document.createElement('optgroup');
+  personal.label='Personal';admin.label='Administration';
+  for(const button of visible){
+   const option=new Option(button.textContent.trim(),button.getAttribute('aria-controls'));
+   (button.closest('#settingsAdmin')?admin:personal).append(option);
+  }
+  select.replaceChildren(...[personal,admin].filter(group=>group.children.length));
+  select.dataset.sections=signature;
+ }
+ const active=visible.find(button=>button.hasAttribute('aria-current'));
+ if(active)select.value=active.getAttribute('aria-controls');
 }
-for(const button of $('settingsDialog').querySelectorAll('[data-settings-toggle]')){
- button.addEventListener('click',()=>setSettingsPanel(button,button.getAttribute('aria-expanded')!=='true'));
+function selectSettingsSection(selected){
+ if(!selected||selected.closest('[hidden]'))return;
+ const previous=[...settingsTabs].find(button=>button.hasAttribute('aria-current'));
+ if(previous===$('discordAdminButton')&&selected!==previous)closeDiscordAdmin();
+ for(const button of settingsTabs){
+  const active=button===selected;
+  if(active)button.setAttribute('aria-current','true');
+  else button.removeAttribute('aria-current');
+  $(button.getAttribute('aria-controls')).hidden=!active;
+ }
+ syncSettingsMobileNav();
 }
+function activateSettingsTab(button){
+ if(!authenticated()||!button||button.closest('[hidden]'))return;
+ selectSettingsSection(button);
+ if(button===$('discordSettingsButton'))void discordSettings();
+ if(button===$('discordAdminButton'))void openDiscordAdmin();
+}
+for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
+$('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
 function resetSettingsSections(){
- for(const button of $('settingsDialog').querySelectorAll('[data-settings-toggle]'))setSettingsPanel(button,button.getAttribute('aria-controls')==='displayPreferences');
+ selectSettingsSection(settingsTabs[0]);
 }
 $('openSettings').addEventListener('click',async()=>{
  toggleAccountMenu(false);
@@ -2322,7 +2355,7 @@ $('openSettings').addEventListener('click',async()=>{
  showPortalPage($('settingsDialog'),'settings');
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  const version=sessionVersion;
- if(discordIntent){discordIntent=false;void discordSettings();}
+ if(discordIntent){discordIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -2361,7 +2394,6 @@ async function discordSettings(action='GET'){
  const version=sessionVersion,button=$('discordSettingsButton'),message=$('discordMessage');
  if(!authenticated()||button.disabled)return;
  button.disabled=true;
- setSettingsPanel(button,true);
  $('discordConnect').hidden=$('discordDisconnect').hidden=true;
  message.textContent='Loading…';
  try{
@@ -2391,7 +2423,7 @@ async function discordSettings(action='GET'){
 async function openDiscordAdmin(){
  const button=$('discordAdminButton'),status=$('discordAdminStatus'),version=sessionVersion;
  if(!authenticated()||!state.admin||button.disabled)return;
- button.disabled=true;setSettingsPanel(button,true);$('discordAdmin').hidden=true;
+ button.disabled=true;$('discordAdmin').hidden=true;
  status.textContent='Loading.';
  try{
   if(discordAdminSavePending)await discordAdminSavePending;
@@ -2404,8 +2436,23 @@ async function openDiscordAdmin(){
   form.querySelector('button[type=submit]').disabled=!result.online;
   for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
    const field=form.elements.namedItem(key),selected=result.settings[key];
-   const options=[new Option('None',''),...choices.map(item=>new Option(item.name,item.id))];
-   if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
+   const isRole=key==='memberRole'||key==='leaderRole',options=[new Option('None','')];
+   if(isRole){
+    const available=document.createElement('optgroup'),unavailable=document.createElement('optgroup');
+    available.label='Available roles';unavailable.label='Unavailable roles';
+    for(const item of choices){
+     const disabled=item.eligible===false,option=new Option(item.name+(disabled?' — '+(item.reason||'Unavailable'):''),item.id);
+     option.disabled=disabled;(disabled?unavailable:available).append(option);
+    }
+    if(selected&&!choices.some(item=>item.id===selected)){
+     const missing=new Option('Unavailable ('+selected+')',selected);missing.disabled=true;unavailable.append(missing);
+    }
+    if(available.children.length)options.push(available);
+    if(unavailable.children.length)options.push(unavailable);
+   }else{
+    options.push(...choices.map(item=>new Option(item.name,item.id)));
+    if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
+   }
    field.replaceChildren(...options);
   }
   for(const [key,value] of Object.entries(result.settings)){
@@ -2415,19 +2462,20 @@ async function openDiscordAdmin(){
    else field.value=value;
   }
   $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
+  const eligible=result.roles.filter(role=>role.eligible!==false).length;
+  $('discordRoleHelp').textContent=eligible<2?'Not enough eligible roles. In Discord, create two ordinary roles below the portal bot. Remove management permissions from those roles. Disabled options show what needs to change.':'Choose two distinct roles below the bot. Roles with management permissions are disabled; the list shows why a role is unavailable.';
   form.hidden=false;
  }catch(error){
   if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord integration is not configured.':error.message;
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
 function closeDiscordAdmin(){
- setSettingsPanel($('discordAdminButton'),false);$('discordAdmin').hidden=true;
+ $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
  $('discordAdmin').reset();
  for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
 }
-$('discordAdminButton').addEventListener('click',()=>{if($('discordAdminPanel').hidden)void openDiscordAdmin();else closeDiscordAdmin();});
-$('discordSettingsButton').addEventListener('click',()=>{if($('discordSettings').hidden)void discordSettings();else closeDiscordSettings();});
+
 $('discordConnect').addEventListener('click',()=>void discordSettings('start'));
 $('discordDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your Discord account?'))void discordSettings('DELETE');});
 $('discordAdmin').addEventListener('submit',async event=>{
@@ -2445,8 +2493,8 @@ $('discordAdmin').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)$('discordAdminMessage').textContent=error.message;}
  finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
-function closeDiscordSettings(){setSettingsPanel($('discordSettingsButton'),false);}
-$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();});
+function closeDiscordSettings(){$('discordSettings').hidden=true;}
+$('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();resetSettingsSections();});
 
 $('changePasswordButton').addEventListener('click',()=>{
  if(!authenticated()||$('changePasswordSave').disabled)return;

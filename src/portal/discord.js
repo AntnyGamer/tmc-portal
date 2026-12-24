@@ -245,7 +245,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   try{
    const metadata=await guildMetadata(request,config);
    channels=metadata.channels.filter(row=>[0,5].includes(row.type)).map(({id,name})=>({id,name}));
-   roles=metadata.roles.map(({id,name})=>({id,name}));
+   roles=metadata.roles.map(({id,name,eligible,reason})=>({id,name,eligible,reason}));
   }catch{online=false;}
   res.json({available:true,online,...count,settings:configSettings,channels,roles});
  });
@@ -260,7 +260,10 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }
   const {channels,roles}=metadata;
   for(const channel of [next.verseChannel,next.eventsChannel].filter(Boolean))if(!channels.some(row=>row.id===channel&&[0,5].includes(row.type)))throw problem('Choose a text channel in the official server.');
-  for(const role of [next.memberRole,next.leaderRole].filter(Boolean))if(!roles.some(row=>row.id===role))throw problem('Choose a dedicated non-management role below the bot.');
+  for(const id of [next.memberRole,next.leaderRole].filter(Boolean)){
+   const role=roles.find(row=>row.id===id);
+   if(!role?.eligible)throw problem(role?role.name+': '+role.reason:'Choose a role from the official Discord server.');
+  }
   await withTransaction(getPool(),async db=>{
    // The remote lookup may have taken time. Recheck authorization immediately before writing.
    const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR SHARE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
@@ -270,21 +273,28 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   res.json({settings:next});
  });
 }
-// Only ordinary channel participation is allowed in a portal-managed role.
-// Reject management, moderation, mass mention, and unknown permission bits.
-const participationPermissions=[6,9,10,11,12,14,15,16,18,20,21,25,31,32,35,36,37,38,39,42,45,46,49,50]
+// Allow non-administrative participation and creation of a member's own content.
+// Management, moderation, audit/analytics, and unknown permission bits remain blocked.
+const participationPermissions=[0,6,8,9,10,11,12,14,15,16,17,18,20,21,25,26,31,32,35,36,37,38,39,42,43,44,45,46,48,49,50]
  .reduce((mask,bit)=>mask|(1n<<BigInt(bit)),0n);
-function safeRole(role,channels,guild,botPosition){
- if(!snowflake(role?.id)||role.id===guild||role.managed||role.permissions!=='0'||!Number.isInteger(botPosition)||!Number.isInteger(role.position)||role.position>=botPosition)return false;
- return channels.every(channel=>(channel.permission_overwrites||[]).every(overwrite=>
-  overwrite.type!==0||overwrite.id!==role.id||typeof overwrite.allow==='string'&&/^\d+$/.test(overwrite.allow)&&(BigInt(overwrite.allow)&~participationPermissions)===0n));
+const participationOnly=value=>typeof value==='string'&&/^\d+$/.test(value)&&(BigInt(value)&~participationPermissions)===0n;
+function roleEligibility(role,channels,guild,botPosition){
+ const reasons=[];
+ if(!snowflake(role?.id)||role.id===guild)return {eligible:false,reason:'Default server role cannot be assigned.'};
+ if(role.managed)reasons.push('Managed by Discord or another integration');
+ if(!Number.isInteger(botPosition)||!Number.isInteger(role.position))reasons.push('Role hierarchy could not be verified');
+ else if(role.position>=botPosition)reasons.push('At or above the bot’s highest role');
+ if(!participationOnly(role.permissions))reasons.push('Has restricted server permissions');
+ if(!channels.every(channel=>(channel.permission_overwrites||[]).every(overwrite=>
+  overwrite.type!==0||overwrite.id!==role.id||participationOnly(overwrite.allow))))reasons.push('Has restricted permissions in a channel');
+ return {eligible:!reasons.length,reason:reasons.join('; ')};
 }
 async function guildMetadata(request,config){
  const guild='/guilds/'+config.guild;
  const [channels,roles,bot]=await Promise.all([request(guild+'/channels'),request(guild+'/roles'),request(guild+'/members/'+config.application)]);
  if(!Array.isArray(channels)||!Array.isArray(roles)||!Array.isArray(bot?.roles))throw Error('Discord guild metadata is unavailable.');
  const botPosition=Math.max(0,...roles.filter(role=>bot.roles.includes(role.id)).map(role=>role.position));
- return {channels,roles:roles.filter(role=>safeRole(role,channels,config.guild,botPosition))};
+ return {channels,roles:roles.filter(role=>role.id!==config.guild).sort((a,b)=>b.position-a.position||a.name.localeCompare(b.name)).map(role=>({...role,...roleEligibility(role,channels,config.guild,botPosition)}))};
 }
 function desiredRoles(person,config){
  if(!person?.is_active||!person.has_password)return [];
@@ -297,7 +307,7 @@ async function syncRoles(db,request,config,preferences){
  if(!rows.length)return;
  let safeRoles=null;
  if(preferences.memberRole||preferences.leaderRole){
-  try{safeRoles=new Set((await guildMetadata(request,config)).roles.map(role=>role.id));}
+  try{safeRoles=new Set((await guildMetadata(request,config)).roles.filter(role=>role.eligible).map(role=>role.id));}
   catch(error){console.error('Discord role metadata unavailable:',error.status||error.name);}
  }else safeRoles=new Set();
  for(const row of rows){
