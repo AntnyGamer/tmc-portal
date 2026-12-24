@@ -66,11 +66,13 @@ const questions=[
  ['Bible: Who was swallowed by a great fish?',['Elijah','Daniel','Jonah'],2],
  ['General knowledge: How many sides does a hexagon have?',['Six','Five','Eight'],0]
 ];
-const defaults={verseEnabled:false,verseChannel:'',verseTime:'09:00',eventsEnabled:false,eventsChannel:'',remindersEnabled:false,memberRole:'',leaderRole:''};
+const positionRoles=require('../../content/roles.json').roles;
+const positionFields=Object.fromEntries(positionRoles.map(role=>['positionRole_'+role.slug,'']));
+const defaults={...positionFields,verseEnabled:false,verseChannel:'',verseTime:'09:00',eventsEnabled:false,eventsChannel:'',remindersEnabled:false,memberRole:'',leaderRole:''};
 function validatedConfig(input){
  const out={};
  for(const [key,defaultValue] of Object.entries(defaults)){
-  const value=input?.[key];
+  const value=input?.[key]??(Object.hasOwn(positionFields,key)?'':undefined);
   if(typeof defaultValue==='boolean'){if(typeof value!=='boolean')throw problem('Invalid Discord setting.');}
   else if(key==='verseTime'){if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw problem('Choose a valid Eastern posting time.');}
   else if(value!==''&&!snowflake(value))throw problem('Enter a valid Discord channel or role ID.');
@@ -264,7 +266,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    channels=metadata.channels.filter(row=>[0,5].includes(row.type)).map(({id,name})=>({id,name}));
    roles=metadata.roles.map(({id,name,eligible,reason})=>({id,name,eligible,reason}));
   }catch{online=false;}
-  res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),online,...count,settings:configSettings,channels,roles});
+  res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),online,...count,settings:configSettings,channels,roles,positions:positionRoles.map(({name,slug})=>({name,key:'positionRole_'+slug}))});
  });
  app.patch('/api/admin/discord',express.json({limit:'4kb'}),session,requireMember,requireAdmin,async(req,res)=>{
   const next=validatedConfig(req.body);
@@ -277,7 +279,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }
   const {channels,roles}=metadata;
   for(const channel of [next.verseChannel,next.eventsChannel].filter(Boolean))if(!channels.some(row=>row.id===channel&&[0,5].includes(row.type)))throw problem('Choose a text channel in the official server.');
-  for(const id of [next.memberRole,next.leaderRole].filter(Boolean)){
+  for(const id of [next.memberRole,next.leaderRole,...Object.keys(positionFields).map(key=>next[key])].filter(Boolean)){
    const role=roles.find(row=>row.id===id);
    if(!role?.eligible)throw problem(role?role.name+': '+role.reason:'Choose a role from the official Discord server.');
   }
@@ -316,14 +318,14 @@ async function guildMetadata(request,config){
 function desiredRoles(person,config){
  if(!person?.is_active||!person.has_password)return [];
  const member=person.portal_type==='leadership'||person.other_label==='member';
- return [...new Set([member?config.memberRole:'',person.portal_type==='leadership'?config.leaderRole:''].filter(Boolean))];
+ return [...new Set([member?config.memberRole:'',person.portal_type==='leadership'?config.leaderRole:'',...(person.portal_type==='leadership'?positionRoles.filter(role=>person.roles?.includes(role.name)).map(role=>config['positionRole_'+role.slug]):[])].filter(Boolean))];
 }
 async function syncRoles(db,request,config,preferences){
  const guild='/guilds/'+config.guild;
- const {rows}=await db.query('SELECT d.discord_id,p.is_active,p.password_hash IS NOT NULL AS has_password,p.portal_type,p.other_label FROM discord_links d LEFT JOIN people p ON p.id=d.person_id ORDER BY d.checked_at NULLS FIRST,d.discord_id LIMIT 10');
+ const {rows}=await db.query('SELECT d.discord_id,p.is_active,p.password_hash IS NOT NULL AS has_password,p.portal_type,p.other_label,p.roles FROM discord_links d LEFT JOIN people p ON p.id=d.person_id ORDER BY d.checked_at NULLS FIRST,d.discord_id LIMIT 10');
  if(!rows.length)return;
  let safeRoles=null;
- if(preferences.memberRole||preferences.leaderRole){
+ if(preferences.memberRole||preferences.leaderRole||Object.keys(positionFields).some(key=>preferences[key])){
   try{safeRoles=new Set((await guildMetadata(request,config)).roles.filter(role=>role.eligible).map(role=>role.id));}
   catch(error){console.error('Discord role metadata unavailable:',error.status||error.name);}
  }else safeRoles=new Set();
@@ -336,7 +338,7 @@ async function syncRoles(db,request,config,preferences){
    await withTransaction(db,async tx=>{
     const {rows:[link]}=await tx.query('SELECT * FROM discord_links WHERE discord_id=$1 FOR UPDATE',[id]);
     if(!link)return;
-    const {rows:[person]}=link.person_id?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password,portal_type,other_label FROM people WHERE id=$1 FOR SHARE',[link.person_id]):{rows:[]};
+    const {rows:[person]}=link.person_id?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password,portal_type,other_label,roles FROM people WHERE id=$1 FOR SHARE',[link.person_id]):{rows:[]};
     const member=await request(guild+'/members/'+id,{missingCode:10007});
     if(!member){await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);return;}
     if(!Array.isArray(member.roles)||member.user&&member.user.id!==id)throw Error('Incomplete Discord member data.');

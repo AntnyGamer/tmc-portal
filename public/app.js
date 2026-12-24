@@ -2695,9 +2695,14 @@ async function openDiscordAdmin(){
   status.textContent='';
   $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Check the bot connection.';
   form.querySelector('button[type=submit]').disabled=!result.online;
-  for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
+  const positions=result.positions||[];
+  $('discordPositionRoles').replaceChildren(...positions.map(position=>{
+   const label=document.createElement('label'),select=document.createElement('select');
+   label.textContent=position.name;select.name=position.key;label.append(select);return label;
+  }));
+  for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles,...Object.fromEntries(positions.map(position=>[position.key,result.roles]))})){
    const field=form.elements.namedItem(key),selected=result.settings[key];
-   const isRole=key==='memberRole'||key==='leaderRole',options=[new Option('None','')];
+   const isRole=key==='memberRole'||key==='leaderRole'||key.startsWith('positionRole_'),options=[new Option('None','')];
    if(isRole){
     const available=document.createElement('optgroup'),unavailable=document.createElement('optgroup');
     available.label='Available roles';unavailable.label='Unavailable roles';
@@ -2711,7 +2716,7 @@ async function openDiscordAdmin(){
     if(available.children.length)options.push(available);
     if(unavailable.children.length)options.push(unavailable);
    }else{
-    options.push(...choices.map(item=>new Option(item.name,item.id)));
+    options.push(...choices.map(item=>new Option('#'+item.name,item.id)));
     if(selected&&!choices.some(item=>item.id===selected))options.push(new Option('Unavailable ('+selected+')',selected));
    }
    field.replaceChildren(...options);
@@ -2724,7 +2729,7 @@ async function openDiscordAdmin(){
   }
   $('discordCounts').textContent=result.linked+(result.linked===1?' linked member':' linked members')+(result.disconnecting?', '+result.disconnecting+' disconnecting':'');
   const eligible=result.roles.filter(role=>role.eligible!==false).length;
-  $('discordRoleHelp').textContent=eligible<2?'Create two ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose two distinct roles below the bot without management permissions. Unavailable roles show why.';
+  $('discordRoleHelp').textContent=eligible<2?'Create ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose roles below the bot without management permissions. Unavailable roles show why.';
   form.hidden=false;
  }catch(error){
   if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord is not configured. Set up the bot and OAuth connection on the server.':error.message;

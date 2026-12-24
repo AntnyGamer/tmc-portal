@@ -13,7 +13,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.606e8c5cbbf9.css">
- <script defer src="/assets/app.9774429a9b5e.js"></script>
+ <script defer src="/assets/app.971ca8f1810f.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=68b3eb919889"></script>
  <script defer src="/website-management.js?v=d9e606de7635"></script>
@@ -490,8 +490,9 @@
       </fieldset>
       <fieldset>
        <legend>Membership roles</legend>
-       <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>Leadership role<select name="leaderRole"></select></label></div>
-       <p id="discordRoleHelp" class="muted">Choose two distinct roles below the bot, without management permissions.</p>
+       <div class="settings-field-grid"><label>Member role<select name="memberRole"></select></label><label>General leadership role<select name="leaderRole"></select></label></div>
+       <details><summary>Individual leadership roles</summary><div id="discordPositionRoles" class="settings-field-grid"></div></details>
+       <p id="discordRoleHelp" class="muted">Choose roles below the bot, without management permissions.</p>
       </fieldset>
       <div class="settings-actions"><button type="submit" class="primary">Save Discord settings</button><p id="discordAdminMessage" role="status"></p></div>
      </form>
