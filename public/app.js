@@ -2461,7 +2461,9 @@ function renderBotIntegration(platform,active,result){
  const status=result[platform],toggle=$(platform+'IntegrationToggle'),message=$(platform+'IntegrationStatus');
  if(!status||typeof status.enabled!=='boolean'||typeof status.configured!=='boolean')throw Error('Unable to load bot controls.');
  active.status=status;
- toggle.hidden=!status.configured;toggle.textContent=status.enabled?'Pause bot':'Resume bot';
+ toggle.hidden=!status.configured;
+ toggle.title=status.enabled?'Pause bot':'Resume bot';toggle.setAttribute('aria-label',toggle.title);
+ toggle.querySelector('path').setAttribute('d',status.enabled?'M9 5v14M15 5v14':'m9 5 11 7-11 7z');
  message.textContent=status.configured&&!status.enabled&&platform==='discord'?'Commands and scheduled posts paused; role sync continues.':'';
  if(platform==='discord'){$('discordSyncCommands').hidden=$('discordSyncHint').hidden=!status.configured;$('discordSyncCommands').disabled=botIntegrationViews.discord.sync?.version===sessionVersion;}
 }

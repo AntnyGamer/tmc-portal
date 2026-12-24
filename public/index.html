@@ -13,7 +13,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.606e8c5cbbf9.css">
- <script defer src="/assets/app.5744f2fd7d31.js"></script>
+ <script defer src="/assets/app.9774429a9b5e.js"></script>
  <script defer src="/content-features.js?v=06b38f74092e"></script>
  <script defer src="/member-hub.js?v=68b3eb919889"></script>
  <script defer src="/website-management.js?v=d9e606de7635"></script>
@@ -475,7 +475,7 @@
      </div>
     </section>
     <section id="discordAdminPanel" class="settings-section" aria-labelledby="discordAdminHeading" hidden>
-     <header class="settings-section-heading settings-heading-actions"><div><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p><p id="discordIntegrationStatus" class="muted" role="status"></p></div><button id="discordIntegrationToggle" class="small-btn" type="button" hidden>Pause bot</button></header>
+     <header class="settings-section-heading settings-heading-actions"><div><h3 id="discordAdminHeading">Discord server</h3><p id="discordCounts" class="muted"></p><p id="discordIntegrationStatus" class="muted" role="status"></p></div><button id="discordIntegrationToggle" class="small-btn icon-control" type="button" hidden aria-label="Pause bot" title="Pause bot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></header>
      <p id="discordAdminStatus" class="muted" role="status"></p>
      <form id="discordAdmin" class="settings-fields discord-admin" hidden>
       <fieldset>
@@ -500,8 +500,7 @@
     <section id="whatsappAdminPanel" class="settings-section" aria-labelledby="whatsappAdminHeading" hidden>
      <header class="settings-section-heading"><h3 id="whatsappAdminHeading">WhatsApp bot</h3></header>
      <section class="bot-integration" aria-labelledby="baileysAdminHeading">
-      <header class="settings-heading-actions"><div><h4 id="baileysAdminHeading">Linked device</h4><p id="baileysAdminStatus" class="muted" role="status"></p></div><button id="baileysAdminRefresh" type="button" class="small-btn">Refresh</button></header>
-      <p class="muted">Unofficial WhatsApp integration. Use a dedicated number only; account restrictions are possible.</p>
+      <header class="settings-heading-actions"><div><h4 id="baileysAdminHeading">Linked device</h4><p id="baileysAdminStatus" class="muted" role="status"></p></div><button id="baileysAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg></button></header>
       <p id="baileysAdminAccount" class="muted"></p>
       <div id="baileysAdminActions" class="settings-actions" hidden><button id="baileysAdminConnect" type="button" class="primary" hidden>Connect</button><button id="baileysAdminDisable" type="button" class="small-btn" hidden>Disable</button><button id="baileysAdminForget" type="button" class="small-btn settings-danger" hidden>Forget link</button></div>
       <div id="baileysAdminPairing" class="bot-pairing" hidden><img id="baileysAdminQr" width="208" height="208" alt="WhatsApp pairing QR code"><p>In WhatsApp on the dedicated number, open <strong>Linked devices</strong>, choose <strong>Link a device</strong> and scan this code.</p><p class="muted">This code refreshes automatically. Do not share it.</p></div>
@@ -509,7 +508,7 @@
       <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Only selected groups receive replies. Personal replies are visible to everyone in the group; link accounts privately with the bot.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
      </section>
      <section class="bot-integration" aria-labelledby="whatsappCloudHeading">
-      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn">Refresh</button><button id="whatsappIntegrationToggle" type="button" class="small-btn" hidden>Pause bot</button></div></header>
+      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg></button><button id="whatsappIntegrationToggle" type="button" class="small-btn icon-control" hidden aria-label="Pause bot" title="Pause bot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></div></header>
       <details id="whatsappAdminDetails" class="bot-details" hidden><summary>Usage and reply history</summary><div class="settings-fields">
       <dl class="whatsapp-admin-stats">
        <div><dt>Test number</dt><dd id="whatsappAdminNumber"></dd></div>
