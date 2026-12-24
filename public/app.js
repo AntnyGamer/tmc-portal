@@ -238,7 +238,7 @@ const timeFormatters=Object.freeze({
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
 });
 let displaySettings={...DEFAULT_DISPLAY},settingsPersonId=null,settingsRequest=null,settingsSavePending=null,discordAdminSavePending=null;
-let whatsappAvailable=false,whatsappRequest=null,whatsappLink=null,whatsappAdminRevision=0,whatsappAdminRequest=null;
+let whatsappAdminRevision=0,whatsappAdminRequest=null;
 let preferredDateFormatter=null,preferredTimeFormatters=null,preferredDateParts=null;
 const systemAppearance=window.matchMedia?.('(prefers-color-scheme: dark)');
 const displayZone=()=>displaySettings.timeZone==='auto'?Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC':displaySettings.timeZone;
@@ -2362,6 +2362,7 @@ function selectSettingsSection(selected){
  if(!selected||selected.closest('[hidden]'))return;
  const previous=[...settingsTabs].find(button=>button.hasAttribute('aria-current'));
  if(previous?.getAttribute('aria-controls')==='securitySettings'&&selected!==previous)clearAccountSessions();
+ if(previous===$('discordSettingsButton')&&selected!==previous)clearWhatsappMemberLinks();
  if(previous===$('discordAdminButton')&&selected!==previous)closeDiscordAdmin();
  if(previous===$('whatsappAdminButton')&&selected!==previous)closeWhatsappAdmin();
  for(const button of settingsTabs){
@@ -2435,13 +2436,74 @@ $('signOutOtherSessions').addEventListener('click',()=>{
 function activateSettingsTab(button){
  if(!authenticated()||!button||button.closest('[hidden]'))return;
  selectSettingsSection(button);
- if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();}
+ if(button===$('discordSettingsButton')){void discordSettings();void whatsappSettings();void whatsappSettings('GET','baileys');}
  if(button.getAttribute('aria-controls')==='securitySettings')void loadAccountSessions();
- if(button===$('discordAdminButton')){void openDiscordAdmin();void openBotCommandSettings('discord');}
- if(button===$('whatsappAdminButton')){void openWhatsappAdmin();void openBotCommandSettings('whatsapp');}
+ if(button===$('discordAdminButton')){void openDiscordAdmin();void botIntegration('discord');void openBotCommandSettings('discord');}
+ if(button===$('whatsappAdminButton')){void openWhatsappAdmin();openBaileysAdmin();void botIntegration('whatsapp');void openBotCommandSettings('whatsapp');}
 }
 for(const button of settingsTabs)button.addEventListener('click',()=>activateSettingsTab(button));
 $('settingsMobileSection').addEventListener('change',event=>activateSettingsTab([...settingsTabs].find(button=>button.getAttribute('aria-controls')===event.target.value)));
+
+const botIntegrationViews={discord:{},whatsapp:{}};
+function closeBotIntegration(platform){
+ const view=botIntegrationViews[platform];
+ view.active=null;
+ const toggle=$(platform+'IntegrationToggle');toggle.hidden=true;toggle.disabled=false;
+ $(platform+'IntegrationStatus').textContent='';
+ if(platform==='discord'){
+  $('discordSyncCommands').hidden=$('discordSyncHint').hidden=true;$('discordSyncCommands').disabled=false;$('discordSyncMessage').textContent='';
+ }
+}
+function integrationCurrent(platform,active){
+ return botIntegrationViews[platform].active===active&&active.version===sessionVersion&&authenticated()&&state.admin&&!$(platform+'AdminPanel').hidden;
+}
+function renderBotIntegration(platform,active,result){
+ const status=result[platform],toggle=$(platform+'IntegrationToggle'),message=$(platform+'IntegrationStatus');
+ if(!status||typeof status.enabled!=='boolean'||typeof status.configured!=='boolean')throw Error('Unable to load bot controls.');
+ active.status=status;
+ toggle.hidden=!status.configured;toggle.textContent=status.enabled?'Pause bot':'Resume bot';
+ message.textContent=status.configured&&!status.enabled&&platform==='discord'?'Commands and scheduled posts paused; role sync continues.':'';
+ if(platform==='discord'){$('discordSyncCommands').hidden=$('discordSyncHint').hidden=!status.configured;$('discordSyncCommands').disabled=botIntegrationViews.discord.sync?.version===sessionVersion;}
+}
+async function botIntegration(platform,toggle=false,refresh=false){
+ const view=botIntegrationViews[platform],button=$(platform+'IntegrationToggle');
+ if(!state.admin||!authenticated()||$(platform+'AdminPanel').hidden)return;
+ if(toggle&&(!view.active?.status?.configured||button.disabled))return;
+ if(!toggle&&view.active&&!refresh)return;
+ if(view.active&&button.disabled)return;
+ const active=view.active||{version:sessionVersion};view.active=active;
+ button.disabled=true;
+ try{
+  if(view.pending?.version===active.version)await view.pending.promise.catch(()=>{});
+  if(!integrationCurrent(platform,active))return;
+  const options=toggle?{method:'PATCH',body:JSON.stringify({platform,enabled:!active.status.enabled})}:undefined;
+  const request={version:active.version,promise:api('/api/admin/bot-integrations',options)};view.pending=request;
+  let result;try{result=await request.promise;}finally{if(view.pending===request)view.pending=null;}
+  if(!integrationCurrent(platform,active))return;
+  renderBotIntegration(platform,active,result);
+  if(toggle){
+   if(platform==='discord')void openDiscordAdmin();
+   else void openWhatsappAdmin();
+  }
+ }catch(error){if(integrationCurrent(platform,active))$(platform+'IntegrationStatus').textContent=error.status===404?'Bot controls unavailable.':error.message;}
+ finally{if(integrationCurrent(platform,active))button.disabled=false;}
+}
+for(const platform of Object.keys(botIntegrationViews))
+ $(platform+'IntegrationToggle').addEventListener('click',()=>void botIntegration(platform,true));
+$('discordSyncCommands').addEventListener('click',async()=>{
+ const view=botIntegrationViews.discord,active=view.active,button=$('discordSyncCommands'),message=$('discordSyncMessage');
+ if(!active||!integrationCurrent('discord',active)||!active.status?.configured||button.disabled||view.sync?.version===sessionVersion)return;
+ button.disabled=true;message.textContent='Syncing commands.';
+ const sync={version:sessionVersion,promise:api('/api/admin/discord/sync-commands',{method:'POST'})};view.sync=sync;
+ try{
+  const result=await sync.promise;
+  if(integrationCurrent('discord',active))message.textContent=result.changed?'Commands synced.':'Commands are up to date.';
+ }catch(error){if(integrationCurrent('discord',active))message.textContent=error.message;}
+ finally{
+  if(view.sync===sync)view.sync=null;
+  if(view.active&&integrationCurrent('discord',view.active))button.disabled=false;
+ }
+});
 const botCommandViews={discord:{},whatsapp:{}};
 function clearBotCommandSettings(platform){
  botCommandViews[platform].view=null;
@@ -2494,8 +2556,7 @@ $('openSettings').addEventListener('click',async()=>{
  $('settingsSave').disabled=true;$('settingsMessage').textContent='Loading settings…';
  populateLandingPages();
  const version=sessionVersion;
- if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;selectSettingsSection($('discordSettingsButton'));void discordSettings();}
- void whatsappSettings();
+ if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;activateSettingsTab($('discordSettingsButton'));}
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -2606,8 +2667,8 @@ async function discordSettings(action='GET'){
    result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
   }else result=await api('/api/account/discord',{method:action});
   if(version!==sessionVersion)return;
-  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
-  $('discordConnect').hidden=!result.available||result.linked;
+  message.textContent=!result.available?'Discord integration is not configured.':result.enabled===false?(result.linked?'Linked; bot is paused.':'Bot is paused.'):result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
+  $('discordConnect').hidden=!result.available||result.enabled===false||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
  }catch(error){
@@ -2630,7 +2691,7 @@ async function openDiscordAdmin(){
   if(version!==sessionVersion||!state.admin||$('discordAdminPanel').hidden)return;
   const form=$('discordAdmin');
   status.textContent='';
-  $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Try again later.';
+  $('discordAdminMessage').textContent=result.online?'':'Unable to reach Discord. Check the bot connection.';
   form.querySelector('button[type=submit]').disabled=!result.online;
   for(const [key,choices] of Object.entries({verseChannel:result.channels,eventsChannel:result.channels,memberRole:result.roles,leaderRole:result.roles})){
    const field=form.elements.namedItem(key),selected=result.settings[key];
@@ -2664,10 +2725,11 @@ async function openDiscordAdmin(){
   $('discordRoleHelp').textContent=eligible<2?'Create two ordinary roles below the bot in Discord, without management permissions. Unavailable roles show why.':'Choose two distinct roles below the bot without management permissions. Unavailable roles show why.';
   form.hidden=false;
  }catch(error){
-  if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord integration is not configured.':error.message;
+  if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)status.textContent=error.status===404?'Discord is not configured. Set up the bot and OAuth connection on the server.':error.message;
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
 function closeDiscordAdmin(){
+ closeBotIntegration('discord');
  clearBotCommandSettings('discord');
  $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
@@ -2692,77 +2754,206 @@ $('discordAdmin').addEventListener('submit',async event=>{
  }catch(error){if(version===sessionVersion&&state.admin&&!$('discordAdminPanel').hidden)$('discordAdminMessage').textContent=error.message;}
  finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
-function closeDiscordSettings(){$('discordSettings').hidden=true;}
-const whatsappControlIds=['whatsappConnect','whatsappCheck','whatsappConfirm','whatsappDisconnect'];
-function clearWhatsappLink(){
- whatsappLink=null;
- $('whatsappLinkDetails').hidden=true;
- $('whatsappLinkMessage').textContent=$('whatsappExpiry').textContent='';
- $('whatsappOpenChat').removeAttribute('href');
+function closeDiscordSettings(){$('discordSettings').hidden=true;clearWhatsappMemberLinks();}
+const whatsappLinkViews={whatsapp:{},baileys:{}};
+const whatsappControlNames=['Connect','Check','Confirm','Disconnect'];
+function clearWhatsappLink(provider){
+ const view=whatsappLinkViews[provider],el=name=>$(provider+name);
+ view.link=null;el('LinkDetails').hidden=true;
+ el('LinkMessage').textContent=el('Expiry').textContent='';
+ el('OpenChat').removeAttribute('href');
+}
+function clearWhatsappMemberLinks(){
+ for(const provider of Object.keys(whatsappLinkViews)){whatsappLinkViews[provider].request=null;clearWhatsappLink(provider);for(const name of whatsappControlNames)$(provider+name).disabled=false;}
 }
 function clearWhatsappSettings(){
- whatsappAvailable=false;whatsappRequest=null;whatsappAdminRequest=null;
- $('whatsappProvider').hidden=true;$('whatsappMessage').textContent='';
- for(const id of whatsappControlIds){$(id).hidden=true;$(id).disabled=false;}
- clearWhatsappLink();closeWhatsappAdmin();
+ whatsappAdminRequest=null;
+ for(const [provider,view] of Object.entries(whatsappLinkViews)){
+  view.available=false;view.request=null;
+  $(provider+'Provider').hidden=true;$(provider+'Message').textContent='';
+  for(const name of whatsappControlNames){const control=$(provider+name);control.hidden=true;control.disabled=false;}
+  clearWhatsappLink(provider);
+ }
+ closeWhatsappAdmin();
 }
-function setWhatsappAvailability(available){
- whatsappAvailable=available;
- $('whatsappProvider').hidden=!available;
- if(!available)clearWhatsappLink();
+function setWhatsappAvailability(provider,available){
+ whatsappLinkViews[provider].available=available;
+ $(provider+'Provider').hidden=!available;
+ if(!available)clearWhatsappLink(provider);
 }
-function whatsappStatus(result){
- const linking=result.linking,linked=result.linked===true;
- setWhatsappAvailability(result.available===true);
- if(!whatsappAvailable)return;
- if(linked||linking!=='waiting'||whatsappLink&&result.expiresAt&&+new Date(result.expiresAt)!==whatsappLink.expiresAt)clearWhatsappLink();
- $('whatsappMessage').textContent=linked?'Connected.':linking==='confirm'?(result.senderHint?'Message received ('+result.senderHint+'). Confirm if this is your account.':'Message received. Confirm to connect your account.'):linking==='waiting'?'Waiting for your message in WhatsApp.':'Use the member bot in WhatsApp.';
- $('whatsappConnect').hidden=linked||linking==='confirm';
- $('whatsappConnect').textContent=linking==='waiting'?'New code':'Connect WhatsApp';
- $('whatsappCheck').hidden=linked||linking!=='waiting';
- $('whatsappConfirm').hidden=linked||linking!=='confirm';
- $('whatsappDisconnect').hidden=!linked;
- $('whatsappLinkDetails').hidden=linking!=='waiting'||!whatsappLink;
+function whatsappStatus(provider,result){
+ const view=whatsappLinkViews[provider],el=name=>$(provider+name);
+ const linking=result.linking,linked=result.linked===true,paused=result.enabled===false||result.connected===false;
+ const offline=result.enabled===false?'paused':'offline';
+ setWhatsappAvailability(provider,result.available===true||linked);
+ if(!view.available)return;
+ if(paused||linked||linking!=='waiting'||view.link&&result.expiresAt&&+new Date(result.expiresAt)!==view.link.expiresAt)clearWhatsappLink(provider);
+ el('Message').textContent=paused?(linked?'Linked; bot is '+offline+'.':'Bot is '+offline+'.'):linked?'Connected.':linking==='confirm'?(result.senderHint?'Message received ('+result.senderHint+'). Confirm if this is your account.':'Message received. Confirm to connect your account.'):linking==='waiting'?'Waiting for your private message.':'Use the member bot in WhatsApp.';
+ el('Connect').hidden=paused||linked||linking==='confirm';
+ el('Connect').textContent=linking==='waiting'?'New code':'Connect';
+ el('Check').hidden=paused||linked||linking!=='waiting';
+ el('Confirm').hidden=paused||linked||linking!=='confirm';
+ el('Disconnect').hidden=!linked;
+ el('LinkDetails').hidden=paused||linking!=='waiting'||!view.link;
 }
-async function whatsappSettings(action='GET'){
- if(!authenticated()||whatsappRequest)return;
- const version=sessionVersion,request={};whatsappRequest=request;
- const current=()=>version===sessionVersion&&whatsappRequest===request&&authenticated();
- for(const id of whatsappControlIds)$(id).disabled=true;
- if(whatsappAvailable)$('whatsappMessage').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
+async function whatsappSettings(action='GET',provider='whatsapp'){
+ const view=whatsappLinkViews[provider],el=name=>$(provider+name);
+ if(!authenticated()||view.request)return;
+ const version=sessionVersion,request={};view.request=request;
+ const current=()=>version===sessionVersion&&view.request===request&&authenticated();
+ for(const name of whatsappControlNames)el(name).disabled=true;
+ if(view.available)el('Message').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
  try{
-  const path='/api/account/whatsapp';
+  const path='/api/account/'+provider;
   let result;
   if(action==='start'){
    result=await api(path+'/start',{method:'POST'});
    if(!current())return;
-   if(!result.available){setWhatsappAvailability(false);return;}
+   if(!result.available){setWhatsappAvailability(provider,false);return;}
    const {challenge,phoneNumber,expiresAt}=result;
    if(typeof challenge!=='string'||!/^[a-f0-9]{16}$/.test(challenge)||typeof phoneNumber!=='string'||!/^\+[1-9]\d{7,14}$/.test(phoneNumber))throw Error('Unable to open the WhatsApp link. Try again.');
    const command='!link '+challenge,expiry=new Date(expiresAt);
-   whatsappLink={expiresAt:+expiry};
-   $('whatsappLinkMessage').textContent=command;
-   $('whatsappOpenChat').href='https://wa.me/'+phoneNumber.slice(1)+'?text='+encodeURIComponent(command);
-   $('whatsappExpiry').textContent=Number.isFinite(+expiry)?'Expires '+expiry.toLocaleString():'';
+   if(!Number.isFinite(+expiry)||+expiry<=Date.now())throw Error('The link code expired. Try again.');
+   view.link={expiresAt:+expiry};
+   el('LinkMessage').textContent=command;
+   el('OpenChat').href='https://wa.me/'+phoneNumber.slice(1)+'?text='+encodeURIComponent(command);
+   el('Expiry').textContent='Expires '+expiry.toLocaleString();
    result={available:true,linked:false,linking:'waiting'};
   }else if(action==='confirm')result=await api(path+'/confirm',{method:'POST'});
   else result=await api(path,{method:action});
-  if(current())whatsappStatus(result);
+  if(current())whatsappStatus(provider,result);
  }catch(error){
   if(current()){
-   if(error.status===404)setWhatsappAvailability(false);
-   else if(whatsappAvailable)$('whatsappMessage').textContent=error.message;
+   if(error.status===404)setWhatsappAvailability(provider,false);
+   else if(view.available)el('Message').textContent=error.message;
   }
  }finally{
-  if(current()){whatsappRequest=null;for(const id of whatsappControlIds)$(id).disabled=false;}
+  if(current()){view.request=null;for(const name of whatsappControlNames)el(name).disabled=false;}
  }
 }
+
+let baileysAdminView=null,baileysAdminPending=null,baileysPoll=null;
+const baileysButtons=['baileysAdminRefresh','baileysAdminConnect','baileysAdminDisable','baileysAdminForget'];
+function closeBaileysAdmin(){
+ clearTimeout(baileysPoll);baileysPoll=null;baileysAdminView=null;
+ for(const id of ['baileysAdminStatus','baileysAdminAccount','baileysAdminError','baileysGroupsMessage'])$(id).textContent='';
+ for(const id of ['baileysAdminActions','baileysAdminPairing','baileysGroups'])$(id).hidden=true;
+ $('baileysAdminQr').removeAttribute('src');
+ $('baileysGroupList').replaceChildren();
+ for(const id of baileysButtons)$(id).disabled=false;
+ $('baileysGroupsSave').disabled=true;
+}
+const baileysGroupChecks=()=>[...$('baileysGroupList').querySelectorAll('input[type=checkbox]')];
+function baileysSelectedGroups(){return baileysGroupChecks().filter(input=>input.checked).map(input=>input.value);}
+function baileysGroupsDirty(view){
+ const approved=view?.approved||[],selected=baileysSelectedGroups();
+ return approved.length!==selected.length||selected.some(id=>!approved.includes(id));
+}
+function syncBaileysControls(view){
+ const busy=Boolean(view?.busy);
+ for(const id of baileysButtons)$(id).disabled=busy;
+ for(const input of baileysGroupChecks())input.disabled=busy;
+ $('baileysGroupsSave').disabled=busy||!view?.result?.connected||!baileysGroupsDirty(view);
+}
+function renderBaileysStatus(view,result){
+ view.result=result;
+ if(result.status==='pairing')view.pollPairing=true;
+ else if(!['connecting','reconnecting'].includes(result.status))view.pollPairing=false;
+ const available=result.available===true,enabled=result.enabled===true,connected=result.connected===true,hasSession=Boolean(result.hasSession??result.paired??result.account);
+ const status={disabled:'Disabled. No messages are sent.',connecting:'Connecting.',pairing:'Scan the QR code to pair.',connected:'Connected.',reconnecting:'Reconnecting.',needs_pairing:'Pairing is required.',unavailable:'Linked-device integration is unavailable.'};
+ $('baileysAdminStatus').textContent=!available?'Linked-device support is unavailable.':status[result.status]||'Connection status unknown.';
+ const account=String(result.account||''),phone=/^([1-9]\d{7,14})@s\.whatsapp\.net$/.exec(account),label=phone?'+'+phone[1]:account.includes('@')?'':account;
+ $('baileysAdminAccount').textContent=label||result.accountName?'Account: '+[result.accountName,label].filter(Boolean).join(' · '):'';
+ $('baileysAdminError').textContent=result.lastError?String(result.lastError):'';
+ $('baileysAdminActions').hidden=!available;
+ $('baileysAdminConnect').hidden=!available||enabled&&!['needs_pairing','disabled'].includes(result.status);
+ $('baileysAdminConnect').textContent=hasSession&&result.status!=='needs_pairing'?'Resume':'Connect';
+ $('baileysAdminDisable').hidden=!available||!enabled;
+ $('baileysAdminForget').hidden=!available||!hasSession&&!enabled&&result.status!=='needs_pairing';
+ const qr=available&&enabled&&typeof result.qr==='string'&&result.qr.length<=200000&&/^data:image\/gif;base64,[A-Za-z0-9+/]+={0,2}$/.test(result.qr)&&result.status==='pairing'?result.qr:null;
+ $('baileysAdminPairing').hidden=!qr;
+ if(qr)$('baileysAdminQr').src=qr;else $('baileysAdminQr').removeAttribute('src');
+ const groups=Array.isArray(result.groups)?result.groups.filter(group=>typeof group.id==='string'):[];
+ const list=$('baileysGroupList');list.replaceChildren();
+ view.approved=groups.filter(group=>group.approved).map(group=>group.id);
+ $('baileysGroups').hidden=!available||!connected;
+ if(connected){
+  if(!groups.length){const p=document.createElement('p');p.className='muted';p.textContent='No groups detected. Add the dedicated number to a group, then refresh.';list.append(p);}
+  for(const group of groups){
+   const label=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span');
+   label.className='bot-command-option';input.type='checkbox';input.value=group.id;input.checked=Boolean(group.approved);
+   name.textContent=group.name||group.id;label.append(input,name);list.append(label);
+  }
+ }
+ syncBaileysControls(view);
+}
+function currentBaileysView(view){
+ return view===baileysAdminView&&view.version===sessionVersion&&authenticated()&&state.admin&&!$('whatsappAdminPanel').hidden;
+}
+function openBaileysAdmin(){
+ if(!authenticated()||!state.admin||$('whatsappAdminPanel').hidden)return;
+ if(!baileysAdminView){baileysAdminView={version:sessionVersion,approved:[]};void requestBaileysAdmin();}
+}
+async function requestBaileysAdmin(action='GET',groups){
+ const view=baileysAdminView;
+ if(!view||!currentBaileysView(view)||view.busy)return;
+ clearTimeout(baileysPoll);baileysPoll=null;
+ view.busy=true;if(action==='connect')view.pollPairing=true;syncBaileysControls(view);
+ const status=$('baileysAdminStatus'),message=$('baileysGroupsMessage');
+ if(action==='groups')message.textContent='Saving groups.';
+ else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading.':action==='connect'?'Connecting.':action==='disable'?'Disabling.':'Forgetting link.';
+ try{
+  if(baileysAdminPending?.version===view.version)await baileysAdminPending.promise.catch(()=>{});
+  if(!currentBaileysView(view))return;
+  const base='/api/admin/baileys';
+  const endpoint=action==='refresh'?base+'?refresh=1':action==='connect'||action==='disable'||action==='groups'?base+'/'+action:base;
+  const options=action==='connect'||action==='disable'?{method:'POST'}:action==='forget'?{method:'DELETE'}:action==='groups'?{method:'PATCH',body:JSON.stringify({groups})}:undefined;
+  const request={version:view.version,promise:api(endpoint,options)};baileysAdminPending=request;
+  let result;
+  try{result=await request.promise;}finally{if(baileysAdminPending===request)baileysAdminPending=null;}
+  if(!currentBaileysView(view))return;
+  renderBaileysStatus(view,result);
+  if(action==='groups')message.textContent='Groups saved.';
+  else message.textContent='';
+ }catch(error){
+  if(currentBaileysView(view)){
+   if(action==='groups')message.textContent=error.message;
+   else status.textContent=error.status===404?'Linked-device support is unavailable.':error.message;
+   if(action!=='groups'){$('baileysAdminPairing').hidden=true;$('baileysAdminQr').removeAttribute('src');}
+  }
+ }finally{
+  if(currentBaileysView(view)){
+   view.busy=false;syncBaileysControls(view);
+   if(view.pollPairing&&view.result?.enabled&&['connecting','pairing','reconnecting'].includes(view.result.status))
+    baileysPoll=setTimeout(()=>void requestBaileysAdmin('poll'),2500);
+  }
+ }
+}
+$('baileysAdminRefresh').addEventListener('click',()=>{
+ const view=baileysAdminView;
+ if(view&&(!baileysGroupsDirty(view)||confirm('Discard unsaved group changes and refresh?')))void requestBaileysAdmin('refresh');
+});
+$('baileysAdminConnect').addEventListener('click',()=>void requestBaileysAdmin('connect'));
+$('baileysAdminDisable').addEventListener('click',()=>void requestBaileysAdmin('disable'));
+$('baileysAdminForget').addEventListener('click',()=>{
+ if(confirm('Disconnect this WhatsApp linked device and forget its saved connection? You will need to pair it again.'))void requestBaileysAdmin('forget');
+});
+$('baileysGroupList').addEventListener('change',()=>{
+ if(!baileysAdminView)return;
+ $('baileysGroupsMessage').textContent='';syncBaileysControls(baileysAdminView);
+});
+$('baileysGroups').addEventListener('submit',event=>{
+ event.preventDefault();
+ if(!$('baileysGroupsSave').disabled)void requestBaileysAdmin('groups',baileysSelectedGroups());
+});
 function closeWhatsappAdmin(){
+ closeBotIntegration('whatsapp');
  clearBotCommandSettings('whatsapp');
+ closeBaileysAdmin();
  whatsappAdminRevision++;
  $('whatsappAdminPanel').hidden=$('whatsappAdminDetails').hidden=true;
  for(const id of ['whatsappAdminStatus','whatsappAdminNumber','whatsappAdminLinked','whatsappAdminMonth','whatsappAdminUsage','whatsappAdminReceivedAt','whatsappAdminRepliedAt','whatsappAdminReceived','whatsappAdminReplies','whatsappAdminErrors'])$(id).textContent='';
- $('whatsappAdminRefresh').disabled=false;
+ $('whatsappAdminRefresh').disabled=false;$('whatsappAdminDetails').open=false;
 }
 async function openWhatsappAdmin(){
  const button=$('whatsappAdminRefresh'),status=$('whatsappAdminStatus'),details=$('whatsappAdminDetails');
@@ -2775,9 +2966,9 @@ async function openWhatsappAdmin(){
  try{
   const result=await request.promise;
   if(!current())return;
-  if(!result.available){details.hidden=true;status.textContent='WhatsApp is disabled or not configured.';return;}
+  if(!result.available){details.hidden=true;status.textContent='Cloud API is not configured. Set up the test number and webhook on the server.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
-  status.textContent='Test mode. '+(connectionStatus[result.connection]||connectionStatus.configured);
+  status.textContent=result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured;
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';
@@ -2802,11 +2993,13 @@ async function openWhatsappAdmin(){
   if(current())button.disabled=false;
  }
 }
-$('whatsappAdminRefresh').addEventListener('click',()=>void openWhatsappAdmin());
-$('whatsappConnect').addEventListener('click',()=>void whatsappSettings('start'));
-$('whatsappCheck').addEventListener('click',()=>void whatsappSettings());
-$('whatsappConfirm').addEventListener('click',()=>void whatsappSettings('confirm'));
-$('whatsappDisconnect').addEventListener('click',()=>{if(confirm('Disconnect your WhatsApp account?'))void whatsappSettings('DELETE');});
+$('whatsappAdminRefresh').addEventListener('click',()=>{void openWhatsappAdmin();void botIntegration('whatsapp',false,true);});
+for(const provider of Object.keys(whatsappLinkViews)){
+ $(provider+'Connect').addEventListener('click',()=>void whatsappSettings('start',provider));
+ $(provider+'Check').addEventListener('click',()=>void whatsappSettings('GET',provider));
+ $(provider+'Confirm').addEventListener('click',()=>void whatsappSettings('confirm',provider));
+ $(provider+'Disconnect').addEventListener('click',()=>{if(confirm('Disconnect this WhatsApp account?'))void whatsappSettings('DELETE',provider);});
+}
 $('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();clearAccountSessions();resetSettingsSections();});
 
 $('changePasswordButton').addEventListener('click',()=>{
