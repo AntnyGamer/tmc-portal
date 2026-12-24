@@ -2741,6 +2741,8 @@ function closeDiscordAdmin(){
  $('discordAdminPanel').hidden=true;$('discordAdmin').hidden=true;
  $('discordAdminStatus').textContent=$('discordAdminMessage').textContent=$('discordCounts').textContent='';
  $('discordAdmin').reset();
+ $('discordPositionRoles').parentElement.open=false;
+ $('discordPositionRoles').replaceChildren();
  for(const select of $('discordAdmin').querySelectorAll('select'))select.replaceChildren();
 }
 
